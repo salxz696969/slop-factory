@@ -16,17 +16,17 @@ import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
-const IDLE_HOST_RESOURCES_ATOM = Atom.make(
+export const IDLE_HOST_RESOURCES_ATOM = Atom.make(
   AsyncResult.initial<HostResourcesSnapshot, never>(),
 ).pipe(Atom.withLabel("thread-details:machine-load:idle"));
 
-function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
+export function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   document.addEventListener("visibilitychange", onStoreChange);
   return () => document.removeEventListener("visibilitychange", onStoreChange);
 }
 
-function readDocumentVisible(): boolean {
+export function readDocumentVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
@@ -127,7 +127,7 @@ function DiskTooltip({
                   {disk.displayName}
                 </span>
                 {disk.isT3Storage ? (
-                  <span className="shrink-0 text-3xs text-muted-foreground">App</span>
+                  <span className="shrink-0 text-3xs text-muted-foreground">{gt`App`}</span>
                 ) : null}
               </span>
               <span className="whitespace-nowrap text-end text-foreground/80">

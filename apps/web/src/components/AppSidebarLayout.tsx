@@ -68,6 +68,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { StatusBar } from "./statusBar/StatusBar";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -477,7 +478,8 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0!"
+        className="h-(--app-page-height)! min-h-0!"
+        data-app-bars={showSidebar ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
@@ -515,6 +517,7 @@ export function AppSidebarLayout({
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
+        {showSidebar ? <StatusBar /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

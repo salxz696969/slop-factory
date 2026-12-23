@@ -411,6 +411,7 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -578,6 +579,7 @@ export interface ChatComposerProps {
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
   reportedModelSelection?: ModelSelection | null;
+  contextWindow?: ContextWindowSnapshot | null;
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
 
@@ -788,6 +790,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeProjectDefaultModelSelection,
     activeThreadModelSelection,
     reportedModelSelection,
+    contextWindow,
     activeProjectId,
     projectName,
     compactThreadUnavailable,
@@ -3442,6 +3445,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProviderModels={selectedProviderModels}
         composerModelOptions={composerModelOptions}
         reportedModelSelection={reportedModelSelection}
+        contextWindow={contextWindow}
         promptUltrathink={promptUltrathink}
         onPromptEdit={editPromptFromTraitsStable}
         compatibleRuntimeMode={compatibleRuntimeMode}

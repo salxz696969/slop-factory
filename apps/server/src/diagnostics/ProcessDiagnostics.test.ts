@@ -8,11 +8,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
 import * as ProcessDiagnostics from "./ProcessDiagnostics.ts";
+import { parseWindowsMemoryRows, summarizeWindowsMemory } from "./WindowsMemory.ts";
 
 // ProcessDiagnostics treats process.pid as the server, so the fixture PID is an
 // offset from it. A fixed PID collides whenever the test worker is assigned it.
@@ -62,10 +64,43 @@ function layerTelemetryFor(
     : DesktopTelemetryReceiver.layerTest();
   return ResourceTelemetry.layer.pipe(
     Layer.provide(Layer.mergeAll(layerNative, layerDesktop, ResourceAttribution.layer)),
+    Layer.merge(
+      Layer.succeed(ProcessRunner.ProcessRunner, {
+        run: () => Effect.die("a healthy monitor needs no command"),
+      }),
+    ),
   );
 }
 
 describe("ProcessDiagnostics", () => {
+  it("groups Windows memory by agent, terminal, server and other programs", () => {
+    const rows = parseWindowsMemoryRows(
+      [
+        "10|1|5|powershell", // starts the app
+        "20|10|1|node", // dev runner
+        "21|20|2|cmd",
+        "30|21|100|node#1", // the server
+        "31|20|40|node#2", // Vite
+        "40|30|300|claude",
+        "41|40|7|powershell#1", // a shell the agent opened
+        "50|30|20|pwsh",
+        "51|50|30|node#3", // started in the terminal
+        "60|1|500|claude#1", // the user's own, outside the app
+        "70|71|8|chrome", // reused ids can loop
+        "71|70|9|chrome#1",
+      ].join("\r\n"),
+    );
+    const entries = summarizeWindowsMemory(rows, 30);
+    expect(entries.map(({ status, name, rssBytes }) => [status, name, rssBytes])).toEqual([
+      ["other", "claude", 500],
+      ["agent", "claude", 307],
+      ["server", "server", 143],
+      ["terminal", "terminal", 50],
+      ["other", "chrome", 17],
+      ["other", "powershell", 5],
+    ]);
+  });
+
   it.effect("rejects stale process identities before signaling", () =>
     Effect.gen(function* () {
       const snapshot = makeNativeSnapshot([]);

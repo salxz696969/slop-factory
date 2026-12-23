@@ -31,6 +31,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { ComposerContextRing } from "./ComposerContextRing";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -52,6 +53,7 @@ export function ComposerControlsBar(props: {
   selectedProviderModels: ServerProvider["models"];
   composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
+  contextWindow: ChatComposerProps["contextWindow"];
   promptUltrathink: PromptUltrathink;
   onPromptEdit: (edit: (prompt: string) => string) => void;
   effortDisplay: EffortDisplay;
@@ -269,6 +271,12 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {props.contextWindow ? (
+        <ComposerContextRing
+          usage={props.contextWindow}
+          size={composerControlsCollapsed ? 22 : 26}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

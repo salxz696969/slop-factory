@@ -191,6 +191,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+[data-slot="sidebar-wrapper"] {
+  --app-status-bar-height: 0px;
+  --app-page-height: calc(100dvh - var(--app-status-bar-height));
+
+  /* The bars around the pages take their height from every page and from the sidebar. */
+  &[data-app-bars] {
+    @variant md {
+      --app-status-bar-height: 46px;
+
+      [data-slot="sidebar-inset"],
+      [data-slot="sidebar-container"] {
+        height: var(--app-page-height);
+      }
+    }
+  }
+}
+
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));

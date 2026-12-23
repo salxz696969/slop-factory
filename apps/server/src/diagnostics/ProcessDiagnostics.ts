@@ -11,7 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
+import { readWindowsMemory } from "./WindowsMemory.ts";
 
 export class ProcessSignalFailed extends Schema.TaggedError<ProcessSignalFailed>()(
   "ProcessSignalFailed",
@@ -57,35 +59,45 @@ function canSignalCategory(category: ResourceTelemetryProcessCategory): boolean 
 /** @public */
 export const make = Effect.fn("makeProcessDiagnostics")(function* () {
   const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const refreshedTelemetry = telemetry.refresh.pipe(Effect.catch(() => telemetry.latest));
   const read: ProcessDiagnostics["Service"]["read"] = refreshedTelemetry.pipe(
-    Effect.map((snapshot) => {
-      const processes = snapshot.processes
-        .filter((entry) => canSignalCategory(entry.category))
-        .map((entry): ServerProcessDiagnosticsEntry => ({
-          pid: entry.identity.pid,
-          startTimeMs: entry.identity.startTimeMs,
-          ppid: entry.ppid,
-          pgid: Option.none(),
-          status: entry.status || "Unknown",
-          cpuPercent: entry.cpuPercent,
-          rssBytes: entry.residentBytes,
-          elapsed: formatElapsed(entry.runTimeMs),
-          command: entry.command || entry.name || "unknown",
-          name: entry.command || entry.name || "unknown",
-          depth: Math.max(0, entry.depth - 1),
-          childPids: entry.childPids,
-        }));
-      return {
-        serverPid: process.pid,
-        readAt: snapshot.readAt,
-        processCount: processes.length,
-        totalRssBytes: processes.reduce((total, entry) => total + entry.rssBytes, 0),
-        totalCpuPercent: processes.reduce((total, entry) => total + entry.cpuPercent, 0),
-        processes,
-        error: Option.map(snapshot.health.native.lastError, (message) => ({ message })),
-      };
-    }),
+    Effect.flatMap(
+      Effect.fnUntraced(function* (snapshot) {
+        // Running from source there is no native monitor, so Windows itself answers.
+        const substitute =
+          snapshot.processes.length === 0 && snapshot.health.native.status !== "healthy"
+            ? yield* readWindowsMemory(processRunner)
+            : null;
+        const processes =
+          substitute ??
+          snapshot.processes
+            .filter((entry) => canSignalCategory(entry.category))
+            .map((entry): ServerProcessDiagnosticsEntry => ({
+              pid: entry.identity.pid,
+              startTimeMs: entry.identity.startTimeMs,
+              ppid: entry.ppid,
+              pgid: Option.none(),
+              status: entry.status || "Unknown",
+              cpuPercent: entry.cpuPercent,
+              rssBytes: entry.residentBytes,
+              elapsed: formatElapsed(entry.runTimeMs),
+              command: entry.command || entry.name || "unknown",
+              name: entry.command || entry.name || "unknown",
+              depth: Math.max(0, entry.depth - 1),
+              childPids: entry.childPids,
+            }));
+        return {
+          serverPid: process.pid,
+          readAt: snapshot.readAt,
+          processCount: processes.length,
+          totalRssBytes: processes.reduce((total, entry) => total + entry.rssBytes, 0),
+          totalCpuPercent: processes.reduce((total, entry) => total + entry.cpuPercent, 0),
+          processes,
+          error: Option.map(snapshot.health.native.lastError, (message) => ({ message })),
+        };
+      }),
+    ),
   );
 
   const signal: ProcessDiagnostics["Service"]["signal"] = Effect.fn("ProcessDiagnostics.signal")(

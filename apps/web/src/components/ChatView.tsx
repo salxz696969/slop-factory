@@ -264,6 +264,7 @@ import {
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
 } from "~/lib/timelineSelectionDragLock";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
+import { useOpenThreadUsageStore } from "~/openThreadUsageStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -3388,6 +3389,27 @@ export default function ChatView(props: ChatViewProps) {
     },
   });
 
+  const usageEnvironmentId = providerEnvironmentId ?? environmentId;
+  const usageSources = serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the bottom bar, outside this tree, whose plan usage to show
+  useEffect(() => {
+    if (embedded || backgroundThread || poppedOut || activeProviderInstanceId === null) return;
+    useOpenThreadUsageStore.getState().show({
+      environmentId: usageEnvironmentId,
+      providerInstanceId: activeProviderInstanceId,
+      model: activeUsageModel,
+      sources: usageSources,
+    });
+  }, [
+    embedded,
+    backgroundThread,
+    poppedOut,
+    usageEnvironmentId,
+    activeProviderInstanceId,
+    activeUsageModel,
+    usageSources,
+  ]);
+
   // A focused desktop browser page forwards these chords as menu actions. The page is in the
   // main window, so they are the main chat's.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to desktop bridge menu actions that toggle or close the right panel
@@ -4429,6 +4451,7 @@ export default function ChatView(props: ChatViewProps) {
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
+                                contextWindow={activeContextWindow}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
                                   serverConfig?.environment.capabilities
