@@ -7,13 +7,7 @@ import { UsageRing } from "../statusBar/UsageRing";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /** How full the thread's context window is, beside the model name. */
-export function ComposerContextRing({
-  usage,
-  size,
-}: {
-  readonly usage: ContextWindowSnapshot;
-  readonly size: number;
-}) {
+export function ComposerContextRing({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   if (usage.usedPercentage === null) return null;
@@ -22,8 +16,10 @@ export function ComposerContextRing({
   const maxTokens = usage.maxTokens ?? null;
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="flex shrink-0 items-center" />}>
-        <UsageRing usedPercent={usage.usedPercentage} label={label} size={size} />
+      <TooltipTrigger
+        render={<span className="flex shrink-0 items-center px-1.5 text-muted-foreground" />}
+      >
+        <UsageRing usedPercent={usage.usedPercentage} label={label} />
       </TooltipTrigger>
       <TooltipPopup side="top">
         {maxTokens === null

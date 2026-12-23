@@ -271,12 +271,7 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
-      {props.contextWindow ? (
-        <ComposerContextRing
-          usage={props.contextWindow}
-          size={composerControlsCollapsed ? 22 : 26}
-        />
-      ) : null}
+      {props.contextWindow ? <ComposerContextRing usage={props.contextWindow} /> : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

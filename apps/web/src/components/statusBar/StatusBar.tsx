@@ -219,10 +219,10 @@ function PlanUsage({ usage }: { readonly usage: OpenThreadUsage }) {
           : gt`${{ limit: ring.label }}: ${{ used }}% used`;
         return (
           <Tooltip key={ring.key}>
-            <TooltipTrigger render={<span className="flex items-center gap-1.5" />}>
-              <UsageRing usedPercent={ring.usedPercent} label={label} size={36} />
+            <TooltipTrigger render={<span className="flex items-center gap-1.5 text-foreground" />}>
+              <UsageRing usedPercent={ring.usedPercent} label={label} />
               {ring.timeLeft ? (
-                <span className="font-semibold text-foreground">{ring.timeLeft}</span>
+                <span className="text-muted-foreground">{ring.timeLeft}</span>
               ) : null}
             </TooltipTrigger>
             <TooltipPopup side="top">{label}</TooltipPopup>

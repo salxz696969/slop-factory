@@ -5,9 +5,10 @@ import { nextPoolReset, type ThreadDetailsLimits } from "../chat/ThreadDetailsUs
 
 export const RAM_WARNING_PERCENT = 90;
 
-const GREEN = [63, 185, 80] as const;
-const YELLOW = [255, 204, 0] as const;
-const RED = [255, 59, 48] as const;
+// The dark theme's success, warning and error tones, as numbers so they can be mixed.
+const GREEN = [0, 188, 125] as const;
+const YELLOW = [255, 185, 0] as const;
+const RED = [255, 100, 103] as const;
 
 /** Green when empty, yellow at half, red when full. */
 export function ringColor(usedPercent: number): string {

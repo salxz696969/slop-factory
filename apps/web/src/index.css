@@ -198,7 +198,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* The bars around the pages take their height from every page and from the sidebar. */
   &[data-app-bars] {
     @variant md {
-      --app-status-bar-height: 46px;
+      --app-status-bar-height: 34px;
 
       [data-slot="sidebar-inset"],
       [data-slot="sidebar-container"] {

@@ -9,10 +9,10 @@ const now = Date.parse("2026-05-05T10:00:00.000Z");
 describe("status bar", () => {
   it("fades from green through yellow to red", () => {
     expect([0, 50, 100, 140].map(ringColor)).toEqual([
-      "rgb(63 185 80)",
-      "rgb(255 204 0)",
-      "rgb(255 59 48)",
-      "rgb(255 59 48)",
+      "rgb(0 188 125)",
+      "rgb(255 185 0)",
+      "rgb(255 100 103)",
+      "rgb(255 100 103)",
     ]);
   });
 
