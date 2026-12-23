@@ -25,6 +25,7 @@ export const APP_STAGE_LABEL =
   resolveWebAppStageLabel({
     hostedAppChannel: HOSTED_APP_CHANNEL,
     development: import.meta.env.DEV,
+    everyday: import.meta.env.VITE_SLOP_FACTORY_EVERYDAY === "1",
   });
 export const APP_DISPLAY_NAME =
   injectedDesktopAppBranding?.displayName ??

@@ -393,6 +393,7 @@ function bootstrapTitlePlugin(): Plugin {
       const stageLabel = resolveWebAppStageLabel({
         hostedAppChannel: configuredHostedAppChannel,
         development,
+        everyday: process.env.VITE_SLOP_FACTORY_EVERYDAY === "1",
       });
       const title = formatAppDisplayName({ baseName: "Slop Factory", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);

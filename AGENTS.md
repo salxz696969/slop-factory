@@ -11,6 +11,20 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 - **No full frontend builds** on the owner's laptop. Use the dev server and targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
 
+## Two copies on the owner's laptop
+
+The owner works in one copy and changes the other. Both run from source, because full builds are not allowed there.
+
+| Copy             | Folder                                   | Data                  | Web and server ports |
+| ---------------- | ---------------------------------------- | --------------------- | -------------------- |
+| Slop Factory     | `D:/UserData/Coding/slop-factory-normal` | `~/.t3/dev`           | 5733, 13773          |
+| Slop Factory Dev | `D:/UserData/Coding/slop-factory`        | `~/.slop-factory-dev` | 5833, 13873          |
+
+- **Make every change in the Dev folder.** Never edit, commit or run commands that write in `slop-factory-normal`: it reloads on save, and the owner is working in it.
+- **Update Slop Factory only when the owner asks.** Commit the Dev work to `main`, check that Dev starts, then run `C:/Users/User/.local/bin/slop-factory-update.ps1`. It queues that commit, and Slop Factory installs it the next time it is closed and opened. `-Cancel` removes a queued update.
+- **To undo an update,** `%LOCALAPPDATA%/SlopFactory/before-update` holds the previous version number and a copy of the threads from just before it.
+- **Start Dev** with its desktop shortcut or `vp run dev`. The Git-ignored `.env.local` gives it its own data and ports, so do not delete it.
+
 ## Updating from upstream
 
 This repo starts from a snapshot, so it shares no Git history with upstream. The last upstream commit merged in is recorded here:

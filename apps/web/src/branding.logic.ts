@@ -21,7 +21,11 @@ export function resolveHostedAppChannelLabel(channel: string | null | undefined)
 export function resolveWebAppStageLabel(input: {
   readonly hostedAppChannel: string | null | undefined;
   readonly development: boolean;
+  /** The owner's everyday copy also runs from a dev server, but is not the Dev one. */
+  readonly everyday: boolean;
 }): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, dropped from the app name
+  if (input.everyday) return "Latest";
   return (
     // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
     resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")
