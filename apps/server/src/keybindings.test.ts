@@ -202,7 +202,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         configState.keybindings
           .filter((entry) => entry.command === "commandPalette.toggle")
           .map((entry) => entry.shortcut.key),
-        ["k"],
+        ["p"],
       );
     }).pipe(Effect.provide(layerKeybindings())),
   );

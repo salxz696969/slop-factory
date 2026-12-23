@@ -42,7 +42,7 @@ describe("KeybindingsSettings.logic", () => {
   it("finds disabled and never-bound shortcuts by their Unassigned label", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
-        { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "commandPalette.toggle", key: "mod+shift+p", when: "false" },
         { command: "chat.new", key: "mod+shift+o" },
       ]),
       "Linux x86_64",
