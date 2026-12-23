@@ -297,6 +297,9 @@ export function applyProviderInstanceMutation(
   return {
     ...settings,
     ...cleared,
+    ...(settings.accountPriority === undefined
+      ? {}
+      : { accountPriority: settings.accountPriority.filter((selection) => !names(selection)) }),
     providerInstances,
     projectSettingsOverrides,
     favorites:

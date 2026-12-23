@@ -2,7 +2,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type ServerSettings as ServerSettingsValue,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { nextPriorityAccount } from "@t3tools/shared/usageLimits";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -11,7 +19,17 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import {
+  ACCOUNT_SWITCH_WINDOW_MS,
+  accountSwitchCommand,
+  limitRecoveryCommand,
+} from "./usageLimitRecovery.ts";
+
+// Without a reported reset, try the account again after this long.
+const UNKNOWN_RESET_MS = 30 * 60 * 1000;
+
+const accountKey = (selection: Pick<ModelSelection, "instanceId" | "model">) =>
+  JSON.stringify([selection.instanceId, selection.model]);
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -27,7 +45,95 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
   const due = DueHint.make();
+  // A provider's usage snapshot can trail its refusal, so a refusal seen here also counts.
+  // Otherwise two limited accounts could hand a thread back and forth.
+  const limitedUntil = new Map<string, number>();
+
+  const switchAccounts = Effect.fn("UsageLimitRecoveryWorker.switchAccounts")(function* (
+    preferences: ServerSettingsValue,
+    now: DateTime.Utc,
+  ) {
+    const switched = new Set<ThreadId>();
+    if (!preferences.accountPriority?.length) return switched;
+    const nowMs = DateTime.toEpochMillis(now);
+    const limited = yield* projections.getLimitRecoveryCandidates({
+      now,
+      autoResume: false,
+      snooze: false,
+      activeLimitsOnly: true,
+    });
+    for (const thread of limited) {
+      const failedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+      const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
+      const until = Number.isFinite(resetMs) ? resetMs : failedAt + UNKNOWN_RESET_MS;
+      const key = accountKey({
+        instanceId: thread.providerInstanceId,
+        model: thread.latestRunModel,
+      });
+      limitedUntil.set(key, Math.max(until, limitedUntil.get(key) ?? 0));
+    }
+    for (const thread of limited) {
+      if (
+        thread.latestRunId === null ||
+        thread.latestRunCompletedAt == null ||
+        nowMs - DateTime.toEpochMillis(thread.latestRunCompletedAt) > ACCOUNT_SWITCH_WINDOW_MS
+      )
+        continue;
+      const runId = thread.latestRunId;
+      yield* Effect.gen(function* () {
+        const shell = yield* projections.getThreadShell(thread.id);
+        if (
+          shell === null ||
+          shell.latestRunId !== runId ||
+          shell.archivedAt !== null ||
+          shell.settledOverride === "settled" ||
+          shell.pendingRuntimeRequest !== null ||
+          // The agent that started a subagent hears of its failure and decides what to do.
+          shell.lineage.relationshipToParent === "subagent" ||
+          (shell.snoozedUntil != null && DateTime.toEpochMillis(shell.snoozedUntil) > nowMs)
+        )
+          return;
+        const next = nextPriorityAccount({
+          limitedInstanceId: thread.providerInstanceId,
+          settings: preferences,
+          providers: yield* providers.getProviders,
+          now: nowMs,
+          projectId: shell.projectId,
+          isLimited: (selection) => (limitedUntil.get(accountKey(selection)) ?? 0) > nowMs,
+        });
+        if (next === null) return;
+        yield* threads.dispatch(accountSwitchCommand(thread, runId, next));
+        switched.add(thread.id);
+        yield* Effect.logInfo("orchestration-v2.limit-recovery.account-switched", {
+          threadId: thread.id,
+          from: thread.providerInstanceId,
+          to: next.instanceId,
+        });
+        // The limit held any queued messages; continuing the thread releases them, as Resume does.
+        const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
+          runStatuses: ["queued"],
+        });
+        if (runs.some((run) => run.queueHeld === true)) {
+          yield* threads.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make(`limit-switch-queue:${thread.id}:${runId}`),
+            threadId: thread.id,
+          });
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-recovery.account-switch-failed", {
+            threadId: thread.id,
+            cause,
+          }),
+        ),
+      );
+    }
+    return switched;
+  });
+
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -40,13 +146,15 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
+    const switched = yield* switchAccounts(preferences, now);
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
-    let acted = false;
+    let acted = switched.size > 0;
     for (const thread of candidates) {
+      if (switched.has(thread.id)) continue;
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

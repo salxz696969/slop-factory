@@ -106,6 +106,26 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  it("walks the account priority list instead of the fallback model", () => {
+    const second = { instanceId: ProviderInstanceId.make("claude_two"), model: "claude-opus-5-6" };
+    const claudeTwo = { ...available, instanceId: second.instanceId };
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      accountPriority: [selection, second, fallback],
+      providerInstances: {
+        [second.instanceId]: { driver: available.driver, enabled: true, config: {} },
+        [fallback.instanceId]: { driver: available.driver, enabled: true, config: {} },
+      },
+    };
+    const pick = (two: ServerProvider) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings,
+        providers: [limited, available, two],
+      }).selection;
+    expect(pick(claudeTwo)).toEqual(second);
+    expect(pick({ ...claudeTwo, usageLimits: limited.usageLimits })).toEqual(fallback);
+  });
   const monthlySpend = {
     id: "monthly_spend",
     kind: "monthly",

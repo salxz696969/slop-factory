@@ -530,6 +530,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
+    id: "account-priority",
+    title: msg("Account priority"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("switch account order usage limit out of usage next automatic")],
+    environmentOnly: true,
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",

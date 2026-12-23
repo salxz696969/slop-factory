@@ -1,8 +1,38 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+/** Older failures wait for the user, so turning the list on does not wake every limited thread. */
+export const ACCOUNT_SWITCH_WINDOW_MS = 10 * 60 * 1000;
+
+/** Continues a limited thread on another account, as if the user had picked it and resumed. */
+export function accountSwitchCommand(
+  thread: Pick<ProjectionStore.ProjectionLimitRecoveryCandidate, "id">,
+  runId: NonNullable<ProjectionStore.ProjectionLimitRecoveryCandidate["latestRunId"]>,
+  modelSelection: ModelSelection,
+): OrchestrationV2Command {
+  const identity = `limit-switch:${thread.id}:${runId}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(identity),
+    messageId: MessageId.make(identity),
+    threadId: thread.id,
+    manualContinuationOfRunId: runId,
+    modelSelection,
+    text: "",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

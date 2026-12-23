@@ -43,6 +43,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
+import { AccountPriorityRow } from "./AccountPriorityRow";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
@@ -2133,6 +2134,7 @@ export function ThreadsSettingsPanel() {
       <ProjectDefaultsSettings category="general" />
 
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
+        <AccountPriorityRow />
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

@@ -149,6 +149,51 @@ export function exhaustedUsageWindow(
   }
 }
 
+function selectionIsUsable(
+  selection: ModelSelection,
+  input: {
+    readonly providers: readonly ServerProvider[];
+    readonly now: number;
+    readonly settings?: ServerSettings;
+    readonly projectId?: ProjectId | null;
+  },
+): boolean {
+  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    !exhaustedUsageWindow(provider, input.now, selection.model) &&
+    (!input.settings ||
+      resolveProjectProviderInstanceEnabled(
+        input.settings,
+        input.projectId ?? null,
+        selection.instanceId,
+      ))
+  );
+}
+
+/** The first account in the priority list that can take over from the limited one. */
+export function nextPriorityAccount(input: {
+  readonly limitedInstanceId: ProviderInstanceId;
+  readonly settings: ServerSettings;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly projectId?: ProjectId | null;
+  readonly isLimited?: (selection: ModelSelection) => boolean;
+}): ModelSelection | null {
+  return (
+    input.settings.accountPriority?.find(
+      (selection) =>
+        selection.instanceId !== input.limitedInstanceId &&
+        input.isLimited?.(selection) !== true &&
+        selectionIsUsable(selection, input),
+    ) ?? null
+  );
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
@@ -160,30 +205,25 @@ export function resolveNewThreadModelSelection(input: {
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  if (input.explicitSelection || !selection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
-  if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
-    return unchanged;
+  if (!provider || !window) return unchanged;
+  // The priority list replaces the single fallback model once it has an account.
+  const next = input.settings?.accountPriority?.length
+    ? nextPriorityAccount({
+        limitedInstanceId: selection.instanceId,
+        settings: input.settings,
+        providers: input.providers,
+        now: input.now,
+        projectId: input.projectId ?? null,
+      })
+    : input.fallbackSelection && selectionIsUsable(input.fallbackSelection, input)
+      ? input.fallbackSelection
+      : null;
+  if (next === null) return unchanged;
   return {
-    selection: input.fallbackSelection,
+    selection: next,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
 }

@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type ModelSelection,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -28,6 +29,8 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -83,6 +86,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       baseRuntime,
       observedProjectionStore,
       Scheduler.layer,
+      ProviderRegistry.layerEmpty,
       ServerSettings.layerTest(settings),
     );
 
@@ -168,6 +172,184 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       // A streaming item does not wake the worker; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
     }).pipe(Effect.provide(workerDeps));
+  }),
+);
+
+it.effect("continues a limited thread down the account priority list without going back", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const [first, second, third] = (["claudeAgent", "claude_two", "claude_three"] as const).map(
+      (id) => ({ instanceId: ProviderInstanceId.make(id), model: "claude-test" }),
+    ) as [ModelSelection, ModelSelection, ModelSelection];
+    const cwd = yield* checkpointWorkspace("account-priority");
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const adapters = [first, second, third].map(({ instanceId, model }) =>
+      McpToolkitSupport.makeScriptedProviderAdapter({
+        instanceId,
+        driver,
+        model,
+        cwd,
+        capabilities: ClaudeProviderCapabilities,
+        turns,
+      }),
+    );
+    let sweepOnce: Effect.Effect<void> = Effect.void;
+    const base = McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-account-priority-",
+      name: "account-priority",
+      adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(adapters),
+      settings: {
+        accountPriority: [first, second, third],
+        providerInstances: {
+          [second.instanceId]: { driver, enabled: true, config: {} },
+          [third.instanceId]: { driver, enabled: true, config: {} },
+        },
+      },
+      // Usage snapshots never report a limit, as when they trail the refusal.
+      providerRegistry: ProviderRegistryMock.layer(
+        [first, second, third].map(({ instanceId }) => ({
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready" as const,
+          auth: { status: "authenticated" as const },
+          checkedAt: "2026-07-01T09:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        })),
+      ),
+      environmentDescriptor: descriptorOf(
+        EnvironmentId.make("environment:account-priority"),
+        "Account Priority",
+      ),
+    });
+    const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.succeed(Scheduler.Scheduler, {
+          register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+            Effect.gen(function* () {
+              const context = yield* Effect.context<R>();
+              sweepOnce = work.pipe(Effect.provideContext(context), Effect.orDie);
+            }),
+        }),
+      ),
+      Layer.provideMerge(base),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:account-priority");
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        eventSink
+          .latestSequence()
+          .pipe(
+            Effect.flatMap((afterSequence) =>
+              orchestrator
+                .streamDomainEventsFrom(afterSequence)
+                .pipe(Stream.filter(predicate), Stream.take(1), Stream.runDrain, Effect.forkScoped),
+            ),
+          );
+      const turnRunning = watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      const hitLimit = Effect.gen(function* () {
+        const { turn, events } = turns.at(-1)!;
+        const now = yield* DateTime.now;
+        const providerTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+          (candidate) => candidate.runAttemptId === turn.attemptId,
+        )!;
+        const failed = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === turn.runId &&
+            event.payload.status === "failed",
+        );
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...providerTurn, status: "failed", completedAt: now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: providerTurn.providerThreadId,
+          providerTurnId: providerTurn.id,
+          runOrdinal: turn.runOrdinal,
+          failureItemOrdinal: 1,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "Claude usage limit reached.",
+            code: null,
+            retryable: null,
+            resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+          },
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(failed);
+        yield* worker.drain();
+      });
+      const accountsUsed = () => turns.map(({ turn }) => turn.modelSelection.instanceId);
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:account-priority"),
+        title: "Limited",
+        modelSelection: first,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      let running = yield* turnRunning;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start"),
+        threadId,
+        messageId: MessageId.make("message:start"),
+        text: "Build it",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+
+      for (const expected of [
+        [first, second],
+        [first, second, third],
+      ]) {
+        yield* hitLimit;
+        running = yield* turnRunning;
+        yield* sweepOnce;
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        assert.deepEqual(
+          accountsUsed(),
+          expected.map(({ instanceId }) => instanceId),
+        );
+      }
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection.instanceId,
+        third.instanceId,
+      );
+
+      // Every account is out, so the thread waits instead of returning to the first one.
+      yield* hitLimit;
+      yield* sweepOnce;
+      yield* worker.drain();
+      assert.lengthOf(turns, 3);
+    }).pipe(Effect.provide(layerTest));
   }),
 );
 

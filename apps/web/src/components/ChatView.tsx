@@ -1014,13 +1014,18 @@ export default function ChatView(props: ChatViewProps) {
       resolveProjectDefaultProviderModelSelection(draftProviders, settings, draftThread.projectId))
     : null;
   const draftFallbackResetDeadlines = (() => {
-    if (!draftThread || !draftResolvedDefaultSelection || !settings.fallbackModelSelection) {
+    const fallbacks = settings.accountPriority?.length
+      ? settings.accountPriority
+      : settings.fallbackModelSelection
+        ? [settings.fallbackModelSelection]
+        : [];
+    if (!draftThread || !draftResolvedDefaultSelection || fallbacks.length === 0) {
       return EMPTY_DEADLINES;
     }
     const deadlines: number[] = [];
     for (const instanceId of [
       draftResolvedDefaultSelection.instanceId,
-      settings.fallbackModelSelection.instanceId,
+      ...fallbacks.map((selection) => selection.instanceId),
     ]) {
       const provider = draftProviders.find((entry) => entry.instanceId === instanceId);
       for (const window of provider?.usageLimits?.windows ?? []) {
