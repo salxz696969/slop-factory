@@ -15,6 +15,7 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useAppWindowStore } from "../appWindow";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
@@ -389,6 +390,9 @@ function EventRouter({
       if (readPathname() !== "/") {
         return;
       }
+      // The start page opens this window's own project, or asks which one it is for.
+      const { choosingProject, projectTabs } = useAppWindowStore.getState();
+      if (choosingProject || projectTabs.length > 0) return;
       if (skipInitialBootstrapNavigationRef.current) {
         skipInitialBootstrapNavigationRef.current = false;
         handledBootstrapThreadIdRef.current = payload.bootstrapThreadId;
