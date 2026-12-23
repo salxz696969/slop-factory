@@ -261,10 +261,11 @@ export function keybindingConflictLabels(
   return [...new Set(conflicts)].toSorted();
 }
 
-// Slop Factory has no theme gallery or editor. The commands stay in contracts for upstream merges.
+// Slop Factory has no theme gallery, theme editor or thread details card. The commands stay in contracts for upstream merges.
 const REMOVED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "theme.select",
   "themeEditor.toggle",
+  "threadPanel.toggle",
 ]);
 export const SETTINGS_KEYBINDING_COMMANDS = STATIC_KEYBINDING_COMMANDS.filter(
   (command) => !REMOVED_COMMANDS.has(command),
@@ -597,7 +598,6 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "terminal.next": msg("Terminal: Next"),
   "rightPanel.toggle": msg("Right Panel: Toggle"),
   "rightPanel.new": msg("Right Panel: New"),
-  "threadPanel.toggle": msg("Thread Panel: Toggle"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
   "rightPanel.close": msg("Right Panel: Close"),
   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),

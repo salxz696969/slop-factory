@@ -411,16 +411,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width inline page render chart dashboard artifact centered")],
   },
   {
-    id: "thread-details-items",
-    title: msg("Thread details"),
-    to: "/settings/appearance",
-    searchTerms: [
-      msg(
-        "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
-      ),
-    ],
-  },
-  {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",

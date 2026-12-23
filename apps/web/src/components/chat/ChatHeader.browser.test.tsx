@@ -36,7 +36,6 @@ function header(title: string) {
         originTitle={null}
         originDescription={null}
         onOpenOrigin={() => {}}
-        rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
       <div tabIndex={0}>Outside rename</div>
