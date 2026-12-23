@@ -4,12 +4,10 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { useCommandPaletteMount, useCommandPaletteStore } from "../commandPaletteStore";
-import { useThemeEditorStore } from "../components/settings/themeEditorStore";
 import { installCommandPaletteCommands } from "./commandPaletteCommands";
 
 const keybindings = compileResolvedKeybindingsConfig([
   { key: "mod+k", command: "commandPalette.toggle" },
-  { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
   { key: "mod+u", command: "usage.open" },
 ]);
 
@@ -20,7 +18,6 @@ function MountedPalette() {
 
 function setup() {
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
-  useThemeEditorStore.setState(useThemeEditorStore.getInitialState(), true);
 }
 
 describe("command palette shortcuts", () => {

@@ -1,5 +1,4 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -20,13 +19,12 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../CommandPaletteThemeItems";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -95,20 +93,9 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
-  const {
-    appearanceMode,
-    refreshTheme,
-    resolvedTheme,
-    setAppearanceMode,
-    setTheme,
-    setThemeHalf,
-    theme,
-    themeHalves,
-  } = useTheme();
+  const { appearanceMode, setAppearanceMode } = useTheme();
   const gt = useGT();
   const m = useMessages();
-  const customThemes = useCustomThemes();
-  const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
@@ -157,25 +144,36 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
-        <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
-        </div>
-      </SettingsSection>
-
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+        <SettingsRow
+          {...searchableSetting("color-scheme")}
+          description={gt`Use light or dark colors, or match this computer.`}
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={appearanceMode}
+                onValueChange={(value) => {
+                  const option = APPEARANCE_OPTIONS.find(({ mode }) => mode === value);
+                  if (option && !setAppearanceMode(option.mode)) notifyThemeSaveFailure(m);
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Color scheme`}>
+                  <SelectValue>
+                    {m(APPEARANCE_OPTIONS.find(({ mode }) => mode === appearanceMode)!.label)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {APPEARANCE_OPTIONS.map(({ mode, label }) => (
+                    <SelectItem key={mode} value={mode}>
+                      {m(label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`Adjust the contrast of colors and borders across the interface.`}

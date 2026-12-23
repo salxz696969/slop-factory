@@ -18,6 +18,7 @@ import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
 import { startTelemetry } from "./lib/telemetryFleet";
+import { turnOffRemovedFeatures } from "./removedFeatures";
 import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
@@ -319,6 +320,7 @@ export function startAppServices(): AppRouter {
     immediate: true,
   });
   startTelemetry();
+  turnOffRemovedFeatures();
   startClientErrorReporting();
   startEnvironmentThemeRepaint();
   startThemeBackground();

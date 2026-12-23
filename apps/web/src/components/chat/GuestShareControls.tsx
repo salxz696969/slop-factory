@@ -1,47 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type GuestMessageId,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
+import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import { Atom } from "effect/reactivity";
 
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
-import { Input } from "../ui/input";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
-import { guestShareDialog } from "./guestShareDialogState";
 
 const NO_THREAD = Atom.make(null);
 const selectGuestShare = (thread: EnvironmentThreadStructure | null) =>
@@ -51,196 +30,6 @@ function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShar
   return useAtomValue(
     threadRef === null ? NO_THREAD : environmentThreadDetails.quietThreadAtom(threadRef),
     selectGuestShare,
-  );
-}
-
-export function GuestShareDialogHost() {
-  const request = useAtomValue(guestShareDialog.atom);
-  if (request === null) return null;
-  const close = () => guestShareDialog.close(request);
-  return (
-    <DialogWindow key={request.id} onWindowClosed={close}>
-      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
-    </DialogWindow>
-  );
-}
-
-type CreateState =
-  | { readonly status: "idle" }
-  | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
-  | { readonly status: "failed"; readonly message: string };
-
-function GuestShareDialog({
-  threadRef,
-  onClose,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly onClose: () => void;
-}) {
-  const gt = useGT();
-  const activeShare = useThreadGuestShare(threadRef);
-  const canCreate = useAtomValue(
-    serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
-  );
-  const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
-    reportFailure: false,
-  });
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target: {
-      target: "guest link",
-      unavailableMessage: msg("Clipboard API is unavailable while copying guest link."),
-      failureMessage: msg("Failed to copy guest link to the clipboard."),
-    },
-  });
-  const [state, setState] = useState<CreateState>({ status: "idle" });
-
-  const create = async () => {
-    setState({ status: "creating" });
-    const result = await createGuestShare({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    });
-    if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) {
-      setState({ status: "idle" });
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setState({
-      status: "failed",
-      message: error instanceof Error ? error.message : gt`Could not create a guest link.`,
-    });
-  };
-
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && state.status !== "creating") onClose();
-      }}
-    >
-      <DialogPopup className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
-            <T>Share with guest</T>
-          </DialogTitle>
-          <DialogDescription>
-            <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
-            </T>
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          {state.status === "created" ? (
-            <div className="flex items-center gap-2">
-              <Input
-                data-broadcast-field
-                readOnly
-                aria-label={gt`Guest link`}
-                value={state.url}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
-                {isCopied ? <CheckIcon /> : <CopyIcon />}
-                {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
-              </Button>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
-            </p>
-          )}
-          {state.status === "failed" ? (
-            <p role="alert" className="text-destructive text-xs">
-              {state.message}
-            </p>
-          ) : null}
-        </DialogPanel>
-        <DialogFooter>
-          {state.status === "created" ? (
-            <Button size="sm" onClick={onClose}>
-              <T context="button that closes the dialog">Done</T>
-            </Button>
-          ) : (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onClose}
-                disabled={state.status === "creating"}
-              >
-                <T>Cancel</T>
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
-              >
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
-  );
-}
-
-/** Header status for a shared thread, with the way to end the share. */
-export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const share = useThreadGuestShare(threadRef);
-  const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
-    label: "stop guest share",
-  });
-  const [closing, setClosing] = useState(false);
-  if (share === null) return null;
-  return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-      <UserIcon aria-hidden className="size-3.5" />
-      <GuestShareStatus share={share} />
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        disabled={closing}
-        onClick={async () => {
-          setClosing(true);
-          await closeGuestShare({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          });
-          setClosing(false);
-        }}
-      >
-        <T>Stop sharing</T>
-      </Button>
-    </div>
-  );
-}
-
-function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
-  const gt = useGT();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
-  // The share stays on the thread after it expires, until the owner clears it.
-  if (expired) {
-    return (
-      <span>
-        <T>Guest link expired</T>
-      </span>
-    );
-  }
-  return (
-    <span>
-      {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
-        : gt`Guest link active`}
-    </span>
   );
 }
 

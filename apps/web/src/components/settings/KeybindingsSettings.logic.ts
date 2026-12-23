@@ -261,6 +261,15 @@ export function keybindingConflictLabels(
   return [...new Set(conflicts)].toSorted();
 }
 
+// Slop Factory has no theme gallery or editor. The commands stay in contracts for upstream merges.
+const REMOVED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "theme.select",
+  "themeEditor.toggle",
+]);
+export const SETTINGS_KEYBINDING_COMMANDS = STATIC_KEYBINDING_COMMANDS.filter(
+  (command) => !REMOVED_COMMANDS.has(command),
+);
+
 export interface KeybindingGroup {
   readonly id: string;
   readonly title: string | Msg;
@@ -288,7 +297,7 @@ const KEYBINDING_GROUPS = [
   {
     id: "appearance",
     title: msg("Appearance"),
-    prefixes: ["theme", "appearance", "themeEditor"],
+    prefixes: ["appearance"],
   },
   { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
 ] as const;
@@ -349,6 +358,7 @@ export function buildKeybindingRows(
   }
   const rowsById = new Map<string, KeybindingRow>();
   for (const [index, binding] of keybindings.entries()) {
+    if (REMOVED_COMMANDS.has(binding.command)) continue;
     const defaultBinding = defaultBindingForBinding(binding, keybindings);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
@@ -372,7 +382,7 @@ export function buildKeybindingRows(
   }
   // List commands with no shortcut so search finds them and they can be assigned in place.
   const boundCommands = new Set(keybindings.map((binding) => binding.command));
-  for (const command of STATIC_KEYBINDING_COMMANDS) {
+  for (const command of SETTINGS_KEYBINDING_COMMANDS) {
     if (boundCommands.has(command)) continue;
     const id = keybindingRowId(command, "", "");
     rowsById.set(id, {
@@ -547,9 +557,9 @@ export function buildKeybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<KeybindingCommandOption> {
-  const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
+  const commands = new Set<KeybindingCommand>(SETTINGS_KEYBINDING_COMMANDS);
   for (const binding of keybindings) {
-    commands.add(binding.command);
+    if (!REMOVED_COMMANDS.has(binding.command)) commands.add(binding.command);
   }
   const labels = new Map<KeybindingCommand, string>();
   const label = (command: KeybindingCommand) => {
@@ -601,9 +611,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "filePicker.toggle": msg("File Picker: Toggle"),
   "projectSearch.toggle": msg("Project Search: Toggle"),
   "usage.open": msg("Usage: Toggle"),
-  "theme.select": msg("Theme: Select"),
   "appearance.cycle": msg("Appearance: Cycle"),
-  "themeEditor.toggle": msg("Theme Editor: Toggle"),
   "composer.stash": msg("Composer: Stash"),
   "composer.host": msg("Composer: Host"),
   "composer.cycleHost": msg("Composer: Cycle Host"),
