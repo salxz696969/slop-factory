@@ -10,6 +10,7 @@ import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
+import { startAppWindow } from "./appWindow";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
@@ -31,7 +32,7 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
     : import("./components/clerk/BrowserManagedAuthShell")
   : null;
 
-const initialRouteLoad = router.load();
+const initialRouteLoad = startAppWindow(router).then(() => router.load());
 if (isElectron) {
   // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
   const chatRoute = router.routesById["/_chat"];

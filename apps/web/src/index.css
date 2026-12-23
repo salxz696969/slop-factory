@@ -192,17 +192,38 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 [data-slot="sidebar-wrapper"] {
+  --app-top-bar-height: 0px;
   --app-status-bar-height: 0px;
-  --app-page-height: calc(100dvh - var(--app-status-bar-height));
+  --app-page-height: calc(100dvh - var(--app-top-bar-height) - var(--app-status-bar-height));
 
   /* The bars around the pages take their height from every page and from the sidebar. */
   &[data-app-bars] {
     @variant md {
+      --app-top-bar-height: 46px;
+      --app-top-bar-start: calc(
+        var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 0.5rem
+      );
       --app-status-bar-height: 34px;
+      --workspace-controls-top: var(--app-top-bar-height);
+      /* The sidebar button sits in the top bar, so page headers keep no room for it. */
+      --workspace-titlebar-content-left: var(--workspace-gutter-start) !important;
 
       [data-slot="sidebar-inset"],
       [data-slot="sidebar-container"] {
         height: var(--app-page-height);
+      }
+
+      [data-slot="sidebar-container"] {
+        top: var(--app-top-bar-height);
+      }
+
+      [data-sidebar-control] {
+        top: 0;
+        height: var(--app-top-bar-height);
+      }
+
+      [data-sidebar-chrome-header] {
+        display: none;
       }
     }
   }

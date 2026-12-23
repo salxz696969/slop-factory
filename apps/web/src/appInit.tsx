@@ -42,6 +42,7 @@ import {
 import { environmentCatalog } from "./connection/catalog";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
+import { useAppWindowStore } from "./appWindow";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
@@ -79,6 +80,12 @@ import {
   threadEnvironment,
 } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+
+/** The taskbar number: how many threads in this window wait for the user. */
+function withWaitingThreads(title: string): string {
+  const { waitingThreads } = useAppWindowStore.getState();
+  return waitingThreads > 0 && !isElectron ? `(${waitingThreads}) ${title}` : title;
+}
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -164,7 +171,8 @@ function startDocumentTitle(router: AppRouter): void {
   let onGuestPage = readOnGuestPage();
   const write = async () => {
     if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
-      if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
+      const title = withWaitingThreads(APP_DISPLAY_NAME);
+      if (document.title !== title) document.title = title;
       return;
     }
     const m = await getMessages();
@@ -182,23 +190,25 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
-    const title = resolveWindowTitle({
-      appDisplayName: resolveServerBackedAppDisplayName({
-        baseName: APP_BASE_NAME,
-        fallbackDisplayName: APP_DISPLAY_NAME,
-        fallbackStageLabel: APP_STAGE_LABEL,
-        primaryServerVersion:
-          appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+    const title = withWaitingThreads(
+      resolveWindowTitle({
+        appDisplayName: resolveServerBackedAppDisplayName({
+          baseName: APP_BASE_NAME,
+          fallbackDisplayName: APP_DISPLAY_NAME,
+          fallbackStageLabel: APP_STAGE_LABEL,
+          primaryServerVersion:
+            appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
+        }),
+        projectTitle: project ? (scratchProjectDefaultLabel(project, m) ?? project.title) : null,
+        threadTitle: thread?.title ?? null,
+        ...(getClientSettings().screenReaderWindowTitle && {
+          screenReader: {
+            threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
+          },
+        }),
+        desktop: isElectron,
       }),
-      projectTitle: project ? (scratchProjectDefaultLabel(project, m) ?? project.title) : null,
-      threadTitle: thread?.title ?? null,
-      ...(getClientSettings().screenReaderWindowTitle && {
-        screenReader: {
-          threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
-        },
-      }),
-      desktop: isElectron,
-    });
+    );
     // Projects change whenever any project does; most changes leave the title alone.
     if (document.title !== title) document.title = title;
   };
@@ -235,6 +245,7 @@ function startDocumentTitle(router: AppRouter): void {
   subscribeClientSettings(write);
   subscribeClientSettingsHydration(write);
   onLocaleChange(write);
+  useAppWindowStore.subscribe(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }

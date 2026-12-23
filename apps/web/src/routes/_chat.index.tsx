@@ -3,12 +3,18 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import {
+  pickableProjectGroups,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { takeRestoredPath, useAppWindowStore } from "../appWindow";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
+import { WindowProjectChooser } from "../components/projectBar/WindowProjectChooser";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
@@ -17,6 +23,10 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useClientSettings } from "../hooks/useSettings";
+import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import { resolveSidebarProjectScope } from "../sidebarProjectGrouping";
+import { useUiStateStore } from "../uiStateStore";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -70,13 +80,35 @@ function IndexDraftLanding() {
     expectsPrimaryEnvironment();
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
+  const allGroups = useSidebarProjectGroups();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const windowKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
+  const choosingProject = useAppWindowStore((state) => state.choosingProject);
+  const groups = pickableProjectGroups(allGroups);
+  const projectsLoaded = bootstrapped || primaryHasSnapshot;
+  const { projectScopeKeys, scopedProjectKeys } = resolveSidebarProjectScope({
+    groups: allGroups,
+    keys: windowKeys,
+    settings: groupingSettings,
+    canClearMissingScope: projectsLoaded,
+  });
+  // This window's project can still be loading while others are already here.
+  const waitingForWindow = choosingProject
+    ? groups.length > 1 || !projectsLoaded
+    : scopedProjectKeys === null && projectScopeKeys.length > 0;
   const homeProject = pickHomeProject({
-    projects,
+    projects:
+      scopedProjectKeys === null
+        ? projects
+        : projects.filter(({ environmentId, id }) =>
+            scopedProjectKeys.has(`${environmentId}:${id}`),
+          ),
     threads,
     connectedEnvironmentIds: connected,
     primary,
   });
-  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
+  const mostRecentProject =
+    waitingForWindow || (waitingForPrimary && !timedOut) ? null : homeProject;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -101,6 +133,7 @@ function IndexDraftLanding() {
       });
   }, [attempt, handleNewThread, mostRecentProject]);
 
+  if (choosingProject && groups.length > 1) return <WindowProjectChooser projects={groups} />;
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
@@ -148,5 +181,9 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  beforeLoad: () => {
+    const path = takeRestoredPath();
+    if (path !== null) throw redirect({ to: path, replace: true });
+  },
   component: ChatIndexRouteView,
 });
