@@ -144,6 +144,11 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  {
+    id: "chat.newLocal:mod+alt+shift+n",
+    match: { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
+    replaceWith: defaultKeybinding("chat.newLocal", "mod+alt+shift+n"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
