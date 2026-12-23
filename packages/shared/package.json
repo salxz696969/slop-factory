@@ -46,6 +46,7 @@
     "./httpObservability": "./src/httpObservability.ts",
     "./editor": "./src/editor.ts",
     "./shell": "./src/shell.ts",
+    "./shellCommand": "./src/shellCommand.ts",
     "./appImageRuntimeEnv": "./src/appImageRuntimeEnv.ts",
     "./windowsSystem": "./src/windowsSystem.ts",
     "./envTrampoline": "./src/envTrampoline.ts",

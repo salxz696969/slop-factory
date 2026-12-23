@@ -40,6 +40,7 @@ export function turnOffRemovedFeatures(): void {
     "pullRequests",
     "reviewGuides",
     "subagents",
+    "terminal",
     "workflows",
   ]);
   dropHiddenRightPanelSurfaces();

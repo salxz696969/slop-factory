@@ -59,6 +59,7 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
@@ -125,7 +126,7 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
-  detectComposerTrigger,
+  detectComposerTrigger as detectPromptTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
@@ -415,6 +416,17 @@ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/contex
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+import {
+  formatShellCommandMessage,
+  isShellCommandPrompt,
+  parseShellCommandPrompt,
+} from "@t3tools/shared/shellCommand";
+import { ShellCommandRunBar } from "./ShellCommandRunBar";
+import { runShellCommand, useShellCommandRuns } from "./shellCommandRuns";
+
+/** `$`, `@` and `/` are the shell's own characters in a `!` command. */
+const detectComposerTrigger: typeof detectPromptTrigger = (prompt, cursor) =>
+  isShellCommandPrompt(prompt) ? null : detectPromptTrigger(prompt, cursor);
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -490,6 +502,8 @@ export interface ChatComposerHandle {
     detectTrigger?: boolean;
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
+  /** Runs a command in the thread's folder and sends its output as the user's message. */
+  runShellCommand: (command: string) => void;
   getSendContext: () => {
     answeringPendingUserInput: boolean;
     prompt: string;
@@ -639,8 +653,9 @@ export interface ChatComposerProps {
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+      readonly fromCommand?: { readonly title: string; readonly onAccepted: () => void };
     },
-  ) => void;
+  ) => void | Promise<void>;
   onResume: () => void;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
@@ -1438,6 +1453,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerTriggerState(() =>
     isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
   );
+  const isShellPrompt =
+    !activePendingProgress && !isEditingQueuedMessage && isShellCommandPrompt(prompt);
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -2954,6 +2971,117 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
+  const sendShellCommandResult = useStableCallback(
+    async (
+      command: string,
+      message: string,
+      started: {
+        readonly composerKey: string;
+        readonly send: NonNullable<ReturnType<NonNullable<typeof captureDetachedSend>>>;
+        readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+      },
+    ) => {
+      // After a move to another thread, the send captured at the start still targets this one.
+      const stillLive =
+        composerMountedRef.current && attachmentTargetKeyRef.current === started.composerKey;
+      const send = (stillLive ? captureDetachedSend?.() : null) ?? started.send;
+      const sendContext =
+        (stillLive ? composerRef.current?.getSendContext() : null) ?? started.sendContext;
+      let accepted = false;
+      await send(
+        undefined,
+        stillLive
+          ? resolveComposerDispatchMode({
+              running: phase === "running" || phase === "connecting",
+              alternateModifier: false,
+              activeTurnDefault: followUpBehavior,
+              canSteer,
+            })
+          : "auto",
+        "foreground",
+        undefined,
+        {
+          prompt: message,
+          sendContext: {
+            ...sendContext,
+            answeringPendingUserInput: false,
+            shownPendingApprovalIds: [],
+            multipleModelSelections: null,
+            prompt: message,
+            images: [],
+            files: [],
+            terminalContexts: [],
+            previewAnnotations: [],
+            reviewComments: [],
+            threadContexts: [],
+            environmentContexts: [],
+          },
+          fromCommand: {
+            title: `! ${command}`,
+            onAccepted: () => {
+              accepted = true;
+            },
+          },
+        },
+      );
+      return accepted;
+    },
+  );
+  const startShellCommand = useStableCallback(
+    async (command: string, typedPrompt: string | null): Promise<void> => {
+      const composerKey = attachmentTargetKey;
+      const draftTarget = composerDraftTarget;
+      const send = captureDetachedSend?.();
+      const sendContext = composerRef.current?.getSendContext();
+      const refuse = (title: string) => void toastManager.add({ type: "warning", title });
+      if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
+        return refuse(gt`This connection cannot run commands.`);
+      }
+      if (!gitCwd || !send || !sendContext) return refuse(gt`Choose a project first`);
+      if (!sendContext.providerAvailable) {
+        return refuse(gt`Choose a model first, so the output has an agent to go to.`);
+      }
+      if (useShellCommandRuns.getState().runs[composerKey]) {
+        return refuse(gt`Wait for the running command, or stop it first.`);
+      }
+      const writePrompt = (text: string) => {
+        const live = resolveLiveComposerDraftTarget(draftTarget);
+        if (live !== null) useComposerDraftStore.getState().setPrompt(live, text);
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== composerKey) return;
+        promptRef.current = text;
+        composerRef.current?.resetCursorState({ prompt: text, cursor: text.length });
+      };
+      const giveBack = () => {
+        if (typedPrompt === null) return;
+        const live = resolveLiveComposerDraftTarget(draftTarget);
+        const typedSince =
+          live === null ? "" : useComposerDraftStore.getState().getComposerDraft(live)?.prompt;
+        if (!typedSince) writePrompt(typedPrompt);
+      };
+      if (typedPrompt !== null) writePrompt("");
+      const outcome = await settlePromise(() =>
+        runShellCommand({ composerKey, environmentId, cwd: gitCwd, command }),
+      );
+      if (outcome._tag === "Failure") {
+        giveBack();
+        return refuse(gt`The command could not run. Check that its folder still exists.`);
+      }
+      if (outcome.value === null) return giveBack();
+      const message = formatShellCommandMessage(command, outcome.value);
+      if (await sendShellCommandResult(command, message, { composerKey, send, sendContext }))
+        return;
+      toastManager.add({
+        type: "warning",
+        title: gt`The command ran, but its output was not sent`,
+        // The notice holds the only copy of the output.
+        timeout: 0,
+        actionProps: {
+          children: gt`Copy output`,
+          onClick: () => void navigator.clipboard.writeText(message),
+        },
+      });
+    },
+  );
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
@@ -3095,6 +3223,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
+      return true;
+    }
+    const shellCommand =
+      activePendingProgress || isEditingQueuedMessage
+        ? null
+        : parseShellCommandPrompt(promptRef.current);
+    if (shellCommand !== null) {
+      event?.preventDefault();
+      if (shellCommand === "") return false;
+      void startShellCommand(shellCommand, promptRef.current);
       return true;
     }
     const submission = submitComposerDraft({
@@ -4793,6 +4931,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
+      runShellCommand: (command) => void startShellCommand(command, null),
       getSendContext: () => ({
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
@@ -5065,6 +5204,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          <ShellCommandRunBar composerKey={attachmentTargetKey} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5121,6 +5261,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
+              isShellPrompt && "ring-1 ring-inset ring-success/70",
               composerProviderState.composerSurfaceClassName,
             )}
           >
@@ -5434,6 +5575,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onReplace={replaceKey}
                 />
               </div>
+            ) : null}
+            {isShellPrompt ? (
+              <p className="truncate px-4 pb-1 text-xs text-muted-foreground">
+                {gt`Command mode: runs in ${{ folder: gitCwd ?? "" }}. The agent sees the output.`}
+              </p>
             ) : null}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}

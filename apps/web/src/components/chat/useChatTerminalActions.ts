@@ -34,6 +34,7 @@ import {
 import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -322,6 +323,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const runProjectScriptStable = useStableCallback(runProjectScript);
 
   const runShellCommand = (command: string) => {
+    if (isFeatureHidden("terminal")) {
+      composerRef.current?.runShellCommand(command);
+      return;
+    }
     void runProjectScript(
       {
         id: "chat-code-block",
@@ -413,9 +418,16 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const openTerminalIfClosed = () => {
     if (!terminalUiState.terminalOpen) setTerminalOpen(true);
   };
+  // While the terminal is hidden, only the ones that project actions started can be shown.
+  const terminalHidden =
+    isFeatureHidden("terminal") &&
+    !terminalUiState.terminalOpen &&
+    terminalUiState.terminalIds.length === 0 &&
+    runningTerminalIds.length === 0;
   // A focused right-panel terminal takes the split/new/close chords; otherwise they act on the drawer.
   const shortcuts = {
     "terminal.toggle": () => {
+      if (terminalHidden) return false;
       if (
         !terminalUiState.terminalOpen &&
         !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
@@ -433,13 +445,13 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "next");
     },
     "terminal.split": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (terminalHidden || !hasTerminalWriteAccess()) return false;
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal();
       openTerminalIfClosed();
       splitTerminal();
     },
     "terminal.splitVertical": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (terminalHidden || !hasTerminalWriteAccess()) return false;
       if (terminalFocusOwner === "right-panel") return void splitPanelTerminal("vertical");
       openTerminalIfClosed();
       splitTerminal("vertical");
@@ -453,7 +465,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       if (terminalUiState.terminalOpen) requestCloseTerminal(terminalUiState.activeTerminalId);
     },
     "terminal.new": ({ terminalFocusOwner }) => {
-      if (!hasTerminalWriteAccess()) return false;
+      if (terminalHidden || !hasTerminalWriteAccess()) return false;
       if (terminalFocusOwner === "right-panel") return void addTerminalSurface();
       openTerminalIfClosed();
       createNewTerminal();

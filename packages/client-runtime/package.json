@@ -177,6 +177,7 @@
     "./state/thread-requests": "./src/state/threadRequests.ts",
     "./state/thread-workflows": "./src/state/threadWorkflows.ts",
     "./state/composer-dispatch": "./src/state/composerDispatch.ts",
+    "./state/shell-command": "./src/state/shellCommand.ts",
     "./state/context-window": "./src/state/contextWindow.ts",
     "./state/thread-subagents": "./src/state/threadSubagents.ts",
     "./state/thread-undo": "./src/state/threadUndo.ts",

@@ -21,6 +21,7 @@ import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
+import { parseShellCommandMessage, type ShellCommandResult } from "@t3tools/shared/shellCommand";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -104,6 +105,7 @@ import {
 } from "./TimelineRowParts";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
+import { ShellCommandBlock } from "./ShellCommandBlock";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
@@ -405,6 +407,8 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         onOpenThread={ctx.onOpenThread}
       />
     ) : null;
+  const { attribution, text } = resolveUserMessagePresentation(row.message);
+  const shellCommand = parseShellCommandMessage(text);
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
@@ -413,8 +417,10 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
+      ) : attribution === "automation" ? (
         <AutomationMessageRow row={row} note={note} />
+      ) : shellCommand ? (
+        <ShellCommandMessageRow row={row} note={note} run={shellCommand} />
       ) : (
         <UserTimelineRow row={row} note={note} />
       )}
@@ -472,6 +478,57 @@ function ThreadMovedRow(props: {
           }
         : {})}
     />
+  );
+}
+
+/** A command the user ran with `!`, drawn as the terminal would show it. */
+function ShellCommandMessageRow({
+  row,
+  note,
+  run,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: ReactNode;
+  run: { readonly command: string } & ShellCommandResult;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const revertTurnCount = row.revertTurnCount;
+  return (
+    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="command">
+      <UserMessageDeliveryMarker row={row} />
+      <div className="w-full" data-user-message-bubble="" data-thread-find-text="true">
+        <MessageAuthorHeading>{gt`Command`}</MessageAuthorHeading>
+        <ShellCommandBlock
+          command={run.command}
+          status={
+            run.exitCode === 0 ? null : (
+              <span className="shrink-0 text-error-foreground">
+                {run.exitCode === null ? gt`Timed out` : gt`Exit ${{ code: run.exitCode }}`}
+              </span>
+            )
+          }
+        >
+          {run.output === "" ? null : (
+            <div className="max-h-96 overflow-auto">{run.output.replace(/^\n+/, "")}</div>
+          )}
+        </ShellCommandBlock>
+      </div>
+      {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
+      <div className="flex items-center gap-2 pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
+        <TimelineRowTimestamp
+          createdAt={row.message.createdAt}
+          timestampFormat={ctx.timestampFormat}
+          alwaysVisible
+        />
+        <div className="flex items-center gap-0.5">
+          {typeof revertTurnCount === "number" && (
+            <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+          )}
+          <MessageCopyButton text={run.output || run.command} variant="ghost" />
+        </div>
+      </div>
+    </div>
   );
 }
 

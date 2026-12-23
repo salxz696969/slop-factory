@@ -12,6 +12,7 @@ export type HideableFeature =
   | "pullRequests"
   | "reviewGuides"
   | "subagents"
+  | "terminal"
   | "workflows";
 
 const hidden = new Set<HideableFeature>();

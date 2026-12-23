@@ -536,6 +536,7 @@ const SURFACE_FEATURES: Partial<Record<RightPanelKind, HideableFeature>> = {
   "pull-request": "pullRequests",
   "pull-requests": "pullRequests",
   subagents: "subagents",
+  terminal: "terminal",
   issue: "issues",
   "workflow-run": "workflows",
 };

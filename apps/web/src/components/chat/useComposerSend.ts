@@ -485,8 +485,11 @@ export function useComposerSend(input: ComposerSendInput) {
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
+      /** For a message that did not come from the draft, which is then left alone. */
+      readonly fromCommand?: { readonly title: string; readonly onAccepted: () => void };
     },
   ) => {
+    const fromCommand = detachedOverride?.fromCommand;
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
@@ -903,8 +906,9 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotationContextReference(directAnnotation.annotation),
         ])
       : promptAtSend;
-    const replyTo =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+    const replyTo = fromCommand
+      ? null
+      : (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null);
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
@@ -1110,6 +1114,7 @@ export function useComposerSend(input: ComposerSendInput) {
         projectIsGitRepo = false;
       }
       if (
+        !fromCommand &&
         composerDraftContentChanged(
           draftBeforeStatus,
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -1187,6 +1192,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       if (
+        !fromCommand &&
         composerDraftContentChanged(
           draftBeforeApproval,
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
@@ -1262,6 +1268,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (fromCommand) return false;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1594,10 +1601,14 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     const messageSent = Promise.withResolvers<void>();
-    clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
-    writeToEditor("");
+    if (fromCommand) {
+      fromCommand.onAccepted();
+    } else {
+      clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
+      writeToEditor("");
+    }
 
-    const title = deriveComposerSendTitle(sendSnapshot, m);
+    const title = fromCommand?.title ?? deriveComposerSendTitle(sendSnapshot, m);
     const threadCreateModelSelection = createModelSelection(
       ctxSelectedModelSelection.instanceId,
       ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,

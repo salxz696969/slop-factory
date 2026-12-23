@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/composerContextLegacy";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
+import { parseShellCommandMessage } from "@t3tools/shared/shellCommand";
 import { Schema } from "effect";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
@@ -217,8 +218,12 @@ export function buildComposerPromptHistoryEntries(
   for (const message of messages) {
     if (message.role !== "user") continue;
     // Automations and other agents send user-role messages; recall only what the user typed.
-    if (resolveUserMessagePresentation(message).attribution !== null) continue;
-    const { prompt, mentions } = recallComposerMessage(message);
+    const { attribution, text } = resolveUserMessagePresentation(message);
+    if (attribution !== null) continue;
+    const shellCommand = parseShellCommandMessage(text);
+    const { prompt, mentions } = shellCommand
+      ? { prompt: `!${shellCommand.command}`, mentions: NO_MENTIONS }
+      : recallComposerMessage(message);
     if (prompt.length === 0) continue;
     const entry = { id: message.id, prompt, mentions };
     const previous = entries[entries.length - 1];
