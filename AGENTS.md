@@ -2,7 +2,7 @@
 
 Slop Factory is the owner's personal fork of T3 Code. The rules in this section override the upstream guide below.
 
-- **Push every change.** The owner asked for the GitHub repo to follow the code. After each finished, working change, commit to `main` and push to `origin`. Never push to `upstream`.
+- **Push every change without asking.** The owner wants the GitHub repo to always match the working app. After each finished, working change, commit to `main` and push to `origin` yourself. Several agents share this checkout, so stage only your own files by name. Never push to `upstream`.
 - **Keep the phone app working.** The official T3 Code phone app connects to this server. Do not change `packages/contracts`, pairing, auth or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it. Remove features from the UI, not from the server.
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).

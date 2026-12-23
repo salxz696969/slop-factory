@@ -1,0 +1,50 @@
+/* VS Code's popup motion: 250ms open from 97%, 150ms close to 99%, 100ms hover fades.
+   Unlayered, so it wins over the components' own transition utilities. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --vscode-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :is(
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"],
+    [data-slot="combobox-popup"],
+    [data-slot="autocomplete-popup"],
+    [data-slot="preview-card-popup"],
+    [data-slot="popover-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"]
+  ) {
+    transition:
+      opacity 250ms var(--vscode-motion-ease),
+      scale 250ms var(--vscode-motion-ease),
+      translate 250ms var(--vscode-motion-ease),
+      width 150ms ease-out,
+      height 150ms ease-out;
+
+    &[data-starting-style] {
+      opacity: 0;
+      scale: 0.97;
+    }
+
+    &[data-ending-style] {
+      opacity: 0;
+      scale: 0.99;
+      transition-duration: 150ms;
+    }
+  }
+
+  [data-slot="tooltip-popup"] {
+    transition: opacity 100ms linear;
+
+    &:is([data-starting-style], [data-ending-style]) {
+      scale: 1;
+    }
+  }
+
+  [data-slot="collapsible-panel"] {
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+  }
+}

@@ -6,6 +6,7 @@ import {
   THEME_PREVIEW_RENDER_SPECS,
 } from "@t3tools/shared/themePreview";
 import { cn } from "../../lib/utils";
+import { SLOP_DARK_THEME } from "../../slopDarkTheme";
 import {
   getThemeColorsForMode,
   getThemeModes,
@@ -47,13 +48,7 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
     messageSurface: "#e4e4e7",
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
   },
-  dark: {
-    sidebar: "#0f0f10",
-    surface: "#121212",
-    accentSurface: "#27272a",
-    messageSurface: "#27272a",
-    ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
-  },
+  dark: SLOP_DARK_THEME.colors,
 };
 
 export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [

@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
 import { appearanceFontStack } from "../appearanceFonts";
+import { SLOP_DARK_THEME } from "../slopDarkTheme";
 import { environmentPresentations } from "../state/presentation";
 import { previewEnvironment } from "../state/preview";
 import {
@@ -21,6 +22,10 @@ import {
 import { useClientSettings } from "./useSettings";
 import { useTheme } from "./useTheme";
 
+function standardColors(appearance: ThemeAppearance) {
+  return appearance === "dark" ? SLOP_DARK_THEME.colors : getStandardThemeColors(appearance);
+}
+
 function resolveActiveThemeColors(
   theme: ThemePreference,
   halves: ThemeHalves | null,
@@ -28,7 +33,7 @@ function resolveActiveThemeColors(
 ) {
   const definition = getThemeDefinition(resolveThemeHalf(theme, halves, appearance));
   return definition === null
-    ? getStandardThemeColors(appearance)
+    ? standardColors(appearance)
     : (getThemeColorsForMode(definition, appearance) ?? definition.colors);
 }
 
@@ -38,7 +43,7 @@ export function useHtmlRenderTheme() {
   const colors = useSyncExternalStore(
     subscribeToCustomThemes,
     () => resolveActiveThemeColors(theme, themeHalves, resolvedTheme),
-    () => getStandardThemeColors(resolvedTheme),
+    () => standardColors(resolvedTheme),
   );
   const sans = useClientSettings((settings) => settings.fontFamilySans);
   const mono = useClientSettings((settings) => settings.fontFamilyCode);
