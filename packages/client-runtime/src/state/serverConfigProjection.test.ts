@@ -255,7 +255,11 @@ describe("applyServerConfigProjection compact wire events", () => {
       },
     });
     const projectedKeybindings = Option.getOrThrow(afterKeybindings).config;
-    expect(projectedKeybindings.keybindings.length).toBe(DEFAULT_RESOLVED_KEYBINDINGS.length);
+    const otherRules = (rules: typeof DEFAULT_RESOLVED_KEYBINDINGS) =>
+      rules.filter((rule) => rule.command !== "terminal.toggle").length;
+    expect(otherRules(projectedKeybindings.keybindings)).toBe(
+      otherRules(DEFAULT_RESOLVED_KEYBINDINGS),
+    );
     expect(
       projectedKeybindings.keybindings.filter((rule) => rule.command === "terminal.toggle"),
     ).toEqual(overrideRule);

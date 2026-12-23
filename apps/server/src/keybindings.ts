@@ -144,6 +144,26 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  {
+    id: "terminal.toggle:mod+t",
+    match: { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
+    replaceWith: defaultKeybinding("terminal.toggle", "mod+t"),
+  },
+  {
+    id: "terminal.toggle:ctrl+`",
+    match: defaultKeybinding("terminal.toggle", "mod+j"),
+    add: defaultKeybinding("terminal.toggle", "ctrl+`"),
+  },
+  {
+    id: "terminal.new:ctrl+shift+`",
+    match: defaultKeybinding("terminal.new", "mod+n"),
+    add: defaultKeybinding("terminal.new", "ctrl+shift+`"),
+  },
+  {
+    id: "terminal.split:ctrl+shift+5",
+    match: defaultKeybinding("terminal.split", "mod+d"),
+    add: defaultKeybinding("terminal.split", "ctrl+shift+5"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
