@@ -51,10 +51,14 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+/** With an account priority list, an account this used counts as out, so work moves before it stops. */
+const NEARLY_USED_PERCENT = 95;
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
+  usedPercent = 100,
 ) {
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
@@ -64,7 +68,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      (window.usedPercent ?? 0) >= 100 &&
+      (window.usedPercent ?? 0) >= usedPercent &&
       (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model == null ||
         window.providerIds === undefined ||
@@ -157,6 +161,7 @@ function selectionIsUsable(
     readonly settings?: ServerSettings;
     readonly projectId?: ProjectId | null;
   },
+  usedPercent?: number,
 ): boolean {
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   return (
@@ -165,7 +170,7 @@ function selectionIsUsable(
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
     isProviderAvailable(provider) &&
-    !exhaustedUsageWindow(provider, input.now, selection.model) &&
+    !exhaustedUsageWindow(provider, input.now, selection.model, usedPercent) &&
     (!input.settings ||
       resolveProjectProviderInstanceEnabled(
         input.settings,
@@ -175,7 +180,14 @@ function selectionIsUsable(
   );
 }
 
-/** The first account in the priority list that can take over from the limited one. */
+export function isNearlyUsed(provider: ServerProvider | undefined, now: number, model: string) {
+  return exhaustedUsageWindow(provider, now, model, NEARLY_USED_PERCENT) !== undefined;
+}
+
+/**
+ * The first account in the priority list that can take over from the limited one. Nearly used
+ * accounts come last, and never with `requireSpare`.
+ */
 export function nextPriorityAccount(input: {
   readonly limitedInstanceId: ProviderInstanceId;
   readonly settings: ServerSettings;
@@ -183,15 +195,16 @@ export function nextPriorityAccount(input: {
   readonly now: number;
   readonly projectId?: ProjectId | null;
   readonly isLimited?: (selection: ModelSelection) => boolean;
+  readonly requireSpare?: boolean;
 }): ModelSelection | null {
-  return (
+  const firstBelow = (usedPercent: number) =>
     input.settings.accountPriority?.find(
       (selection) =>
         selection.instanceId !== input.limitedInstanceId &&
         input.isLimited?.(selection) !== true &&
-        selectionIsUsable(selection, input),
-    ) ?? null
-  );
+        selectionIsUsable(selection, input, usedPercent),
+    ) ?? null;
+  return firstBelow(NEARLY_USED_PERCENT) ?? (input.requireSpare ? null : firstBelow(100));
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -207,11 +220,15 @@ export function resolveNewThreadModelSelection(input: {
   const unchanged = { selection, fallback: null };
   if (input.explicitSelection || !selection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
+  const exhausted = exhaustedUsageWindow(provider, input.now, selection.model);
+  const window = input.settings?.accountPriority?.length
+    ? exhaustedUsageWindow(provider, input.now, selection.model, NEARLY_USED_PERCENT)
+    : exhausted;
   if (!provider || !window) return unchanged;
   // The priority list replaces the single fallback model once it has an account.
   const next = input.settings?.accountPriority?.length
     ? nextPriorityAccount({
+        requireSpare: exhausted === undefined,
         limitedInstanceId: selection.instanceId,
         settings: input.settings,
         providers: input.providers,

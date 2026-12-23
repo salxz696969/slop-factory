@@ -125,6 +125,25 @@ describe("new thread model fallback", () => {
       }).selection;
     expect(pick(claudeTwo)).toEqual(second);
     expect(pick({ ...claudeTwo, usageLimits: limited.usageLimits })).toEqual(fallback);
+
+    const used = (usedPercent: number) => ({
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [{ ...window, usedPercent }],
+    });
+    const pickAt = (first: number, others: number) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings,
+        providers: [
+          { ...limited, usageLimits: used(first) },
+          { ...claudeTwo, usageLimits: used(others) },
+          { ...available, usageLimits: used(others) },
+        ],
+      }).selection;
+    expect(pickAt(94, 0)).toEqual(selection);
+    expect(pickAt(95, 0)).toEqual(second);
+    expect(pickAt(96, 97)).toEqual(selection);
+    expect(pickAt(100, 97)).toEqual(second);
   });
   const monthlySpend = {
     id: "monthly_spend",

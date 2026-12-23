@@ -9,7 +9,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   type ThreadId,
 } from "@t3tools/contracts";
-import { nextPriorityAccount } from "@t3tools/shared/usageLimits";
+import { isNearlyUsed, nextPriorityAccount } from "@t3tools/shared/usageLimits";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -50,6 +50,70 @@ const makeSweep = Effect.gen(function* () {
   // A provider's usage snapshot can trail its refusal, so a refusal seen here also counts.
   // Otherwise two limited accounts could hand a thread back and forth.
   const limitedUntil = new Map<string, number>();
+  // Threads whose turn just ended. Usage snapshots arrive later, so each is checked for a while.
+  const finishedAt = new Map<ThreadId, number>();
+
+  /** Moves a thread off a nearly used account between turns, so its next message is not cut off. */
+  const leaveNearlyUsedAccounts = Effect.fn("UsageLimitRecoveryWorker.leaveNearlyUsedAccounts")(
+    function* (preferences: ServerSettingsValue, now: DateTime.Utc) {
+      const nowMs = DateTime.toEpochMillis(now);
+      for (const [threadId, endedAt] of finishedAt) {
+        if (!preferences.accountPriority?.length || nowMs - endedAt > ACCOUNT_SWITCH_WINDOW_MS) {
+          finishedAt.delete(threadId);
+          continue;
+        }
+        yield* Effect.gen(function* () {
+          const shell = yield* projections.getThreadShell(threadId);
+          if (
+            shell === null ||
+            shell.archivedAt !== null ||
+            shell.settledOverride === "settled" ||
+            shell.lineage.relationshipToParent === "subagent" ||
+            !preferences.accountPriority?.some(
+              (selection) => selection.instanceId === shell.modelSelection.instanceId,
+            )
+          ) {
+            finishedAt.delete(threadId);
+            return;
+          }
+          if (shell.activeRunId !== null || shell.pendingRuntimeRequest !== null) return;
+          const current = shell.modelSelection;
+          const available = yield* providers.getProviders;
+          const provider = available.find((entry) => entry.instanceId === current.instanceId);
+          if (!isNearlyUsed(provider, nowMs, current.model)) return;
+          const next = nextPriorityAccount({
+            limitedInstanceId: current.instanceId,
+            settings: preferences,
+            providers: available,
+            now: nowMs,
+            projectId: shell.projectId,
+            isLimited: (selection) => (limitedUntil.get(accountKey(selection)) ?? 0) > nowMs,
+            requireSpare: true,
+          });
+          if (next === null) return;
+          yield* threads.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`limit-near-switch:${threadId}:${shell.latestRunId}`),
+            threadId,
+            modelSelection: next,
+          });
+          finishedAt.delete(threadId);
+          yield* Effect.logInfo("orchestration-v2.limit-recovery.nearly-used-account-left", {
+            threadId,
+            from: current.instanceId,
+            to: next.instanceId,
+          });
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.account-switch-failed", {
+              threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+    },
+  );
 
   const switchAccounts = Effect.fn("UsageLimitRecoveryWorker.switchAccounts")(function* (
     preferences: ServerSettingsValue,
@@ -135,11 +199,19 @@ const makeSweep = Effect.gen(function* () {
   });
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
-      affectsLimitRecovery(event) ? due.invalidate : Effect.void,
-    ),
+    Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) => {
+      if (event.type === "run.updated" && event.payload.status === "completed") {
+        finishedAt.set(event.threadId, DateTime.toEpochMillis(event.occurredAt));
+      }
+      return affectsLimitRecovery(event) ? due.invalidate : Effect.void;
+    }),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  yield* forkParked(
+    Stream.runForEach(providers.streamChanges, () =>
+      finishedAt.size > 0 ? due.invalidate : Effect.void,
+    ),
+  );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -147,6 +219,7 @@ const makeSweep = Effect.gen(function* () {
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
     const switched = yield* switchAccounts(preferences, now);
+    yield* leaveNearlyUsedAccounts(preferences, now);
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,

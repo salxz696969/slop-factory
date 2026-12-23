@@ -77,7 +77,7 @@ export function AccountPriorityRow() {
       serverScoped
       settingKeys={SETTING_KEYS}
       {...searchableSetting("account-priority")}
-      description={gt`When an account runs out of usage, its chats continue on the first account here that still has some. New chats skip accounts that are out.`}
+      description={gt`When an account has 5% usage left or runs out, its chats move to the first account here that still has some. New chats skip those accounts.`}
       control={
         addFrom && addModel ? (
           <ProviderModelPicker

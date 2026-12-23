@@ -11,6 +11,7 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -194,6 +195,20 @@ it.effect("continues a limited thread down the account priority list without goi
       }),
     );
     let sweepOnce: Effect.Effect<void> = Effect.void;
+    // Usage snapshots report no limit until the end, as when they trail the refusal.
+    const providers: Array<ServerProvider> = [first, second, third].map(({ instanceId }) => ({
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-07-01T09:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    }));
     const base = McpToolkitSupport.makeMcpTestBaseLayer({
       prefix: "t3-account-priority-",
       name: "account-priority",
@@ -205,22 +220,7 @@ it.effect("continues a limited thread down the account priority list without goi
           [third.instanceId]: { driver, enabled: true, config: {} },
         },
       },
-      // Usage snapshots never report a limit, as when they trail the refusal.
-      providerRegistry: ProviderRegistryMock.layer(
-        [first, second, third].map(({ instanceId }) => ({
-          instanceId,
-          driver,
-          enabled: true,
-          installed: true,
-          version: null,
-          status: "ready" as const,
-          auth: { status: "authenticated" as const },
-          checkedAt: "2026-07-01T09:00:00.000Z",
-          models: [],
-          slashCommands: [],
-          skills: [],
-        })),
-      ),
+      providerRegistry: ProviderRegistryMock.layer(providers),
       environmentDescriptor: descriptorOf(
         EnvironmentId.make("environment:account-priority"),
         "Account Priority",
@@ -349,6 +349,57 @@ it.effect("continues a limited thread down the account priority list without goi
       yield* sweepOnce;
       yield* worker.drain();
       assert.lengthOf(turns, 3);
+
+      // Once the limits reset, a turn that leaves its account nearly used moves the thread on.
+      yield* TestClock.adjust("2 hours");
+      running = yield* turnRunning;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("later"),
+        threadId,
+        messageId: MessageId.make("message:later"),
+        text: "Carry on",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      assert.equal(accountsUsed().at(-1), third.instanceId);
+      providers[2] = {
+        ...providers[2]!,
+        usageLimits: {
+          checkedAt: "2026-07-01T09:00:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 96 }],
+        },
+      };
+      const moved = yield* watch((event) => event.type === "thread.provider-switched");
+      const { turn, events } = turns.at(-1)!;
+      const providerTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+        (candidate) => candidate.runAttemptId === turn.attemptId,
+      )!;
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: providerTurn.providerThreadId,
+        providerTurnId: providerTurn.id,
+        runOrdinal: turn.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+      yield* sweepOnce.pipe(
+        Effect.andThen(worker.drain()),
+        Effect.andThen(Effect.yieldNow),
+        Effect.forever,
+        Effect.raceFirst(Fiber.join(moved)),
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection.instanceId,
+        first.instanceId,
+      );
+      assert.lengthOf(turns, 4);
     }).pipe(Effect.provide(layerTest));
   }),
 );
