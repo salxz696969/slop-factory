@@ -1,19 +1,11 @@
-import {
-  joinableGroups,
-  openThreadGroupDialog,
-  ungrouped,
-  useSetThreadGroups,
-} from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
@@ -23,7 +15,6 @@ import {
 import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
 
-import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
@@ -39,21 +30,17 @@ import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
-  readEnvironmentSupportsAutoSettleOptOut,
   readProjects,
   readThreadShell,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
-import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -92,26 +79,19 @@ export function useThreadActionMenu(input: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
-    settleThread,
-    unsettleThread,
-    snoozeThread,
-    unsnoozeThread,
     pinThread,
     confirmAndUnpinThread,
-    setThreadAutoSettle,
     archiveThread,
     deleteThread,
     markThreadUnread,
     turnThreadIntoProject,
   } = useThreadActions();
-  const setThreadGroups = useSetThreadGroups();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
-  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error, m),
@@ -133,18 +113,15 @@ export function useThreadActionMenu(input: {
     if (threadRef === null) return null;
     const thread = readThreadShell(threadRef);
     if (!thread) return null;
-    const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
-      settlement: configLoaded,
-      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
-      snooze: configLoaded,
+      settlement: false,
+      autoSettleOptOut: false,
+      snooze: false,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
-    const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
-    const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
@@ -156,21 +133,18 @@ export function useThreadActionMenu(input: {
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
-        ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
-        isSettled: supports.settlement && thread.settledOverride === "settled",
+        isSettled: false,
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isSnoozed: false,
+        canSnoozeNow: false,
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         supports,
-        snoozePresets,
+        snoozePresets: [],
         canMoveWorkspace: canMoveThreadWorkspace(thread),
-        canContinueElsewhere:
-          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
@@ -192,30 +166,6 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
-      if (action.startsWith("snooze:")) {
-        const preset =
-          action === "snooze:custom"
-            ? await requestCustomSnooze()
-            : pickSnoozePreset(
-                snoozePresets,
-                action.slice("snooze:".length),
-                timestampFormat,
-                threadRef.environmentId,
-                m,
-              );
-        if (!preset || snoozeAndAdvance(threadRef, preset)) return;
-        const result = await snoozeThread(threadRef, preset.snoozedUntil);
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result), m);
-        }
-        return;
-      }
-      if (action.startsWith("group:")) {
-        // Read again: a group can be renamed or removed while the menu is open.
-        const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
-        if (group) void setThreadGroups([{ thread, group }]);
-        return;
-      }
       const reportFailure = async (
         title: string,
         run: () => Promise<AtomCommandResult<unknown, unknown>>,
@@ -226,12 +176,6 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
-        case "group":
-          openThreadGroupDialog({ kind: "add", threads: [thread] });
-          return;
-        case "ungroup":
-          void setThreadGroups(ungrouped([thread]));
-          return;
         case "find":
           onFind?.(threadRef);
           return;
@@ -283,18 +227,6 @@ export function useThreadActionMenu(input: {
           }
           return;
         }
-        case "settle":
-          if (settleAndAdvance(threadRef)) return;
-          await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
-          return;
-        case "unsettle":
-          await reportFailure(m(msg("Failed to un-settle thread")), () =>
-            unsettleThread(threadRef),
-          );
-          return;
-        case "unsnooze":
-          await reportFailure(m(msg("Failed to wake thread")), () => unsnoozeThread(threadRef));
-          return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
           return;
@@ -304,12 +236,6 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
-        case "auto-settle:enabled":
-        case "auto-settle:disabled":
-          await reportFailure(m(msg("Failed to update auto-settle")), () =>
-            setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
-          );
-          return;
         case "rename":
           onStartRename?.();
           return;
@@ -332,9 +258,6 @@ export function useThreadActionMenu(input: {
           return;
         case "move-workspace":
           openThreadWorkspaceDialog(threadRef, "project");
-          return;
-        case "continue-elsewhere":
-          openThreadHandoffDialog(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

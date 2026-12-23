@@ -1,10 +1,9 @@
 import { isIndefiniteSnooze, snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import { useGT, useMessages } from "gt-react";
-import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import { AlarmClockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { InlineButton } from "../ui/button";
 
 export function ThreadStatusLine(props: {
@@ -58,32 +57,6 @@ export function SnoozedThreadStatusLine(props: {
       }
       clockMinute={nowMinute}
       actionLabel={props.isUnsnoozing ? gt`Waking...` : gt`Wake now`}
-      actionDisabled={props.actionDisabled}
-      onAction={props.onAction}
-    />
-  );
-}
-
-export function SettledThreadStatusLine(props: {
-  readonly settledAt: string | null;
-  readonly isUnsettling: boolean;
-  readonly actionDisabled: boolean;
-  readonly onAction: () => void;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const nowMinute = useNowMinute();
-  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
-  return (
-    <ThreadStatusLine
-      icon={<CheckCircle2Icon />}
-      label={
-        props.settledAt
-          ? gt`Settled ${{ time: formatRelativeTimeLabel(props.settledAt, messages, nowMs) }}`
-          : gt({ context: "thread status" })`Settled`
-      }
-      clockMinute={nowMinute}
-      actionLabel={props.isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />

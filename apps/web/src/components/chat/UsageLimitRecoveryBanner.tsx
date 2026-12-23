@@ -7,7 +7,6 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -172,22 +171,12 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil }) && !resetPassed;
   async function toggle(action: "resume" | "snooze") {
     if (resetAt === null) return;
-    if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("Could not snooze thread")),
-        description: m(msg("The reset time has passed. Retry the thread manually.")),
-      });
-      // The deadline timer can lag after a throttled tab or sleep; disable now.
-      deadlineStore(Date.parse(resetAt)).refresh();
-      return;
-    }
     setPendingAction(action);
     try {
       await onChange({
         runId,
         resetAt,
-        ...(action === "resume" ? { autoResume: !scheduled } : { snooze: !snoozed }),
+        ...(action === "resume" ? { autoResume: !scheduled } : { snooze: false }),
       });
     } catch (cause) {
       toastManager.add({
@@ -195,7 +184,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
         title:
           action === "resume"
             ? m(msg("Could not change auto-resume"))
-            : m(msg("Could not snooze thread")),
+            : m(msg("Failed to wake thread")),
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
@@ -213,17 +202,12 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
               ? gt`Resume now`
               : gt`Resume at reset`}
       </InlineButton>
-      <InlineButton
-        touchTarget="padded"
-        disabled={pending || (!snoozed && resetPassed)}
-        onClick={() => void toggle("snooze")}
-      >
-        {pendingAction === "snooze"
-          ? gt`Saving...`
-          : snoozed
-            ? gt`Wake now`
-            : gt`Snooze until reset`}
-      </InlineButton>
+      {/* The phone app can still snooze, so a snoozed thread keeps its way back. */}
+      {snoozed ? (
+        <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("snooze")}>
+          {pendingAction === "snooze" ? gt`Saving...` : gt`Wake now`}
+        </InlineButton>
+      ) : null}
     </span>
   );
 }
