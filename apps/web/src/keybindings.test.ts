@@ -266,10 +266,8 @@ describe("split/new/close terminal shortcuts", () => {
           context: { composerRequiresModifier },
         }),
       });
-    assert.isNull(
-      shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "terminal.splitVertical", "Linux"),
-    );
-    assert.strictEqual(label("terminal.splitVertical", "Linux"), "Ctrl+Shift+D");
+    assert.isNull(shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "terminal.split", "Linux"));
+    assert.strictEqual(label("terminal.split", "Linux"), "Ctrl+D");
     assert.strictEqual(label("diff.toggle", "Linux"), "Ctrl+D");
     assert.strictEqual(label("terminal.previous", "Linux"), "Ctrl+Alt+[");
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
