@@ -54,7 +54,7 @@ export const SLOP_DARK_THEME: ThemeDefinition = {
     updateSurface: "#161d30",
     accentSurface: "#202330",
     accentSurfaceForeground: "#ffffff",
-    messageSurface: "#1c1d29",
+    messageSurface: "#004f99",
     messageForeground: "#ffffff",
     messageAction: "#3d59a1",
     messageActionForeground: "#ffffff",
