@@ -20,9 +20,17 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
-import { isNewWindowShortcut, openAppWindow } from "../../appWindow";
+import {
+  isNewWindowShortcut,
+  openAppWindow,
+  setProjectTabs,
+  showProjectTab,
+  useAppWindowStore,
+} from "../../appWindow";
+import { closeProjectTab, resolveProjectTabShortcut } from "../../appWindow.logic";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
@@ -38,7 +46,7 @@ import {
   resolveSidebarProjectScope,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useProjects } from "../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { textDirection } from "../../textDirection";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
@@ -47,6 +55,7 @@ import {
   resolveEnvironmentIdentificationPillLabel,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { resolveSidebarStatusGroupId } from "../sidebar/sidebarStatusGroups";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -72,15 +81,20 @@ const ProjectBarColors = Schema.Record(Schema.String, ProjectIconColor);
 type ProjectBarColors = typeof ProjectBarColors.Type;
 const NO_PROJECT_BAR_COLORS: ProjectBarColors = {};
 
-function setWindowProjects(keys: readonly string[]) {
-  // A selection can hold threads of a project that is about to leave the window.
-  useThreadSelectionStore.getState().clearSelection();
-  useUiStateStore.getState().setSidebarProjectScopeKeys(keys);
+/** Text in a field keeps Ctrl+Left and Ctrl+Right for moving by word. */
+function isInsideFilledField(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    return target.value !== "";
+  }
+  return (
+    target instanceof HTMLElement && target.isContentEditable && target.innerText.trim() !== ""
+  );
 }
 
-/** The strip along the top of the window, in the colour of the project the window is for. */
+/** The strip along the top of the window, one tab per project, in the colour of the open one. */
 export function ProjectBar() {
   const gt = useGT();
+  const navigate = useNavigate();
   const allGroups = useSidebarProjectGroups();
   const settings = useClientSettings(selectProjectGroupingSettings);
   const keys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
@@ -92,32 +106,83 @@ export function ProjectBar() {
   const stage = resolveEnvironmentIdentificationPillLabel(useEnvironmentStageLabel());
   const groups = pickableProjectGroups(allGroups);
   const { projectScopeKeys } = resolveSidebarProjectScope({ groups: allGroups, keys, settings });
-  const chosen = projectScopeKeys.flatMap(
-    (key) => groups.find((group) => group.projectKey === key) ?? [],
-  );
-  const shown = chosen.length === 0 && groups.length === 1 ? groups : chosen;
-  const shownKeys = shown.map((group) => group.projectKey);
-  const others = groups.filter((group) => !shownKeys.includes(group.projectKey));
-  const main = shown[0];
+  const openTabs = useAppWindowStore((state) => state.projectTabs);
+  const threads = useVisibleThreadShells();
+  const opened = openTabs.flatMap((key) => groups.find((group) => group.projectKey === key) ?? []);
+  // With one project there is nothing to choose, so it needs no tab of its own to be saved.
+  const tabs = opened.length === 0 && groups.length === 1 ? groups : opened;
+  const tabKeys = tabs.map((group) => group.projectKey);
+  const others = groups.filter((group) => !tabKeys.includes(group.projectKey));
+  const activeKey =
+    projectScopeKeys.length === 1
+      ? (projectScopeKeys[0] ?? null)
+      : groups.length === 1
+        ? (tabKeys[0] ?? null)
+        : null;
+  const main = tabs.find((group) => group.projectKey === activeKey);
+  const waitingIn = (group: SidebarProjectSnapshot) =>
+    threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.settledAt == null &&
+        group.memberProjectRefs.some(
+          (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+        ) &&
+        resolveSidebarStatusGroupId(thread) === "input",
+    ).length;
+  const waitingCounts = tabs.map(waitingIn);
+  const waitingThreads = waitingCounts.reduce((total, count) => total + count, 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the count to the window title, which is written outside React
+  useEffect(() => useAppWindowStore.setState({ waitingThreads }), [waitingThreads]);
+
+  const show = (key: string) => {
+    // A selection can hold threads of the project that leaves the screen.
+    useThreadSelectionStore.getState().clearSelection();
+    void navigate({ to: showProjectTab(key) });
+  };
+  const close = (key: string) => {
+    const next = closeProjectTab({ tabs: tabKeys, activeKey, key });
+    setProjectTabs(next.tabs);
+    if (next.activeKey === activeKey) return;
+    if (next.activeKey !== null) {
+      show(next.activeKey);
+      return;
+    }
+    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+    useAppWindowStore.setState({ choosingProject: true });
+    void navigate({ to: "/" });
+  };
+  const step = useStableCallback((direction: 1 | -1): boolean => {
+    if (tabKeys.length === 0 || (tabKeys.length === 1 && activeKey !== null)) return false;
+    const from = activeKey === null ? (direction === 1 ? -1 : 0) : tabKeys.indexOf(activeKey);
+    show(tabKeys[(from + direction + tabKeys.length) % tabKeys.length]!);
+    return true;
+  });
+
   const colorOf = (group: SidebarProjectSnapshot) =>
     groupIconColor(group.projectIcon ?? undefined) ??
     barColors[group.projectKey] ??
     deriveProjectIdentity(group.displayName).color;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that opens another window on its shortcut
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for the new window and project tab shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !isNewWindowShortcut(event)) return;
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
         return;
       }
+      if (isNewWindowShortcut(event)) {
+        if (!event.repeat) openAppWindow();
+      } else {
+        const direction = resolveProjectTabShortcut(event);
+        if (direction === null || isInsideFilledField(event.target) || !step(direction)) return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      openAppWindow();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, []);
+  }, [step]);
 
   return (
     <header
@@ -134,26 +199,24 @@ export function ProjectBar() {
       }
     >
       <div className="flex min-w-0 flex-1 items-center gap-1 text-foreground">
-        {shown.map((group) => (
-          <ProjectMenu
+        {tabs.map((group, index) => (
+          <ProjectTab
             key={group.projectKey}
             group={group}
             color={colorOf(group)}
+            active={group.projectKey === activeKey}
+            waiting={waitingCounts[index] ?? 0}
+            alone={tabs.length === 1}
+            closable={groups.length > 1}
             onPickBarColor={(color) =>
               setBarColors((colors) => ({ ...colors, [group.projectKey]: color }))
             }
-            alone={shown.length === 1}
-            onKeepOnly={() => setWindowProjects([group.projectKey])}
-            onRemove={() =>
-              setWindowProjects(shownKeys.filter((shownKey) => shownKey !== group.projectKey))
-            }
+            onShow={() => show(group.projectKey)}
+            onClose={() => close(group.projectKey)}
+            onCloseOthers={() => setProjectTabs([group.projectKey])}
           />
         ))}
-        <AddProjectMenu
-          empty={shown.length === 0}
-          projects={others}
-          onAdd={(key) => setWindowProjects([...shownKeys, key])}
-        />
+        <AddProjectMenu empty={tabs.length === 0} projects={others} onAdd={show} />
       </div>
       {stage ? (
         <Badge size="sm" variant="secondary">
@@ -180,20 +243,29 @@ function ProjectIcon({
   );
 }
 
-function ProjectMenu({
+function ProjectTab({
   group,
   color,
-  onPickBarColor,
+  active,
+  waiting,
   alone,
-  onKeepOnly,
-  onRemove,
+  closable,
+  onPickBarColor,
+  onShow,
+  onClose,
+  onCloseOthers,
 }: {
   readonly group: SidebarProjectSnapshot;
   readonly color: ProjectIconColor;
-  readonly onPickBarColor: (color: ProjectIconColor) => void;
+  readonly active: boolean;
+  /** Threads of this project that need the user. */
+  readonly waiting: number;
   readonly alone: boolean;
-  readonly onKeepOnly: () => void;
-  readonly onRemove: () => void;
+  readonly closable: boolean;
+  readonly onPickBarColor: (color: ProjectIconColor) => void;
+  readonly onShow: () => void;
+  readonly onClose: () => void;
+  readonly onCloseOthers: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -216,13 +288,43 @@ function ProjectMenu({
       : saveIcon({ ...icon, color: next });
 
   return (
-    <>
+    <div
+      className={cn(
+        "flex min-w-0 items-center rounded-lg",
+        active ? "bg-background/60" : "opacity-75 hover:opacity-100",
+      )}
+      onAuxClick={(event) => {
+        if (event.button === 1 && closable) onClose();
+      }}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        className="min-w-0"
+        aria-current={active ? "true" : undefined}
+        title={alone ? undefined : gt`Ctrl+← and Ctrl+→ switch projects`}
+        onClick={onShow}
+      >
+        <ProjectIcon group={group} className="size-5" />
+        <span className="truncate font-semibold" dir={textDirection(group.displayName)}>
+          {group.displayName}
+        </span>
+        {waiting > 0 ? (
+          <Badge size="sm" variant="warning" aria-label={gt`${{ waiting }} need your input`}>
+            {waiting}
+          </Badge>
+        ) : null}
+      </Button>
       <Menu>
-        <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0" />}>
-          <ProjectIcon group={group} className="size-5" />
-          <span className="truncate font-semibold" dir={textDirection(group.displayName)}>
-            {group.displayName}
-          </span>
+        <MenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Options for ${{ project: group.displayName }}`}
+            />
+          }
+        >
           <ChevronDownIcon className="size-3.5 opacity-60" />
         </MenuTrigger>
         <MenuPopup align="start" className="w-64">
@@ -259,18 +361,6 @@ function ProjectMenu({
             <AppWindowIcon />
             {gt`Open in a new window`}
           </MenuItem>
-          {alone ? null : (
-            <>
-              <MenuItem onClick={onKeepOnly}>
-                <FolderIcon />
-                {gt`Show only this project`}
-              </MenuItem>
-              <MenuItem onClick={onRemove}>
-                <XIcon />
-                {gt`Remove from this window`}
-              </MenuItem>
-            </>
-          )}
           <MenuItem
             onClick={() =>
               void navigate({
@@ -282,6 +372,26 @@ function ProjectMenu({
             <SettingsIcon />
             {gt`Project settings`}
           </MenuItem>
+          {closable ? (
+            <>
+              <MenuSeparator />
+              <MenuItem onClick={onClose}>
+                <XIcon />
+                {gt`Close tab`}
+              </MenuItem>
+              {alone ? null : (
+                <MenuItem
+                  onClick={() => {
+                    onCloseOthers();
+                    onShow();
+                  }}
+                >
+                  <FolderIcon />
+                  {gt`Close other tabs`}
+                </MenuItem>
+              )}
+            </>
+          ) : null}
         </MenuPopup>
       </Menu>
       {pickingIcon ? (
@@ -295,7 +405,7 @@ function ProjectMenu({
           />
         </Suspense>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -339,9 +449,7 @@ function AddProjectMenu({
         {projects.length > 0 ? (
           <>
             <MenuGroup>
-              <MenuGroupLabel>
-                {empty ? gt`Show one project` : gt`Add a project to this window`}
-              </MenuGroupLabel>
+              <MenuGroupLabel>{gt`Open a project in this window`}</MenuGroupLabel>
               {projects.map((group) => (
                 <MenuItem key={group.projectKey} onClick={() => onAdd(group.projectKey)}>
                   <ProjectIcon group={group} className="size-4" />

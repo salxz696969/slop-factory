@@ -32,7 +32,7 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
     : import("./components/clerk/BrowserManagedAuthShell")
   : null;
 
-const initialRouteLoad = startAppWindow(router).then(() => router.load());
+const initialRouteLoad = startAppWindow().then(() => router.load());
 if (isElectron) {
   // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
   const chatRoute = router.routesById["/_chat"];

@@ -471,7 +471,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="mt-(--app-top-bar-height) h-(--app-page-height)! min-h-0!"
+        className="mt-(--app-top-bar-height) h-(--app-body-height)! min-h-0!"
         data-app-bars={showSidebar ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
@@ -505,17 +505,15 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        {children}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1">{children}</div>
+          {showSidebar ? <StatusBar /> : null}
+        </div>
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
-        {showSidebar ? (
-          <>
-            <ProjectBar />
-            <StatusBar />
-          </>
-        ) : null}
+        {showSidebar ? <ProjectBar /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );

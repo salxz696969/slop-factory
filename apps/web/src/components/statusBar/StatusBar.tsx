@@ -34,7 +34,7 @@ import { UsageRing } from "./UsageRing";
 
 const GIGABYTE = 1024 ** 3;
 
-/** The strip along the bottom of the window: this computer's memory, then the agent's plan usage. */
+/** The strip under the page: this computer's memory, then the agent's plan usage. */
 export function StatusBar() {
   const gt = useGT();
   const environmentId = usePrimaryEnvironmentId();
@@ -42,7 +42,7 @@ export function StatusBar() {
   return (
     <footer
       aria-label={gt`Status bar`}
-      className="fixed inset-x-0 bottom-0 z-20 hidden h-(--app-status-bar-height) items-center justify-between gap-4 border-t border-border bg-sidebar px-2 text-xs text-muted-foreground md:flex"
+      className="hidden h-(--app-status-bar-height) shrink-0 items-center justify-between gap-4 border-t border-border bg-sidebar px-2 text-xs text-muted-foreground md:flex"
     >
       {environmentId === null ? <span /> : <ComputerLoad environmentId={environmentId} />}
       {usage === null ? null : <PlanUsage usage={usage} />}

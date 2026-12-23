@@ -1,9 +1,12 @@
 import * as Schema from "effect/Schema";
 
 const SavedAppWindow = Schema.Struct({
+  /** The project tabs, in order. */
   projectKeys: Schema.Array(Schema.String),
-  /** The thread or draft page the window last showed. */
-  path: Schema.NullOr(Schema.String),
+  /** The tab on screen, or null when the window shows every project. */
+  activeKey: Schema.NullOr(Schema.String),
+  /** The thread or draft page each tab last showed. */
+  paths: Schema.Record(Schema.String, Schema.String),
   /** When the window closed. A window that died with the app or the computer never records it. */
   closedAt: Schema.NullOr(Schema.Finite),
   /** Set while the entry waits for a window that is about to open. */
@@ -19,7 +22,38 @@ const RESTORE_WAIT_MS = 180_000;
 const MAX_RESTORED_WINDOWS = 8;
 
 export function emptyAppWindow(projectKeys: readonly string[] = []): SavedAppWindow {
-  return { projectKeys, path: null, closedAt: null, openBy: null };
+  return {
+    projectKeys,
+    activeKey: projectKeys[0] ?? null,
+    paths: {},
+    closedAt: null,
+    openBy: null,
+  };
+}
+
+/** The tab to show after closing one: the active one, or the closed one's neighbour. */
+export function closeProjectTab(input: {
+  readonly tabs: readonly string[];
+  readonly activeKey: string | null;
+  readonly key: string;
+}): { readonly tabs: readonly string[]; readonly activeKey: string | null } {
+  const index = input.tabs.indexOf(input.key);
+  const tabs = input.tabs.filter((key) => key !== input.key);
+  return {
+    tabs,
+    activeKey:
+      input.activeKey === input.key
+        ? (tabs[Math.min(index, tabs.length - 1)] ?? null)
+        : input.activeKey,
+  };
+}
+
+/** Ctrl+Right and Ctrl+Left move through the tabs, looping at the ends. */
+export function resolveProjectTabShortcut(
+  event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
+): 1 | -1 | null {
+  if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return null;
+  return event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : null;
 }
 
 /** What comes back when the app opens with no window left: the ones open when it last stopped. */

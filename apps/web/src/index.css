@@ -194,9 +194,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 [data-slot="sidebar-wrapper"] {
   --app-top-bar-height: 0px;
   --app-status-bar-height: 0px;
-  --app-page-height: calc(100dvh - var(--app-top-bar-height) - var(--app-status-bar-height));
+  --app-body-height: calc(100dvh - var(--app-top-bar-height));
+  --app-page-height: calc(var(--app-body-height) - var(--app-status-bar-height));
 
-  /* The bars around the pages take their height from every page and from the sidebar. */
+  /* The top bar spans the window. The status bar sits under the page, beside the sidebar. */
   &[data-app-bars] {
     @variant md {
       --app-top-bar-height: 46px;
@@ -208,13 +209,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       /* The sidebar button sits in the top bar, so page headers keep no room for it. */
       --workspace-titlebar-content-left: var(--workspace-gutter-start) !important;
 
-      [data-slot="sidebar-inset"],
-      [data-slot="sidebar-container"] {
+      [data-slot="sidebar-inset"] {
         height: var(--app-page-height);
       }
 
       [data-slot="sidebar-container"] {
         top: var(--app-top-bar-height);
+        height: var(--app-body-height);
       }
 
       [data-sidebar-control] {

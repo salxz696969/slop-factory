@@ -246,7 +246,7 @@ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcu
 import { Button } from "./ui/button";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { outlineGroupId, outlineSection, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
-import { useAppWindowStore } from "../appWindow";
+import { rememberProjectPath } from "../appWindow";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -613,9 +613,6 @@ function useSidebarThreads(input: {
         localLastVisitedAtByKey[threadShellKey(thread)],
       ),
   });
-  const waitingThreads = statusGroups.find((group) => group.id === "input")?.count ?? 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the count to the window title, which is written outside React
-  useEffect(() => useAppWindowStore.setState({ waitingThreads }), [waitingThreads]);
   const orderedThreads = statusGroups.flatMap((group) => group.visibleThreads);
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
@@ -1206,7 +1203,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? threads.find((candidate) => threadShellKey(candidate) === key)
           : undefined,
     });
-  // A draft has no row to reveal, so its project joins the window as soon as it opens.
+  // A draft has no row to reveal, so its project's tab shows as soon as it opens.
   const revealedDraft =
     routeTarget?.kind === "draft" && pendingRevealKey === routeRevealKey ? routeDraftThread : null;
   const revealedProjectRef =
@@ -1233,9 +1230,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups: scopedProjectGroups,
     scopedProjectKeys,
   } = revealWidensScope
-    ? resolveProjectScope(
-        revealedGroup ? [...persistedProjectScopeKeys, revealedGroup.projectKey] : [],
-      )
+    ? resolveProjectScope(revealedGroup ? [revealedGroup.projectKey] : [])
     : chosenProjectScope;
   const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
@@ -1286,6 +1281,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeReveal,
     setPersistedProjectScopeKeys,
   ]);
+  const routePath =
+    routeTarget?.kind === "server"
+      ? `/${routeTarget.threadRef.environmentId}/${routeTarget.threadRef.threadId}`
+      : routeTarget?.kind === "draft"
+        ? `/draft/${routeTarget.draftId}`
+        : null;
+  const routeProjectRef =
+    routeDraftThread ??
+    threads.find((candidate) => threadShellKey(candidate) === routeRowThreadKey) ??
+    null;
+  // Just after a tab switch the old thread is still on screen, and it is not the new tab's page.
+  const routeInScope =
+    routeProjectRef !== null &&
+    (scopedProjectKeys === null ||
+      scopedProjectKeys.has(`${routeProjectRef.environmentId}:${routeProjectRef.projectId}`));
+  const tabKey = projectScopeKeys.length === 1 ? (projectScopeKeys[0] ?? null) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the open page for its project tab; navigation comes from history, links and the palette, so no one handler can
+  useEffect(() => {
+    if (routePath !== null && routeInScope) rememberProjectPath(tabKey, routePath);
+  }, [routeInScope, routePath, tabKey]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {

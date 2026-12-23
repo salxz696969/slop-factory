@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { claimAppWindow, emptyAppWindow, type SavedAppWindows } from "./appWindow.logic";
+import {
+  claimAppWindow,
+  closeProjectTab,
+  emptyAppWindow,
+  type SavedAppWindows,
+} from "./appWindow.logic";
 
 const NOW = 1_000_000_000;
 const claim = (saved: SavedAppWindows, liveIds: string[] = [], ownId: string | null = null) =>
@@ -11,7 +16,11 @@ describe("claimAppWindow", () => {
     const saved: SavedAppWindows = {
       early: { ...emptyAppWindow(["early"]), closedAt: NOW - 900_000 },
       shop: { ...emptyAppWindow(["shop"]), closedAt: NOW - 400_000 },
-      blog: { ...emptyAppWindow(["blog"]), path: "/env/thread", closedAt: NOW - 390_000 },
+      blog: {
+        ...emptyAppWindow(["blog"]),
+        paths: { blog: "/env/thread" },
+        closedAt: NOW - 390_000,
+      },
     };
     const first = claim(saved);
     expect(first).toMatchObject({ id: "shop", isNew: false });
@@ -20,7 +29,7 @@ describe("claimAppWindow", () => {
     const second = claim(first.windows, ["shop"]);
     expect(second.windows[second.id]).toEqual({
       ...emptyAppWindow(["blog"]),
-      path: "/env/thread",
+      paths: { blog: "/env/thread" },
     });
     expect(claim(second.windows, ["shop", "blog"])).toMatchObject({ id: "new", isNew: true });
   });
@@ -39,5 +48,18 @@ describe("claimAppWindow", () => {
     const copy = claim({ a: emptyAppWindow(["shop"]) }, ["a"], "a");
     expect(copy).toMatchObject({ id: "new", isNew: false });
     expect(copy.windows["new"]?.projectKeys).toEqual(["shop"]);
+  });
+});
+
+describe("closeProjectTab", () => {
+  it("moves to the neighbour only when the tab on screen closes", () => {
+    const tabs = ["a", "b", "c"];
+    expect(closeProjectTab({ tabs, activeKey: "b", key: "b" }).activeKey).toBe("c");
+    expect(closeProjectTab({ tabs, activeKey: "c", key: "c" }).activeKey).toBe("b");
+    expect(closeProjectTab({ tabs, activeKey: "a", key: "c" }).activeKey).toBe("a");
+    expect(closeProjectTab({ tabs: ["a"], activeKey: "a", key: "a" })).toEqual({
+      tabs: [],
+      activeKey: null,
+    });
   });
 });

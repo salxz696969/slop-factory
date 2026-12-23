@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import { create } from "zustand";
 
 import {
@@ -10,10 +9,9 @@ import {
 import { isElectron } from "./env";
 import { readLocalStorageValue, writeLocalStorageValue } from "./hooks/useLocalStorage";
 import { randomUUID } from "./lib/utils";
-import { resolveThreadRouteTarget } from "./threadRoutes";
 import { useUiStateStore } from "./uiStateStore";
 
-const WINDOWS_KEY = "t3code:app-windows:v1";
+const WINDOWS_KEY = "t3code:app-windows:v2";
 const WINDOW_ID_KEY = "t3code:app-window-id";
 const CLAIM_LOCK = "t3code:app-windows";
 const WINDOW_LOCK_PREFIX = "t3code:app-window:";
@@ -21,17 +19,22 @@ const CLAIM_TIMEOUT_MS = 3_000;
 const RELOAD_WAIT_MS = 700;
 const NEW_WINDOW_WAIT_MS = 60_000;
 const NO_WINDOWS: SavedAppWindows = {};
+/** Stands in for a project key while the window shows every project. */
+const ALL_PROJECTS = "";
 
 /** What only this window knows. Every window shares the server, and each shows its own projects. */
 export const useAppWindowStore = create<{
   /** A new window asks which project it is for. */
   readonly choosingProject: boolean;
+  /** The projects open as tabs. The one on screen is the sidebar's project scope. */
+  readonly projectTabs: readonly string[];
   /** Threads in this window's projects that wait for the user. */
   readonly waitingThreads: number;
-}>(() => ({ choosingProject: false, waitingThreads: 0 }));
+}>(() => ({ choosingProject: false, projectTabs: [], waitingThreads: 0 }));
 
 let windowId: string | null = null;
 let restoredPath: string | null = null;
+const pathByProjectKey = new Map<string, string>();
 
 const readWindows = () => readLocalStorageValue(WINDOWS_KEY, NO_WINDOWS, SavedAppWindows);
 const writeWindows = (update: (windows: SavedAppWindows) => SavedAppWindows) =>
@@ -87,42 +90,67 @@ async function claim(): Promise<void> {
   writeWindows(() => claimed.windows);
 
   const entry = claimed.windows[claimed.id] ?? emptyAppWindow();
-  const projectKeys = firstEver
-    ? useUiStateStore.getState().sidebarProjectScopeKeys
-    : entry.projectKeys;
-  useUiStateStore.getState().setSidebarProjectScopeKeys(projectKeys);
-  saveWindow({ projectKeys });
-  useAppWindowStore.setState({ choosingProject: claimed.isNew && projectKeys.length === 0 });
-  if (["/", "/pair"].includes(window.location.pathname)) restoredPath = entry.path;
+  const firstEverKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
+  const tabs = firstEver ? firstEverKeys : entry.projectKeys;
+  const activeKey = firstEver ? (tabs[0] ?? null) : entry.activeKey;
+  for (const [key, path] of Object.entries(entry.paths)) pathByProjectKey.set(key, path);
+  useAppWindowStore.setState({
+    projectTabs: tabs,
+    choosingProject: claimed.isNew && tabs.length === 0,
+  });
+  useUiStateStore.getState().setSidebarProjectScopeKeys(activeKey === null ? [] : [activeKey]);
+  saveWindow({ projectKeys: tabs, activeKey });
+  if (["/", "/pair"].includes(window.location.pathname)) {
+    restoredPath = entry.paths[activeKey ?? ALL_PROJECTS] ?? null;
+  }
 }
 
 /** Finds out which window this page is, before the first route loads. */
-export async function startAppWindow(router: AnyRouter): Promise<void> {
+export async function startAppWindow(): Promise<void> {
   // The browser offers locks only on this computer or over HTTPS. Elsewhere there is one window.
-  if (isElectron || !navigator.locks) return;
-  try {
-    await navigator.locks.request(
-      CLAIM_LOCK,
-      { signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS) },
-      claim,
-    );
-  } catch (error) {
-    console.error("Could not tell the app windows apart.", error);
-    return;
+  if (!isElectron && navigator.locks) {
+    await navigator.locks
+      .request(CLAIM_LOCK, { signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS) }, claim)
+      .catch((error: unknown) => console.error("Could not tell the app windows apart.", error));
   }
+  const { sidebarProjectScopeKeys } = useUiStateStore.getState();
+  if (useAppWindowStore.getState().projectTabs.length === 0) {
+    useAppWindowStore.setState({ projectTabs: sidebarProjectScopeKeys });
+  }
+  // Whatever picks a project, such as a link or the palette, opens it as a tab.
   useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys === previous.sidebarProjectScopeKeys) return;
-    saveWindow({ projectKeys: state.sidebarProjectScopeKeys });
-    useAppWindowStore.setState({ choosingProject: false });
-  });
-  router.subscribe("onResolved", () => {
-    if (resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}) === null) return;
-    saveWindow({ path: router.state.location.pathname });
+    const keys = state.sidebarProjectScopeKeys;
+    if (keys === previous.sidebarProjectScopeKeys) return;
+    const projectTabs = [...new Set([...useAppWindowStore.getState().projectTabs, ...keys])];
+    useAppWindowStore.setState({ projectTabs, choosingProject: false });
+    saveWindow({
+      projectKeys: projectTabs,
+      activeKey: keys.length === 1 ? (keys[0] ?? null) : null,
+    });
   });
   window.addEventListener("pagehide", () => saveWindow({ closedAt: Date.now() }));
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) saveWindow({ closedAt: null });
   });
+}
+
+/** Notes the page a tab shows, so the tab opens there next time. */
+export function rememberProjectPath(projectKey: string | null, path: string): void {
+  const key = projectKey ?? ALL_PROJECTS;
+  if (pathByProjectKey.get(key) === path) return;
+  pathByProjectKey.set(key, path);
+  saveWindow({ paths: Object.fromEntries(pathByProjectKey) });
+}
+
+/** Shows a project's tab and returns the page to open for it. */
+export function showProjectTab(projectKey: string): string {
+  useUiStateStore.getState().setSidebarProjectScopeKeys([projectKey]);
+  return pathByProjectKey.get(projectKey) ?? "/";
+}
+
+export function setProjectTabs(projectTabs: readonly string[]): void {
+  useAppWindowStore.setState({ projectTabs });
+  saveWindow({ projectKeys: projectTabs });
 }
 
 /** The page this window had open last time, once. */
