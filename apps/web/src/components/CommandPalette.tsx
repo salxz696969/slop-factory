@@ -118,6 +118,7 @@ import {
   queueWorkspaceFocusFromPalette,
   restoreWorkspaceFocusFromPalette,
 } from "../lib/workspaceFocus";
+import { isFeatureHidden, type HideableFeature } from "../hiddenFeatures";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -298,6 +299,16 @@ import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
+const PALETTE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
+  "find-in-browser-page": "browser",
+  "action:link-pull-request": "pullRequests",
+  "action:open-thread-pull-requests": "pullRequests",
+  "action:pull-requests": "pullRequests",
+  "action:open-thread-subagents": "subagents",
+  "action:issues": "issues",
+  "action:workflows": "workflows",
+  "action:toggle-boring-sidebar": "projectFolders",
+};
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
@@ -2101,7 +2112,13 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const shownActionItems = actionItems.filter(
+    (item) => !isFeatureHidden(PALETTE_ACTION_FEATURES[item.value]),
+  );
+  const rootGroups = buildRootGroups(
+    { actionItems: shownActionItems, recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2142,7 +2159,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(shownActionItems, deferredQuery),
             },
           }
         : {}),

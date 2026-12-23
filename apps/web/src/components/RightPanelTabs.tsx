@@ -79,6 +79,7 @@ import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import { isFeatureHidden, type HideableFeature } from "~/hiddenFeatures";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -245,6 +246,19 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .concat('[data-context-menu="true"]')
   .join(",");
 
+/** Add-menu entries by shortcut letter, for the features that can be hidden. */
+const SURFACE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
+  A: "subagents",
+  B: "browser",
+  D: "diff",
+  F: "files",
+  L: "pullRequests",
+  M: "devices",
+  P: "pullRequests",
+};
+const isOfferedSurface = (action: { readonly shortcut: string }) =>
+  !isFeatureHidden(SURFACE_ACTION_FEATURES[action.shortcut]);
+
 const SURFACE_UNAVAILABLE_HINTS = {
   browser: msg("Only available in the desktop app."),
   terminal: msg("Available when a project is open."),
@@ -397,7 +411,7 @@ function RightPanelEmptyState(props: {
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
 
-  const actions = [
+  const allActions = [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -485,6 +499,7 @@ function RightPanelEmptyState(props: {
         ]
       : []),
   ] as const;
+  const actions = allActions.filter(isOfferedSurface);
 
   type SurfaceAction = (typeof actions)[number];
 
@@ -1371,7 +1386,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
-  const addSurfaceActions = [
+  const allAddSurfaceActions = [
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -1456,6 +1471,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+  const addSurfaceActions = allAddSurfaceActions.filter(isOfferedSurface);
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);

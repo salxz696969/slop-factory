@@ -1,3 +1,4 @@
+import { hideFeatures } from "./hiddenFeatures";
 import {
   getClientSettings,
   isClientSettingsHydrated,
@@ -6,11 +7,17 @@ import {
 } from "./hooks/useSettings";
 import { getThemeSnapshot, setTheme } from "./hooks/useTheme";
 import { telemetryFleet } from "./lib/telemetryFleet";
+import { openFileInEditor } from "./openFileInEditor";
+import { dropHiddenRightPanelSurfaces, openFilesOutsideRightPanel } from "./rightPanelStore";
 
-const REMOVED_SETTINGS = {
+const FIXED_SETTINGS = {
   snapShotEnabled: false,
   broadcastMode: false,
   loadBalancingEnabled: false,
+  boringSidebarEnabled: false,
+  proactivePanelsEnabled: false,
+  // Its switch was on the hidden Labs page.
+  threadPopoutWindowsEnabled: true,
 } as const;
 
 /**
@@ -18,6 +25,26 @@ const REMOVED_SETTINGS = {
  * app left on is turned off here. A saved custom theme stays saved but is no longer used.
  */
 export function turnOffRemovedFeatures(): void {
+  // Take a name off this list to bring its feature back.
+  hideFeatures([
+    "browser",
+    "devices",
+    "diagnostics",
+    "diff",
+    "files",
+    "issues",
+    "labs",
+    "language",
+    "otherComputers",
+    "projectFolders",
+    "pullRequests",
+    "reviewGuides",
+    "subagents",
+    "workflows",
+  ]);
+  dropHiddenRightPanelSurfaces();
+  openFilesOutsideRightPanel(openFileInEditor);
+
   const { theme, appearanceMode } = getThemeSnapshot();
   if (theme !== "system" && theme !== "light" && theme !== "dark") setTheme(appearanceMode);
 
@@ -26,10 +53,9 @@ export function turnOffRemovedFeatures(): void {
     if (done || !isClientSettingsHydrated()) return;
     done = true;
     const settings = getClientSettings();
-    if (
-      Object.keys(REMOVED_SETTINGS).some((key) => settings[key as keyof typeof REMOVED_SETTINGS])
-    ) {
-      updateClientSettings(REMOVED_SETTINGS);
+    const keys = Object.keys(FIXED_SETTINGS) as Array<keyof typeof FIXED_SETTINGS>;
+    if (keys.some((key) => settings[key] !== FIXED_SETTINGS[key])) {
+      updateClientSettings(FIXED_SETTINGS);
     }
     if (telemetryFleet.localTier() !== "off") void telemetryFleet.apply("off");
   };

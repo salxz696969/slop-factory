@@ -40,6 +40,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
+import { isFeatureHidden } from "../hiddenFeatures";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { useEnvironmentQuery } from "./query";
@@ -525,6 +526,7 @@ const FALSE_BOOLEAN_ATOM = Atom.make(false).pipe(Atom.withLabel("web-boolean:fal
 const environmentSupportsServerBrowserAtomFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
+      !isFeatureHidden("browser") &&
       get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
         .serverBrowser === true,
   ).pipe(Atom.withLabel(`web-env-supports-server-browser:${environmentId}`)),
@@ -540,6 +542,7 @@ export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId
 
 export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentId): boolean {
   return (
+    !isFeatureHidden("browser") &&
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .serverBrowser === true
   );

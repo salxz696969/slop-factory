@@ -79,6 +79,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -1441,6 +1442,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     supportsMultiplePullRequests ? thread.pullRequests : undefined,
   );
   const openLinkedItems = () => {
+    if (isFeatureHidden("pullRequests")) {
+      const url = pr?.url ?? currentLinkedPr?.url;
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
     useRightPanelStore.getState().open(threadRef, "pull-requests");
     if (!props.isRouteThread) onThreadActivate(threadRef);
   };

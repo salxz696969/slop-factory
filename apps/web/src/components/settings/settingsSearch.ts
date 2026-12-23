@@ -1,5 +1,6 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
+import { isFeatureHidden, isSettingHidden, type HideableFeature } from "~/hiddenFeatures";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -181,6 +182,15 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
+const PATH_FEATURES: Partial<Record<SettingsPath, HideableFeature>> = {
+  "/settings/diagnostics": "diagnostics",
+  "/settings/labs": "labs",
+  "/settings/devices": "devices",
+  "/settings/browser": "browser",
+  "/settings/connections": "otherComputers",
+  "/settings/diffs": "diff",
+};
+
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
  * Tools when an environment has MCP servers to manage or the Labs gateway on.
@@ -189,24 +199,28 @@ export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  const key = `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`;
+  let groups = navGroupsByAvailability.get(key);
+  if (!groups) {
+    groups = navGroupsWithout(
+      new Set([
+        ...(hasSecretProvidersEnvironment ? [] : ["/settings/secrets"]),
+        ...(hasMcpGatewayEnvironment ? [] : ["/settings/tools"]),
+      ]),
+    );
+    navGroupsByAvailability.set(key, groups);
+  }
+  return groups;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
+    paths: group.paths.filter((path) => !hidden.has(path) && !isFeatureHidden(PATH_FEATURES[path])),
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
+const navGroupsByAvailability = new Map<string, ReturnType<typeof navGroupsWithout>>();
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1804,6 +1818,8 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      !isFeatureHidden(PATH_FEATURES[item.to]) &&
+      !isSettingHidden(item.id) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&

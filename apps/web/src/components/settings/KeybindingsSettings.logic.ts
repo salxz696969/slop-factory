@@ -267,6 +267,17 @@ const REMOVED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "themeEditor.toggle",
   "threadPanel.toggle",
   "thread.settle",
+  "diff.toggle",
+  "preview.toggle",
+  "preview.find",
+  "preview.focusUrl",
+  "preview.refresh",
+  "preview.resetZoom",
+  "preview.zoomIn",
+  "preview.zoomOut",
+  "pullRequest.copyNumber",
+  "composer.host",
+  "composer.cycleHost",
 ]);
 export const SETTINGS_KEYBINDING_COMMANDS = STATIC_KEYBINDING_COMMANDS.filter(
   (command) => !REMOVED_COMMANDS.has(command),

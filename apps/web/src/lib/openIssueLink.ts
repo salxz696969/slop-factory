@@ -8,6 +8,7 @@ import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
+import { isFeatureHidden } from "../hiddenFeatures";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
@@ -34,6 +35,7 @@ export function useOpenIssueLink(
 ) => boolean {
   const navigate = useNavigate();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
+    if (isFeatureHidden("issues")) return false;
     // Shift and Alt keep their browser meaning (new window, download), as on commit links.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     const resolvedPanelRef = panelRef ?? threadRef;

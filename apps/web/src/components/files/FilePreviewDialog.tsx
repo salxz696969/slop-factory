@@ -12,6 +12,7 @@ import { PanelRightIcon } from "lucide-react";
 import { Suspense, useState } from "react";
 
 import type { DraftId } from "../../composerDraftStore";
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { getClientSettings } from "../../hooks/useSettings";
 import { lazyPanel } from "../../lib/lazyPanel";
@@ -78,6 +79,7 @@ export function openFileLinkFromChat(
 ): void {
   const panels = useRightPanelStore.getState();
   if (
+    isFeatureHidden("files") ||
     getClientSettings().fileLinkOpenTarget === "panel" ||
     relativePath === "." ||
     /[\\/]$/.test(relativePath)

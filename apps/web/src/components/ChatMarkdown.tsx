@@ -140,6 +140,7 @@ import { openInEditorMenuLabel } from "../editorLabels";
 import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
+import { isFeatureHidden } from "../hiddenFeatures";
 import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import {
@@ -527,6 +528,7 @@ const markdownServerConfigFieldsAtom = Atom.family((environmentId: EnvironmentId
     const next = markdownServerConfigFields(
       get(serverEnvironment.configValueAtom(environmentId)),
       environmentId !== null &&
+        !isFeatureHidden("browser") &&
         get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
           .serverBrowser === true,
     );
@@ -1228,6 +1230,7 @@ function useChatMarkdownState(
   // offers no diff.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
+    if (isFeatureHidden("diff")) return null;
     if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
     const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);

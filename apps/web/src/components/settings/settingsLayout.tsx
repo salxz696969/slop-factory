@@ -20,6 +20,7 @@ import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
   usePrimarySettingsAvailable,
 } from "../../hooks/useSettings";
+import { isSettingHidden } from "../../hiddenFeatures";
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
@@ -242,6 +243,7 @@ export function SettingsSection({
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
 
+  if (isSettingHidden(sectionProps.id)) return null;
   return (
     <section
       {...sectionProps}
@@ -501,6 +503,7 @@ export function SettingsRow({
     ) : null;
   const renderedStatus = status;
 
+  if (isSettingHidden(rowProps.id)) return null;
   return (
     <div
       {...rowProps}

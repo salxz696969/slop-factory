@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { isFeatureHidden, type HideableFeature } from "./hiddenFeatures";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -526,6 +527,33 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+const SURFACE_FEATURES: Partial<Record<RightPanelKind, HideableFeature>> = {
+  diff: "diff",
+  files: "files",
+  file: "files",
+  preview: "browser",
+  device: "devices",
+  "pull-request": "pullRequests",
+  "pull-requests": "pullRequests",
+  subagents: "subagents",
+  issue: "issues",
+  "workflow-run": "workflows",
+};
+
+/** A file sent with a message has no copy in the project, so it still opens in the panel. */
+const isHiddenSurface = (surface: RightPanelSurface): boolean =>
+  isFeatureHidden(SURFACE_FEATURES[surface.kind]) &&
+  !(surface.kind === "file" && surface.attachment !== undefined);
+
+let openFileOutside: RightPanelStoreState["openFile"] | null = null;
+
+/** Sends project files to `open` while the file viewer is hidden. */
+export function openFilesOutsideRightPanel(
+  open: (ref: ScopedThreadRef, path: string, line: number | undefined) => unknown,
+): void {
+  openFileOutside = (ref, path, line) => void open(ref, path, line);
+}
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
@@ -577,7 +605,10 @@ const updateThread = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): RightPanelStoreData => {
   const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, updater);
+  const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, (thread) => {
+    const updated = updater(thread);
+    return updated.surfaces.some(isHiddenSurface) ? thread : updated;
+  });
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let threadPanelVisibilityByThreadKey = state.threadPanelVisibilityByThreadKey;
 
@@ -1315,7 +1346,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept") => {
+        if (openFileOutside !== null && isFeatureHidden("files")) {
+          openFileOutside(rightPanelHostRef(ref), requestedPath, line);
+          return;
+        }
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1355,7 +1390,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     ),
             };
           }),
-        ),
+        );
+      },
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
@@ -1855,6 +1891,21 @@ export function withoutConversationSurfaces(state: ThreadRightPanelState): Threa
   }
   const fallback = surfaces[0];
   return fallback ? { ...state, surfaces, activeSurfaceId: fallback.id } : EMPTY_THREAD_STATE;
+}
+
+/** Closes tabs of hidden features that an earlier version left open. */
+export function dropHiddenRightPanelSurfaces(): void {
+  useRightPanelStore.setState((state) => ({
+    byThreadKey: Object.fromEntries(
+      Object.entries(state.byThreadKey).map(([threadKey, thread]) => [
+        threadKey,
+        withoutSurfaces(
+          thread,
+          new Set(thread.surfaces.filter(isHiddenSurface).map((surface) => surface.id)),
+        ),
+      ]),
+    ),
+  }));
 }
 
 export function selectThreadRightPanelState(
