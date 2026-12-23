@@ -32,10 +32,7 @@ const TABS = METRIC_OPTIONS.toSorted(
 
 const windowFor = (days: number) => makeWindow(days, undefined, days === 1 ? "hour" : "day");
 
-/**
- * Slop Factory's Usage page. Upstream's `UsagePage` stays in the repo unused, so its updates
- * still merge cleanly.
- */
+/** Slop Factory's Usage page, in place of the deleted upstream `UsagePage`. */
 export function SimpleUsagePage() {
   const gt = useGT();
   const m = useMessages();
