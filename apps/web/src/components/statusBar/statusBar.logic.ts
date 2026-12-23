@@ -1,4 +1,4 @@
-import type { ServerProcessDiagnosticsEntry } from "@t3tools/contracts";
+import type { ServerProcessDiagnosticsEntry, ServerProviderUsageWindow } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 
 import { nextPoolReset, type ThreadDetailsLimits } from "../chat/ThreadDetailsUsage.logic";
@@ -28,6 +28,7 @@ export function formatTimeLeft(ms: number): string {
 
 export interface UsageRingReading {
   readonly key: string;
+  readonly kind: ServerProviderUsageWindow["kind"];
   readonly label: string;
   readonly usedPercent: number;
   readonly timeLeft: string | null;
@@ -52,6 +53,7 @@ export function usageRings(
       kind: window.kind,
       reading: {
         key: `${window.kind}:${window.id}`,
+        kind: window.kind,
         label: window.label,
         usedPercent: 100 - (pooled ? window.remainingPercent : remainingPercent(window)),
         timeLeft: resetsAt !== null && resetsAt > now ? formatTimeLeft(resetsAt - now) : null,
