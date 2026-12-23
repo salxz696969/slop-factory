@@ -182,7 +182,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-colors duration-150 enabled:hover:bg-foreground/85 disabled:cursor-default disabled:opacity-64 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-colors duration-150 enabled:hover:bg-message-action-hover disabled:cursor-default disabled:opacity-64 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}

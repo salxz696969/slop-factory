@@ -176,7 +176,8 @@ export function WorkLogDetails({
   followLive = false,
 }: {
   children: ReactNode;
-  kind?: "text" | "panel" | "compact-panel" | "media";
+  /** `thought` hangs from its row's icon on a thin line. */
+  kind?: "text" | "thought" | "panel" | "compact-panel" | "media";
 
   followLive?: boolean;
 }) {
@@ -200,11 +201,13 @@ export function WorkLogDetails({
         "cursor-auto",
         kind === "text"
           ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
-          : kind === "panel"
-            ? "ms-1 mt-0.5 mb-1.5 pb-2"
-            : kind === "compact-panel"
-              ? "ms-1 my-0.5"
-              : "ms-1 mt-1",
+          : kind === "thought"
+            ? "ms-3 mt-0.5 flex max-h-96 flex-col gap-3 overflow-auto border-s border-input ps-4 pe-0.5 pt-0.5 pb-2 select-text"
+            : kind === "panel"
+              ? "ms-1 mt-0.5 mb-1.5 pb-2"
+              : kind === "compact-panel"
+                ? "ms-1 my-0.5"
+                : "ms-1 mt-1",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

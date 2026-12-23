@@ -52,6 +52,7 @@ import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
   CircleAlertIcon,
+  CircleCheckIcon,
   ExternalLinkIcon,
   XIcon,
   RotateCcwIcon,
@@ -301,7 +302,7 @@ function ReasoningTraceEntry({
     <>
       {text ? (
         <ChatMarkdown
-          className="text-foreground"
+          className="text-sm text-secondary-label"
           text={text}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -325,12 +326,23 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const streaming = entries.some(isStreaming);
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
-      ))}
-    </WorkLogDetails>
+    <>
+      <WorkLogDetails kind="thought" followLive={streaming}>
+        {entries.map((entry) => (
+          <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
+        ))}
+      </WorkLogDetails>
+      {streaming ? null : (
+        <div className="flex min-h-6 items-center gap-1.5 pb-1 text-sm text-secondary-label select-none">
+          <span className="flex w-6 shrink-0 justify-center">
+            <CircleCheckIcon className="size-4 text-icon-muted" aria-hidden />
+          </span>
+          <T context="the agent finished this thought">Done</T>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -786,7 +798,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <span
               ref={commandNotice ? undefined : labelRef}
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                answerPreview || mcpSignIn || isReasoning ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel
                   ? "whitespace-pre-wrap wrap-anywhere"
                   : commandNotice
@@ -836,6 +848,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               </span>
             ) : null}
             {mcpSignIn}
+            {isReasoning && canExpandProjectedItem ? (
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 self-center text-icon-muted transition-transform duration-200",
+                  expanded && "rotate-90",
+                )}
+              />
+            ) : null}
           </p>
         </div>
       }
@@ -900,7 +921,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
-          {canExpandProjectedItem ? (
+          {canExpandProjectedItem && !isReasoning ? (
             <span
               className={cn(
                 "flex size-4 shrink-0 items-center justify-center",
