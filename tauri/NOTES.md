@@ -94,3 +94,26 @@ In Electron the server steers the page through Chrome's debugging protocol (`Des
 Node, `vp` and mingw-w64 as in `rust/NOTES.md`, then commit, `tauri/build.sh <new folder>` (about a minute)
 and `tauri/pack.sh <that folder>`, which pushes a new commit to `cloud/tauri-build`. The WebView2 loader is a
 DLL beside the program with this compiler. Never build on the laptop.
+
+## On the laptop
+
+```powershell
+git fetch --depth 1 origin cloud/tauri-build
+git worktree add D:\tauri-parts FETCH_HEAD
+powershell -ExecutionPolicy Bypass -File D:\tauri-parts\join-tauri.ps1 -Destination D:\SlopFactoryTauri
+& 'D:\SlopFactoryTauri\slop-factory-tauri\Slop Factory.exe' --data-dir=D:\slop-trial\tauri --port=14173 --debug-port=9333
+```
+
+Check, in this order:
+
+1. The window opens signed in, with a dark title bar. Alt+2, an address: a page appears, sharp, in the panel.
+2. The page follows when the panel or the window changes size, on a second screen with another scaling too.
+3. The menu with three dots over the page, a dialog, Alt+N. How long is a menu behind the page? Then the same
+   with `--overlay holes`. Choose the better one.
+4. Alt+1 to Alt+4, Alt+0, Ctrl+J and Alt+N while the page has the keyboard. Typing in the page afterwards.
+5. Back, forward, zoom, a link that opens a new tab, Ctrl+F in the page, a wrong address, closing a tab.
+6. Pictures a second and processor time, against Electron. Count `Slop Factory.exe`, `slop-factory-server.exe`
+   and every `msedgewebview2.exe` that has the data folder in its command line. App: port 9333, panel: 9334.
+7. In a page: `window.__TAURI_INTERNALS__`, `window.ipc` and `chrome.webview` give no way to the app, and
+   `http://127.0.0.1:14173/` in the panel asks for a pairing link.
+8. After closing the window no process of it is left.
