@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -71,6 +72,9 @@ export class DesktopBackendPortUnavailableError extends Schema.TaggedError<Deskt
   },
 ) {
   override get message(): string {
+    if (this.startPort === this.maxPort) {
+      return `Port ${this.startPort} is already in use. Close the program that uses it, or start Slop Factory with another one: --port ${this.startPort + 1}`;
+    }
     return `No desktop backend port is available on hosts ${this.hosts.join(", ")} between ${this.startPort} and ${this.maxPort}.`;
   }
 }
@@ -93,14 +97,22 @@ const { logInfo: logStartupInfo, logError: logStartupError } =
 const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(function* (
   configuredPort: Option.Option<number>,
 ) {
+  const net = yield* NetService.NetService;
   if (Option.isSome(configuredPort)) {
+    // The server would only fail and be started again, behind a window that stays empty.
+    if (!(yield* net.canListenOnHost(configuredPort.value, DESKTOP_BACKEND_PORT_PROBE_HOSTS[0]))) {
+      return yield* new DesktopBackendPortUnavailableError({
+        startPort: configuredPort.value,
+        maxPort: configuredPort.value,
+        hosts: [DESKTOP_BACKEND_PORT_PROBE_HOSTS[0]],
+      });
+    }
     return {
       port: configuredPort.value,
       selectedByScan: false,
     } as const;
   }
 
-  const net = yield* NetService.NetService;
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
     let availableOnEveryHost = true;
 
@@ -256,7 +268,19 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
+  const selected = yield* resolveDesktopBackendPort(environment.configuredBackendPort).pipe(
+    Effect.result,
+  );
+  if (Result.isFailure(selected)) {
+    yield* logBootstrapWarning("no backend port is free", { reason: selected.failure.message });
+    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
+      m(msg("Slop Factory cannot start")),
+      selected.failure.message,
+    );
+    yield* (yield* ElectronApp.ElectronApp).quit;
+    return false;
+  }
+  const backendPortSelection = selected.success;
   const backendPort = backendPortSelection.port;
   yield* logBootstrapInfo(
     backendPortSelection.selectedByScan

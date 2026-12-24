@@ -1078,6 +1078,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
     `${unusedPrebuild}/**`,
     unusedConpty,
     `${unusedConpty}/**`,
+    "**/node_modules/node-pty/prebuilds/{darwin,linux}-*/**",
+    "**/node_modules/@yuuang/ffi-rs-win32-ia32-msvc/**",
   ];
 }
 
@@ -2959,7 +2961,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ? resolveMacFileExclusions(arch)
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
-          : []),
+          : ["!**/node_modules/@yuuang/ffi-rs-win32-ia32-msvc/**/*"]),
     ],
     directories: {
       buildResources: "apps/desktop/resources",
