@@ -1,0 +1,179 @@
+{
+  "typescript": {
+    "label": "TypeScript + Vite + Chrome",
+    "mode": "development",
+    "source": true,
+    "required": [
+      "{installed}/apps/server/src/bin.ts",
+      "{installed}/apps/web/vite.config.ts",
+      "{installed}/apps/web/node_modules/vite"
+    ],
+    "ports": { "server": 15071, "web": 15072, "debug": 15073 },
+    "processes": [
+      {
+        "id": "server",
+        "role": "server",
+        "program": "{node}",
+        "args": [
+          "{app}/apps/server/src/bin.ts",
+          "--base-dir",
+          "{home}",
+          "--port",
+          "{server}",
+          "--host",
+          "127.0.0.1",
+          "--dev-url",
+          "{origin}",
+          "--no-browser"
+        ]
+      },
+      {
+        "id": "vite",
+        "role": "helpers",
+        "program": "{node}",
+        "args": ["{app}/apps/web/measure-vite.mjs"],
+        "cwd": "{app}/apps/web",
+        "env": { "PORT": "{web}" }
+      },
+      {
+        "id": "window",
+        "role": "window",
+        "program": "{chrome}",
+        "args": [
+          "--app=about:blank",
+          "--user-data-dir={profile}",
+          "--remote-debugging-address=127.0.0.1",
+          "--remote-debugging-port={debug}",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-background-networking",
+          "--disable-sync",
+          "--disable-extensions",
+          "--window-size=1280,900"
+        ]
+      }
+    ],
+    "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
+    "runtimeFile": "{data}/server-runtime.json",
+    "webReady": "{origin}/",
+    "pairingProcess": "server",
+    "ui": {
+      "kind": "cdp",
+      "debug": "http://127.0.0.1:{debug}",
+      "listSelector": "[data-thread-item]",
+      "messageSelector": "[data-message-id]",
+      "longSelector": "[data-thread-item$='bench-long']"
+    },
+    "programSize": {
+      "server source + Node exe": ["{app}/apps/server/src", "{node}"],
+      "shared web source": ["{app}/apps/web/src"],
+      "shared workspace packages": ["{app}/packages"],
+      "installed dependency store": ["{installed}/node_modules/.pnpm"],
+      "browser installation": ["{chromeDir}"]
+    }
+  },
+  "rust": {
+    "label": "Rust server + Vite + Chrome",
+    "mode": "release server, development web",
+    "source": true,
+    "required": ["{installed}/apps/web/vite.config.ts", "{installed}/apps/web/node_modules/vite"],
+    "ports": { "server": 15071, "web": 15072, "debug": 15073 },
+    "processes": [
+      {
+        "id": "server",
+        "role": "server",
+        "program": "{repo}/rust/target/release/slop-factory-server.exe",
+        "args": ["--data-dir", "{data}", "--port", "{server}", "--web-origin", "{origin}"]
+      },
+      {
+        "id": "vite",
+        "role": "helpers",
+        "program": "{node}",
+        "args": ["{app}/apps/web/measure-vite.mjs"],
+        "cwd": "{app}/apps/web",
+        "env": { "PORT": "{web}" }
+      },
+      {
+        "id": "window",
+        "role": "window",
+        "program": "{chrome}",
+        "args": [
+          "--app=about:blank",
+          "--user-data-dir={profile}",
+          "--remote-debugging-address=127.0.0.1",
+          "--remote-debugging-port={debug}",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-background-networking",
+          "--disable-sync",
+          "--disable-extensions",
+          "--window-size=1280,900"
+        ]
+      }
+    ],
+    "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
+    "webReady": "{origin}/",
+    "pairingProcess": "server",
+    "ui": {
+      "kind": "cdp",
+      "debug": "http://127.0.0.1:{debug}",
+      "listSelector": "[data-thread-item]",
+      "messageSelector": "[data-message-id]",
+      "longSelector": "[data-thread-item$='bench-long']"
+    },
+    "programSize": {
+      "server release exe": ["{repo}/rust/target/release/slop-factory-server.exe"],
+      "shared web source": ["{app}/apps/web/src"],
+      "shared workspace packages": ["{app}/packages"],
+      "installed dependency store": ["{installed}/node_modules/.pnpm"],
+      "Node exe for Vite": ["{node}"],
+      "browser installation": ["{chromeDir}"]
+    }
+  },
+  "electron": {
+    "label": "Packed Electron",
+    "mode": "release",
+    "ports": { "server": 15071, "web": 15071, "debug": 15073 },
+    "processes": [
+      {
+        "id": "desktop",
+        "role": "window",
+        "program": "{repo}/trial/programs/electron/Slop Factory.exe",
+        "args": ["--remote-debugging-port={debug}"],
+        "env": { "T3CODE_HOME": "{home}" }
+      }
+    ],
+    "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
+    "ui": {
+      "kind": "cdp",
+      "debug": "http://127.0.0.1:{debug}",
+      "listSelector": "[data-thread-item]",
+      "messageSelector": "[data-message-id]",
+      "longSelector": "[data-thread-item$='bench-long']"
+    },
+    "programSize": { "installation": ["{repo}/trial/programs/electron"] },
+    "pending": "Configure the packaged app's isolated data, port, backend PID and authenticated measurement interface."
+  },
+  "rust-only": {
+    "label": "Rust only",
+    "mode": "release",
+    "ports": { "server": 15071, "web": 15071, "debug": 15073 },
+    "processes": [
+      {
+        "id": "desktop",
+        "role": "window",
+        "program": "{repo}/trial/programs/rust-only/slop-factory.exe",
+        "args": ["--data-dir", "{data}", "--port", "{server}"]
+      }
+    ],
+    "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
+    "ui": {
+      "kind": "http",
+      "ready": "http://127.0.0.1:{debug}/list-visible",
+      "open": "http://127.0.0.1:{debug}/open-long",
+      "state": "http://127.0.0.1:{debug}/long-visible"
+    },
+    "programSize": { "installation": ["{repo}/trial/programs/rust-only"] },
+    "pending": "Configure the native app's isolated data, port and visible-state measurement interface."
+  }
+}
