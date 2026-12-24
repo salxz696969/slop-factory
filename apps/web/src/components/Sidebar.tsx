@@ -282,10 +282,11 @@ import {
 import {
   SidebarStatusGroupHeader,
   sidebarStatusGroupBackdropClassName,
+  sidebarStatusGroupLabel,
   sidebarStatusGroupRowId,
 } from "./sidebar/SidebarStatusGroupHeader";
+import { openThreadSwitcher } from "./recentThreads/recentThreadVisitsStore";
 import {
-  adjacentStatusGroupThread,
   groupSidebarThreadsByStatus,
   resolveSidebarGroupShortcut,
   type SidebarStatusGroupId,
@@ -391,7 +392,6 @@ function SidebarSortableContext({
 }
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
-const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
@@ -1617,15 +1617,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (first && routeStatusGroupId !== id)
       void navigateToThread(scopeThreadRef(first.environmentId, first.id));
   });
-  const cycleStatusGroup = useStableCallback((direction: "previous" | "next") => {
+  const switchThread = useStableCallback((event: KeyboardEvent, backwards: boolean) => {
     const group = statusGroups.find((candidate) => candidate.id === selectedStatusGroupId);
-    const next = adjacentStatusGroupThread({
-      threads: group?.threads ?? EMPTY_THREADS,
-      openThreadKey: routeRowThreadKey,
-      direction,
-      keyOf: threadShellKey,
+    const groupKeys = group?.threads.map(threadShellKey) ?? [];
+    // With nowhere to go in the group, offer the threads of every group.
+    const inGroup = groupKeys.some((key) => key !== routeRowThreadKey);
+    openThreadSwitcher(event, backwards, {
+      keys: inGroup
+        ? groupKeys
+        : statusGroups.flatMap((candidate) => candidate.threads.map(threadShellKey)),
+      heading: inGroup ? messages(sidebarStatusGroupLabel(selectedStatusGroupId)) : null,
     });
-    if (next) void navigateToThread(scopeThreadRef(next.environmentId, next.id));
   });
 
   const navigateToDraft = (draftId: DraftId, state?: HistoryState) => {
@@ -3359,7 +3361,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.preventDefault();
         event.stopPropagation();
         if (groupShortcut.kind === "select") selectStatusGroup(groupShortcut.id);
-        else cycleStatusGroup(groupShortcut.direction);
+        else switchThread(event, groupShortcut.direction === "previous");
         return;
       }
       const command = resolveShortcutCommand(event, keybindings, {
@@ -3410,7 +3412,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       window.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
-    cycleStatusGroup,
+    switchThread,
     draftIdByRowKey,
     keybindings,
     navigateToDraft,

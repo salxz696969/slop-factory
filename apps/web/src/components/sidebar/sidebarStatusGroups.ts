@@ -77,20 +77,6 @@ export function groupSidebarThreadsByStatus(input: {
   });
 }
 
-/** The next or previous thread of a group. It loops, and starts at an end from outside the group. */
-export function adjacentStatusGroupThread(input: {
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly openThreadKey: string | null;
-  readonly direction: "previous" | "next";
-  readonly keyOf: (thread: EnvironmentThreadShell) => string;
-}): EnvironmentThreadShell | null {
-  const { threads, direction } = input;
-  const open = threads.findIndex((thread) => input.keyOf(thread) === input.openThreadKey);
-  if (open === -1) return threads.at(direction === "next" ? 0 : -1) ?? null;
-  const step = direction === "next" ? 1 : -1;
-  return threads[(open + step + threads.length) % threads.length] ?? null;
-}
-
 export type SidebarGroupShortcut =
   | { readonly kind: "select"; readonly id: SidebarStatusGroupId }
   | { readonly kind: "cycle"; readonly direction: "previous" | "next" };

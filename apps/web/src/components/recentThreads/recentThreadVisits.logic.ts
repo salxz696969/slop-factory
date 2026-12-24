@@ -1,5 +1,20 @@
 export const RECENT_THREAD_LIMIT = 10;
 
+const GROUP_THREAD_LIMIT = 30;
+
+/** A sidebar group's threads: the visited ones first, most recent on top, then the rest in order. */
+export function recentGroupThreads(
+  visits: readonly string[],
+  groupKeys: readonly string[],
+  visibleKeys: ReadonlySet<string>,
+): readonly string[] {
+  const group = new Set(groupKeys.filter((key) => visibleKeys.has(key)));
+  return [...new Set([...visits.filter((key) => group.has(key)), ...group])].slice(
+    0,
+    GROUP_THREAD_LIMIT,
+  );
+}
+
 interface RecentThreadFillCandidate {
   readonly key: string;
   readonly recentUse: number;

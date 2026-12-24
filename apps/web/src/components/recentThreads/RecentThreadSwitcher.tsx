@@ -57,11 +57,13 @@ import {
   type SwitcherOpen,
   type SwitcherResult,
 } from "./recentThreadSwitcher.logic";
-import { recentThreadList } from "./recentThreadVisits.logic";
+import { recentGroupThreads, recentThreadList } from "./recentThreadVisits.logic";
 import {
   readThreadVisits,
   recordThreadVisit,
   setRecentThreadSwitcherOpen,
+  setThreadSwitcherOpener,
+  type ThreadSwitcherSource,
 } from "./recentThreadVisitsStore";
 
 const SHOW_DELAY_MS = 200;
@@ -71,6 +73,7 @@ interface SwitcherView {
   readonly open: SwitcherOpen;
   // Read once, when the switcher opens.
   readonly now: string;
+  readonly heading: string | null;
 }
 
 type Dispatch = (event: SwitcherEvent) => void;
@@ -117,8 +120,12 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
-    view = result.state === null ? null : { open: result.state, now };
+  const apply = (
+    result: SwitcherResult,
+    now = view?.now ?? "",
+    heading = view?.heading ?? null,
+  ) => {
+    view = result.state === null ? null : { open: result.state, now, heading };
     setRecentThreadSwitcherOpen(view !== null);
     for (const listener of listeners) listener();
     if (view === null) {
@@ -136,14 +143,21 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     if (view !== null) apply(updateSwitcher(view.open, event));
   };
 
-  const readList = (backwards: boolean) => {
-    const { keys, ownCount } = recentThreadList(readThreadVisits(), openableThreadKeys(), () =>
-      registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
-        key: threadKeyOf(thread),
-        // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
-        recentUse: threadRecentUse(threadSearchRecency(thread)),
-      })),
-    );
+  const readList = (backwards: boolean, source: ThreadSwitcherSource | null) => {
+    const { keys, ownCount } =
+      source === null
+        ? recentThreadList(readThreadVisits(), openableThreadKeys(), () =>
+            registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
+              key: threadKeyOf(thread),
+              // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
+              recentUse: threadRecentUse(threadSearchRecency(thread)),
+            })),
+          )
+        : {
+            keys: recentGroupThreads(readThreadVisits(), source.keys, openableThreadKeys()),
+            // Going backwards starts at the end of the group, visited or not.
+            ownCount: 0,
+          };
     // The first row is covered unless the window is on its thread. The latest location already
     // names a switch that has not resolved yet, so a quick second tap sees where the first went.
     const firstRef = keys[0] === undefined ? null : parseScopedThreadKey(keys[0]);
@@ -167,22 +181,33 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     return true;
   };
 
-  const open = (event: KeyboardEvent, backwards: boolean) => {
+  const open = (
+    event: KeyboardEvent,
+    backwards: boolean,
+    source: ThreadSwitcherSource | null = null,
+  ) => {
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
     takeEvent(event);
-    const list = readList(backwards);
+    // The sidebar can hear the key before the open list does.
+    if (view !== null) {
+      dispatch({ type: "tab", backwards });
+      return;
+    }
+    const list = readList(backwards, source);
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {
       const target = tapTarget(list.keys, list.options);
       if (target !== null) navigateTo(target);
       return;
     }
-    apply(openSwitcher(list.keys, list.options), new Date().toISOString());
+    apply(openSwitcher(list.keys, list.options), new Date().toISOString(), source?.heading ?? null);
     if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
     releaseKeys = registerCommands({}, { capture: true, onKeyDown });
-    showTimer = setTimeout(() => dispatch({ type: "show" }), SHOW_DELAY_MS);
+    // Ctrl+Tab shows its list at once, as VS Code does.
+    if (source !== null) dispatch({ type: "show" });
+    else showTimer = setTimeout(() => dispatch({ type: "show" }), SHOW_DELAY_MS);
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
@@ -216,10 +241,12 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
         },
       ),
     ];
+    setThreadSwitcherOpener(open);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", onBlur);
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => {
+      setThreadSwitcherOpener(null);
       for (const dispose of disposers) dispose();
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
@@ -242,7 +269,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   return { subscribe, getSnapshot: () => view, dispatch };
 }
 
-/** With a Ctrl shortcut, a tap switches threads and a hold shows the list. */
+/** Ctrl+Tab lists the sidebar's threads while Ctrl is held. Letting go opens the marked one. */
 export function RecentThreadSwitcher() {
   const router = useRouter();
   const registry = use(RegistryContext);
@@ -295,7 +322,7 @@ function RecentThreadList(props: {
       >
         <div className="flex min-h-0 flex-col p-2">
           <CommandListHeading id={headingId}>
-            <T>Recent threads</T>
+            {props.view.heading ?? <T>Recent threads</T>}
           </CommandListHeading>
           <div
             role="listbox"

@@ -38,6 +38,10 @@ const GROUPS = {
   },
 } as const;
 
+export function sidebarStatusGroupLabel(id: SidebarStatusGroupId) {
+  return GROUPS[id].label;
+}
+
 /** The group's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarStatusGroupRowId(id: SidebarStatusGroupId) {
   return `status-group:${id}`;
