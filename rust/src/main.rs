@@ -13,6 +13,7 @@ mod extra;
 mod files;
 mod home;
 mod media;
+mod message_search;
 mod paths;
 mod preferences;
 mod registry;
