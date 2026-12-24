@@ -7,7 +7,7 @@ Job in `trial/COMPARE-JOB.md`, on branch `cloud/rust-compare`. Item 3 (measuring
 Setup: `npm i node@26.15.1 vite-plus@1.9.0` in a folder outside the repo, both on `PATH`, then `CI=true vp i`, and `cargo build --release` in `rust/`. Then:
 
 ```sh
-trial/compare/sandbox.sh node trial/compare/run.mjs            # everything, about 7 minutes
+trial/compare/sandbox.sh node trial/compare/run.mjs            # everything, about 8 minutes
 trial/compare/sandbox.sh node trial/compare/run.mjs 07- 13-    # some files of trial/compare/steps
 trial/compare/sandbox.sh node trial/compare/serve.mjs          # stays open, for small scripts of your own
 ```
@@ -21,4 +21,6 @@ What is left out: ids, times, ports, folder names, the clock, memory and CPU in 
 
 ## State
 
-Rust server of `5e121438` compared. Next: what stands under "Not compared yet" in the list, then again after each merge of `cloud/rust-app`.
+Rust server of `10e80020` compared with every file in `steps/`. All of it ends without `FAILED`. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
+
+When a step finds nothing, look at its picture once. `19-edit` first stopped at a question on the screen and so looked the same on both.
