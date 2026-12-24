@@ -46,7 +46,11 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  MENU_ACTION_CHANNEL,
+  QUIT_SHORTCUT_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
@@ -947,6 +951,25 @@ describe("DesktopWindow", () => {
         yield* Effect.promise(() => Promise.resolve());
 
         assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
+
+        // A plain click is the renderer's to open; a modified one still leaves the app.
+        openHandler({
+          url: "https://example.com/plain",
+          disposition: "foreground-tab",
+        } as Electron.HandlerDetails);
+        openHandler({
+          url: "https://example.com/ctrl",
+          disposition: "background-tab",
+        } as Electron.HandlerDetails);
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(fakeWindow.send.mock.lastCall, [
+          MENU_ACTION_CHANNEL,
+          "open-link:https://example.com/plain",
+        ]);
+        assert.deepEqual(openedExternalUrls, [
+          "https://example.com/docs",
+          "https://example.com/ctrl",
+        ]);
 
         // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
         const popout = {

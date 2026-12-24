@@ -1,3 +1,4 @@
+import { isElectron } from "./env";
 import { hideFeatures } from "./hiddenFeatures";
 import {
   getClientSettings,
@@ -7,8 +8,7 @@ import {
 } from "./hooks/useSettings";
 import { getThemeSnapshot, setTheme } from "./hooks/useTheme";
 import { telemetryFleet } from "./lib/telemetryFleet";
-import { openFileInEditor } from "./openFileInEditor";
-import { dropHiddenRightPanelSurfaces, openFilesOutsideRightPanel } from "./rightPanelStore";
+import { dropHiddenRightPanelSurfaces } from "./rightPanelStore";
 
 const FIXED_SETTINGS = {
   snapShotEnabled: false,
@@ -18,6 +18,9 @@ const FIXED_SETTINGS = {
   proactivePanelsEnabled: false,
   // Its switch was on the hidden Labs page.
   threadPopoutWindowsEnabled: true,
+  fileLinkOpenTarget: "panel",
+  // A page outside the desktop app has no in-app browser and opens links itself.
+  ...(isElectron ? { browserLinkTarget: "app" as const } : {}),
 } as const;
 
 /**
@@ -27,25 +30,21 @@ const FIXED_SETTINGS = {
 export function turnOffRemovedFeatures(): void {
   // Take a name off this list to bring its feature back.
   hideFeatures([
-    "browser",
     "devices",
     "diagnostics",
-    "diff",
-    "files",
     "issues",
     "labs",
     "language",
+    "linkedItems",
     "otherComputers",
+    "panelTerminal",
     "projectFolders",
-    "pullRequests",
     "reviewGuides",
     "settingsPages",
     "subagents",
-    "terminal",
     "workflows",
   ]);
   dropHiddenRightPanelSurfaces();
-  openFilesOutsideRightPanel(openFileInEditor);
 
   const { theme, appearanceMode } = getThemeSnapshot();
   if (theme !== "system" && theme !== "light" && theme !== "dark") setTheme(appearanceMode);

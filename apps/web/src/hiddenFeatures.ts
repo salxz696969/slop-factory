@@ -7,7 +7,11 @@ export type HideableFeature =
   | "issues"
   | "labs"
   | "language"
+  /** The menu entries for a thread's linked pull requests. A badge with several still opens them. */
+  | "linkedItems"
   | "otherComputers"
+  /** Terminal tabs in the right panel. The terminal below the chat is "terminal". */
+  | "panelTerminal"
   | "projectFolders"
   | "pullRequests"
   | "reviewGuides"
@@ -33,22 +37,22 @@ const SETTING_FEATURES: Readonly<Record<string, HideableFeature>> = {
   "diagnostics-section": "diagnostics",
   "agent-feedback": "diagnostics",
   "compact-idle-threads": "settingsPages",
-  "file-links": "files",
-  "file-link-open-target": "files",
-  "follow-change-request-templates": "pullRequests",
+  "file-links": "settingsPages",
+  "file-link-open-target": "settingsPages",
+  "follow-change-request-templates": "settingsPages",
   "host-request-notifications": "otherComputers",
   "issue-trackers": "issues",
   "mcp-url": "settingsPages",
-  "preview-tunnel": "browser",
+  "preview-tunnel": "settingsPages",
   "provider-auto-update": "settingsPages",
   "provider-health-check-interval": "settingsPages",
-  "pull-request-merge-method": "pullRequests",
-  "remove-agent-credits-on-merge": "pullRequests",
+  "pull-request-merge-method": "settingsPages",
+  "remove-agent-credits-on-merge": "settingsPages",
   "review-guides": "reviewGuides",
   "review-guide-model": "reviewGuides",
   "review-guide-instructions": "reviewGuides",
-  "terminal-close-confirmation": "terminal",
-  "terminal-font": "terminal",
+  "terminal-close-confirmation": "settingsPages",
+  "terminal-font": "settingsPages",
   "text-generators": "settingsPages",
   "usage-providers": "settingsPages",
 };

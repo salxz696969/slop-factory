@@ -488,7 +488,7 @@ const SURFACE_FEATURES: Partial<Record<RightPanelKind, HideableFeature>> = {
   "pull-request": "pullRequests",
   "pull-requests": "pullRequests",
   subagents: "subagents",
-  terminal: "terminal",
+  terminal: "panelTerminal",
   issue: "issues",
 };
 
@@ -496,15 +496,6 @@ const SURFACE_FEATURES: Partial<Record<RightPanelKind, HideableFeature>> = {
 const isHiddenSurface = (surface: RightPanelSurface): boolean =>
   isFeatureHidden(SURFACE_FEATURES[surface.kind]) &&
   !(surface.kind === "file" && surface.attachment !== undefined);
-
-let openFileOutside: RightPanelStoreState["openFile"] | null = null;
-
-/** Sends project files to `open` while the file viewer is hidden. */
-export function openFilesOutsideRightPanel(
-  open: (ref: ScopedThreadRef, path: string, line: number | undefined) => unknown,
-): void {
-  openFileOutside = (ref, path, line) => void open(ref, path, line);
-}
 
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
@@ -1274,10 +1265,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }));
         }),
       openFile: (ref, requestedPath, line, tabMode = "kept") => {
-        if (openFileOutside !== null && isFeatureHidden("files")) {
-          openFileOutside(rightPanelHostRef(ref), requestedPath, line);
-          return;
-        }
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {

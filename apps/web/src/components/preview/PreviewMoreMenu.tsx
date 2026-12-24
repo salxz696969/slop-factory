@@ -1,5 +1,4 @@
-import type { DesktopPreviewColorScheme } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -8,37 +7,21 @@ import {
   MenuItem,
   MenuPopup,
   MenuShortcut,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuGroup,
   MenuGroupLabel,
   MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
-const COLOR_SCHEME_OPTIONS: ReadonlyArray<{
-  value: DesktopPreviewColorScheme;
-  label: string | Msg;
-}> = [
-  { value: "system", label: msg({ context: "color scheme" })`System` },
-  { value: "light", label: msg({ context: "color scheme" })`Light` },
-  { value: "dark", label: msg({ context: "color scheme" })`Dark` },
-];
-
 export interface PreviewMoreMenuActions {
   readonly hardReload: () => void;
-  readonly setColorScheme: (colorScheme: DesktopPreviewColorScheme) => void;
   readonly zoomIn: () => void;
   readonly zoomOut: () => void;
   readonly resetZoom: () => void;
   readonly clearCookies: () => void;
   readonly clearCache: () => void;
   readonly openDevTools?: () => void;
-  readonly toggleNativePictureInPicture?: () => void;
   readonly find?: () => void;
 }
 
@@ -46,13 +29,10 @@ interface Props {
   enabled: boolean;
   actions: PreviewMoreMenuActions;
   zoomFactor: number;
-  colorScheme: DesktopPreviewColorScheme;
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
-  nativePictureInPicture: boolean;
   profileName: string | undefined;
   findShortcutLabel?: string | null;
-  move?: { readonly label: string; readonly onMove: () => void };
 }
 
 const MenuTriggerButton = () => {
@@ -81,16 +61,12 @@ export function PreviewMoreMenu({
   enabled,
   actions,
   zoomFactor,
-  colorScheme,
   deviceToolbarVisible,
   onToggleDeviceToolbar,
-  nativePictureInPicture,
   profileName,
   findShortcutLabel,
-  move,
 }: Props) {
   const gt = useGT();
-  const m = useMessages();
   const zoomLabel = `${Math.round(zoomFactor * 100)}%`;
   const disabled = !enabled;
   return (
@@ -111,34 +87,12 @@ export function PreviewMoreMenu({
             <T>Open DevTools</T>
           </MenuItem>
         ) : null}
-        {actions.toggleNativePictureInPicture ? (
-          <MenuItem onClick={actions.toggleNativePictureInPicture} disabled={disabled}>
-            {nativePictureInPicture
-              ? gt`Close separate preview window`
-              : gt`Open separate preview window`}
+        {/* An agent can give a tab a phone's size, which only this undoes. */}
+        {deviceToolbarVisible ? (
+          <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
+            <T>Hide device toolbar</T>
           </MenuItem>
         ) : null}
-        {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
-        <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
-          {deviceToolbarVisible ? gt`Hide device toolbar` : gt`Show device toolbar`}
-        </MenuItem>
-        <MenuSub>
-          <MenuSubTrigger disabled={disabled}>
-            <T>Appearance</T>
-          </MenuSubTrigger>
-          <MenuSubPopup>
-            <MenuRadioGroup
-              value={colorScheme}
-              onValueChange={(value) => actions.setColorScheme(value as DesktopPreviewColorScheme)}
-            >
-              {COLOR_SCHEME_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.value} value={option.value}>
-                  {m(option.label)}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuSubPopup>
-        </MenuSub>
         <MenuSeparator />
         <MenuItem
           closeOnClick={false}

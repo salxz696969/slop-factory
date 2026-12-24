@@ -21,7 +21,6 @@ import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { connectPairing } from "../../connection/onboarding";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
-import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -37,6 +36,7 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { threadRefOfRoute } from "./threadRefOfRoute";
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
 const externalClick = {
@@ -55,15 +55,6 @@ const projectsSettled = (): Promise<void> =>
       Effect.asVoid,
     ),
   );
-
-function routeThreadRef(routeParams: Record<string, string | undefined>): ScopedThreadRef | null {
-  const target = resolveThreadRouteTarget(routeParams);
-  if (target === null) return null;
-  if (target.kind === "server") return target.threadRef;
-  const session = useComposerDraftStore.getState().getDraftSession(target.draftId);
-  if (!session || session.promotedTo) return null;
-  return scopeThreadRef(session.environmentId, session.threadId);
-}
 
 /**
  * HTML files are served by this machine's environment, so only its threads can
@@ -185,7 +176,7 @@ export function DesktopWebLinkCoordinator() {
       return;
     }
     const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
-    const activeThreadRef = routeThreadRef(routeParams);
+    const activeThreadRef = threadRefOfRoute(resolveThreadRouteTarget(routeParams));
     const threadRef =
       threadShowingBrowser(activeThreadRef, isFile ? primaryEnvironmentId : null) ??
       (await startThread(

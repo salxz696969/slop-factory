@@ -287,12 +287,12 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const PALETTE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
   "find-in-browser-page": "browser",
-  "action:link-pull-request": "pullRequests",
-  "action:open-thread-pull-requests": "pullRequests",
+  "action:link-pull-request": "linkedItems",
+  "action:open-thread-pull-requests": "linkedItems",
   "action:open-thread-subagents": "subagents",
   "action:toggle-boring-sidebar": "projectFolders",
   "action:project-settings": "settingsPages",
-  "action:port-forwards": "browser",
+  "action:port-forwards": "otherComputers",
 };
 /** F6 and Shift+F6 still move between the areas. */
 const REMOVED_PALETTE_ACTIONS: ReadonlySet<string> = new Set([
