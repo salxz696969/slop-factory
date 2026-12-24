@@ -240,9 +240,16 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
     alive
 }
 
+/// A file was not saved, because it is not what it was when it was read.
+pub const CHANGED_ON_DISK: &str = "Another program changed the file.";
+
 /// The words for a person out of a failed answer.
 fn reason(cause: &Value) -> String {
     let first = cause.get(0).unwrap_or(cause);
+    // Its message names only the file and the folder.
+    if first.pointer("/error/failure").is_some_and(|failure| failure == "changed_on_disk") {
+        return CHANGED_ON_DISK.into();
+    }
     ["/error/message", "/error/detail", "/defect/message", "/defect", "/error/_tag"]
         .iter()
         .find_map(|path| first.pointer(path)?.as_str())

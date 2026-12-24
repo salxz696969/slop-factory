@@ -83,6 +83,8 @@ pub enum Topic {
         query: String,
         everywhere: bool,
     },
+    /// A file that the person changed.
+    Saved(String),
     /// A new side chat of the thread `parent`, with what to say there.
     Side {
         id: String,
@@ -545,6 +547,7 @@ impl App {
                 Err(problem) => self.say(format!("The thread did not go back. {problem}")),
             },
             (Some(Topic::Search { query, everywhere }), outcome) => self.hear_search(query, everywhere, outcome),
+            (Some(Topic::Saved(path)), outcome) => self.file_saved(&path, outcome),
             (Some(Topic::Side { id, parent, text }), outcome) => match outcome {
                 Ok(_) => self.side_started(&id, &parent, &text),
                 Err(problem) => self.say(format!("The side chat did not start. {problem}")),

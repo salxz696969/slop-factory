@@ -13,6 +13,7 @@ mod clock;
 mod composer;
 mod dialogs;
 mod diff;
+mod edit;
 mod highlight;
 mod inside;
 mod limits;

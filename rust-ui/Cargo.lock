@@ -3139,6 +3139,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "slop-factory-server",
  "tokio",
  "tokio-tungstenite 0.28.0",

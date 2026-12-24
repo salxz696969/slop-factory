@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
+use crate::edit::Edit;
 use crate::highlight;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
@@ -70,6 +71,8 @@ pub struct Viewers {
     searched: String,
     found: Vec<Entry>,
     files: HashMap<String, Content>,
+    /// Files that can be changed, by their path.
+    pub edits: HashMap<String, Edit>,
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
     as_source: BTreeSet<String>,
@@ -210,6 +213,10 @@ impl App {
         self.ask("projects.listEntries", payload, Topic::Folder(path.to_owned()));
     }
 
+    pub fn reload_file(&mut self, path: &str) {
+        self.load_file(path);
+    }
+
     fn load_file(&mut self, path: &str) {
         if is_picture(path) {
             self.load_picture(
@@ -292,6 +299,9 @@ impl App {
     }
 
     pub fn hear_file(&mut self, path: String, outcome: Result<Value, String>) {
+        let whole = outcome.as_ref().ok().filter(|answer| answer["truncated"] != true && answer["readOnly"] != true);
+        let whole = whole.and_then(|answer| answer["contents"].as_str()).filter(|text| !text.contains('\0'));
+        self.refresh_edit(&path, whole);
         let content = match outcome {
             Ok(answer) => match answer["contents"].as_str() {
                 Some(text) if text.contains('\0') => Content::Problem("This file is not text.".into()),
@@ -516,6 +526,11 @@ impl App {
             {
                 self.viewers.as_source.insert(path.to_owned());
             }
+        }
+        if (!markdown || as_source)
+            && self.edit_view(ui, area.with_max_x(area.right() - if markdown { 28.0 } else { 0.0 }), path)
+        {
+            return;
         }
         match self.viewers.files.get(path) {
             Some(Content::Code { text, .. }) if markdown && !as_source => {
