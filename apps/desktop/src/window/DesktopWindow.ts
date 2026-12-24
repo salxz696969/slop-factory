@@ -63,8 +63,6 @@ import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
 
-const WINDOWS_TITLEBAR_HEIGHT = 40;
-
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
   { cause: Schema.Defect() },
@@ -103,9 +101,6 @@ function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   });
 }
 
-const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
-const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
@@ -117,7 +112,7 @@ const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -9, -102, -105, 
 
 type WindowTitleBarOptions = Pick<
   Electron.BrowserWindowConstructorOptions,
-  "titleBarOverlay" | "titleBarStyle" | "trafficLightPosition"
+  "accentColor" | "titleBarStyle" | "trafficLightPosition"
 >;
 
 type DesktopWindowRuntimeServices =
@@ -469,32 +464,20 @@ function getWindowTitleBarOptions(
     };
   }
 
-  return {
-    titleBarStyle: "hidden",
-    titleBarOverlay: {
-      color: TITLEBAR_COLOR,
-      height: platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
-      symbolColor: shouldUseDarkColors ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR,
-    },
-  };
+  // A normal title bar in the color of the page, like the browser version's window.
+  return { accentColor: getInitialWindowBackgroundColor(shouldUseDarkColors) };
 }
 
 function syncWindowAppearance(
   window: Electron.BrowserWindow,
-  hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
-    if (window.isDestroyed()) {
-      return;
-    }
-
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
-    const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
-    if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
-      window.setTitleBarOverlay(titleBarOverlay);
-    }
+    if (window.isDestroyed()) return;
+    const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
+    window.setBackgroundColor(background);
+    if (platform === "win32") window.setAccentColor(background);
   });
 }
 
@@ -631,7 +614,6 @@ export const make = Effect.gen(function* () {
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
       minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
       show: false,
-      autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       ...iconOption,
@@ -656,6 +638,8 @@ export const make = Effect.gen(function* () {
       return Option.none();
     }
 
+    // The menu is only there for its keys, and an auto-hidden one would still appear on Alt.
+    if (environment.platform !== "darwin") window.setMenuBarVisibility(false);
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
@@ -1595,12 +1579,11 @@ export const make = Effect.gen(function* () {
     }),
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-      yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
+      yield* electronWindow.syncAllAppearance((window) =>
+        syncWindowAppearance(window, shouldUseDarkColors, environment.platform),
       );
-      // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(popout, shouldUseDarkColors, environment.platform);
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

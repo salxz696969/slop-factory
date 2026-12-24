@@ -152,7 +152,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
-  --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
@@ -2020,17 +2019,12 @@ body {
   overflow-y: hidden;
   overscroll-behavior-y: none;
   padding-top: max(env(safe-area-inset-top), 0px);
-  padding-right: var(--desktop-window-right-resize-inset);
 }
 
 /* Pinch zoom pans the visual viewport only when scrolling chains out of every container, so
    containment (kept at scale 1 to stop rubber-banding) is released while zoomed. */
 :root[data-pinch-zoomed] :is(#root, #root *) {
   overscroll-behavior: auto;
-}
-
-.electron-windows {
-  --desktop-window-right-resize-inset: 6px;
 }
 
 /* App-chrome grain. Baked into each surface's own background (behind
@@ -2099,8 +2093,9 @@ code {
   --pele-critical: var(--destructive);
 }
 
-/* Window drag region (frameless titlebar) */
-.drag-region {
+/* Window drag region. Only a window that draws its buttons over the page has one; the app's own
+   windows have a normal title bar, as in the browser version. */
+.wco .drag-region {
   -webkit-app-region: drag;
 }
 

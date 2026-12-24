@@ -29,6 +29,8 @@ if ("refused" in options) {
   process.exit(1);
 }
 
+// Dark only, also for the title bar and before the page has loaded.
+Electron.nativeTheme.themeSource = "dark";
 process.env.T3CODE_HOME = options.dataDirectory;
 process.env.T3CODE_PORT = options.port;
 process.env.T3CODE_DISABLE_AUTO_UPDATE = "1";

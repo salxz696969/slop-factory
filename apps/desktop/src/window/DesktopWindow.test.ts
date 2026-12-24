@@ -141,6 +141,7 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setMenuBarVisibility: vi.fn(),
     setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
@@ -175,6 +176,7 @@ function makeFakeBrowserWindow() {
     setWindowButtonPosition: window.setWindowButtonPosition,
     setBackgroundThrottling: webContents.setBackgroundThrottling,
     setAutoHideCursor: window.setAutoHideCursor,
+    setMenuBarVisibility: window.setMenuBarVisibility,
     setFullScreen: window.setFullScreen,
     setOpacity: window.setOpacity,
     webContentsListeners,
@@ -265,7 +267,6 @@ function layerTest(input: {
   readonly platform?: NodeJS.Platform;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
-    readonly titleBarOverlay: boolean;
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
@@ -332,12 +333,8 @@ function layerTest(input: {
     destroyAll: input.destroyAll ?? Effect.void,
     syncAllAppearance: (sync) =>
       input.appearanceWindows === undefined
-        ? sync(input.window, { titleBarOverlay: true })
-        : Effect.forEach(
-            input.appearanceWindows,
-            ({ window, titleBarOverlay }) => sync(window, { titleBarOverlay }),
-            { discard: true },
-          ),
+        ? sync(input.window)
+        : Effect.forEach(input.appearanceWindows, ({ window }) => sync(window), { discard: true }),
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
   return DesktopWindow.layer.pipe(
@@ -1029,37 +1026,6 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
-  );
-
-  it.effect.each([
-    { platform: "linux" as const, expectedHeight: 52 },
-    { platform: "win32" as const, expectedHeight: 40 },
-  ])(
-    "sets titleBarOverlay height to $expectedHeight on $platform",
-    ({ platform, expectedHeight }) =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount: yield* Ref.make(0),
-          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-          platform,
-          createdWindowOptions,
-        });
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.createMain;
-        }).pipe(Effect.provide(layer));
-
-        assert.equal(createdWindowOptions.length, 1);
-        const overlay = createdWindowOptions[0]?.titleBarOverlay;
-        assert.isObject(overlay);
-        if (typeof overlay === "object") {
-          assert.equal(overlay.height, expectedHeight);
-        }
-      }),
   );
 
   it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>

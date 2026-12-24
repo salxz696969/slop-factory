@@ -85,7 +85,7 @@ import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadR
 /** The taskbar number: how many threads in this window wait for the user. */
 function withWaitingThreads(title: string): string {
   const { waitingThreads } = useAppWindowStore.getState();
-  return waitingThreads > 0 && !isElectron ? `(${waitingThreads}) ${title}` : title;
+  return waitingThreads > 0 ? `(${waitingThreads}) ${title}` : title;
 }
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
@@ -207,7 +207,8 @@ function startDocumentTitle(router: AppRouter): void {
             threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
           },
         }),
-        desktop: isElectron,
+        // The taskbar shows every window by this title, as it does for the browser version.
+        desktop: false,
       }),
     );
     // Projects change whenever any project does; most changes leave the title alone.
