@@ -3,8 +3,8 @@ import {
   getProjectFaviconResourceKey,
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
-import type { ProjectIconOverride, ThreadGroup } from "@t3tools/contracts";
-import { FolderCodeIcon, ListTreeIcon } from "lucide-react";
+import type { ProjectIconOverride } from "@t3tools/contracts";
+import { FolderCodeIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { createElement, lazy, Suspense, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -317,12 +317,4 @@ function ProjectFaviconImage({
 
 export function ProjectIconGlyph(props: { icon: ProjectIconOverride; className: string }) {
   return renderExplicitProjectIcon(props.icon, props.className);
-}
-
-export function ThreadGroupIcon(props: { icon: ThreadGroup["icon"]; className: string }) {
-  return props.icon ? (
-    <ProjectIconGlyph icon={props.icon} className={props.className} />
-  ) : (
-    <ListTreeIcon className={props.className} />
-  );
 }

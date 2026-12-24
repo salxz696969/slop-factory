@@ -24,6 +24,10 @@ The owner works in one copy and changes the other. Both run from source, because
 - **Make every change in the Dev folder.** Never edit, commit or run commands that write in `slop-factory-normal`: it reloads on save, and the owner is working in it.
 - **Update Slop Factory only when the owner asks.** Commit the Dev work to `main`, check that Dev starts, then run `C:/Users/User/.local/bin/slop-factory-update.ps1`. It queues that commit, and Slop Factory installs it the next time it is closed and opened. `-Cancel` removes a queued update.
 - **To undo an update,** `%LOCALAPPDATA%/SlopFactory/before-update` holds the previous version number and a copy of the threads from just before it.
+- **Read the owner's ideas and activity** when they ask to improve the app. Both are in the data folder that holds `settings.json`: `~/.t3/dev` for Slop Factory, which the owner works in, and `~/.slop-factory-dev/userdata` for Slop Factory Dev.
+  - `ideas.md` is a checklist of what the owner wants, written with Alt+N. Change `- [ ]` to `- [x]` for each idea you finish, and leave every other line as it is. This is the one file agents may change in the data folder of `slop-factory-normal`.
+  - `activity/YYYY-MM.ndjson` shows what the owner uses: time per project, thread and panel, shortcuts, commands, files and sites. Only read it. Keep message text, typed text, full web addresses and secrets out of it.
+  - Never commit either one, quote them in a commit or send them anywhere: this repo is public.
 - **Start Dev** with its desktop shortcut or `vp run dev`. The Git-ignored `.env.local` gives it its own data and ports, so do not delete it.
 
 ## Updating from upstream

@@ -32,7 +32,6 @@ import {
 import type { EnvironmentThread, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type ChatFileAttachment,
@@ -1283,47 +1282,6 @@ export function shouldRefocusComposerOnWindowFocus(
       '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]',
     ) === null
   );
-}
-
-/** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */
-export function mergeDirectPreviewAnnotation(input: {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly fileCount: number;
-  readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly direct:
-    | {
-        readonly annotation: PreviewAnnotationPayload;
-        readonly image: ComposerImageAttachment | null;
-      }
-    | undefined;
-}): {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-} {
-  const { direct } = input;
-  if (!direct) return { images: input.images, previewAnnotations: input.previewAnnotations };
-  const imageAlreadyAttached =
-    direct.image !== null && input.images.some((image) => image.id === direct.image?.id);
-  const imageAppended =
-    direct.image !== null &&
-    !imageAlreadyAttached &&
-    input.images.length + input.fileCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
-  const images = direct.image && imageAppended ? [...input.images, direct.image] : input.images;
-  const previewAnnotations = input.previewAnnotations.some(
-    (annotation) => annotation.id === direct.annotation.id,
-  )
-    ? input.previewAnnotations
-    : [
-        ...input.previewAnnotations,
-        {
-          ...direct.annotation,
-          screenshot:
-            direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
-              ? { ...direct.annotation.screenshot, dataUrl: "" }
-              : null,
-        },
-      ];
-  return { images, previewAnnotations };
 }
 
 export { isThreadWokeUnseen } from "@t3tools/client-runtime/state/thread-settled";

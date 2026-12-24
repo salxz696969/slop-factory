@@ -46,7 +46,7 @@ export interface HeldIssuePage {
   readonly rereading: IssueListResult | null;
 }
 
-export function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "host">): string {
+function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "host">): string {
   return `${tracker.tracker} ${tracker.host.toLowerCase()}`;
 }
 
@@ -184,10 +184,6 @@ export function createIssuePageRereader() {
 /** The cursors of one tracker host, so its "Load more" leaves the other trackers where they are. */
 export function issueCursorsForHost(cursors: IssueListCursors, host: string): IssueListCursors {
   return Object.fromEntries(Object.entries(cursors).filter(([key]) => key.startsWith(`${host} `)));
-}
-
-export function issueMoreFailureForHost(page: HeldIssuePage, host: string): string | null {
-  return Object.entries(issueCursorsForHost(page.moreFailures, host))[0]?.[1] ?? null;
 }
 
 /**

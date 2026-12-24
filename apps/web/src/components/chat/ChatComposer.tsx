@@ -422,6 +422,7 @@ import {
   parseShellCommandPrompt,
 } from "@t3tools/shared/shellCommand";
 import { ShellCommandRunBar } from "./ShellCommandRunBar";
+import { logActivity } from "../../activity/activityLog";
 import { runShellCommand, useShellCommandRuns } from "./shellCommandRuns";
 
 /** `$`, `@` and `/` are the shell's own characters in a `!` command. A `#` is plain text. */
@@ -649,10 +650,6 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    directAnnotation?: {
-      annotation: PreviewAnnotationPayload;
-      image: ComposerImageAttachment | null;
-    },
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
@@ -3002,7 +2999,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             })
           : "auto",
         "foreground",
-        undefined,
         {
           prompt: message,
           sendContext: {
@@ -3062,6 +3058,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!typedSince) writePrompt(typedPrompt);
       };
       if (typedPrompt !== null) writePrompt("");
+      logActivity({ type: "command", name: "shell-command" });
       const outcome = await settlePromise(() =>
         runShellCommand({ composerKey, environmentId, cwd: gitCwd, command }),
       );
@@ -3153,7 +3150,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
-            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
+            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, {
               prompt: transcribedText,
               sendContext: {
                 ...capturedSendContext,

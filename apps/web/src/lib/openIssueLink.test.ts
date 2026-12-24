@@ -5,9 +5,6 @@ const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
 const environmentId = EnvironmentId.make("env");
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/issue/issueListPreferences", () => ({
-  readIssueListPreferences: () => ({}),
-}));
 vi.mock("../rightPanelStore", () => ({
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));

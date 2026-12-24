@@ -27,6 +27,8 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
+  /** Holds focus on the area while waiting longer for the selector, so typing goes nowhere else. */
+  slow?: boolean;
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -128,6 +130,7 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const remember = (event: FocusEvent) => {
     cancelBusyRecovery();
+    if (holding && event.target !== holding) cancelRequest();
     if (event.target !== keyboardArea) unmarkKeyboardArea();
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
@@ -418,10 +421,12 @@ export function createWorkspaceFocusController(doc: Document) {
   let frame = 0;
   let deadline = 0;
   let cancelOnInput = false;
+  let holding: HTMLElement | undefined;
   let deferredRecovery: (() => void) | undefined;
   const observer = new MutationObserver(() => schedule());
   const cancelRequest = () => {
     pending = undefined;
+    holding = undefined;
     deferredRecovery = undefined;
     cancelOnInput = false;
     observer.disconnect();
@@ -431,8 +436,18 @@ export function createWorkspaceFocusController(doc: Document) {
   const schedule = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      if (!pending) return;
+      if (focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      else if (pending.slow && !holding) hold(pending.area);
     });
+  };
+  const hold = (name: string) => {
+    const area = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).find(
+      (element) => element.dataset.workspaceArea === name && isWorkspaceElementVisible(element),
+    );
+    if (!area) return;
+    area.focus({ preventScroll: true });
+    if (doc.activeElement === area) holding = area;
   };
   const request = (target: WorkspaceFocusTarget) => {
     const recovery = deferredRecovery;
@@ -447,13 +462,17 @@ export function createWorkspaceFocusController(doc: Document) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
+      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable", "disabled"],
     });
-    deadline = window.setTimeout(() => {
-      const recovery = deferredRecovery;
-      cancelRequest();
-      recovery?.();
-    }, 2000);
+    deadline = window.setTimeout(
+      () => {
+        const recovery = deferredRecovery;
+        cancelRequest();
+        if (target.slow) focus(target.area, target.restore);
+        recovery?.();
+      },
+      target.slow ? 10_000 : 2000,
+    );
     schedule();
   };
   const onUserInput = () => {
@@ -469,7 +488,11 @@ export function createWorkspaceFocusController(doc: Document) {
     onUserInput();
   };
   doc.addEventListener("pointerdown", onPointerDown, true);
-  doc.addEventListener("keydown", onUserInput, true);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (holding && doc.activeElement === holding && event.key !== "Tab") return;
+    onUserInput();
+  };
+  doc.addEventListener("keydown", onKeyDown, true);
 
   return {
     move: (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
@@ -485,7 +508,7 @@ export function createWorkspaceFocusController(doc: Document) {
       doc.removeEventListener("focusin", remember);
       doc.removeEventListener("focusout", recover);
       doc.removeEventListener("pointerdown", onPointerDown, true);
-      doc.removeEventListener("keydown", onUserInput, true);
+      doc.removeEventListener("keydown", onKeyDown, true);
     },
   };
 }
@@ -513,7 +536,9 @@ export function startWorkspaceFocus(): () => void {
         // The panel of a thread in its own window is in that window.
         const threadRef = parseScopedThreadKey(threadKey);
         const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
-        requestWorkspaceFocus({ area: "panel" }, view?.document);
+        const surface = next.surfaces.find((candidate) => candidate.id === next.activeSurfaceId);
+        if (surface?.kind === "preview") requestBrowserFocus(view?.document);
+        else requestWorkspaceFocus({ area: "panel" }, view?.document);
       }
     }
   });
@@ -542,6 +567,23 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string, doc?: D
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Document) {
   focusRequestVersion++;
   controllerOf(doc)?.request(target);
+}
+
+/** Focuses the open browser's page, or its address bar while no page is loaded. */
+export function requestBrowserFocus(doc?: Document) {
+  // The server's Chrome can take seconds to start, and neither takes keys before that.
+  requestWorkspaceFocus(
+    { area: "panel", selector: "[data-browser-focus]:enabled", slow: true },
+    doc,
+  );
+}
+
+/** Focuses the web page itself, after an address was entered. */
+export function requestBrowserPageFocus(doc?: Document) {
+  requestWorkspaceFocus(
+    { area: "panel", selector: "textarea[data-browser-focus]:enabled", slow: true },
+    doc,
+  );
 }
 
 export function requestWorkspaceContentFocus(doc?: Document) {

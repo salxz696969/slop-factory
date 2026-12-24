@@ -5,7 +5,6 @@ import { Atom } from "effect/reactivity";
 
 import { createThreadDialog } from "../components/chat/threadOverlayRetention";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
@@ -19,10 +18,6 @@ export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
       ) && get(threadHandoffEnvironment.start.permissionAtom(environmentId)),
   ).pipe(Atom.withLabel(`thread-handoff:available:${environmentId}`)),
 );
-
-export function readCanMoveThreads(environmentId: EnvironmentId): boolean {
-  return appAtomRegistry.get(canMoveThreadsAtom(environmentId));
-}
 
 export const threadHandoffDialog = createThreadDialog("thread-handoff:dialog-thread");
 export const openThreadHandoffDialog = threadHandoffDialog.open;

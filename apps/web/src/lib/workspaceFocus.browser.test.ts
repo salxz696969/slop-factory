@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { fakeTimers } from "../../test/render";
 import { createWorkspaceFocusController } from "./workspaceFocus";
 
@@ -330,5 +331,18 @@ describe("workspace area focus", () => {
     fixture.controller.request({ area: "pull-requests" });
     const list = fixture.area("pull-requests", 1);
     await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
+  });
+
+  it("holds typing in a slow area until its target is ready", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 1);
+    composer.button.focus();
+    fixture.controller.request({ area: "panel", selector: "input:enabled", slow: true });
+    await vi.waitFor(() => expect(document.activeElement).toBe(panel.element));
+    await userEvent.keyboard("a");
+    const address = document.createElement("input");
+    panel.element.append(address);
+    await vi.waitFor(() => expect(document.activeElement).toBe(address));
   });
 });

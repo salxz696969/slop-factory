@@ -6,7 +6,6 @@ import {
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
-import { base64Bytes } from "./base64";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
@@ -194,11 +193,6 @@ function dataUrlLength(blob: Blob): number {
   return (
     `data:${blob.type || "application/octet-stream"};base64,`.length + 4 * Math.ceil(blob.size / 3)
   );
-}
-
-export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): File {
-  const payload = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  return new File([base64Bytes(payload)], name, { type: mimeType });
 }
 
 function fileNameForMimeType(name: string, mimeType: string): string {

@@ -87,10 +87,10 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
-import { useActiveBrowserRecordingTabIds } from "~/browser/browserRecording";
 import { toastManager } from "~/components/ui/toast";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { requestBrowserPageFocus } from "~/lib/workspaceFocus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface Props {
@@ -159,7 +159,6 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
-  const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const previewState = useThreadPreviewState(threadRef);
   const recentHistoryEntries = useThreadRecentHistory(
@@ -217,6 +216,8 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
   const refreshDisabled = navStatus._tag === "Idle";
+  const pdfUrl =
+    navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
@@ -570,11 +571,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   );
   const pageOverlays = (
     <>
-      {runtimeTabId &&
-      desktopOverlay &&
-      !showEmptyState &&
-      !isUnreachable &&
-      !activeRecordingTabIds.has(runtimeTabId) ? (
+      {runtimeTabId && desktopOverlay && !showEmptyState && !isUnreachable ? (
         <AgentBrowserCursor
           tabId={runtimeTabId}
           zoomFactor={layoutZoomFactor}
@@ -605,12 +602,16 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
+        addressTakesFocus={showEmptyState || isUnreachable || pdfUrl !== null || !isServerTab}
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
-        onSubmit={(next) => void handleSubmitUrl(next)}
+        onSubmit={(next) => {
+          void handleSubmitUrl(next);
+          requestBrowserPageFocus(view.document);
+        }}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
@@ -679,11 +680,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={pdfUrl}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}

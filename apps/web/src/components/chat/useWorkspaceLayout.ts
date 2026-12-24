@@ -3,7 +3,11 @@ import { useRef } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
-import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import {
+  requestBrowserFocus,
+  requestWorkspaceContentFocus,
+  requestWorkspaceFocus,
+} from "../../lib/workspaceFocus";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { ChatColumnHandle } from "./ChatColumn";
@@ -54,7 +58,10 @@ export function useWorkspaceLayout(input: WorkspaceLayoutInput) {
 
   const toggleViewer = (showing: boolean, open: () => boolean | void) => {
     if (!showing) return open();
-    if (!isPreviewFocused(doc)) return requestWorkspaceFocus({ area: "panel" }, doc);
+    if (!isPreviewFocused(doc)) {
+      if (input.viewer?.kind === "preview") return requestBrowserFocus(doc);
+      return requestWorkspaceFocus({ area: "panel" }, doc);
+    }
     input.closeViewer();
     requestWorkspaceContentFocus(doc);
   };
