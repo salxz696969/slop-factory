@@ -194,7 +194,7 @@ fn done(result: Result<Value, Failure>) -> Response {
 }
 
 fn not_valid(reason: &str) -> Response {
-    let error = json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": reason, "traceId": "" });
+    let error = json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": reason, "traceId": crate::time::uuid() });
     json_response(StatusCode::BAD_REQUEST, error.to_string())
 }
 
@@ -273,7 +273,7 @@ async fn revoke_client(http: Http) -> Response {
     if http.session.is_none_or(|session| session.id == id) {
         let error = json!({
             "_tag": "EnvironmentOperationForbiddenError", "code": "operation_forbidden",
-            "reason": "current_session_revoke_not_allowed", "traceId": "",
+            "reason": "current_session_revoke_not_allowed", "traceId": crate::time::uuid(),
         });
         return json_response(StatusCode::FORBIDDEN, error.to_string());
     }
