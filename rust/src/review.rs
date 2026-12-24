@@ -1,7 +1,7 @@
 //! What changed in a project, for the review panel. Git does the comparing; nothing is written
 //! to the project or its repository.
 
-use crate::db::{Db, Failure};
+use crate::db::Failure;
 use crate::files::git;
 use crate::registry::{Outcome, Registry};
 use crate::rpc::{Reply, failed};
@@ -19,7 +19,7 @@ const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_UNTRACKED: usize = 5_000;
 const MAX_COMMITS: usize = 100;
 const STATUS_EVERY: Duration = Duration::from_secs(3);
-const TRUNCATED: &str = "\n\n[truncated]";
+pub const TRUNCATED: &str = "\n\n[truncated]";
 const DIFF: [&str; 10] = [
     "-c",
     "diff.suppressBlankEmpty=false",
@@ -41,26 +41,23 @@ const BINARY: &[&str] = &[
 pub fn register(registry: &mut Registry) {
     let files_read = "filesystem:read";
     registry.method("review.getBranchCommits", files_read, |call| async move {
-        Ok(commits(&call.app.db, &call.payload).await)
+        Ok(commits(&call.app, &call.payload).await)
     });
     registry.method(
         "review.getDiffFileContents",
         files_read,
         |call| async move {
             let data_dir = call.app.identity.data_dir.clone();
-            Ok(contents(&call.app.db, &data_dir, &call.payload).await)
+            Ok(contents(&call.app, &data_dir, &call.payload).await)
         },
     );
     registry.method("review.getDiffPreview", files_read, |call| async move {
-        Ok(preview(&call.app.db, &call.payload, crate::time::now()).await)
+        Ok(preview(&call.app, &call.payload, crate::time::now()).await)
     });
     registry.method(
         "subscribeVcsBranch",
         "orchestration:read",
-        |call| async move {
-            let branch = files::branch(&call.text("cwd")).await;
-            Ok(Ok(crate::rpc::stream(&call.reply, branch.to_string()).await))
-        },
+        |call| async move { subscribe_branch(&call.app, &call.text("cwd"), &call.reply).await },
     );
     registry.method(
         "subscribeVcsStatus",
@@ -71,17 +68,43 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
+async fn subscribe_branch(app: &App, cwd: &str, reply: &Reply) -> Outcome {
+    let mut changed = app.shared::<crate::branches::Changed>().watch();
+    let args = ["rev-parse", "--git-path", "HEAD"];
+    let head = line(Path::new(cwd), &args).await;
+    let head = head.map(|path| Path::new(cwd).join(path));
+    let (mut last, mut seen) = (Value::Null, None);
+    loop {
+        // Git writes this small file when another branch is chosen, so only it is read each time.
+        let now = head.as_ref().and_then(|head| std::fs::read(head).ok());
+        if last.is_null() || now != seen || head.is_none() {
+            seen = now;
+            let branch = files::branch(cwd).await;
+            if branch != last {
+                last = branch;
+                if !reply.chunk(&last.to_string()).await {
+                    return Ok(Ok("null".into()));
+                }
+            }
+        }
+        let _ = tokio::time::timeout(STATUS_EVERY, changed.changed()).await;
+    }
+}
+
 /// Looks again every few seconds, but only while someone watches this project.
 async fn subscribe_status(app: &App, cwd: &str, payload: &Value, reply: &Reply) -> Outcome {
     let mut last = Value::Null;
     let mut tag = "snapshot";
+    let mut changed = app.shared::<crate::branches::Changed>().watch();
     loop {
-        let mut state = match status(&app.db, cwd).await {
+        let start = std::time::Instant::now();
+        let mut state = match status(app, cwd).await {
             Ok(status) => status,
             Err(cause) if tag == "snapshot" => return Ok(Err(cause)),
             // Git can fail for a moment while something else changes the repository.
             Err(_) => last.clone(),
         };
+        let took = start.elapsed();
         if state != last {
             last = state.clone();
             if payload["omitWorkingTreeFiles"] == true {
@@ -97,18 +120,42 @@ async fn subscribe_status(app: &App, cwd: &str, payload: &Value, reply: &Reply) 
             }
             tag = "localUpdated";
         }
-        tokio::time::sleep(STATUS_EVERY).await;
+        // A large project takes longer to look at, so it is looked at less often.
+        let _ = tokio::time::timeout(STATUS_EVERY.max(took * 20), changed.changed()).await;
     }
 }
 
-struct Output {
-    text: String,
-    ok: bool,
-    truncated: bool,
+pub struct Output {
+    pub text: String,
+    pub ok: bool,
+    pub truncated: bool,
 }
 
 /// An index of its own for reading untracked files, removed afterwards.
-struct Index(PathBuf);
+pub struct Index(PathBuf);
+
+impl Index {
+    /// A copy of the project's index, so that Git knows which files are unchanged.
+    pub async fn copy_of(root: &Path) -> Result<Self, Failure> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("slop-review-{}-{number}", std::process::id());
+        let index = Index(std::env::temp_dir().join(name));
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&index.0)?;
+        let real = line(root, &["rev-parse", "--git-path", "index"])
+            .await
+            .ok_or("no index path")?;
+        let real = root.join(real);
+        if real.exists() {
+            tokio::fs::copy(real, index.0.join("index")).await?;
+        }
+        Ok(index)
+    }
+}
 
 impl Drop for Index {
     fn drop(&mut self) {
@@ -116,7 +163,7 @@ impl Drop for Index {
     }
 }
 
-async fn run(
+pub async fn run(
     cwd: &Path,
     index: Option<&Index>,
     args: &[&str],
@@ -162,13 +209,13 @@ async fn run(
     })
 }
 
-async fn line(cwd: &Path, args: &[&str]) -> Option<String> {
+pub async fn line(cwd: &Path, args: &[&str]) -> Option<String> {
     let output = run(cwd, None, args, None, MAX_FILE_BYTES).await.ok()?;
     let text = output.text.trim_end_matches(['\n', '\r']);
     (output.ok && !text.is_empty()).then(|| text.to_owned())
 }
 
-async fn exists(cwd: &Path, reference: &str) -> bool {
+pub async fn exists(cwd: &Path, reference: &str) -> bool {
     run(
         cwd,
         None,
@@ -178,47 +225,6 @@ async fn exists(cwd: &Path, reference: &str) -> bool {
     )
     .await
     .is_ok_and(|output| output.ok)
-}
-
-/// Whether a folder is in a project the app knows, or in a worktree that Git lists for one.
-async fn known(db: &Db, cwd: &str) -> bool {
-    let Ok(folder) = Path::new(cwd).canonicalize() else {
-        return false;
-    };
-    let roots = db
-        .read(|connection| {
-            let mut query = connection.prepare_cached(
-                "SELECT workspace_root FROM projection_projects
-                 WHERE deleted_at IS NULL",
-            )?;
-            let roots = query.query_map([], |row| row.get::<_, String>(0))?;
-            Ok(roots.collect::<Result<Vec<_>, _>>()?)
-        })
-        .await
-        .unwrap_or_else(|error| {
-            eprintln!("The projects could not be read: {error}");
-            Vec::new()
-        });
-    let within = |root: &Path| {
-        root.canonicalize()
-            .is_ok_and(|root| root.parent().is_some() && folder.starts_with(root))
-    };
-    if roots.iter().any(|root| within(Path::new(root))) {
-        return true;
-    }
-    for root in &roots {
-        let args = ["worktree", "list", "--porcelain", "-z"];
-        if let Ok(list) = run(Path::new(root), None, &args, None, MAX_LIST_BYTES).await
-            && list
-                .text
-                .split('\0')
-                .filter_map(|line| line.strip_prefix("worktree "))
-                .any(|worktree| within(Path::new(worktree)))
-        {
-            return true;
-        }
-    }
-    false
 }
 
 /// Adds the untracked files to a copy of the index, so Git compares them like any other file.
@@ -235,21 +241,7 @@ async fn with_untracked(root: &Path) -> Result<Option<Index>, Failure> {
     if paths.is_empty() {
         return Ok(None);
     }
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("slop-review-{}-{number}", std::process::id());
-    let index = Index(std::env::temp_dir().join(name));
-    let mut folder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder.create(&index.0)?;
-    let real = line(root, &["rev-parse", "--git-path", "index"])
-        .await
-        .ok_or("no index path")?;
-    let real = root.join(real);
-    if real.exists() {
-        tokio::fs::copy(real, index.0.join("index")).await?;
-    }
+    let index = Index::copy_of(root).await?;
     let args = [
         "-c",
         "core.splitIndex=false",
@@ -266,7 +258,7 @@ async fn with_untracked(root: &Path) -> Result<Option<Index>, Failure> {
     Ok(added.ok.then_some(index))
 }
 
-fn is_binary(path: &str) -> bool {
+pub fn is_binary(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|extension| BINARY.contains(&&*extension.to_string_lossy().to_lowercase()))
@@ -322,7 +314,7 @@ fn parse_stats(output: &str) -> Vec<Value> {
 }
 
 /// Leaves out the text of files such as PDFs that Git can take for text.
-fn without_binary(patch: &str) -> String {
+pub fn without_binary(patch: &str) -> String {
     let mut kept = String::with_capacity(patch.len());
     let mut lines = patch.split_inclusive('\n').peekable();
     let (mut header, mut skipping) = (false, false);
@@ -598,17 +590,17 @@ fn refused(cwd: &str, detail: &str) -> Value {
     }))
 }
 
-async fn repository(db: &Db, cwd: &str) -> Result<Option<PathBuf>, Value> {
-    if !known(db, cwd).await {
+async fn repository(app: &App, cwd: &str) -> Result<Option<PathBuf>, Value> {
+    if !crate::workspaces::knows(app, cwd).await {
         return Err(refused(cwd, "This folder is not in a project."));
     }
     let root = line(Path::new(cwd), &["rev-parse", "--show-toplevel"]).await;
     Ok(root.map(PathBuf::from))
 }
 
-pub async fn preview(db: &Db, input: &Value, now: String) -> Result<String, Value> {
+pub async fn preview(app: &App, input: &Value, now: String) -> Result<String, Value> {
     let cwd = input["cwd"].as_str().unwrap_or_default();
-    let sources = match repository(db, cwd).await? {
+    let sources = match repository(app, cwd).await? {
         Some(root) => sources(&root, input)
             .await
             .map_err(|error| refused(cwd, &error.to_string()))?,
@@ -617,9 +609,9 @@ pub async fn preview(db: &Db, input: &Value, now: String) -> Result<String, Valu
     Ok(json!({ "cwd": cwd, "generatedAt": now, "sources": sources }).to_string())
 }
 
-pub async fn commits(db: &Db, input: &Value) -> Result<String, Value> {
+pub async fn commits(app: &App, input: &Value) -> Result<String, Value> {
     let cwd = input["cwd"].as_str().unwrap_or_default();
-    let Some(root) = repository(db, cwd).await? else {
+    let Some(root) = repository(app, cwd).await? else {
         return Ok(json!({ "commits": [], "truncated": false }).to_string());
     };
     let wrong = |error: Failure| refused(cwd, &error.to_string());
@@ -652,11 +644,11 @@ pub async fn commits(db: &Db, input: &Value) -> Result<String, Value> {
 }
 
 /// Both versions of one file, so the panel can show the lines between the changes.
-pub async fn contents(db: &Db, data_dir: &Path, input: &Value) -> Result<String, Value> {
+pub async fn contents(app: &App, data_dir: &Path, input: &Value) -> Result<String, Value> {
     let text = |name: &str| input[name].as_str();
     let cwd = text("cwd").unwrap_or_default();
     let wrong = |detail: &str| refused(cwd, detail);
-    let root = repository(db, cwd)
+    let root = repository(app, cwd)
         .await?
         .ok_or_else(|| wrong("This folder has no Git repository."))?;
     let at = async |commit: &str, path: &str| {
@@ -722,9 +714,9 @@ fn totals(files: &Value) -> (u64, u64) {
 }
 
 /// The state of the project's files and branch. Nothing is fetched from a remote.
-pub async fn status(db: &Db, cwd: &str) -> Result<Value, Value> {
+pub async fn status(app: &App, cwd: &str) -> Result<Value, Value> {
     let wrong = |error: Failure| refused(cwd, &error.to_string());
-    let Some(root) = repository(db, cwd).await? else {
+    let Some(root) = repository(app, cwd).await? else {
         return Ok(json!({
             "isRepo": false, "hasPrimaryRemote": false, "isDefaultRef": false, "refName": null,
             "hasWorkingTreeChanges": false,

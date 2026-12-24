@@ -74,7 +74,8 @@ pub fn lock(data_dir: &Path) -> Result<Lock, Failure> {
     Ok(Lock(connection))
 }
 
-fn write_new(path: &Path, content: &[u8]) -> Result<(), Failure> {
+/// A new file that only this user can read.
+pub fn write_new(path: &Path, content: &[u8]) -> Result<(), Failure> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

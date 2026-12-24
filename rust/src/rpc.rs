@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::AbortHandle;
@@ -40,6 +41,8 @@ struct Frame {
 /// One request's way back to the client.
 #[derive(Clone)]
 pub struct Reply {
+    /// The socket it came from, since one session can have several windows.
+    pub connection: u64,
     id: Arc<str>,
     out: mpsc::Sender<String>,
     window: Window,
@@ -51,13 +54,27 @@ pub struct Reply {
 struct Window {
     free: Arc<Semaphore>,
     per_ack: usize,
+    size: usize,
 }
 
 impl Window {
     fn new(per_ack: usize) -> Self {
+        Self::of(per_ack, per_ack * 2)
+    }
+
+    fn of(per_ack: usize, size: usize) -> Self {
         Window {
-            free: Arc::new(Semaphore::new(per_ack * 2)),
+            free: Arc::new(Semaphore::new(size)),
             per_ack,
+            size,
+        }
+    }
+
+    /// The client confirms the output of a terminal piece by piece, whatever it does elsewhere.
+    fn for_method(method: &str, ack_window: usize) -> Self {
+        match method {
+            "terminal.attach" | "terminal.observe" => Self::of(1, 8),
+            _ => Self::new(ack_window),
         }
     }
 
@@ -68,7 +85,7 @@ impl Window {
     }
 
     fn confirm(&self) {
-        let taken = (self.per_ack * 2).saturating_sub(self.free.available_permits());
+        let taken = self.size.saturating_sub(self.free.available_permits());
         self.free.add_permits(self.per_ack.min(taken));
     }
 }
@@ -141,6 +158,18 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
         }
     });
     let session = Arc::new(session);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let connection = NEXT.fetch_add(1, Ordering::Relaxed);
+    // What is typed into a terminal must arrive in order, so it is handled one at a time.
+    let (typed, mut in_order) = mpsc::unbounded_channel::<(Frame, Reply)>();
+    let typing = tokio::spawn({
+        let (app, session) = (app.clone(), session.clone());
+        async move {
+            while let Some((frame, reply)) = in_order.recv().await {
+                answer(app.clone(), session.clone(), frame, reply).await;
+            }
+        }
+    });
     let mut open: HashMap<Arc<str>, (Reply, AbortHandle)> = HashMap::new();
     let mut check = tokio::time::interval(SESSION_CHECK);
     loop {
@@ -173,10 +202,15 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
             match frame.kind.as_str() {
                 "Request" => {
                     let reply = Reply {
+                        connection,
                         id: frame.id.to_string().into(),
                         out: out.clone(),
-                        window: Window::new(ack_window),
+                        window: Window::for_method(&frame.tag, ack_window),
                     };
+                    if frame.tag == "terminal.write" {
+                        let _ = typed.send((frame, reply));
+                        continue;
+                    }
                     if open.len() >= MAX_OPEN_REQUESTS {
                         open.retain(|_, (_, task)| !task.is_finished());
                         if open.len() >= MAX_OPEN_REQUESTS {
@@ -184,17 +218,8 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
                             continue;
                         }
                     }
-                    let (app, session, answer) = (app.clone(), session.clone(), reply.clone());
-                    let task = tokio::spawn(async move {
-                        let modules = app.modules.clone();
-                        let call = Call {
-                            app,
-                            session,
-                            payload: frame.payload,
-                            reply: answer.clone(),
-                        };
-                        answer.exit(modules.run(&frame.tag, call).await).await;
-                    });
+                    let task = answer(app.clone(), session.clone(), frame, reply.clone());
+                    let task = tokio::spawn(task);
                     open.insert(reply.id.clone(), (reply, task.abort_handle()));
                 }
                 "Ack" => {
@@ -220,7 +245,19 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
     for (_, task) in open.into_values() {
         task.abort();
     }
+    typing.abort();
     writer.abort();
+}
+
+async fn answer(app: App, session: Arc<Session>, frame: Frame, reply: Reply) {
+    let modules = app.modules.clone();
+    let call = Call {
+        app,
+        session,
+        payload: frame.payload,
+        reply: reply.clone(),
+    };
+    reply.exit(modules.run(&frame.tag, call).await).await;
 }
 
 /// The methods of the server itself and of the thread list and threads.
@@ -241,15 +278,6 @@ pub fn register(registry: &mut Registry) {
             .await?;
         Ok(Ok(item.unwrap_or_else(|| "null".to_owned())))
     });
-    registry.method(
-        "orchestration.getOlderSettledThreads",
-        read,
-        |call| async move {
-            let sequence = call.app.db.read(thread::snapshot_sequence).await?;
-            let nothing = json!({ "snapshotSequence": sequence, "threads": [], "counts": [] });
-            Ok(Ok(nothing.to_string()))
-        },
-    );
     registry.method("subscribeServerLifecycle", read, |call| async move {
         let events = call.app.identity.lifecycle(crate::time::now());
         let events: Vec<_> = events
@@ -400,6 +428,19 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
         }
     }
     Ok(Ok("null".to_owned()))
+}
+
+/// A way back that a test reads from. Nothing confirms its chunks, so there may be any number.
+#[cfg(test)]
+pub fn test_reply(connection: u64) -> (Reply, mpsc::Receiver<String>) {
+    let (out, answers) = mpsc::channel(1);
+    let reply = Reply {
+        connection,
+        id: "1".into(),
+        out,
+        window: Window::of(1, Semaphore::MAX_PERMITS),
+    };
+    (reply, answers)
 }
 
 #[cfg(test)]
