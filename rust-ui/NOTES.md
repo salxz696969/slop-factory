@@ -41,6 +41,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `review.rs`     | Changes side by side, comments on their lines                               |
 | `edit.rs`       | Changing a text file                                                        |
 | `pdf.rs`        | PDF files, drawn by `hayro` on a thread of their own                        |
+| `panes.rs`      | Which terminals stand together, their list, buttons and keys                |
 | `terminal.rs`   | Terminals                                                                   |
 | `actions.rs`    | Thread menu, rename, questions, all keys                                    |
 | `palette.rs`    | Ctrl+K and the idea box                                                     |
@@ -114,6 +115,7 @@ deleted. The tool above was written after that; it refuses to start when it find
   accounts, no list of models, no shortcuts.
 - The usage page has limits, no costs and tokens.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
+- No icon chooser for a project, only its color. No "Copy link" of a thread.
 - No in-app browser: its tab says so.
 
 ## Speed
@@ -166,8 +168,8 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 ## At work on `cloud/rust-full-more`
 
 25 December, from 22:35 UTC: a second session takes, from the list above, **costs and tokens on the usage
-page, terminals side by side, and extra windows that come back at the next start**. Please leave these to it.
-It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
+page**, and after that the mouse in terminals. Please leave these to it. Done there: terminals side by side
+(`panes.rs`), and windows that come back at the next start. It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
 time a thread is opened.
 
 ## Next

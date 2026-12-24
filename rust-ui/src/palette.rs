@@ -389,7 +389,12 @@ fn command_line(ui: &Ui, row: Rect, command: &Command) {
     let end = sm(TEXT).within(painter, row.min + vec2(32.0, 6.0), &command.text, 340.0);
     if !command.detail.is_empty() {
         let at = row.min + vec2(38.0 + end, 8.0);
-        xs(tint(MUTED, 0.7)).within(painter, at, &command.detail, (400.0 - end).max(40.0));
+        xs(tint(MUTED, 0.7)).within(
+            painter,
+            at,
+            &command.detail,
+            (if command.keys.is_empty() { 508.0 } else { 400.0 } - end).max(40.0),
+        );
     }
     let mut right = row.right() - 8.0;
     for key in command.keys.split_whitespace().rev() {
