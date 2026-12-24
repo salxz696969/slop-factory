@@ -219,6 +219,7 @@ pub struct App {
     pub status: Status,
     /// The text size that the window has now, unless a fixed one was given.
     text_scale: Option<f32>,
+    scale_asked: i64,
     pub now: i64,
 }
 
@@ -300,6 +301,7 @@ impl App {
             used: clock::now(),
             status: Status::default(),
             text_scale: None,
+            scale_asked: 0,
             now: clock::now(),
         };
         app.composer.focus = true;
@@ -732,9 +734,11 @@ impl App {
 
     /// Windows may get another text size while the window is open. The zoom of the person stays.
     fn keep_text_size(&mut self) {
-        let returned =
-            self.ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true))));
-        if let Some(old) = self.text_scale.filter(|_| returned) {
+        if self.now - self.scale_asked < 5_000 {
+            return;
+        }
+        self.scale_asked = self.now;
+        if let Some(old) = self.text_scale {
             let new = text_size::scale();
             if new != old {
                 self.ctx.set_zoom_factor(self.ctx.zoom_factor() * new / old);
