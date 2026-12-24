@@ -162,16 +162,25 @@ export default defineConfig({
       },
     },
     {
-      // boot.cjs requires the other two at runtime, so all three stay separate files.
+      // boot.cjs requires the others at runtime, so they stay separate files.
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
+      entry: [
+        "src/boot.ts",
+        "src/launchOptions.ts",
+        "src/compileCache.ts",
+        "src/serverCompileCache.ts",
+      ],
       clean: false,
       deps: {
-        neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
+        neverBundle: (id) =>
+          id === "electron" ||
+          id === "./main.cjs" ||
+          id === "./compileCache.cjs" ||
+          id === "./launchOptions.cjs",
       },
     },
     {
