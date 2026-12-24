@@ -181,7 +181,7 @@ function git(cwd, ...args) {
   });
 }
 const PICTURE = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAUklEQVR4nO3PQQkAIADAQLWJ/VMZxgh7HMIFOLg5z2zLekAk0AWqQBWoAlWgClSBKlAFqkAVqAJVoApUgSpQBapAFagCVaAKVIEqUAWqQBWoAj+wAC0iAf4PjrAbAAAAAElFTkSuQmCC",
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAA7UlEQVR42u2ZwQ3DMAhFE5Q5eupUPXWCDpMJOk6H6DCdoJGNAWPxuEb6/z9DJBLvt8dnW7lkW7wAAAAAAAAAAICZdXiIfl/Pf4/u59vWazdc5i5y+5HYAHRFt8UYBVBHt8KQ6ekHdWR6+kE1yZB+RFOSpFcrS570On1JlV7hUmkXijn+Xq8yHYg8/i5HvgeWAIifn3ZfRggAAAAAAADXvwYj1eLLCK0CED9FjY6VRiiyCe1exV7imCZ0uYirund65Qj5MSiUJczJSVOC/czVZIqroU75OzI1Rq5bynaS1PfErNMAAAAAAAAAUA7gBy6yVXvfb1a6AAAAAElFTkSuQmCC",
   "base64",
 );
 const PDF = `%PDF-1.4
@@ -346,6 +346,22 @@ function copySeed(seed, side) {
 }
 
 const VIEW = { width: 1440, height: 900 };
+/** A browser profile of its own, signed in when it gets the cookies of another one. */
+export async function newContext(browser, side, cookies = []) {
+  const context = await browser.newContext({
+    viewport: VIEW,
+    colorScheme: "dark",
+    locale: "en-US",
+    timezoneId: "UTC",
+    reducedMotion: "reduce",
+    baseURL: `http://127.0.0.1:${SIDES[side].web}`,
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  context.setDefaultTimeout(5000);
+  context.setDefaultNavigationTimeout(45_000);
+  await context.addCookies(cookies);
+  return context;
+}
 export async function openStage({ sides = ["ts", "rs"], fresh = false } = {}) {
   NodeFS.mkdirSync(root, { recursive: true });
   if (fresh) NodeFS.rmSync(NodePath.join(root, "seed"), { recursive: true, force: true });
@@ -373,15 +389,7 @@ export async function openStage({ sides = ["ts", "rs"], fresh = false } = {}) {
     ...sides.map(async (side) => {
       const server = await startServer(side);
       const proxy = await startProxy(side);
-      const context = await browser.newContext({
-        viewport: VIEW,
-        colorScheme: "dark",
-        locale: "en-US",
-        timezoneId: "UTC",
-        reducedMotion: "reduce",
-        baseURL: `http://127.0.0.1:${SIDES[side].web}`,
-        permissions: ["clipboard-read", "clipboard-write"],
-      });
+      const context = await newContext(browser, side);
       const page = await context.newPage();
       const it = (stage.sides[side] = {
         side,

@@ -3,10 +3,10 @@
 // (`it`) and the stage, and runs on both sides at the same time. The output lands in `name.out`.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { openStage, root, sleep, watch } from "./stage.mjs";
-import { answersReport, report, signIn, tools } from "./steps.mjs";
+import { newContext, openStage, root, sleep, watch } from "./stage.mjs";
+import { signIn } from "./steps.mjs";
 
-const stage = await openStage();
+const stage = await openStage({ fresh: process.argv.includes("--fresh") });
 const jobs = NodePath.join(root, "jobs");
 NodeFS.rmSync(jobs, { recursive: true, force: true });
 NodeFS.mkdirSync(jobs);
@@ -15,11 +15,18 @@ console.log("ready");
 let running = true;
 process.on("SIGTERM", () => (running = false));
 let count = 0;
+/** Problems that are named once in DIFFERENCES.md, and what the browser adds to each refused request. */
+const short = (problem) =>
+  /Failed to load resource|POST .*\/api\/activity|\/bounded\?/.test(problem)
+    ? ""
+    : problem.replaceAll(/[0-9a-f-]{36}/g, "ID");
 async function run(name) {
   const file = NodePath.join(jobs, name);
   const work = NodePath.join(jobs, `${name}.${++count}.run`);
   NodeFS.renameSync(file, work);
   const out = [];
+  // Read again each time, so a change in it needs no new start.
+  const { answersReport, report, tools } = await import(`./steps.mjs?${count}`);
   // Each script has pages of its own, so several can run at the same time.
   const here = { browser: stage.browser, sides: {} };
   try {
@@ -35,21 +42,26 @@ async function run(name) {
               .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
               .join(" "),
           );
-        const page = await main.context.newPage();
-        const it = { ...main, page, problems: [], frames: [], looks: [] };
+        // Drafts are kept per profile, so scripts that share one would write in each other's.
+        const context = await newContext(stage.browser, side, await main.context.cookies());
+        const page = await context.newPage();
+        const it = { ...main, context, page, problems: [], frames: [], looks: [] };
         here.sides[side] = it;
         watch(it, page);
         try {
           await page.goto("/");
-          await page.getByRole("banner", { name: "Projects in this window" }).waitFor();
+          await page
+            .getByRole("banner", { name: "Projects in this window" })
+            .waitFor({ timeout: 45_000 });
           await tools(it).openProject(code.includes("// laptop") ? "My laptop" : "demo-shop");
           await script({ it, log, stage, page, ...tools(it) });
         } catch (error) {
-          log(`FAILED ${error.stack?.slice(0, 1200)}`);
+          log(`FAILED ${error.message.split("\n").slice(0, 5).join(" ").slice(0, 500)}`);
           await page.screenshot({ path: NodePath.join(root, `failed-${name}-${side}.png`) });
         }
-        await page.close();
-        for (const problem of it.problems) log(`problem: ${problem.slice(0, 400)}`);
+        await context.close();
+        for (const problem of new Set(it.problems.map(short)))
+          if (problem) log(`problem: ${problem.slice(0, 400)}`);
         out.push(`===== ${it.name}`, ...lines);
       }),
     );
