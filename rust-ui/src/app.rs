@@ -225,10 +225,13 @@ pub struct App {
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
+    /// When the person did something last.
+    used: i64,
     /// What a measuring program may know, if one was announced.
     pub status: Status,
     /// The text size that the window has now, unless a fixed one was given.
     text_scale: Option<f32>,
+    scale_asked: i64,
     pub now: i64,
 }
 
@@ -309,8 +312,10 @@ impl App {
             question: None,
             notice: None,
             stored,
+            used: clock::now(),
             status: Status::default(),
             text_scale: None,
+            scale_asked: 0,
             now: clock::now(),
         };
         app.composer.focus = true;
@@ -748,9 +753,11 @@ impl App {
 
     /// Windows may get another text size while the window is open. The zoom of the person stays.
     fn keep_text_size(&mut self) {
-        let returned =
-            self.ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true))));
-        if let Some(old) = self.text_scale.filter(|_| returned) {
+        if self.now - self.scale_asked < 5_000 {
+            return;
+        }
+        self.scale_asked = self.now;
+        if let Some(old) = self.text_scale {
             let new = text_size::scale();
             if new != old {
                 self.ctx.set_zoom_factor(self.ctx.zoom_factor() * new / old);
@@ -891,6 +898,11 @@ impl App {
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did));
         self.keep_log(active);
+        if active {
+            self.used = self.now;
+        }
+        // Each blink draws the whole window, so it ends when nobody types for a while.
+        ui.style_mut().visuals.text_cursor.blink = self.now - self.used < 10_000;
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
         if let Page::Starting(problem) = &self.page {

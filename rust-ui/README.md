@@ -46,7 +46,7 @@ Under Wine the published program was started, typed in, copied and pasted in, an
 New on 25 December: the text size of Windows; the turn map; answering one reply; search in the list and in all
 messages (Ctrl+K); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
 their lines; changing and saving text files; the color of a project. "Edit from here" was tried with both
-servers, also with a picture; "Revert files too" was not tried.
+servers, with pictures, over several turns, and with "Revert files too" in a worktree.
 
 ## What is missing
 
