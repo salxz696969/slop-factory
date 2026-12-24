@@ -50,6 +50,7 @@ struct Row {
     id: String,
     ordinal: i64,
     visibility: &'static str,
+    run_id: Option<String>,
     message_id: Option<String>,
     json: String,
 }
@@ -130,6 +131,7 @@ fn segments(connection: &Connection, thread_id: &str) -> Result<Vec<Segment>, Fa
                 } else {
                     "inherited"
                 },
+                run_id: None,
                 message_id: None,
                 json,
             }),
@@ -188,7 +190,7 @@ fn read_window(
     });
 
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT item.turn_item_id, item.ordinal, item.type, item.payload_json
+        "SELECT item.turn_item_id, item.ordinal, item.type, item.payload_json, item.run_id
          FROM orchestration_v2_projection_turn_items item
          WHERE item.thread_id = ?1 AND (item.ordinal, item.turn_item_id) < (?2, ?3) {VISIBLE}
          ORDER BY item.ordinal DESC, item.turn_item_id DESC"
@@ -253,6 +255,7 @@ fn read_window(
                 id: row.get(0)?,
                 ordinal: row.get(1)?,
                 visibility: if local { "local" } else { "inherited" },
+                run_id: row.get(4)?,
                 message_id,
                 json,
             });
@@ -324,64 +327,106 @@ fn write_list<I: IntoIterator<Item = String>>(out: &mut String, items: I) {
     out.push(']');
 }
 
-fn payloads(connection: &Connection, sql: &str, thread_id: &str) -> Result<Vec<String>, Failure> {
+fn payloads(
+    connection: &Connection,
+    sql: &str,
+    thread_id: &str,
+    first_turn: Option<i64>,
+) -> Result<Vec<String>, Failure> {
     let mut statement = connection.prepare_cached(sql)?;
-    let rows = statement.query_map([thread_id], |row| row.get(0))?;
+    let rows = statement.query_map(params![thread_id, first_turn], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Every record the client always gets whole, in the order the original sends them.
+/// The thread's other records, in the original's order. `?2` is the ordinal of the first turn in
+/// view: what belongs to an earlier, finished turn is left out. Without it, everything is sent.
 const RECORDS: [(&str, &str); 11] = [
     (
         "runs",
-        "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal",
+        "SELECT payload_json FROM orchestration_v2_projection_runs
+         WHERE thread_id = ?1 AND (?2 IS NULL OR ordinal >= ?2
+           OR status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
+         ORDER BY ordinal",
     ),
     (
         "attempts",
         "SELECT a.payload_json FROM orchestration_v2_projection_run_attempts a
-         JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
-         WHERE a.thread_id = ?1 ORDER BY r.ordinal, a.attempt_ordinal",
+         WHERE a.thread_id = ?1 AND (?2 IS NULL OR a.run_id IN (
+           SELECT run_id FROM orchestration_v2_projection_runs
+           WHERE thread_id = ?1 AND (ordinal >= ?2
+             OR status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))))
+         ORDER BY a.run_id, a.attempt_ordinal",
     ),
     (
         "nodes",
-        "SELECT payload_json FROM orchestration_v2_projection_nodes WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT n.payload_json FROM orchestration_v2_projection_nodes n
+         WHERE n.thread_id = ?1 AND (?2 IS NULL OR n.run_id IS NULL
+           OR n.status IN ('pending', 'starting', 'running', 'waiting')
+           OR n.run_id IN (
+             SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND ordinal >= ?2))
+         ORDER BY coalesce(n.started_at, ''), n.node_id",
     ),
     (
         "subagents",
-        "SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT payload_json FROM orchestration_v2_projection_subagents
+         WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY rowid",
     ),
     (
         "providerSessions",
         "SELECT s.payload_json FROM orchestration_v2_projection_provider_session_bindings b
          JOIN orchestration_v2_projection_provider_sessions s USING (provider_session_id)
-         WHERE b.thread_id = ?1 ORDER BY s.rowid",
+         WHERE b.thread_id = ?1 AND ?2 IS ?2 ORDER BY s.updated_at, s.provider_session_id",
     ),
     (
         "providerThreads",
-        "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT payload_json FROM orchestration_v2_projection_provider_threads
+         WHERE thread_id = ?1 AND ?2 IS ?2
+         ORDER BY coalesce(first_run_ordinal, 0), provider_thread_id",
     ),
     (
         "providerTurns",
-        "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT t.payload_json FROM orchestration_v2_projection_provider_turns t
+         WHERE t.thread_id = ?1 AND (?2 IS NULL OR t.run_attempt_id IS NULL
+           OR t.status NOT IN ('completed', 'failed', 'interrupted', 'cancelled')
+           OR t.run_attempt_id IN (
+             SELECT a.attempt_id FROM orchestration_v2_projection_run_attempts a
+             JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id
+             WHERE a.thread_id = ?1 AND r.ordinal >= ?2))
+         ORDER BY t.provider_thread_id, t.ordinal",
     ),
     (
         "runtimeRequests",
-        "SELECT payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT payload_json FROM orchestration_v2_projection_runtime_requests
+         WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY created_at, runtime_request_id",
     ),
     (
         "checkpointScopes",
-        "SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
+         WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY ordinal_within_parent, scope_id",
     ),
     (
         "checkpoints",
-        "SELECT payload_json FROM orchestration_v2_projection_checkpoints WHERE thread_id = ?1 ORDER BY rowid",
+        "SELECT payload_json FROM orchestration_v2_projection_checkpoints
+         WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY scope_id, ordinal_within_scope",
     ),
     (
         "contextTransfers",
         "SELECT payload_json FROM orchestration_v2_projection_context_transfers
-         WHERE source_thread_id = ?1 OR target_thread_id = ?1 ORDER BY rowid",
+         WHERE (source_thread_id = ?1 OR target_thread_id = ?1) AND ?2 IS ?2 ORDER BY rowid",
     ),
 ];
+
+/// The ordinal of the oldest turn a window shows, or nothing when it shows no turn.
+fn first_turn(connection: &Connection, window: &Window) -> Result<Option<i64>, Failure> {
+    let local = window.rows.iter().filter(|row| row.visibility == "local");
+    let ids: Vec<_> = local.filter_map(|row| row.run_id.as_ref()).collect();
+    Ok(connection
+        .prepare_cached(
+            "SELECT min(ordinal) FROM orchestration_v2_projection_runs
+             WHERE run_id IN (SELECT value FROM json_each(?1))",
+        )?
+        .query_row([serde_json::json!(ids).to_string()], |row| row.get(0))?)
+}
 
 /// All messages, or those a window needs: its own, a live run's, and the latest run's.
 fn messages(
@@ -435,7 +480,7 @@ fn plans(
         "SELECT plan.payload_json, plan.kind, plan.status, plan.plan_id, run.ordinal
          FROM orchestration_v2_projection_plans plan
          LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = plan.run_id
-         WHERE plan.thread_id = ?1 ORDER BY plan.rowid",
+         WHERE plan.thread_id = ?1 ORDER BY plan.plan_id",
     )?;
     type PlanRow = (String, String, String, String, Option<i64>);
     let rows: Vec<PlanRow> = statement
@@ -537,9 +582,13 @@ pub fn snapshot(
         out,
         r#"{{"kind":"snapshot","snapshotSequence":{sequence},"projection":{{"thread":{thread}"#
     );
+    let first_turn = match scope {
+        Some(window) => first_turn(connection, window)?,
+        None => None,
+    };
     for (name, sql) in RECORDS {
         let _ = write!(out, r#","{name}":"#);
-        write_list(&mut out, payloads(connection, sql, thread_id)?);
+        write_list(&mut out, payloads(connection, sql, thread_id, first_turn)?);
     }
     out.push_str(r#","messages":"#);
     write_list(&mut out, messages(connection, thread_id, scope)?);
@@ -550,8 +599,9 @@ pub fn snapshot(
             Some(window) => plans(connection, thread_id, window)?,
             None => payloads(
                 connection,
-                "SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id = ?1 ORDER BY rowid",
+                "SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY plan_id",
                 thread_id,
+                None,
             )?,
         },
     );
