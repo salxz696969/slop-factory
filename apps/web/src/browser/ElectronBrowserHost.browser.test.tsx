@@ -22,6 +22,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
 
+// The only window, so every tab is drawn here.
+vi.mock(import("./browserTabHost"), async (original) => ({
+  ...(await original()),
+  hostBrowserTab: () => () => {},
+  useBrowserTabHost: () => "here" as const,
+}));
+
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
