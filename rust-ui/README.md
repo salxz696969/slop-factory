@@ -24,6 +24,7 @@ its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 ## What to look at there, because it could not be tried in the cloud
 
 - The text size of 120 percent next to the web app, also after changing it while the window is open.
+- Emoji in color, the logo in the taskbar and in Explorer, and Khmer text.
 - Several windows: closing the first one while another is open, and on two screens with different scaling.
 - The real Claude and Codex. In the cloud only stand-ins answered.
 - A terminal (Ctrl+J). Wine has no PowerShell, so on Windows only the opening of the panel was seen.
@@ -48,10 +49,14 @@ messages (Ctrl+K); several windows (Ctrl+Shift+N); side chats (`/side`); changes
 their lines; changing and saving text files; the color of a project. "Edit from here" was tried with both
 servers, with pictures, over several turns, and with "Revert files too" in a worktree.
 
+Later that night: icons of projects and files, emoji in color, the logo, terminals side by side, the branch of a new
+thread, wrapped lines in changes, keys from `keybindings.json`, links to threads, and Ctrl+Enter as in the web app.
+All of it was tried on Linux. The program from `20f8dc9e` was only started, typed in and given an import under Wine.
+
 ## What is missing
 
 See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, speech, signing in and
-out, costs and tokens, and choosing an icon for a project. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+out. Costs and tokens are shown only with the TypeScript server, because the Rust server does not count them. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 
