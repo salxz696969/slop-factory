@@ -353,7 +353,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onOpenToolDiffStable,
     onToggleDiffStable,
     openFileSurfaceStable,
+    toggleRightPanelMaximized,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
+    onToggleDiff,
+    togglePreviewPanel,
+    addFilesSurface,
+    closePreviewPanel,
   };
 }

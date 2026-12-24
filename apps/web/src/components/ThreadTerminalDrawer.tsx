@@ -125,7 +125,7 @@ const MAX_DRAWER_HEIGHT_RATIO = 0.75;
 
 interface DrawerLayout {
   viewportHeight: number;
-  chatColumnHeight?: number;
+  workspaceHeight?: number;
   headerHeight?: number;
   composerHeight?: number;
 }
@@ -135,12 +135,12 @@ function resolveTerminalDrawerMaxHeight(input: DrawerLayout): number {
     MIN_DRAWER_HEIGHT,
     Math.floor(input.viewportHeight * MAX_DRAWER_HEIGHT_RATIO),
   );
-  if (input.chatColumnHeight === undefined) return windowCap;
+  if (input.workspaceHeight === undefined) return windowCap;
   // The composer overlays the timeline, so flex layout cannot reserve its
   // height; without this cap a tall drawer pushes it into the header.
   return Math.min(
     windowCap,
-    Math.max(0, input.chatColumnHeight - (input.headerHeight ?? 0) - (input.composerHeight ?? 0)),
+    Math.max(0, input.workspaceHeight - (input.headerHeight ?? 0) - (input.composerHeight ?? 0)),
   );
 }
 
@@ -151,8 +151,8 @@ function clampDrawerHeight(height: number, maxHeight: number): number {
   return Math.min(Math.max(Math.round(safeHeight), MIN_DRAWER_HEIGHT), maxHeight);
 }
 
-function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
-  return drawer?.closest<HTMLElement>("[data-chat-column]") ?? null;
+function workspaceOf(drawer: HTMLElement | null): HTMLElement | null {
+  return drawer?.closest<HTMLElement>("[data-chat-workspace]") ?? null;
 }
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
@@ -162,7 +162,7 @@ function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "compo
   if (!column) return { viewportHeight };
   return {
     viewportHeight,
-    chatColumnHeight: column.clientHeight,
+    workspaceHeight: column.clientHeight,
     headerHeight: column.querySelector<HTMLElement>("[data-chat-header]")?.offsetHeight ?? 0,
   };
 }
@@ -2050,7 +2050,7 @@ export default function ThreadTerminalDrawer({
       const previous = drawerLayoutRef.current;
       const heightBudgetChanged =
         layout.viewportHeight !== previous.viewportHeight ||
-        layout.chatColumnHeight !== previous.chatColumnHeight ||
+        layout.workspaceHeight !== previous.workspaceHeight ||
         layout.headerHeight !== previous.headerHeight;
       // The column also reports width-only changes, such as every frame of a
       // right panel drag; the surface refits itself for those.
@@ -2070,14 +2070,14 @@ export default function ThreadTerminalDrawer({
       if (heightBudgetChanged) setDrawerLayout(layout);
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and workspace resizes while visible
   useLayoutEffect(() => {
     if (!visible) {
       return;
     }
     // The column and window may have resized while the drawer was hidden and
     // not listening, so measure before the first visible paint.
-    const column = isPanel ? null : chatColumnOf(drawerRef.current);
+    const column = isPanel ? null : workspaceOf(drawerRef.current);
     const onWindowResize = () => updateDrawerLayout(column, "window");
     onWindowResize();
     const header = column?.querySelector<HTMLElement>("[data-chat-header]");

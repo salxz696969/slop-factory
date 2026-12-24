@@ -1,6 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
-import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
@@ -8,43 +7,27 @@ import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
 type ChatRightPanelProps = Omit<
   RightPanelTabsProps,
   | "mode"
-  | "inlineSize"
   | "maximized"
+  | "atWindowEnd"
   | "previewSessions"
   | "desktopByTabId"
   | "previewRuntimeTabId"
-  | "widthStorageKey"
 > & {
   readonly threadRef: ScopedThreadRef;
   readonly sheet: boolean;
-  readonly maximized: boolean;
-  readonly workspaceLayoutElement: HTMLElement | null;
-  readonly widthStorageKey: string | undefined;
+  /** The chat column is beside the panel, between it and the window's right edge. */
+  readonly chatBeside: boolean;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
 };
 
 /**
- * The right panel, inline beside the chat column or as a sheet on narrow
- * layouts. Resize drag width and browser preview session state live here rather
- * than in ChatView so frequent updates stay localized to the panel.
+ * The viewer: inline it takes the space the chat column leaves, and on narrow layouts it is a
+ * sheet. Browser preview session state lives here rather than in ChatView so frequent updates
+ * stay localized to the panel.
  */
 export function ChatRightPanel(props: ChatRightPanelProps) {
-  const {
-    threadRef,
-    sheet,
-    workspaceLayoutElement,
-    widthStorageKey,
-    sheetAnimationDurationMs,
-    onCloseSheet,
-    maximized,
-    layoutControls,
-    ...tabs
-  } = props;
-  const inlineSize = usePreviewPanelInlineSize({
-    container: workspaceLayoutElement,
-    widthStorageKey,
-  });
+  const { threadRef, sheet, sheetAnimationDurationMs, onCloseSheet, chatBeside, ...tabs } = props;
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
@@ -53,8 +36,8 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       <RightPanelTabs
         {...tabs}
         mode="inline"
-        maximized={maximized}
-        inlineSize={inlineSize}
+        maximized
+        atWindowEnd={!chatBeside}
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}
@@ -70,8 +53,6 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       <RightPanelTabs
         {...tabs}
         mode="sheet"
-        inlineSize={inlineSize}
-        layoutControls={layoutControls}
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}
