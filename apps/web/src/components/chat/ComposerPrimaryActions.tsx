@@ -183,7 +183,7 @@ function StopGenerationButton({
           type="button"
           className={cn(
             "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-colors duration-150 enabled:hover:bg-message-action-hover disabled:cursor-default disabled:opacity-64 [&_svg]:pointer-events-none",
-            insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
+            insidePendingAction ? "size-8 sm:size-7" : "size-9",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
           disabled={!canOperateThread || isStopDisabled}
@@ -504,7 +504,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
-      className="flex h-9 w-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-colors duration-150 enabled:cursor-pointer hover:bg-message-action-hover disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
+      className="flex size-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-[background-color,opacity] duration-150 enabled:cursor-pointer hover:bg-message-action-hover disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none"
       {...pointerFocusProps}
       ref={pointer === null ? undefined : watchModifier}
       onPointerEnter={syncPointer}
@@ -537,7 +537,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : (
-        <ArrowUpIcon className="size-4.5" strokeWidth={2.5} aria-hidden="true" />
+        <ArrowUpIcon className="size-5" strokeWidth={2.4} aria-hidden="true" />
       )}
     </button>
   );
