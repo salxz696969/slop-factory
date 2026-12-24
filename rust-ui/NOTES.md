@@ -158,6 +158,10 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 | `GET /session`      | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
+The list counts as visible with at least one row, and a first start shows "My laptop". The data of `measure.mjs`
+has its threads there. Tried in Wine on 25 December with 307 threads, made ready as `measure.mjs` does it: list,
+long thread and session answer. So the note `pending` of `rust-only` in `measure-versions.json` can go.
+
 A question with another host name than `127.0.0.1:<number>` is refused, so that no web page can ask.
 
 ## Several windows and side chats
