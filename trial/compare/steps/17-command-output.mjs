@@ -1,5 +1,5 @@
 // What a stopped reply, an open tool call and a second window show.
-export default async ({ it, look, page, openThread, sleep, send, done, context = it.context }) => {
+export default async ({ look, page, openThread, sleep, send, done, openWindow }) => {
   await openThread("use tools");
   await page
     .getByRole("button", { name: /Worked for/ })
@@ -22,7 +22,7 @@ export default async ({ it, look, page, openThread, sleep, send, done, context =
   // A reply that is on its way when a second window opens the same thread.
   await send("stream 80 80");
   await sleep(2000);
-  const second = await context.newPage();
+  const second = await openWindow();
   await second.goto(page.url());
   await second.getByText("finished.").last().waitFor({ timeout: 30_000 });
   await done();

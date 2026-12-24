@@ -3,7 +3,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import { root } from "./stage.mjs";
+import { root, second, SIDES } from "./stage.mjs";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 // Made from a hash of other ids.
@@ -95,7 +95,7 @@ export function lineDiff(a, b) {
       (i < x.length && table[(i + 1) * width + j] >= table[i * width + j + 1])
     )
       out.push(`  only TypeScript: ${x[i++].trim()}`);
-    else out.push(`  only Rust:       ${y[j++].trim()}`);
+    else out.push(`${`  only ${SIDES[second].name}:`.padEnd(19)}${y[j++].trim()}`);
   }
   return out;
 }

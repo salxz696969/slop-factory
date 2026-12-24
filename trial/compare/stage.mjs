@@ -19,7 +19,10 @@ const VITE = 5933;
 export const SIDES = {
   ts: { name: "TypeScript", server: 13973, web: 5971 },
   rs: { name: "Rust", server: 13974, web: 5972 },
+  el: { name: "Electron", server: 13975, web: 5973 },
 };
+/** What today's app is compared with. */
+export const second = process.env.COMPARE_WITH === "electron" ? "el" : "rs";
 export const folders = (side) => ({
   home: NodePath.join(root, side, "home"),
   data: NodePath.join(root, side, "home", "userdata"),
@@ -65,6 +68,52 @@ const answers = (port, path = "/") =>
     (response) => response.ok,
     () => false,
   );
+
+/** Starts the built Electron app of the folder ELECTRON_APP, which starts its own server. */
+async function startElectron(it) {
+  if (!process.env.DISPLAY) {
+    const display = `:${70 + (process.pid % 900)}`;
+    start("Xvfb", [display, "-screen", "0", "1920x1200x24"], { log: "screen" });
+    await until("the screen", () => NodeFS.existsSync(`/tmp/.X11-unix/X${display.slice(1)}`));
+    process.env.DISPLAY = display;
+  }
+  const desktop = NodePath.join(process.env.ELECTRON_APP, "apps/desktop");
+  const { _electron } = playwright();
+  it.app = await _electron.launch({
+    executablePath: NodePath.join(desktop, "node_modules/electron/dist/electron"),
+    args: [desktop, "--no-sandbox", `--data-dir=${it.home}`, `--port=${it.server}`],
+    cwd: it.project,
+    timeout: 60_000,
+  });
+  it.running = it.app.process();
+  children.add(it.running);
+  it.running.once("exit", () => children.delete(it.running));
+  const log = NodeFS.createWriteStream(NodePath.join(root, "logs/electron.log"), { flags: "a" });
+  it.running.stdout?.pipe(log);
+  it.running.stderr?.pipe(log);
+  // The first window can be the splash.
+  it.page = await until("the Electron window", async () => {
+    for (const page of it.app.windows())
+      if (
+        await page
+          .locator("[contenteditable=true], main")
+          .count()
+          .catch(() => 0)
+      )
+        return page;
+  });
+  it.context = it.app.context();
+  it.context.setDefaultTimeout(5000);
+  await it.page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await it.app.evaluate(({ BrowserWindow }, size) => {
+    for (const window of BrowserWindow.getAllWindows())
+      window.setContentSize(size.width, size.height);
+  }, VIEW);
+  it.start = `${new URL(it.page.url()).protocol}//${new URL(it.page.url()).host}/`;
+  watch(it, it.page);
+}
+const playwright = () =>
+  NodeModule.createRequire(process.env.PLAYWRIGHT_FROM || "/opt/node-tools/")("playwright");
 
 /** Starts one server and gives its pairing code. */
 export async function startServer(side, append = false) {
@@ -407,7 +456,7 @@ export async function newContext(browser, side, cookies = []) {
   await context.addCookies(cookies);
   return context;
 }
-export async function openStage({ sides = ["ts", "rs"], fresh = false } = {}) {
+export async function openStage({ sides = ["ts", second], fresh = false } = {}) {
   NodeFS.mkdirSync(root, { recursive: true });
   if (fresh) NodeFS.rmSync(NodePath.join(root, "seed"), { recursive: true, force: true });
   const vite = start(
@@ -424,14 +473,20 @@ export async function openStage({ sides = ["ts", "rs"], fresh = false } = {}) {
   );
   const seed = await makeSeed();
   for (const side of sides) copySeed(seed, side);
-  const { chromium } = NodeModule.createRequire(process.env.PLAYWRIGHT_FROM || "/opt/node-tools/")(
-    "playwright",
-  );
-  const browser = await chromium.launch();
+  const browser = await playwright().chromium.launch();
   const stage = { browser, vite, sides: {} };
   await Promise.all([
     until("the web app", () => answers(VITE, "/")),
     ...sides.map(async (side) => {
+      if (side === "el") {
+        const it = { side, ...SIDES[side], ...folders(side), problems: [], frames: [] };
+        stage.sides[side] = it;
+        it.restart = async (signal) => {
+          await stop(it.running, signal);
+          await startElectron(it);
+        };
+        return startElectron(it);
+      }
       const server = await startServer(side);
       const proxy = await startProxy(side);
       const context = await newContext(browser, side);
@@ -453,8 +508,8 @@ export async function openStage({ sides = ["ts", "rs"], fresh = false } = {}) {
   stage.close = async () => {
     await browser.close();
     for (const side of Object.values(stage.sides)) {
-      side.proxy.close();
-      side.proxy.closeAllConnections();
+      side.proxy?.close();
+      side.proxy?.closeAllConnections();
     }
     await Promise.all([...children].map((child) => stop(child)));
   };

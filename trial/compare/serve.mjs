@@ -11,7 +11,7 @@ const stage = await openStage({ fresh: process.argv.includes("--fresh") });
 const jobs = NodePath.join(root, "jobs");
 NodeFS.rmSync(jobs, { recursive: true, force: true });
 NodeFS.mkdirSync(jobs);
-await Promise.all(Object.values(stage.sides).map((it) => signIn(it)));
+await Promise.all(Object.values(stage.sides).map((it) => it.side !== "el" && signIn(it)));
 console.log("ready");
 let running = true;
 process.on("SIGTERM", () => (running = false));

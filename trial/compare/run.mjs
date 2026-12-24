@@ -1,11 +1,12 @@
-// Does the steps of every file in `steps/` on both servers and prints each difference. The report
-// also lands in `report.md` of the compare folder, next to `shots/` with the pictures.
+// Does the steps of every file in `steps/` on both servers and prints each difference, also in
+// `report.md` of the compare folder, next to `shots/` with the pictures.
 //   node trial/compare/run.mjs [--fresh] [part of a file name...]
+// COMPARE_WITH=electron ELECTRON_APP=<built cloud/electron-app> puts Electron in the place of Rust.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { runSteps } from "./runner.mjs";
-import { openStage, root } from "./stage.mjs";
+import { openStage, root, second } from "./stage.mjs";
 import { signIn } from "./steps.mjs";
 
 const words = process.argv.slice(2).filter((word) => !word.startsWith("--"));
@@ -19,7 +20,8 @@ const stage = await openStage({ fresh: process.argv.includes("--fresh") });
 const parts = new Map();
 let broken = false;
 try {
-  await Promise.all(Object.values(stage.sides).map((it) => signIn(it)));
+  // Electron signs itself in.
+  await Promise.all(Object.values(stage.sides).map((it) => it.side !== "el" && signIn(it)));
   const scripts = await Promise.all(
     files.map(async (file) => [
       file,
@@ -39,7 +41,7 @@ try {
     }
   };
   const together = scripts.filter(([, script]) => !script.options?.alone);
-  await Promise.all([work(together), work(together), work(together)]);
+  await Promise.all(second === "el" ? [work(together)] : [1, 2, 3].map(() => work(together)));
   await work(scripts.filter(([, script]) => script.options?.alone));
 } finally {
   await stage.close();

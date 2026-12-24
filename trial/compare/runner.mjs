@@ -8,6 +8,28 @@ const quiet = (problem) =>
     ? ""
     : problem.replaceAll(/[0-9a-f-]{36}/g, "ID").replaceAll(/127\.0\.0\.1:\d+/g, "HOST");
 
+/** The page of the open Electron window, also after the program was started again. */
+const currentPage = (main) =>
+  new Proxy(
+    {},
+    {
+      get(_, key) {
+        const value = main.page[key];
+        return typeof value === "function" ? value.bind(main.page) : value;
+      },
+    },
+  );
+/** Closes other windows and forgets drafts and layout, as a new browser profile does. */
+async function emptyProfile(main) {
+  for (const window of main.app.windows())
+    if (window !== main.page && window.url().startsWith(main.start)) await window.close();
+  await main.page.evaluate(async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name);
+  });
+}
+
 export async function runSteps(
   stage,
   steps,
@@ -28,12 +50,34 @@ export async function runSteps(
             .join(" "),
         );
       // Drafts are kept per profile, so scripts that share one would write in each other's.
-      const context = await newContext(stage.browser, side, await main.context.cookies());
-      const page = await context.newPage();
+      // Electron has one profile and one window, so its steps run one after another in that window.
+      const electron = side === "el";
+      const context = electron
+        ? main.context
+        : await newContext(stage.browser, side, await main.context.cookies());
+      const page = electron ? currentPage(main) : await context.newPage();
       const it = { ...main, context, page, problems: [], frames: [], looks: [] };
       here.sides[side] = it;
-      watch(it, page);
+      if (electron) Object.assign(main, { problems: it.problems, frames: it.frames });
+      else watch(it, page);
+      const openWindow = async () => {
+        if (!electron) return context.newPage();
+        const opened = main.app.waitForEvent("window");
+        await page.keyboard.press("Control+Shift+N");
+        const window = await opened;
+        await window.locator("[contenteditable=true], main").first().waitFor({ timeout: 45_000 });
+        return window;
+      };
       const restart = async (signal = "SIGTERM", pause = 0) => {
+        if (electron) {
+          const before = page.url();
+          await main.restart(signal);
+          await sleep(pause);
+          it.running = main.running;
+          await page.goto(before);
+          await page.locator("[contenteditable=true]").first().waitFor({ timeout: 45_000 });
+          return;
+        }
         await stop(main.server, signal);
         await sleep(pause);
         main.server = await startServer(side, true);
@@ -49,19 +93,20 @@ export async function runSteps(
         }
       };
       try {
-        await page.goto("/");
+        if (electron) await emptyProfile(main);
+        await page.goto(electron ? main.start : "/");
         await page
           .getByRole("banner", { name: "Projects in this window" })
           .waitFor({ timeout: 45_000 });
         await tools(it).openProject(project);
-        await steps({ it, log, stage, page, restart, ...tools(it) });
+        await steps({ it, log, stage, page, restart, openWindow, ...tools(it) });
       } catch (error) {
         log(`FAILED ${error.message.split("\n").slice(0, 5).join(" ").slice(0, 500)}`);
         await page
           .screenshot({ path: NodePath.join(root, `failed-${name}-${side}.png`) })
           .catch(() => undefined);
       }
-      await context.close();
+      if (!electron) await context.close();
       for (const problem of new Set(it.problems.map(quiet)))
         if (problem) log(`problem: ${problem.slice(0, 400)}`);
       if (lines.length) out.push(`${it.name}:`, ...lines);

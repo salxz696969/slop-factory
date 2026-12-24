@@ -12,7 +12,7 @@ import {
   requests,
   tables,
 } from "./compare.mjs";
-import { root, sleep } from "./stage.mjs";
+import { root, second, SIDES, sleep } from "./stage.mjs";
 
 export async function signIn(it) {
   await it.page.goto(`/pair#token=${it.server.code}`);
@@ -25,6 +25,8 @@ const KNOWN = [
   /button "Start voice input"/,
   /(Codex|Claude): (No limits reported|This account has no subscription limits)/,
 ];
+const known = second === "rs" ? KNOWN : [];
+const NAME = SIDES[second].name;
 /** What threads of other steps, which run at the same time, put on the screen. */
 const NOISE = [
   /text: "(Done|Failed|Stopped|Needs approval|Needs your input): /,
@@ -32,11 +34,13 @@ const NOISE = [
 ];
 const shots = NodePath.join(root, "shots");
 export function tools(it, page = it.page) {
-  const composer = page.locator("[contenteditable=true]").first();
   it.looks ??= [];
   const self = {
     sleep,
-    composer,
+    // Made anew each time, because the Electron window is another one after a restart.
+    get composer() {
+      return page.locator("[contenteditable=true]").first();
+    },
     /** Waits until the text on screen stays the same for a moment. */
     async settle(quiet = 500, limit = 6000) {
       let last = "";
@@ -61,6 +65,11 @@ export function tools(it, page = it.page) {
     /** Opens a thread of the list on the left by its title. */
     async openThread(title) {
       const more = self.threads.getByRole("button", { name: /^Show \d+ more/ });
+      // After a reload the list comes a moment later than the rest.
+      await more
+        .or(self.threads.getByText(title, { exact: true }))
+        .first()
+        .waitFor();
       while (await more.count()) await more.first().click();
       await self.threads.getByText(title, { exact: true }).first().click();
       await self.settle();
@@ -71,7 +80,7 @@ export function tools(it, page = it.page) {
       const choice = page.getByRole("main").getByText(name, { exact: true });
       const tab = tabs.getByRole("button", { name, exact: true });
       await choice.or(tab).first().click();
-      await composer.waitFor();
+      await self.composer.waitFor();
       await self.settle();
     },
     /** Remembers the open thread, to compare its stored events with the other side. */
@@ -88,7 +97,9 @@ export function tools(it, page = it.page) {
         .waitFor({ state: "hidden", timeout: limit });
       await self.settle();
     },
-    threads: page.getByRole("navigation", { name: "Threads" }),
+    get threads() {
+      return page.getByRole("navigation", { name: "Threads" });
+    },
     async newThread() {
       await self.threads.getByRole("button", { name: "New thread" }).first().click();
       await page.waitForTimeout(300);
@@ -108,8 +119,8 @@ export function tools(it, page = it.page) {
       await sleep(300);
     },
     async send(text) {
-      await composer.click();
-      await composer.pressSequentially(text, { delay: 3 });
+      await self.composer.click();
+      await self.composer.pressSequentially(text, { delay: 3 });
       // After a restart the app keeps the text until it is connected again, and says so.
       const refused = page.getByText("Not connected: message not sent");
       for (let tries = 0; tries < 20; tries += 1) {
@@ -118,7 +129,7 @@ export function tools(it, page = it.page) {
         if (!(await refused.count())) return;
         await page.getByRole("button", { name: "Dismiss notification" }).first().click();
         await sleep(1000);
-        await composer.click();
+        await self.composer.click();
       }
       throw new Error("the message could not be sent");
     },
@@ -128,18 +139,18 @@ export function tools(it, page = it.page) {
 
 /** What differs between the looks both sides took since the last time. */
 export async function report(stage) {
-  const [ts, rs] = [stage.sides.ts, stage.sides.rs];
+  const [ts, rs] = [stage.sides.ts, stage.sides[second]];
   const out = [];
   const page = (stage.paper ??= await stage.browser.newPage());
   for (const look of ts.looks) {
     const other = rs.looks.find((entry) => entry.name === look.name);
     if (!other) {
-      out.push(`## ${look.name}: Rust did not get here`);
+      out.push(`## ${look.name}: ${NAME} did not get here`);
       continue;
     }
     const lines = lineDiff(look.text, other.text).filter(
       (line) =>
-        !KNOWN.some((known) => known.test(line)) &&
+        !known.some((one) => one.test(line)) &&
         (look.list || !NOISE.some((noise) => noise.test(line))),
     );
     const seen = await picture(
@@ -166,7 +177,7 @@ export async function report(stage) {
   for (const [name, threadId] of ts.stored ?? []) {
     const other = rs.stored?.get(name);
     if (!other) {
-      out.push(`## stored ${name}: Rust did not get here`);
+      out.push(`## stored ${name}: ${NAME} did not get here`);
       continue;
     }
     const kinds = (it, id) => {
@@ -177,7 +188,7 @@ export async function report(stage) {
     const [many, few] = [kinds(ts, threadId), kinds(rs, other)];
     out.push(
       `## stored ${name}`,
-      `  events, TypeScript | Rust: ${[...new Set([...Object.keys(many), ...Object.keys(few)])]
+      `  events, TypeScript | ${NAME}: ${[...new Set([...Object.keys(many), ...Object.keys(few)])]
         .filter((type) => many[type] !== few[type])
         .map((type) => `${type} ${many[type] ?? 0} | ${few[type] ?? 0}`)
         .join(", ")}`,
@@ -194,7 +205,7 @@ export async function report(stage) {
         .filter((part) => part !== undefined)
         .join(" ");
     };
-    const [a, b] = [clean("ts", tables(ts.data, threadId)), clean("rs", tables(rs.data, other))];
+    const [a, b] = [clean("ts", tables(ts.data, threadId)), clean(second, tables(rs.data, other))];
     for (const table of new Set([...Object.keys(a), ...Object.keys(b)])) {
       const left = [...(b[table] ?? [])];
       const seen = new Set();
@@ -218,7 +229,7 @@ export async function report(stage) {
       }
       for (const row of left)
         out.push(
-          `    ${table}: only Rust has a row "${kindOf(row)}" ${JSON.stringify(row.payload_json ?? row).slice(0, 220)}`,
+          `    ${table}: only ${NAME} has a row "${kindOf(row)}" ${JSON.stringify(row.payload_json ?? row).slice(0, 220)}`,
         );
     }
   }
@@ -240,18 +251,18 @@ export function answersReport(stage) {
     it.frames.length = 0;
     return tags;
   };
-  const [ts, rs] = [byTag(stage.sides.ts), byTag(stage.sides.rs)];
+  const [ts, rs] = [byTag(stage.sides.ts), byTag(stage.sides[second])];
   const out = [];
   for (const key of new Set([...ts.keys(), ...rs.keys()])) {
     const [a, b] = [ts.get(key), rs.get(key)];
     if (!a || !b) {
-      out.push(`asked only in ${a ? "TypeScript" : "Rust"}: ${key}`);
+      out.push(`asked only in ${a ? "TypeScript" : NAME}: ${key}`);
       continue;
     }
     const stream = a.values.length > 0 || b.values.length > 0;
     const shape = (side, request) =>
       clean(side, stream ? { first: request.values[0], end: request.exit } : request.exit);
-    const found = differences(shape("ts", a), shape("rs", b));
+    const found = differences(shape("ts", a), shape(second, b));
     if (found.length)
       out.push(
         `${key}: ${found.length} differences`,
