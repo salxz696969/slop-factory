@@ -38,6 +38,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `pictures.rs`   | Pictures from the server                                                    |
 | `viewers.rs`    | Views beside the chat: files, code, Markdown, changes                       |
 | `diff.rs`       | Reads patches                                                               |
+| `review.rs`     | Changes side by side, comments on their lines                               |
 | `pdf.rs`        | PDF files, drawn by `hayro` on a thread of their own                        |
 | `terminal.rs`   | Terminals                                                                   |
 | `actions.rs`    | Thread menu, rename, questions, all keys                                    |
@@ -103,7 +104,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Files cannot be edited. Changes have no two columns and no comments.
+- Files cannot be edited.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step.
 - Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
@@ -171,4 +172,4 @@ time a thread is opened.
 
 ## Next
 
-Side by side changes, comments on changes, editing files, costs and tokens on the usage page.
+Editing files, costs and tokens on the usage page.

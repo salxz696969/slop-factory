@@ -34,10 +34,6 @@ pub struct Composer {
     shown_provider: Option<String>,
     search: String,
     all_models: bool,
-    /// The reply that the next message of a thread answers.
-    pub replies: BTreeMap<String, Value>,
-    /// Other things that a message may name, by the id in their link.
-    pub records: BTreeMap<String, Value>,
     /// The list of models opens in the next picture.
     pub show_models: bool,
     pub focus: bool,
@@ -382,11 +378,11 @@ impl App {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
-        let reply = self.composer.replies.remove(&thread);
+        let reply = self.stored.replies.remove(&thread);
         if let Some(record) = &reply {
             command["text"] = crate::replies::with_reference(record, &text).into();
         }
-        let named = self.composer.records.iter().filter(|(id, _)| text.contains(&format!("/{id})")));
+        let named = self.stored.records.iter().filter(|(id, _)| text.contains(&format!("/{id})")));
         let records: Vec<&Value> = reply.iter().chain(named.map(|(_, record)| record)).collect();
         if !records.is_empty() {
             command["context"] = json!({ "version": 1, "records": records });

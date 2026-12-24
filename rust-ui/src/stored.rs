@@ -2,6 +2,7 @@
 
 use crate::viewers::View;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,8 +23,14 @@ pub struct Stored {
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
+    /// Changes stand side by side.
+    pub split_changes: bool,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
+    /// The reply that the next message of a thread answers.
+    pub replies: BTreeMap<String, Value>,
+    /// What drafts name besides, such as a comment on a line, by the id in their link.
+    pub records: BTreeMap<String, Value>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
     /// The size of the window, and whether it filled the screen.
@@ -46,6 +53,7 @@ impl Stored {
             started: true,
             collapsed: self.collapsed.clone(),
             chat_width: self.chat_width,
+            split_changes: self.split_changes,
             ..Stored::default()
         }
     }
@@ -72,6 +80,8 @@ impl Stored {
         if self.file.as_os_str().is_empty() {
             return false;
         }
+        let drafts = &self.drafts;
+        self.records.retain(|id, _| drafts.values().any(|draft| draft.contains(id.as_str())));
         let Ok(text) = serde_json::to_string_pretty(self) else { return false };
         if text == self.written {
             return false;

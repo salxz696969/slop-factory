@@ -9,7 +9,7 @@ pub enum Kind {
     Removed,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Line {
     /// Its number before and after the change, its text, and which of its letters are different.
     Text { kind: Kind, old: u32, new: u32, text: String, marks: Vec<Range<usize>> },
@@ -251,7 +251,7 @@ fn mark_words(lines: &mut [Line]) {
         let removed = lines[at..].iter().take_while(|line| kind(Some(line)) == Some(Kind::Removed)).count();
         let after = at + removed;
         let added = lines[after..].iter().take_while(|line| kind(Some(line)) == Some(Kind::Added)).count();
-        if removed > 0 && removed == added {
+        if removed > 0 && added > 0 {
             let (before, now) = lines[at..after + added].split_at_mut(removed);
             for (before, now) in before.iter_mut().zip(now) {
                 if let (Line::Text { text: old, marks: gone, .. }, Line::Text { text: new, marks: come, .. }) =
