@@ -27,7 +27,7 @@ vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
 vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
-vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
+vi.mock("~/lib/openIssueLink", () => ({ issueLinkOpener: () => links.openIssueLink }));
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");

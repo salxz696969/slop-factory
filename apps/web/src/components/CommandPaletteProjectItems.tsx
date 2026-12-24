@@ -9,7 +9,6 @@ import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
-  type CommandPaletteItemPin,
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
 } from "./CommandPalette.logic";
@@ -29,7 +28,6 @@ interface ProjectItemsInput {
   readonly projectGroupByTargetKey: ReadonlyMap<string, SidebarProjectSnapshot>;
   readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, CommandPaletteProjectLocation>;
   readonly runProject: (project: CommandPaletteProject) => Promise<void>;
-  readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
 /** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
@@ -94,7 +92,6 @@ export function buildProjectSearchItems(
     },
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
   });
 }
 
@@ -125,7 +122,6 @@ export function buildNewThreadInProjectItems(
     ),
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
   });
 }
 

@@ -31,7 +31,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),
       startPermissionUpdateNotices(router, m),
-      startGuideRunNotifications(appAtomRegistry, router, m),
+      startGuideRunNotifications(appAtomRegistry, m),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {

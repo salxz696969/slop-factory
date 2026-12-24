@@ -4,12 +4,10 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
-import { useNavigate } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
-import { readIssueListPreferences } from "../components/issue/issueListPreferences";
 import { isFeatureHidden } from "../hiddenFeatures";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects } from "../state/entities";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -20,7 +18,7 @@ import { environmentServerConfigsAtom } from "../state/server";
  * as the ordinary link it is. Mirrors `useOpenChangeRequestLink`: a reader following a link the
  * agent wrote is reading the thread, and should still be reading it afterwards.
  */
-export function useOpenIssueLink(
+export function issueLinkOpener(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
 ): (
@@ -33,13 +31,11 @@ export function useOpenIssueLink(
   targetEnvironmentId?: EnvironmentId,
   trackers?: IssueTrackerConnectionList,
 ) => boolean {
-  const navigate = useNavigate();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
     if (isFeatureHidden("issues")) return false;
     // Shift and Alt keep their browser meaning (new window, download), as on commit links.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     const resolvedPanelRef = panelRef ?? threadRef;
-    // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
     // Read at click time so config/project pushes do not re-render every mounted markdown block.
@@ -61,31 +57,6 @@ export function useOpenIssueLink(
       key: target.ref.key,
       url: targetUrl,
     };
-    // A list page's panel is the Issues page's: the pull request list's own panel shows pull
-    // requests only. Opening the tab here, not only through the URL, also brings back one that
-    // is already open.
-    if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF || resolvedPanelRef === ISSUES_PANEL_REF) {
-      useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, { ...surface, environmentId });
-      const selection = {
-        selectedEnvironmentId: environmentId,
-        selectedProjectId: target.ref.projectId,
-        ...(target.ref.host === undefined ? {} : { selectedHost: target.ref.host }),
-        tracker: target.ref.tracker,
-        scope: target.ref.scope,
-        key: target.ref.key,
-      };
-      // Already on the Issues page, the list keeps the filters it is showing.
-      if (window.location.pathname === "/issues") {
-        void navigate({
-          from: "/issues",
-          to: "/issues",
-          search: (previous) => ({ ...previous, ...selection }),
-        });
-      } else {
-        void navigate({ to: "/issues", search: { ...readIssueListPreferences(), ...selection } });
-      }
-      return true;
-    }
     useRightPanelStore.getState().openIssue(resolvedPanelRef, {
       ...(resolvedPanelRef.environmentId === environmentId ? {} : { environmentId }),
       ...surface,

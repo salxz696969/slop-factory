@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -500,9 +499,9 @@ export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
 /**
  * Starts workspace focus for the app: F6 area moves, focus requests, focus-loss recovery,
- * focus into a panel the user opens, and focus into the Pull Requests page on entry.
+ * and focus into a panel the user opens.
  */
-export function startWorkspaceFocus(router: AnyRouter): () => void {
+export function startWorkspaceFocus(): () => void {
   const stopController = startWorkspaceFocusIn(document);
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
@@ -518,13 +517,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
       }
     }
   });
-  const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    if (toLocation.pathname === "/pull-requests" && fromLocation?.pathname !== "/pull-requests")
-      requestWorkspaceFocus({ area: "pull-requests" });
-  });
   return () => {
     stopPanels();
-    stopRoute();
     stopController();
   };
 }

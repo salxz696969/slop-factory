@@ -6,7 +6,6 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -23,7 +22,6 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { readNewThreadProject } from "~/lib/newThreadProject";
-import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -44,7 +42,6 @@ import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import {
@@ -192,7 +189,6 @@ export function DraftHeroHeadline({
       showProjectEnvironments={showProjectEnvironments}
       primaryEnvironmentId={primaryEnvironmentId}
       environmentMachineById={environmentMachineById}
-      keybindings={keybindings}
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
       onSelectProject={selectProject}
       onOpenAddProject={openAddProject}
@@ -275,7 +271,6 @@ function DraftHeroProjectPicker({
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
-  keybindings,
   scratchWorkspaceRootFor,
   onSelectProject,
   onOpenAddProject,
@@ -288,7 +283,6 @@ function DraftHeroProjectPicker({
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
-  readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
   readonly onSelectProject: (project: EnvironmentProject) => void;
   readonly onOpenAddProject: () => void;
@@ -303,7 +297,6 @@ function DraftHeroProjectPicker({
   const [pickerQuery, setPickerQuery] = useState("");
   const baseFilter = ComboboxPrimitive.useFilter();
   const combobox = useVirtualizedCombobox();
-  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
   const projectPickerEntries = hasPopupContent
     ? buildSidebarProjectPickerEntries({
@@ -328,7 +321,6 @@ function DraftHeroProjectPicker({
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;
 
-  // Pinning from a row keeps rows in place while the picker is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
   const pickerSearch = hasPopupContent ? pickerQuery.trim().normalize("NFC") : "";
@@ -351,9 +343,6 @@ function DraftHeroProjectPicker({
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
     hasPopupContent && selectedKey !== null ? orderedKeys.indexOf(selectedKey) : -1;
-  const pinShortcutLabel = hasPopupContent
-    ? shortcutLabelForCommand(keybindings, "thread.pin")
-    : null;
 
   const commitSelection = (key: string) => {
     setPickerOpen(false);
@@ -374,7 +363,6 @@ function DraftHeroProjectPicker({
     showProjectEnvironments,
     primaryEnvironmentId,
     environmentMachineById,
-    pinShortcutLabel,
     pickableGroups,
   };
 
@@ -434,16 +422,6 @@ function DraftHeroProjectPicker({
           placeholder={gt`Search projects...`}
           value={pickerQuery}
           onChange={(event) => setPickerQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            const highlighted = combobox.getHighlightedKey();
-            const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
-            if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
-              event.preventDefault();
-              event.stopPropagation();
-              toggleProjectGroupPin(group);
-            }
-          }}
         />
         <ComboboxEmpty>
           <T>No matching projects.</T>
@@ -482,14 +460,6 @@ function DraftHeroProjectPicker({
                 >
                   <DraftProjectName value={label} />
                 </SharedTooltipTrigger>
-                {entry && canPinProjectGroup(entry.group) ? (
-                  <ProjectPinButton
-                    name={entry.group.displayName}
-                    pinned={entry.group.pinned}
-                    shortcutLabel={pinShortcutLabel}
-                    onToggle={() => toggleProjectGroupPin(entry.group)}
-                  />
-                ) : null}
                 {entry && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={entry.group}

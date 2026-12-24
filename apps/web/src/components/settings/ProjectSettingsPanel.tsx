@@ -27,7 +27,6 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   SettingResetButton,
@@ -567,23 +566,6 @@ function ProjectDetail({
           />
           {canOrganize ? (
             <>
-              <SettingsRow
-                title={gt`Pin`}
-                description={gt`Pinned projects come first in project pickers.`}
-                control={
-                  <Switch
-                    checked={group.pinned}
-                    disabled={isOrganizing}
-                    onCheckedChange={(checked) =>
-                      void organize(
-                        { pinned: Boolean(checked) },
-                        checked ? gt`Failed to pin project` : gt`Failed to unpin project`,
-                      )
-                    }
-                    aria-label={gt`Pin project`}
-                  />
-                }
-              />
               <SettingsRow
                 title={gt`Archive`}
                 description={

@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import type { AnyRouter } from "@tanstack/react-router";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
@@ -13,7 +12,6 @@ import {
 } from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
-import { readPullRequestListPreferences } from "../pullRequestListPreferences";
 import { useGuideRunStore, type GuideRunWatch } from "./guideRunStore";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -28,7 +26,6 @@ function isGuideShown(runKey: string): boolean {
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
 export function startGuideRunNotifications(
   registry: AtomRegistry.AtomRegistry,
-  router: AnyRouter,
   m: MessageResolver,
 ): () => void {
   const running = new Map<string, () => void>();
@@ -40,7 +37,7 @@ export function startGuideRunNotifications(
     }
     for (const [key, watch] of Object.entries(watches)) {
       if (running.has(key)) continue;
-      const stop = watchGuideRun(registry, router, key, watch, m);
+      const stop = watchGuideRun(registry, key, watch, m);
       // The first read can settle the run before it is recorded as running.
       if (useGuideRunStore.getState().watches[key] === watch) running.set(key, stop);
       else stop();
@@ -59,7 +56,6 @@ export function startGuideRunNotifications(
 
 function watchGuideRun(
   registry: AtomRegistry.AtomRegistry,
-  router: AnyRouter,
   runKey: string,
   watch: GuideRunWatch,
   m: MessageResolver,
@@ -98,20 +94,6 @@ function watchGuideRun(
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
       `${watch.reference.repository} #${watch.reference.number}`;
-    const open = () => {
-      useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
-      void router.navigate({
-        to: "/pull-requests",
-        search: {
-          ...readPullRequestListPreferences(),
-          repository: watch.reference.repository,
-          number: watch.reference.number,
-          selectedProjectId: watch.reference.projectId,
-          selectedEnvironmentId: watch.environmentId,
-          ...(watch.reference.host === undefined ? {} : { selectedHost: watch.reference.host }),
-        },
-      });
-    };
     const mode = getClientSettings().notificationMode;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(failure === null ? "completion" : "input", () =>
@@ -119,7 +101,7 @@ function watchGuideRun(
       );
     }
     if (looking) {
-      const toastId = toastManager.add({
+      toastManager.add({
         type: failure === null ? "success" : "error",
         title,
         description: failure === null ? body : `${body}: ${failure}`,
@@ -131,13 +113,6 @@ function watchGuideRun(
             ) : (
               <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
             ),
-        },
-        actionProps: {
-          children: m(msg("Open guide")),
-          onClick: () => {
-            toastManager.close(toastId);
-            open();
-          },
         },
       });
       return;
@@ -153,7 +128,6 @@ function watchGuideRun(
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
-        open();
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.

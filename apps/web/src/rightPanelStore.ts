@@ -1,9 +1,5 @@
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -33,7 +29,6 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
-  "workflow-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -115,15 +110,7 @@ export type RightPanelSurface =
    */
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
-  | LinkedThreadSurface
-  /** A run opened on the Workflows page, titled as the run is for its tab. */
-  | {
-      id: `workflow-run:${string}`;
-      kind: "workflow-run";
-      environmentId: string;
-      runId: string;
-      title: string;
-    };
+  | LinkedThreadSurface;
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -145,26 +132,6 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
-
-export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
-  EnvironmentId.make("pull-requests-panel"),
-  ThreadId.make("pull-requests-panel"),
-);
-
-/** The issues page's shared panel, with the same fixed sentinel ref as the pull-request list. */
-export const ISSUES_PANEL_REF = scopeThreadRef(
-  EnvironmentId.make("issues-panel"),
-  ThreadId.make("issues-panel"),
-);
-
-/**
- * The pull-request, issues and workflows pages' shared panels are session
- * state: reopening the app should show the list, not last session's tabs and detail fetches.
- */
-const isPullRequestsPanelKey = (threadKey: string) =>
-  threadKey.endsWith(":pull-requests-panel") ||
-  threadKey.endsWith(":issues-panel") ||
-  threadKey.endsWith(":workflows-panel");
 
 export interface ThreadRightPanelState {
   isOpen: boolean;
@@ -214,7 +181,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -263,14 +230,6 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
-  /**
-   * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
-   * first time; after that it stays as the user left it.
-   */
-  openWorkflowRun: (
-    ref: ScopedThreadRef,
-    target: { environmentId: string; runId: string; title: string },
-  ) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -343,14 +302,7 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    | "file"
-    | "preview"
-    | "terminal"
-    | "pull-request"
-    | "issue"
-    | "thread"
-    | "linked-thread"
-    | "workflow-run"
+    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -538,7 +490,6 @@ const SURFACE_FEATURES: Partial<Record<RightPanelKind, HideableFeature>> = {
   subagents: "subagents",
   terminal: "terminal",
   issue: "issues",
-  "workflow-run": "workflows",
 };
 
 /** A file sent with a message has no copy in the project, so it still opens in the panel. */
@@ -812,9 +763,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
     persistedState.byThreadKey &&
     typeof persistedState.byThreadKey === "object"
       ? Object.fromEntries(
-          Object.entries(persistedState.byThreadKey as Record<string, ThreadRightPanelState>)
-            .filter(([threadKey]) => !isPullRequestsPanelKey(threadKey))
-            .map(([threadKey, threadState]) => {
+          Object.entries(persistedState.byThreadKey as Record<string, ThreadRightPanelState>).map(
+            ([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
               const renamedSurfaceIds = new Map<unknown, string>();
@@ -1010,7 +960,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                 },
               ];
-            }),
+            },
+          ),
         )
       : {};
   const threadPanelVisibilityByThreadKey =
@@ -1289,31 +1240,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   ),
                 }
               : next;
-          }),
-        ),
-      openWorkflowRun: (ref, target) =>
-        set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) => {
-            const surface = {
-              id: `workflow-run:${target.environmentId}:${target.runId}`,
-              kind: "workflow-run",
-              ...target,
-            } as const;
-            const [shown] = current.surfaces;
-            if (
-              current.surfaces.length === 1 &&
-              shown?.kind === "workflow-run" &&
-              shown.id === surface.id &&
-              shown.title === surface.title
-            ) {
-              return current;
-            }
-            return {
-              ...current,
-              isOpen: current.isOpen || current.surfaces.length === 0,
-              activeSurfaceId: surface.id,
-              surfaces: [surface],
-            };
           }),
         ),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
@@ -1810,16 +1736,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       ),
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
-              ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
-                ],
-          ),
+          Object.entries(state.byThreadKey).map(([threadKey, threadState]) => [
+            threadKey,
+            { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+          ]),
         ),
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(

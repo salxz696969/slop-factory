@@ -22,7 +22,6 @@ import {
   isTerminalSplitShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
-  shouldShowThreadJumpHintsForModifiers,
   shortcutContextForCommand,
   shortcutLabelForCommand,
   terminalNavigationShortcutData,
@@ -278,48 +277,15 @@ describe("split/new/close terminal shortcuts", () => {
   });
 });
 
-describe("thread navigation helpers", () => {
-  it("keeps default thread jumps off the web so the browser can switch tabs", () => {
-    const input = event({ key: "1", metaKey: true });
-    assert.isNull(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: false },
-      }),
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: true },
-      }),
-      "thread.jump.1",
-    );
-    assert.isFalse(
-      shouldShowThreadJumpHintsForModifiers(
-        event({ metaKey: true }),
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        {
-          platform: "MacIntel",
-          context: { isDesktop: false },
-        },
-      ),
-    );
-    assert.isTrue(
-      shouldShowThreadJumpHintsForModifiers(
-        event({ metaKey: true }),
-        DEFAULT_RESOLVED_KEYBINDINGS,
-        {
-          platform: "MacIntel",
-          context: { isDesktop: true },
-        },
-      ),
-    );
-  });
-});
-
 describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
   // Chromium on a JIS keyboard reports the "[" key as code BracketRight and "]" as Backslash.
   const options = { platform: "MacIntel", context: { isDesktop: true } };
+
+  const bindings = compileResolvedKeybindingsConfig([
+    { key: "mod+[", command: "navigation.back" },
+    { key: "mod+shift+[", command: "thread.previous" },
+    { key: "mod+shift+]", command: "thread.next" },
+  ]);
 
   // With Shift held off macOS the same JIS keys report "{" and "}"; Brazilian ABNT2 uses these codes too.
   it.each([
@@ -333,37 +299,11 @@ describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
       const mac = platform === "MacIntel";
       const input = event({ key, code, metaKey: mac, ctrlKey: !mac, shiftKey });
       assert.strictEqual(
-        resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { ...options, platform }),
+        resolveShortcutCommand(input, bindings, { ...options, platform }),
         command,
       );
     },
   );
-});
-
-describe("model picker navigation helpers", () => {
-  it("keeps default model jumps off the web even while the picker is open", () => {
-    const input = event({ key: "3", metaKey: true });
-    assert.isNull(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: false, modelPickerOpen: true },
-      }),
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: true, modelPickerOpen: true },
-      }),
-      "modelPicker.jump.3",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: true, modelPickerOpen: false },
-      }),
-      "thread.jump.3",
-    );
-  });
 });
 
 describe("chat/editor shortcuts", () => {

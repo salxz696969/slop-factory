@@ -9,8 +9,6 @@ vi.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
 }));
 vi.mock("../rightPanelStore", () => ({
-  ISSUES_PANEL_REF: { environmentId: "issues", threadId: "issues" },
-  PULL_REQUESTS_PANEL_REF: { environmentId: "pulls", threadId: "pulls" },
   useRightPanelStore: { getState: () => ({ openIssue: state.openIssue }) },
 }));
 vi.mock("../rpc/atomRegistry", () => ({
@@ -37,7 +35,7 @@ vi.mock("../state/entities", () => ({
   ],
 }));
 
-const { useOpenIssueLink } = await import("./openIssueLink");
+const { issueLinkOpener } = await import("./openIssueLink");
 
 const url = "https://github.com/owner/repo/issues/1";
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -56,11 +54,11 @@ function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
   };
 }
 
-describe("useOpenIssueLink", () => {
+describe("issueLinkOpener", () => {
   it("opens a plain click on a bound repository's issue beside the thread", () => {
     setup();
     const event = click();
-    expect(useOpenIssueLink(threadRef)(event, url)).toBe(true);
+    expect(issueLinkOpener(threadRef)(event, url)).toBe(true);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(state.openIssue).toHaveBeenCalledWith(
       threadRef,

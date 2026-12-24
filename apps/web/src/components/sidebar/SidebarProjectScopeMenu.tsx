@@ -1,10 +1,6 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
 import { CheckIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
 import {
@@ -18,15 +14,12 @@ import {
 
 import { isFeatureHidden } from "~/hiddenFeatures";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
-import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
-import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
@@ -74,7 +67,6 @@ export interface SidebarProjectScopeMenuProps {
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
-  readonly keybindings: ResolvedKeybindingsConfig;
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
@@ -95,7 +87,6 @@ export function SidebarProjectScopeMenu({
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
-  keybindings,
   onSetProjectScopeKeys,
   onToggleProjectScopeKey,
   onOpenProjectSettings,
@@ -132,7 +123,6 @@ export function SidebarProjectScopeMenu({
   const [popupMounted, setPopupMounted] = useState(false);
   const hasPopupContent = menuState.open || popupMounted;
   const baseFilter = ComboboxPrimitive.useFilter();
-  const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   const combobox = useVirtualizedCombobox();
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
@@ -147,7 +137,6 @@ export function SidebarProjectScopeMenu({
     ? new Map(scopeGroups.map((project) => [project.projectKey, project] as const))
     : EMPTY_PROJECT_GROUP_MAP;
 
-  // Pinning from a row keeps rows in place while the menu is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
   const projectScopeKeySet: ReadonlySet<string> = hasPopupContent
@@ -180,10 +169,6 @@ export function SidebarProjectScopeMenu({
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
-  const pinShortcutLabel = hasPopupContent
-    ? shortcutLabelForCommand(keybindings, "thread.pin")
-    : null;
-
   const handleProjectSettings = (
     event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
     projectGroup: SidebarProjectSnapshot,
@@ -211,7 +196,6 @@ export function SidebarProjectScopeMenu({
     showProjectEnvironments,
     primaryEnvironmentId,
     environmentMachineById,
-    pinShortcutLabel,
     scopeGroups,
   };
 
@@ -327,17 +311,6 @@ export function SidebarProjectScopeMenu({
             }
             const scopeKey = combobox.getHighlightedKey();
             const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
-            // The thread pin shortcut pins the highlighted project here.
-            if (
-              project &&
-              canPinProjectGroup(project) &&
-              isProjectPinShortcut(event, keybindings)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              toggleProjectGroupPin(project);
-              return;
-            }
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (event.shiftKey && event.key === "Enter") {
               if (!project) return;
@@ -426,16 +399,6 @@ export function SidebarProjectScopeMenu({
                   />
                 ) : null}
                 <ProjectRowActions
-                  pin={
-                    canPinProjectGroup(project) ? (
-                      <ProjectPinButton
-                        name={project.displayName}
-                        pinned={project.pinned}
-                        shortcutLabel={pinShortcutLabel}
-                        onToggle={() => toggleProjectGroupPin(project)}
-                      />
-                    ) : null
-                  }
                   settings={
                     isFeatureHidden("settingsPages") ? null : (
                       <Button

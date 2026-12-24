@@ -366,7 +366,7 @@ export function startAppServices(): AppRouter {
   });
   installIdleThreadPages();
   startMainAppLocationTracking(router);
-  startWorkspaceFocus(router);
+  startWorkspaceFocus();
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 

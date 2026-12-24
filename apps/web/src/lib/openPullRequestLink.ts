@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { useMessages, msg } from "gt-react";
 
@@ -20,7 +20,7 @@ import { isFeatureHidden } from "../hiddenFeatures";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
-import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -99,7 +99,6 @@ export function useOpenChangeRequestLink(
   onCommitUnavailable?: () => void,
 ) => boolean {
   const m = useMessages();
-  const navigate = useNavigate();
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
@@ -129,52 +128,19 @@ export function useOpenChangeRequestLink(
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
-      if (target === null) return false;
+      if (target === null || !resolvedPanelRef) return false;
       const { project, repository, number, host } = target;
       const revealUrl = parsePullRequestAnchor(targetUrl) === null ? undefined : targetUrl;
-      const pullRequestsSearch = {
+      useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
+        ...(resolvedPanelRef.environmentId === project.environmentId
+          ? {}
+          : { environmentId: project.environmentId }),
+        projectId: project.id,
+        ...(host === undefined ? {} : { host }),
         repository,
+        url: targetUrl,
+        ...(revealUrl === undefined ? {} : { revealUrl }),
         number,
-        ...(host === undefined ? {} : { selectedHost: host }),
-        selectedProjectId: project.id,
-        selectedEnvironmentId: project.environmentId,
-      };
-      if (resolvedPanelRef) {
-        useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
-          // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
-          ...(resolvedPanelRef.environmentId === project.environmentId
-            ? {}
-            : { environmentId: project.environmentId }),
-          projectId: project.id,
-          ...(host === undefined ? {} : { host }),
-          repository,
-          url: targetUrl,
-          ...(revealUrl === undefined ? {} : { revealUrl }),
-          number,
-        });
-        // The pull request list keeps its selection in the URL; the Issues page's panel does not.
-        if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
-          void navigate({
-            to: "/pull-requests",
-            search: (previous) => ({
-              ...previous,
-              involvement: previous.involvement ?? "all",
-              state: previous.state ?? "all",
-              ...pullRequestsSearch,
-            }),
-            replace: true,
-          });
-        }
-        return true;
-      }
-      void navigate({
-        to: "/pull-requests",
-        search: {
-          involvement: "all",
-          state: "all",
-          ...pullRequestsSearch,
-          ...(revealUrl === undefined ? {} : { selectedUrl: revealUrl }),
-        },
       });
       return true;
     };

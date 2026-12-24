@@ -18,7 +18,7 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -534,9 +534,7 @@ function McpServerRows({
 
   return section(
     <>
-      {offImpact !== null ? (
-        <McpGatewayOffRow environmentId={environmentId} impact={offImpact} />
-      ) : null}
+      {offImpact !== null ? <McpGatewayOffRow impact={offImpact} /> : null}
       {notice}
       <div className="@container/tools-table">
         <div className={gridCols}>
@@ -600,26 +598,11 @@ function McpServerRows({
   );
 }
 
-function McpGatewayOffRow({
-  environmentId,
-  impact,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly impact: "sign-in-and-use" | "sign-in" | "use";
-}) {
+function McpGatewayOffRow({ impact }: { readonly impact: "sign-in-and-use" | "sign-in" | "use" }) {
   const m = useMessages();
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl">
       <p className="min-w-0 text-xs text-muted-foreground">{m(GATEWAY_OFF_MESSAGES[impact])}</p>
-      <Button
-        variant="outline"
-        size="sm"
-        render={
-          <Link to="/settings/labs" search={{ machine: environmentId }} hash="mcp-gateway-beta" />
-        }
-      >
-        <T>Open Labs</T>
-      </Button>
     </div>
   );
 }

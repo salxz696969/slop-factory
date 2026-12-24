@@ -12,10 +12,10 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
-import { useProjectOrganizationEnvironmentIds, useProjects } from "../state/entities";
+import { useProjectOrganizationEnvironmentIds } from "../state/entities";
 import { readEnvironment } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
+import { readEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 
 export type ProjectGroupUpdate = Partial<{
@@ -97,38 +97,6 @@ export function useProjectGroupUpdate() {
     members.every((member) => organizableEnvironmentIds.has(member.environmentId));
 
   return { updateProjectGroup, canOrganizeProjectGroup };
-}
-
-/** Pin state for a project group, shared by every list that can pin or unpin a project. */
-export function useProjectPin() {
-  const m = useMessages();
-  const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
-  const environments = [...new Set(useProjects().map((project) => project.environmentId))].map(
-    (environmentId) => ({ environmentId }),
-  );
-  const operableEnvironmentIds = useEnvironmentsWithScope(
-    environments,
-    AuthOrchestrationOperateScope,
-  );
-  type PinnableGroup = {
-    readonly memberProjects: ReadonlyArray<ProjectGroupMember>;
-    readonly pinned: boolean;
-  };
-  const canPinProjectGroup = (group: PinnableGroup) =>
-    canOrganizeProjectGroup(group.memberProjects) &&
-    group.memberProjects.every((member) => operableEnvironmentIds.has(member.environmentId));
-  const setProjectGroupPinned = (group: PinnableGroup, pinned: boolean) => {
-    void updateProjectGroup(
-      group.memberProjects,
-      { pinned },
-      pinned ? m(msg("Failed to pin project")) : m(msg("Failed to unpin project")),
-    );
-  };
-  return {
-    canPinProjectGroup,
-    setProjectGroupPinned,
-    toggleProjectGroupPin: (group: PinnableGroup) => setProjectGroupPinned(group, !group.pinned),
-  };
 }
 
 /** Reports the first member this connection cannot change, and returns that failure. */

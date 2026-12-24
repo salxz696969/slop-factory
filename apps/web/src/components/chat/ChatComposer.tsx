@@ -424,9 +424,12 @@ import {
 import { ShellCommandRunBar } from "./ShellCommandRunBar";
 import { runShellCommand, useShellCommandRuns } from "./shellCommandRuns";
 
-/** `$`, `@` and `/` are the shell's own characters in a `!` command. */
-const detectComposerTrigger: typeof detectPromptTrigger = (prompt, cursor) =>
-  isShellCommandPrompt(prompt) ? null : detectPromptTrigger(prompt, cursor);
+/** `$`, `@` and `/` are the shell's own characters in a `!` command. A `#` is plain text. */
+const detectComposerTrigger: typeof detectPromptTrigger = (prompt, cursor) => {
+  if (isShellCommandPrompt(prompt)) return null;
+  const trigger = detectPromptTrigger(prompt, cursor);
+  return trigger?.kind === "pull-request" ? null : trigger;
+};
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;

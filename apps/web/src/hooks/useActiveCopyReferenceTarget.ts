@@ -23,12 +23,7 @@ import {
   readThreadPreviewState,
   useThreadPreviewState,
 } from "../previewStateStore";
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShell, useServerConfigs } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
@@ -41,12 +36,8 @@ import {
 } from "./useOpenPanelPullRequestUrl";
 
 export interface UseActiveCopyReferenceTargetInput {
-  /** Thread or page sentinel ref owning the right panel, or null when no right panel is rendered. */
+  /** Thread owning the right panel, or null when no right panel is rendered. */
   readonly panelRef: ScopedThreadRef | null;
-  /** Fallback environment when a sentinel page panel's surface omits `environmentId`. */
-  readonly fallbackEnvironmentId?: EnvironmentId | null | undefined;
-  /** Known URL for an open issue surface before its detail query resolves (e.g. from the list). */
-  readonly fallbackIssueUrl?: string | null | undefined;
   /** Workspace root for formatting relative/root file and folder paths. */
   readonly workspaceRoot?: string | null | undefined;
   /** Thread fallback when the right panel is closed or has no copyable surface target. */
@@ -56,13 +47,6 @@ export interface UseActiveCopyReferenceTargetInput {
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequestUrl?: string | null | undefined;
   } | null;
-}
-
-function isSentinelPanelEnvironmentId(environmentId: EnvironmentId): boolean {
-  return (
-    environmentId === PULL_REQUESTS_PANEL_REF.environmentId ||
-    environmentId === ISSUES_PANEL_REF.environmentId
-  );
 }
 
 /**
@@ -79,15 +63,12 @@ function readActiveCopyReferenceTarget(
 ): ActiveReferenceCopyTarget | null {
   const registry = options?.registry ?? appAtomRegistry;
   const resolve = options?.resolve ?? m;
-  const { panelRef, fallbackEnvironmentId, fallbackIssueUrl, workspaceRoot, thread } = input;
+  const { panelRef, workspaceRoot, thread } = input;
   const activeSurface = selectActiveRightPanelSurface(
     useRightPanelStore.getState().byThreadKey,
     panelRef,
   );
-  const panelEnvironmentId =
-    panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
-      ? panelRef.environmentId
-      : (fallbackEnvironmentId ?? null);
+  const panelEnvironmentId = panelRef?.environmentId ?? null;
 
   const browserUrl = (() => {
     if (
@@ -150,7 +131,7 @@ function readActiveCopyReferenceTarget(
             () => null,
           )
         : null;
-    return issueDetail?.url ?? activeSurface.url ?? fallbackIssueUrl ?? null;
+    return issueDetail?.url ?? activeSurface.url ?? null;
   })();
 
   return resolveActiveReferenceCopyTarget(
@@ -190,7 +171,7 @@ export function useActiveCopyReferenceTarget(
   input: UseActiveCopyReferenceTargetInput,
 ): ActiveReferenceCopyTarget | null {
   const messages = useMessages();
-  const { panelRef, fallbackEnvironmentId, fallbackIssueUrl, workspaceRoot, thread } = input;
+  const { panelRef, workspaceRoot, thread } = input;
   const activeSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, panelRef),
   );
@@ -203,10 +184,7 @@ export function useActiveCopyReferenceTarget(
       ? selectThreadDiffPanelSelection(state, panelRef)
       : null,
   );
-  const panelEnvironmentId =
-    panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
-      ? panelRef.environmentId
-      : (fallbackEnvironmentId ?? null);
+  const panelEnvironmentId = panelRef?.environmentId ?? null;
   const sideThreadRef =
     activeSurface?.kind === "thread" && panelEnvironmentId !== null
       ? scopeThreadRef(panelEnvironmentId, activeSurface.threadId)
@@ -247,9 +225,7 @@ export function useActiveCopyReferenceTarget(
   })();
 
   const openPanelIssueUrl =
-    activeSurface?.kind === "issue"
-      ? (issueDetail?.url ?? activeSurface.url ?? fallbackIssueUrl ?? null)
-      : undefined;
+    activeSurface?.kind === "issue" ? (issueDetail?.url ?? activeSurface.url ?? null) : undefined;
 
   return resolveActiveReferenceCopyTarget(
     {

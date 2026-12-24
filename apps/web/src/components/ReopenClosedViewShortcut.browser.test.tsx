@@ -1,16 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-} from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
@@ -23,13 +13,9 @@ const state = vi.hoisted(() => ({
   openPreview: vi.fn(),
   setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
-  workflowIds: ["remote"],
   shellLive: true,
 }));
 
-vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
-  readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
-}));
 vi.mock(import("./preview/openPreviewSession"), async (original) => ({
   ...(await original()),
   openPreviewSession: state.openPreview,
@@ -81,18 +67,6 @@ vi.mock(import("../state/shell"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const workflows = Atom.keepAlive(Atom.make<unknown>(null));
-  return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      workflowsLive: (() => workflows) as never,
-    },
-  };
-});
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
@@ -105,11 +79,8 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { serverEnvironment } from "../state/server";
-import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
@@ -121,36 +92,14 @@ const snapshot = {
   canGoForward: false,
   updatedAt: "2026-09-22T12:00:00.000Z",
 } as const;
-/** Sets what every environment's workflow run list currently reports. */
-function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
-  appAtomRegistry.set(
-    // The mock serves one writable atom for every environment.
-    serverEnvironment.workflowsLive({
-      environmentId: EnvironmentId.make("remote"),
-      input: {},
-    }) as unknown as Atom.Writable<unknown>,
-    result === "pending"
-      ? AsyncResult.initial(true)
-      : result === "failed"
-        ? AsyncResult.failure(Cause.fail(new Error("offline")))
-        : AsyncResult.success({
-            runs: result.map((runId) => ({ runId })),
-            workflows: [],
-            questions: [],
-          }),
-  );
-}
-
 function setup() {
   vi.clearAllMocks();
   Object.assign(state, {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     params: {},
     workspaceAvailable: true,
-    workflowIds: ["remote"],
     shellLive: true,
   });
-  setWorkflowRuns(["run-1"]);
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
   useClosedViewStore.setState({ entries: [] });
@@ -222,67 +171,6 @@ describe("root reopen shortcut", () => {
     });
     expect(state.navigate).toHaveBeenCalledTimes(2);
     expect(useClosedViewStore.getState().entries).toEqual([]);
-  });
-
-  it("reopens a closed pull request tab from another route with saved list preferences and no foreign search params", async () => {
-    setup();
-    window.localStorage.removeItem("t3.pullRequests.preferences");
-    using _cleanup = {
-      [Symbol.dispose]: () => window.localStorage.removeItem("t3.pullRequests.preferences"),
-    };
-    writePullRequestListPreferences({ involvement: "reviewing", state: "merged" });
-    useClosedViewStore.getState().remember({
-      kind: "panel-tab",
-      threadRef: PULL_REQUESTS_PANEL_REF,
-      surface: {
-        id: "pull-request:remote:project-1:github.com:pingdotgg/t3code#42",
-        kind: "pull-request",
-        environmentId: "remote",
-        projectId: "project-1",
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 42,
-      },
-    });
-
-    const history = createMemoryHistory({
-      initialEntries: [
-        "/issues?who=assigned&status=closed&q=login&host=linear.app&tracker=linear&scope=ENG&key=ENG-12",
-      ],
-    });
-    const root = createRootRoute({
-      component: () => (
-        <>
-          <ReopenClosedViewShortcut />
-          <Outlet />
-        </>
-      ),
-    });
-    const router = createRouter({
-      history,
-      routeTree: root.addChildren([
-        createRoute({ getParentRoute: () => root, path: "issues" }),
-        createRoute({ getParentRoute: () => root, path: "pull-requests" }),
-      ]),
-    });
-    state.navigate.mockImplementation(router.navigate);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await using _view = await render(<RouterProvider router={router} />, { router: false });
-
-    await act(() => {
-      press();
-    });
-
-    expect(router.state.location.pathname).toBe("/pull-requests");
-    expect(router.state.location.search).toEqual({
-      involvement: "reviewing",
-      state: "merged",
-      repository: "pingdotgg/t3code",
-      number: 42,
-      selectedProjectId: "project-1",
-      selectedHost: "github.com",
-      selectedEnvironmentId: "remote",
-    });
   });
 
   it("forwards thread.copyReference to the desktop preview bridge", async () => {

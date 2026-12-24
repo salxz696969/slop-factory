@@ -1,11 +1,8 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
   rightPanelHostRef,
-  type RightPanelSurface,
   selectThreadRightPanelState,
   type ThreadRightPanelState,
   useRightPanelStore,
@@ -15,7 +12,7 @@ export interface ReopenOwnerState {
   environmentKnown: boolean;
   catalogReady: boolean;
   ownerExists: boolean;
-  /** False only for a side chat tab whose thread is gone, or a workflow run gone from its list. */
+  /** False only for a side chat tab whose thread is gone. */
   sideChatExists: boolean;
   shellLive: boolean;
   panel: ThreadRightPanelState;
@@ -50,41 +47,6 @@ export function planNextReopen(
     return { drop, restore: entry };
   }
   return { drop, restore: null };
-}
-
-export function pullRequestsSearchForRestore<S extends object>(
-  preferences: S,
-  selected: RightPanelSurface | null,
-) {
-  if (selected?.kind !== "pull-request") return preferences;
-  return {
-    ...preferences,
-    repository: selected.repository,
-    number: selected.number,
-    selectedProjectId: selected.projectId as ProjectId,
-    ...(selected.host === undefined ? {} : { selectedHost: selected.host }),
-    ...(selected.environmentId === undefined
-      ? {}
-      : { selectedEnvironmentId: selected.environmentId as EnvironmentId }),
-  };
-}
-
-export function issuesSearchForRestore<S extends object>(
-  preferences: S,
-  selected: RightPanelSurface | null,
-) {
-  if (selected?.kind !== "issue") return preferences;
-  return {
-    ...preferences,
-    ...(selected.environmentId === undefined
-      ? {}
-      : { selectedEnvironmentId: selected.environmentId as EnvironmentId }),
-    selectedProjectId: selected.projectId as ProjectId,
-    ...(selected.host === undefined ? {} : { selectedHost: selected.host }),
-    tracker: selected.tracker,
-    scope: selected.scope,
-    key: selected.key,
-  };
 }
 
 export async function reopenClosedView(
@@ -163,8 +125,6 @@ export async function reopenClosedView(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
-    case "workflow-run":
-      return false;
     default:
       panels.open(ref, surface.kind);
   }
