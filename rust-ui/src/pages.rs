@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::icon_button;
-use crate::composer::{brand, take_shortcut};
+use crate::composer::take_shortcut;
 use crate::log::Answer;
 use crate::palette::{SCRIM, idea_field, sheet_frame};
 use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
@@ -36,9 +36,11 @@ pub struct Pages {
     pub events: Option<Result<Vec<Value>, String>>,
     ideas: Option<Result<Vec<Value>, String>>,
     new_idea: String,
-    account: Option<String>,
+    pub account: Option<String>,
     /// Text of a setting while it is typed, by its account and name.
-    typing: BTreeMap<String, String>,
+    pub typing: BTreeMap<String, String>,
+    /// A new variable of an account, before it has a name and a value.
+    pub variable: Option<(String, String)>,
 }
 
 fn list_of(answer: Result<Value, String>, name: &str) -> Result<Vec<Value>, String> {
@@ -75,7 +77,7 @@ pub fn pair(ui: &mut Ui, right: f32, top: f32, names: [&str; 2], second: &mut bo
     *second != before
 }
 
-fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
+pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let rect = Rect::from_min_size(at, vec2(30.0, 18.0));
     let response = ui.interact(rect.expand(4.0), ui.scope_id().with(("switch", name)), Sense::click());
     theme::fill(ui.painter(), rect, 9.0, if on { PRIMARY } else { theme::INPUT });
@@ -235,160 +237,5 @@ impl App {
         if let Some(change) = change {
             self.post_activity(change, |outcome| Some(Answer::Ideas(outcome)));
         }
-    }
-
-    /// The accounts of the agents, and how each is started.
-    fn settings_page(&mut self, ui: &mut Ui, area: Rect) {
-        let width = (area.width() - 40.0).min(848.0);
-        let left = area.center().x - width / 2.0;
-        let painter = ui.painter().clone();
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 15.0, area.top() + 22.0), "Providers");
-        let again = Rect::from_min_size(pos2(left + width - 100.0, area.top() + 24.0), vec2(90.0, 24.0));
-        let response = ui.interact(again, ui.scope_id().with("again"), Sense::click());
-        let color = if response.hovered() { TEXT } else { MUTED };
-        icons::REFRESH_CW.at(&painter, again.min + vec2(0.0, 5.0), 14.0, color);
-        xs(color).weight(500.0).at(&painter, again.min + vec2(20.0, 4.0), "Check again");
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.ask("server.refreshProviders", json!({}), Topic::Action("The accounts were not checked"));
-        }
-        let card = Rect::from_min_max(pos2(left, area.top() + 62.0), pos2(left + width, area.bottom() - 6.0));
-        theme::fill(&painter, card, 12.0, tint(theme::SURFACE, 0.4));
-        theme::outline(&painter, card, 12.0, tint(rgb(0x1c1c2a), 0.6));
-        painter.vline(card.left() + 272.0, card.y_range(), egui::Stroke::new(1.0, tint(rgb(0x1c1c2a), 0.6)));
-        let shown = |provider: &&Value| provider["enabled"] == true || provider["installed"] == true;
-        let providers: Vec<Value> = self.config.providers.iter().filter(shown).cloned().collect();
-        let chosen = self.pages.account.clone().filter(|id| providers.iter().any(|it| it["instanceId"] == id.as_str()));
-        let chosen = chosen.or_else(|| providers.first().and_then(|it| it["instanceId"].as_str()).map(str::to_owned));
-        let mut y = card.top() + 1.0;
-        for provider in &providers {
-            let id = provider["instanceId"].as_str().unwrap_or_default().to_owned();
-            let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 83.0));
-            let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
-            if chosen.as_ref() == Some(&id) {
-                painter.rect_filled(
-                    row,
-                    egui::CornerRadius { nw: if y < card.top() + 2.0 { 11 } else { 0 }, ..Default::default() },
-                    tint(TEXT, 0.06),
-                );
-            }
-            let (icon, color) = brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, MUTED));
-            icon.brand_or_icon(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
-            let name = self.config.account_name(&id);
-            let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, 110.0);
-            let version = provider["version"].as_str().map(|version| format!("v{version}")).unwrap_or_default();
-            xs(MUTED).mono().within(&painter, row.min + vec2(56.0 + end, 14.0), &version, 80.0);
-            let state = xs(tint(MUTED, 0.8)).size(12.0, 18.0).wrap(&painter, &state_of(provider), 165.0);
-            painter.galley(row.min + vec2(48.0, 34.0), state, MUTED);
-            theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, tint(rgb(0x1c1e2a), 0.5));
-            let on = provider["enabled"] == true;
-            if switch(ui, pos2(row.left() + 225.0, y + 32.0), &id, on).clicked() {
-                self.change_account(&id, |instance| instance["enabled"] = (!on).into());
-            } else if response.clicked() {
-                self.pages.account = Some(id);
-            }
-            y += 83.0;
-        }
-        if let Some(provider) = providers.iter().find(|it| it["instanceId"].as_str() == chosen.as_deref()) {
-            self.account_page(ui, Rect::from_min_max(pos2(card.left() + 273.0, card.top()), card.max), provider);
-        }
-    }
-
-    fn account_page(&mut self, ui: &mut Ui, area: Rect, provider: &Value) {
-        let painter = ui.painter().clone();
-        let id = provider["instanceId"].as_str().unwrap_or_default().to_owned();
-        let driver = provider["driver"].as_str().unwrap_or_default().to_owned();
-        let left = area.left() + 17.0;
-        let (icon, color) = brand(&driver).unwrap_or((icons::BOT, MUTED));
-        icon.brand_or_icon(&painter, pos2(left + 8.0, area.top() + 31.0), 16.0, color);
-        let name = self.config.account_name(&id);
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 27.0, area.top() + 19.0), &name);
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, area.top() + 68.0), "Status");
-        let state = xs(MUTED).wrap(&painter, &state_of(provider), area.width() - 40.0);
-        painter.galley(pos2(left, area.top() + 94.0), state, MUTED);
-        let mut y = area.top() + 124.0;
-        if let Some(message) = provider["message"].as_str() {
-            let words = xs(theme::WARNING).wrap(&painter, message, area.width() - 40.0);
-            y += words.size().y + 8.0;
-            painter.galley(pos2(left, area.top() + 120.0), words, theme::WARNING);
-        }
-        let instance = self.instance(&id, &driver);
-        let fields: &[(&str, &str, &str)] = match driver.as_str() {
-            "claudeAgent" => &[
-                ("displayName", "Display name", "The name in the thread list and the menus."),
-                ("binaryPath", "Binary path", "Path to the Claude binary used by this account."),
-                ("homePath", "Home path", "Folder with the sign-in and settings of this account."),
-                ("launchArgs", "Launch arguments", "Added when Claude Code starts."),
-            ],
-            "codex" => &[
-                ("displayName", "Display name", "The name in the thread list and the menus."),
-                ("binaryPath", "Binary path", "Path to the Codex binary used by this account."),
-                ("homePath", "CODEX_HOME path", "Custom Codex home and config directory."),
-                ("launchArgs", "Launch arguments", "Added when Codex starts."),
-            ],
-            _ => &[("displayName", "Display name", "The name in the thread list and the menus.")],
-        };
-        for (field, title, about) in fields {
-            theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, tint(rgb(0x1c1e2a), 0.5));
-            sm(TEXT).weight(500.0).at(&painter, pos2(left, y + 13.0), title);
-            xs(MUTED).within(&painter, pos2(left, y + 37.0), about, area.width() - 290.0);
-            let now = if *field == "displayName" { &instance["displayName"] } else { &instance["config"][*field] };
-            let now = now.as_str().unwrap_or_default().to_owned();
-            let key = format!("{id}/{field}");
-            let place = Rect::from_min_size(pos2(area.right() - 240.0, y + 19.0), vec2(224.0, 28.0));
-            theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
-            let text = self.pages.typing.entry(key.clone()).or_insert_with(|| now.clone());
-            let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-            let edit = ui.put(place.shrink2(vec2(10.0, 4.0)), edit.font(sm(TEXT).format().font_id));
-            theme::outline(&painter, place, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
-            if edit.lost_focus() {
-                let typed = text.trim().to_owned();
-                if typed != now {
-                    self.change_account(&id, |instance| {
-                        let target = if *field == "displayName" { instance } else { &mut instance["config"] };
-                        if typed.is_empty() {
-                            target.as_object_mut().map(|target| target.remove(*field));
-                        } else {
-                            target[*field] = typed.clone().into();
-                        }
-                    });
-                }
-                self.pages.typing.remove(&key);
-            }
-            y += 67.0;
-        }
-        theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, tint(rgb(0x1c1e2a), 0.5));
-        let words = "Sign in and out in a terminal. More settings are in the web app.";
-        xs(MUTED).at(&painter, pos2(left, y + 14.0), words);
-    }
-
-    /// An account as the settings keep it. One that was never changed has only its kind.
-    fn instance(&self, id: &str, driver: &str) -> Value {
-        let own = &self.config.settings["providerInstances"][id];
-        let mut instance = if own.is_object() { own.clone() } else { json!({ "driver": driver }) };
-        if !instance["config"].is_object() {
-            let old = &self.config.settings["providers"][id];
-            instance["config"] = if old.is_object() { old.clone() } else { json!({}) };
-        }
-        instance
-    }
-
-    fn change_account(&mut self, id: &str, change: impl FnOnce(&mut Value)) {
-        let driver = self.config.provider(id).and_then(|it| it["driver"].as_str()).unwrap_or(id).to_owned();
-        let mut instance = self.instance(id, &driver);
-        change(&mut instance);
-        let mutation = json!({ "operation": "upsert", "instanceId": id, "instance": instance });
-        let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
-        self.ask("server.updateSettings", payload, Topic::Action("The setting was not saved"));
-    }
-}
-
-fn state_of(provider: &Value) -> String {
-    let label = provider["auth"]["label"].as_str().map(|label| format!(" · {label}")).unwrap_or_default();
-    match (provider["installed"].as_bool(), provider["auth"]["status"].as_str()) {
-        (Some(false), _) => "Not installed".into(),
-        (_, Some("authenticated")) => format!("Authenticated{label}"),
-        (_, Some("unauthenticated")) => "Not signed in".into(),
-        _ if provider["status"] == "ready" => "Available".into(),
-        _ => provider["status"].as_str().unwrap_or("Unknown").to_owned(),
     }
 }

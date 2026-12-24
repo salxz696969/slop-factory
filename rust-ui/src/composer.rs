@@ -775,6 +775,10 @@ impl App {
                 if wanted.is_empty() { shown } else { name.contains(&wanted) || slug.contains(&wanted) }
             })
             .collect();
+        // Hidden models are not offered, and favorites come first.
+        let mut models = models;
+        models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
+        models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
         let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
