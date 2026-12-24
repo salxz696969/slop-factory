@@ -33,13 +33,20 @@ fn projection(tx: &Connection, thread: &str) -> Result<Option<Value>, Failure> {
     Ok(Some(snapshot["projection"].take()))
 }
 
+/// What the app needs to know that a thread with the wanted id is there already.
+const TAKEN: &str = "already exists.";
+
 fn refused(input: &Value, message: &str) -> Value {
-    failed(json!({
+    let mut error = json!({
         "_tag": "OrchestrationV2ThreadLaunchError",
         "commandId": input["commandId"],
         "projectId": input["projectId"],
         "message": message,
-    }))
+    });
+    if message.starts_with("Thread ") && message.ends_with(TAKEN) {
+        error["threadIdTaken"] = json!(true);
+    }
+    failed(error)
 }
 
 /// The first words of a message, for the name of a folder.
@@ -151,7 +158,19 @@ async fn launch(call: Call) -> Outcome {
         input["initialMessage"]["messageId"] = json!(time::uuid());
     }
     let thread = if thread.is_empty() {
-        time::uuid()
+        // Asked again, it is the thread that was made the first time.
+        let asked = command.clone();
+        let made: Option<String> = app
+            .db
+            .read(move |tx| {
+                let mut statement = tx.prepare_cached(
+                    "SELECT aggregate_id FROM orchestration_command_receipts
+                     WHERE command_id = ?1 AND aggregate_kind = 'thread' AND status = 'accepted'",
+                )?;
+                Ok(statement.query_row([asked], |row| row.get(0)).optional()?)
+            })
+            .await?;
+        made.unwrap_or_else(time::uuid)
     } else {
         thread
     };
@@ -160,6 +179,8 @@ async fn launch(call: Call) -> Outcome {
         .iter()
         .any(|text| text.is_empty())
         || !input["initialMessage"].is_object()
+        || !super::is_access_mode(text(&input, "runtimeMode"))
+        || !super::is_interaction_mode(text(&input, "interactionMode"))
     {
         return Ok(Err(crate::rpc::defect("Invalid input.")));
     }
@@ -190,14 +211,26 @@ async fn launch(call: Call) -> Outcome {
         )));
     };
     let instance = text(&input["modelSelection"], "instanceId").to_owned();
-    let Some(driver) =
-        super::accounts::driver_of(&super::accounts::all(&app.settings.get()), &instance)
-    else {
+    let accounts = super::accounts::all(&app.settings.get());
+    if !super::accounts::is_on(&accounts, &project, &instance) {
+        let message = super::accounts::off(&project, &instance);
+        return Ok(Err(refused(&input, &message)));
+    }
+    let Some(driver) = super::accounts::driver_of(&accounts, &instance) else {
         let message = format!("The Rust server cannot run {instance} yet, only Claude and Codex.");
         return Ok(Err(refused(&input, &message)));
     };
     let strategy = input["workspaceStrategy"].clone();
     let said = text(&input["initialMessage"], "text").to_owned();
+    // A folder with a part missing would look complete to the agent.
+    let several = strategy["repositories"].as_array().is_some_and(|all| {
+        all.iter()
+            .any(|one| Path::new(text(one, "path")) != Path::new(&root))
+    });
+    if several {
+        let message = "The Rust server cannot make a worktree of several repositories yet. Choose the project folder itself.";
+        return Ok(Err(refused(&input, message)));
+    }
     let mut branch = strategy["branch"].clone();
     let (folder, preparation) = match text(&strategy, "type") {
         "worktree" => match worktree(&app, &root, &strategy, &thread).await {
@@ -328,7 +361,7 @@ fn store(
             }
             known
         }
-        Some(_) => return Ok(Err(format!("Thread {id} already exists."))),
+        Some(_) => return Ok(Err(format!("Thread {id} {TAKEN}"))),
         None => json!({
             "id": id, "createdBy": "user", "creationSource": input["creationSource"].as_str().unwrap_or("web"),
             "pullRequests": [], "activeProviderThreadId": null,

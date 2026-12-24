@@ -36,7 +36,7 @@ let nextRequest = 0;
 const ask = (method, params) => {
   const id = nextRequest++;
   send({ method, id, params });
-  return new Promise((resolve) => waiting.set(id, resolve));
+  return new Promise((resolve) => waiting.set(id, { resolve, threadId: params.threadId }));
 };
 const model = (id, displayName, isDefault) => ({
   id,
@@ -194,7 +194,7 @@ class Turn {
     const policy = this.params.approvalPolicy ?? "never";
     return policy === "never" ? false : policy.granular ? policy.granular.sandbox_approval : true;
   }
-  async command(command, output) {
+  async command(command, output, held) {
     const item = {
       type: "commandExecution",
       id: `exec-${NodeCrypto.randomUUID()}`,
@@ -211,7 +211,7 @@ class Turn {
       durationMs: null,
     };
     this.started(item);
-    if (this.asks) {
+    if (this.asks || held) {
       const answer = await ask(
         "item/commandExecution/requestApproval",
         this.scope({
@@ -233,6 +233,7 @@ class Turn {
             },
             "cancel",
           ],
+          ...held,
         }),
       );
       log("decision", answer);
@@ -292,6 +293,33 @@ class Turn {
         return this.sayText(
           result === "denied" ? "You said no, so I did not run it." : "The tests passed.",
         );
+      }
+      case "network": {
+        const result = await this.command("curl example.com", "a page\n", {
+          networkApprovalContext: { host: "example.com", protocol: "https" },
+        });
+        if (this.stopped) return;
+        return this.sayText(result === "denied" ? "No network." : "I got the page.");
+      }
+      case "linger": {
+        // A command that goes on when its turn is stopped, as those of Codex do.
+        const item = {
+          type: "commandExecution",
+          id: `exec-${NodeCrypto.randomUUID()}`,
+          command: "npm run dev",
+          cwd: this.params.cwd ?? process.cwd(),
+          processId: String(1000 + terminals.size),
+          source: "unifiedExecStartup",
+          status: "inProgress",
+          commandActions: [{ type: "unknown", command: "npm run dev" }],
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null,
+        };
+        terminals.set(item.processId, this.threadId);
+        this.started(item);
+        while (!this.stopped) await sleep(20);
+        return;
       }
       case "question": {
         const answer = await ask(
@@ -422,6 +450,8 @@ class Turn {
   }
 }
 const turns = new Map();
+const terminals = new Map();
+class Refused extends Error {}
 
 const methods = {
   initialize: () => ({
@@ -472,22 +502,44 @@ const methods = {
     return {};
   },
   "turn/start": (params) => {
+    if (
+      /\brefuse\b/.test(
+        params.input
+          .map((part) => part.text ?? "")
+          .join("\n")
+          .split("\n")
+          .at(-1),
+      )
+    )
+      throw new Refused("The stand-in does not take this turn.");
     const turn = new Turn(params.threadId, params);
     turns.set(params.threadId, turn);
     setImmediate(() => void turn.start());
     return { turn: { ...turn.value("inProgress"), startedAt: null } };
   },
   "turn/steer": (params) => {
-    turns.get(params.threadId)?.steers.push(params);
+    // "deaf": taken, but never read before the turn ends.
+    if (!/\bdeaf\b/.test(params.input.at(-1).text ?? ""))
+      turns.get(params.threadId)?.steers.push(params);
     return { turnId: params.expectedTurnId };
   },
   "turn/interrupt": (params) => {
     const turn = turns.get(params.threadId);
     if (turn) turn.stopped = true;
-    for (const resolve of waiting.values()) resolve(undefined);
-    waiting.clear();
+    for (const [id, { resolve, threadId }] of waiting) {
+      if (threadId !== params.threadId) continue;
+      waiting.delete(id);
+      resolve(undefined);
+    }
     return {};
   },
+  "thread/backgroundTerminals/terminate": ({ processId }) => ({
+    terminated: terminals.delete(processId),
+  }),
+  "thread/backgroundTerminals/list": () => ({
+    data: [...terminals.keys()].map((processId) => ({ processId })),
+    nextCursor: null,
+  }),
 };
 
 lines(
@@ -495,7 +547,7 @@ lines(
   (message) => {
     log("in", message);
     if (message.method === undefined) {
-      waiting.get(message.id)?.(message.result ?? { error: message.error });
+      waiting.get(message.id)?.resolve(message.result ?? { error: message.error });
       waiting.delete(message.id);
       notify("serverRequest/resolved", { threadId: [...turns.keys()][0], requestId: message.id });
     } else if (message.id !== undefined) {
@@ -505,7 +557,12 @@ lines(
           id: message.id,
           error: { code: -32601, message: `The stand-in does not know ${message.method}` },
         });
-      send({ id: message.id, result: method(message.params ?? {}) });
+      try {
+        send({ id: message.id, result: method(message.params ?? {}) });
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+        send({ id: message.id, error: { code: -32600, message: error.message } });
+      }
     }
   },
   () => process.exit(0),

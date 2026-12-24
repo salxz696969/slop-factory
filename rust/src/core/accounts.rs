@@ -12,6 +12,8 @@ pub struct Account {
     pub driver: &'static str,
     pub name: String,
     pub enabled: bool,
+    /// Projects that have a choice of their own.
+    enabled_in: Vec<(String, bool)>,
     pub binary: String,
     /// The agent's own home folder when it is not the usual one.
     pub home: Option<PathBuf>,
@@ -61,10 +63,8 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
             .as_str()
             .unwrap_or(if driver == CLAUDE { "Claude" } else { "Codex" })
             .to_owned(),
-        enabled: value["enabled"]
-            .as_bool()
-            .or(config["enabled"].as_bool())
-            .unwrap_or(true),
+        enabled: value["enabled"] != false && config["enabled"] != false,
+        enabled_in: Vec::new(),
         binary: words("binaryPath")
             .unwrap_or(if driver == CLAUDE { "claude" } else { "codex" })
             .to_owned(),
@@ -96,6 +96,19 @@ pub fn driver_of(accounts: &[Account], id: &str) -> Option<&'static str> {
         .map(|account| account.driver)
 }
 
+/// Whether a project may use an account. One that is not known fails later, with its own words.
+pub fn is_on(accounts: &[Account], project: &str, id: &str) -> bool {
+    let account = accounts.iter().find(|account| account.id == id);
+    account.is_none_or(|account| {
+        let own = account.enabled_in.iter().find(|(of, _)| of == project);
+        own.map_or(account.enabled, |(_, on)| *on)
+    })
+}
+
+pub fn off(project: &str, id: &str) -> String {
+    format!("Provider instance \"{id}\" is disabled for project {project}.")
+}
+
 /// All Claude and Codex accounts, the standard ones first. Other agents are not here yet.
 pub fn all(settings: &Value) -> Vec<Account> {
     let instances = &settings["providerInstances"];
@@ -111,6 +124,14 @@ pub fn all(settings: &Value) -> Vec<Account> {
         };
         if id != CLAUDE && id != CODEX {
             out.push(read(id, driver, value));
+        }
+    }
+    let projects = settings["projectSettingsOverrides"].as_object();
+    for (project, own) in projects.into_iter().flatten() {
+        for account in &mut out {
+            if let Some(on) = own["providerInstances"][&account.id]["enabled"].as_bool() {
+                account.enabled_in.push((project.clone(), on));
+            }
         }
     }
     out
@@ -201,7 +222,11 @@ mod tests {
                 "config": { "homePath": "/w", "launchArgs": "--a 'b c' \"\"" },
                 "environment": [{ "name": "KEY", "value": "v" }, { "name": "PATH" }] },
             "other": { "driver": "cursor" },
+        }, "projectSettingsOverrides": {
+            "p": { "providerInstances": { "codex": { "enabled": true }, "work": { "enabled": false } } },
         }}));
+        let on = |project, id| is_on(&accounts, project, id);
+        assert!(!on("q", "codex") && on("p", "codex") && on("q", "work") && !on("p", "work"));
         let ids: Vec<_> = accounts.iter().map(|account| account.id.as_str()).collect();
         assert_eq!(ids, ["codex", "claudeAgent", "work"]);
         assert!(!accounts[0].enabled && accounts[1].enabled);

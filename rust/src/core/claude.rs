@@ -15,11 +15,12 @@ use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
 use crate::time;
 use futures_util::future::BoxFuture;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::time::Instant;
 use tokio::sync::{Mutex, watch};
@@ -135,11 +136,12 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         text(&plan.thread, "interactionMode"),
         text(&plan.thread, "runtimeMode"),
     ) {
-        ("plan", _) => "plan",
-        (_, "approval-required") => "default",
-        (_, "auto-accept-edits") => "acceptEdits",
-        (_, "auto") => "auto",
-        _ => "bypassPermissions",
+        ("plan", mode) if super::is_access_mode(mode) => "plan",
+        ("default", "approval-required") => "default",
+        ("default", "auto-accept-edits") => "acceptEdits",
+        ("default", "auto") => "auto",
+        ("default", "full-access") => "bypassPermissions",
+        _ => return Err(super::UNKNOWN_MODE.into()),
     };
     let mut settings = json!({ "showThinkingSummaries": true });
     let choice = models::choice(&plan.run["modelSelection"]);
@@ -229,7 +231,10 @@ pub async fn begin(
     if let Some(known) = known {
         let fits = known.launch == launch && plan.native_thread() == Some(&known.native);
         if fits && !known.gone.load(Ordering::Acquire) && known.state.lock().await.turn.is_none() {
-            known.turn(app, plan, None).await?;
+            if let Err(error) = known.turn(app, plan, None).await {
+                known.close().await;
+                return Err(error);
+            }
             return Ok(known);
         }
         known.close().await;
@@ -296,7 +301,10 @@ async fn open(
         ends: watch::Sender::new(0),
     });
     tokio::spawn(session.clone().listen(app.clone(), output));
-    session.turn(app, plan, Some(record)).await?;
+    if let Err(error) = session.turn(app, plan, Some(record)).await {
+        session.close().await;
+        return Err(error);
+    }
     Ok(session)
 }
 
@@ -369,6 +377,7 @@ impl Session {
     async fn pause(&self, app: &App) {
         let mut state = self.state.lock().await;
         if let Some((message, _)) = state.held.take_if(|(_, until)| Instant::now() >= *until) {
+            // Never read, so they get a run of their own once this one is over.
             state.steers.clear();
             if let Err(error) = self.over(app, &mut state, message).await {
                 eprintln!("the end of a turn could not be stored: {error}");
@@ -713,7 +722,8 @@ impl Session {
                     .as_str()
                     .filter(|plan| !plan.trim().is_empty())
                 {
-                    events.extend(turn.proposal(tool_use, plan, &time::now()));
+                    let now = time::now();
+                    events.extend(turn.proposal(tool_use, plan, &now, None, "completed"));
                 }
                 store(app, &turn.thread, events).await?;
                 self.reply(control, &deny("The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn."));
@@ -725,15 +735,17 @@ impl Session {
                 "user_input",
                 json!({ "questions": questions(input) }),
             ),
-            _ if self.launch.mode == "bypassPermissions" => {
-                store(app, &turn.thread, events).await?;
-                self.reply(
-                    control,
-                    &json!({ "behavior": "allow", "updatedInput": input, "toolUseID": tool_use }),
-                );
-                return Ok(());
-            }
             _ => {
+                // With full access Claude allows all it can by itself, so what still asks here was
+                // held back by a rule or a safety check.
+                let bypass = self.launch.mode == "bypassPermissions";
+                let reason = plain(text(request, "decision_reason"));
+                let ruled = request["matched_ask_rule"].is_object();
+                if tool == "Bash" && bypass && !ruled && is_removal_warning(&reason) {
+                    store(app, &turn.thread, events).await?;
+                    self.reply(control, &deny(&format!("{REMOVAL_DENIED}{reason}")));
+                    return Ok(());
+                }
                 let first = [
                     &input["command"],
                     &request["title"],
@@ -745,12 +757,21 @@ impl Session {
                     .filter_map(Value::as_str)
                     .find(|text| !text.trim().is_empty());
                 let words = words.map_or_else(|| summary(tool, input), str::to_owned);
-                Asked::new(
-                    &turn,
-                    tool_use,
-                    request_kind(tool),
-                    json!({ "prompt": words }),
-                )
+                let mut fields = json!({ "prompt": words });
+                if !reason.is_empty() && reason != words {
+                    fields["reason"] = json!(reason);
+                }
+                if bypass {
+                    fields["fullAccessOverride"] =
+                        json!(if ruled { "ask_rule" } else { "provider_check" });
+                }
+                if request["suppress_always_allow_rule"] == true {
+                    fields["options"] = json!([
+                        { "decision": "decline", "label": "Decline" },
+                        { "decision": "accept", "label": "Approve" },
+                    ]);
+                }
+                Asked::new(&turn, tool_use, request_kind(tool), fields)
             }
         };
         let can = if asked.kind == "user_input" {
@@ -904,6 +925,27 @@ impl Waiting {
         }
         out
     }
+}
+
+const REMOVAL_DENIED: &str = "Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: ";
+
+/// Without the escape codes that Claude writes for its own window.
+fn plain(text: &str) -> String {
+    static CODES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.")
+            .expect("a fixed pattern")
+    });
+    CODES.replace_all(text, "").trim().to_owned()
+}
+
+/// Claude does not name the check, so its warnings are known by their words, as in the original.
+fn is_removal_warning(reason: &str) -> bool {
+    static WARNING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^Dangerous rm(?:dir)?\b|\bdangerous removal\b").expect("a fixed pattern")
+    });
+    WARNING.is_match(reason)
+        || reason == "This shell -c script runs rm and could not be checked"
+        || reason == "A permission rule denies a command in this shell -c script"
 }
 
 fn user_message(content: &Value) -> Value {

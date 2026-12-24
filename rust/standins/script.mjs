@@ -1,5 +1,5 @@
 // The words of a message choose what the stand-in agents do: tools, approve, question, todo, slow,
-// error, limit, die, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
+// error, limit, die, removal, rule, network, linger, refuse, deaf, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
 import * as NodeFS from "node:fs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -17,7 +17,22 @@ export function choose(text) {
   const words = text.toLowerCase();
   const stream = /\bstream (\d+)(?: (\d+))?/.exec(words);
   if (stream) return { name: "stream", count: Number(stream[1]), wait: Number(stream[2] ?? 20) };
-  for (const name of ["tools", "approve", "question", "todo", "slow", "error", "limit", "die"]) {
+  for (const name of [
+    "tools",
+    "approve",
+    "question",
+    "todo",
+    "slow",
+    "error",
+    "limit",
+    "die",
+    "removal",
+    "rule",
+    "network",
+    "linger",
+    "refuse",
+    "deaf",
+  ]) {
     if (new RegExp(`\\b${name}\\b`).test(words)) return { name };
   }
   return { name: "echo" };
@@ -45,5 +60,7 @@ export async function title(prompt) {
   await sleep(300);
   const said = /(?:User message|USER):\n(.*)/.exec(prompt)?.[1] ?? "";
   if (/\bnotitle\b/.test(prompt)) return undefined;
+  if (prompt.startsWith("You write concise git commit messages."))
+    return { subject: "Add what is new.", body: "- one thing", branch: "new things" };
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

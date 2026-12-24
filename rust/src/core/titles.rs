@@ -244,9 +244,12 @@ fn prompt(
 }
 
 /// The account and model for small texts: the one in the settings, or another that is there.
-fn writer(app: &App) -> Result<(Account, Value), String> {
+fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
     let settings = app.settings.get();
-    let mut chosen = settings["textGenerationModelSelection"].clone();
+    let mut chosen = chosen.clone();
+    if !chosen.is_object() {
+        chosen = settings["textGenerationModelSelection"].clone();
+    }
     if !chosen.is_object() {
         chosen = json!({ "instanceId": CODEX, "model": "gpt-6-luna", "options": [{ "id": "reasoningEffort", "value": "low" }] });
     }
@@ -274,21 +277,33 @@ fn writer(app: &App) -> Result<(Account, Value), String> {
     ))
 }
 
+/// Asks a model for a small object with these fields. `chosen` is the model that a setting names
+/// for this; without one it is the model for all small texts.
+pub async fn small_text(
+    app: &App,
+    chosen: &Value,
+    prompt: &str,
+    schema: &Value,
+) -> Result<Value, String> {
+    let (account, choice) = writer(app, chosen)?;
+    // One folder, because Claude Code keeps a record of every folder it runs in.
+    let folder = app.identity.data_dir.join("caches").join("title");
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    if account.driver == CLAUDE {
+        claude(&account, &choice, prompt, schema, &folder).await
+    } else {
+        codex(app, &account, &choice, prompt, schema, &folder).await
+    }
+}
+
 async fn generate(app: &App, prompt: &str) -> Result<String, String> {
-    let (account, choice) = writer(app)?;
     let schema = json!({
         "type": "object", "additionalProperties": false, "required": ["title", "needsRefinement"],
         "properties": { "title": { "type": "string" }, "needsRefinement": { "type": "boolean" } },
     });
-    // One folder, because Claude Code keeps a record of every folder it runs in.
-    let folder = app.identity.data_dir.join("caches").join("title");
-    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let title = if account.driver == CLAUDE {
-        claude(&account, &choice, prompt, &schema, &folder).await?
-    } else {
-        codex(app, &account, &choice, prompt, &schema, &folder).await?
-    };
-    let title = tidy(&title);
+    let made = small_text(app, &Value::Null, prompt, &schema).await?;
+    let title = made["title"].as_str();
+    let title = tidy(title.ok_or("The model returned no title.")?);
     if title.eq_ignore_ascii_case("title") {
         return Err("The model returned the placeholder title \"title\".".into());
     }
@@ -345,7 +360,7 @@ async fn claude(
     prompt: &str,
     schema: &Value,
     folder: &Path,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     let choice = models::choice(choice);
     let mut settings = json!({ "disableAllHooks": true });
     merge(&mut settings, &choice.settings);
@@ -380,10 +395,11 @@ async fn claude(
         .as_array()
         .and_then(|all| all.last())
         .unwrap_or(&answer);
-    let title = result["structured_output"]["title"].as_str();
-    title
-        .map(str::to_owned)
-        .ok_or_else(|| "Claude CLI returned unexpected output format.".into())
+    let made = result["structured_output"].clone();
+    if !made.is_object() {
+        return Err("Claude CLI returned unexpected output format.".into());
+    }
+    Ok(made)
 }
 
 async fn codex(
@@ -393,7 +409,7 @@ async fn codex(
     prompt: &str,
     schema: &Value,
     folder: &Path,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     let off = words(&[
         "--config",
         "features.connectors=false",
@@ -470,12 +486,7 @@ async fn codex(
         let _ = std::fs::remove_file(file);
     }
     ran?;
-    let made: Value =
-        serde_json::from_str(&made).map_err(|_| "Codex returned unexpected output.")?;
-    made["title"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Codex returned unexpected output.".into())
+    serde_json::from_str(&made).map_err(|_| "Codex returned unexpected output.".into())
 }
 
 /// One line without quotes around it, and not too long. As `sanitizeThreadTitle`.

@@ -1,12 +1,13 @@
 //! Choosing another branch, making one, and Git's state for the app.
 
-use crate::db::Failure;
+use crate::db::{Db, Failure};
 use crate::files::git;
 use crate::paths;
 use crate::registry::{Call, Registry};
 use crate::review::{exists, line, run};
 use crate::rpc::failed;
-use crate::{App, workspaces};
+use crate::workspaces;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,7 +96,7 @@ pub fn register(registry: &mut Registry) {
 type Refused = std::borrow::Cow<'static, str>;
 
 /// Runs something that changes a repository of a known project, and tells the open windows.
-async fn change<T>(
+pub async fn change<T>(
     call: &Call,
     operation: &str,
     work: impl AsyncFnOnce(&Path) -> Result<T, Failure>,
@@ -121,7 +122,7 @@ async fn change<T>(
         return Err(refused("This folder is not a Git repository."));
     }
     if let (Some(root), false) = (&root, only) {
-        match busy(&call.app, Path::new(root)).await {
+        match busy(&call.app.db, &folder, Path::new(root)).await {
             Ok(names) if names.is_empty() => {}
             Ok(names) => return Err(refused(&say_busy(&names))),
             Err(error) => return Err(refused(&error.to_string())),
@@ -132,40 +133,149 @@ async fn change<T>(
     result.map_err(|error| refused(&error.to_string()))
 }
 
-/// Titles of threads that work in this checkout now. Another branch would change their files.
-async fn busy(app: &App, root: &Path) -> Result<Vec<String>, Failure> {
-    let working = app
-        .db
-        .read(|connection| {
-            let mut query = connection.prepare_cached(
-                "SELECT DISTINCT json_extract(thread.payload_json, '$.title'),
-                        coalesce(json_extract(thread.payload_json, '$.worktreePath'),
-                                 project.workspace_root)
-                 FROM orchestration_v2_projection_runs run
-                 JOIN orchestration_v2_projection_threads thread USING (thread_id)
-                 LEFT JOIN projection_projects project
-                        ON project.project_id = thread.project_id
-                 WHERE run.status IN ('preparing', 'starting', 'running', 'waiting')
-                   AND thread.deleted_at IS NULL",
-            )?;
-            let rows = query.query_map([], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+/// A thread with a run that is not over, and the folders it can work in.
+struct Working {
+    title: String,
+    worktree: Option<PathBuf>,
+    /// The folder of its project, and those that belong to it as well.
+    project: Vec<PathBuf>,
+}
+
+fn working(connection: &Connection) -> Result<Vec<Working>, Failure> {
+    let mut query = connection.prepare_cached(
+        "SELECT DISTINCT thread.thread_id, json_extract(thread.payload_json, '$.title'),
+                json_extract(thread.payload_json, '$.worktreePath'), project.workspace_root,
+                project.tracked_folders_json
+         FROM orchestration_v2_projection_runs run
+         JOIN orchestration_v2_projection_threads thread USING (thread_id)
+         LEFT JOIN projection_projects project ON project.project_id = thread.project_id
+         WHERE run.status IN ('preparing', 'starting', 'running', 'waiting')
+           AND thread.deleted_at IS NULL",
+    )?;
+    let rows = query.query_map([], |row| {
+        let text = |at: usize| row.get::<_, Option<String>>(at);
+        let tracked: Value = text(4)?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let tracked = tracked.as_array().into_iter().flatten();
+        let tracked = tracked.filter_map(|folder| folder["path"].as_str());
+        let root = text(3)?;
+        Ok(Working {
+            title: text(1)?.unwrap_or_default(),
+            worktree: text(2)?.map(|path| paths::from_client(&path)),
+            project: root
+                .as_deref()
+                .into_iter()
+                .chain(tracked)
+                .map(paths::from_client)
+                .collect(),
         })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The place of a folder after links. One on another computer stays as written, because Windows
+/// signs in there as soon as it looks.
+fn place(folder: &Path) -> PathBuf {
+    let folder = paths::tidy(folder);
+    if paths::is_network(&folder.to_string_lossy()) {
+        return folder;
+    }
+    paths::real(&folder).unwrap_or(folder)
+}
+
+/// Where the project is in a task folder: a folder with a worktree of each of its repositories. A
+/// thread that works there names only this place, whichever of the repositories it uses.
+fn task_project(connection: &Connection, checkout: &Path) -> Result<Option<PathBuf>, Failure> {
+    let mut query = connection.prepare_cached(
+        "SELECT root, real_root, project_path FROM task_folders ORDER BY length(root) DESC",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let holds = |at| Ok::<_, Failure>(checkout.starts_with(row.get::<_, String>(at)?));
+        if holds(0)? || holds(1)? {
+            return Ok(Some(PathBuf::from(row.get::<_, String>(2)?)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a repository is one that the original finds in a project by itself: directly in its
+/// folder, or in a plain folder there. A worktree or a submodule belongs to another repository.
+fn is_part(project: &Path, repository: &Path) -> bool {
+    let Ok(below) = repository.strip_prefix(project) else {
+        return false;
+    };
+    let names: Vec<_> = below.iter().map(|name| name.to_string_lossy()).collect();
+    let has_git = |folder: &Path| folder.join(".git").exists();
+    let found = match &names[..] {
+        [name] => name != "node_modules",
+        [first, second] => {
+            [first, second]
+                .iter()
+                .all(|name| !name.starts_with('.') && *name != "node_modules")
+                && !has_git(&project.join(&**first))
+        }
+        _ => false,
+    };
+    if !found || !repository.join(".git").is_dir() {
+        return false;
+    }
+    if names[0] == "deps" && project.join("mix.exs").exists() {
+        return false;
+    }
+    let settings = std::fs::read(project.join("t3.json")).unwrap_or_default();
+    let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
+    let left_out = settings["ignoreRepositories"].as_array();
+    !left_out
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|name| repository.starts_with(place(&project.join(name))))
+}
+
+/// Titles of threads that work in this checkout now. Another branch would change their files.
+async fn busy(db: &Db, cwd: &Path, root: &Path) -> Result<Vec<String>, Failure> {
+    let (cwd, root) = (place(cwd), place(root));
+    let checkout = root.clone();
+    let (threads, task) = db
+        .read(move |connection| Ok((working(connection)?, task_project(connection, &checkout)?)))
         .await?;
-    let root = paths::real(root);
+    let task = task.map(|folder| place(&folder));
     let mut names = Vec::new();
-    for (title, folder) in working {
-        let Some(folder) = folder.map(|folder| paths::from_client(&folder)) else {
-            continue;
+    for thread in threads {
+        let folders = match thread.worktree {
+            Some(worktree) => {
+                let worktree = place(&worktree);
+                if task.as_ref() == Some(&worktree) {
+                    names.push(thread.title);
+                    continue;
+                }
+                vec![worktree]
+            }
+            None => {
+                let folders: Vec<_> = thread.project.iter().map(|folder| place(folder)).collect();
+                if folders
+                    .first()
+                    .is_some_and(|project| is_part(project, &root))
+                {
+                    names.push(thread.title);
+                    continue;
+                }
+                folders
+            }
         };
-        let top = line(&folder, &["rev-parse", "--show-toplevel"]).await;
-        if top.and_then(|top| paths::real(Path::new(&top))) == root {
-            names.push(title.unwrap_or_default());
+        for folder in folders {
+            let same = folder == root || folder == cwd;
+            // A folder inside the checkout shares it, unless it has a repository of its own.
+            let inside = !same && folder.starts_with(&root) && {
+                let top = line(&folder, &["rev-parse", "--show-toplevel"]).await;
+                top.is_some_and(|top| place(Path::new(&top)) == root)
+            };
+            if same || inside {
+                names.push(thread.title);
+                break;
+            }
         }
     }
     Ok(names)
@@ -224,7 +334,7 @@ fn split_remote<'a>(name: &'a str, remotes: &[&str]) -> Option<(String, &'a str)
 
 /// Changes to a branch. For a remote's branch that is the local one which follows it, made first
 /// when there is none.
-async fn switch(cwd: &Path, name: &str) -> Result<Option<String>, Failure> {
+pub async fn switch(cwd: &Path, name: &str) -> Result<Option<String>, Failure> {
     // `git checkout -` is the branch before; anything else with a dash would be an option.
     if name.starts_with('-') && name != "-" {
         return Err("Ref names cannot start with '-'.".into());
@@ -551,6 +661,113 @@ mod tests {
             switch(&near, "origin/main").await.unwrap().as_deref(),
             Some("main")
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn knows_which_threads_share_a_checkout() {
+        let base = std::env::temp_dir().join(crate::time::uuid());
+        let data = base.join("data");
+        for folder in [
+            "group/api/src",
+            "group/wrap/web",
+            "group/deep/a/b",
+            "tasks/one/api",
+            "tasks/one/app",
+            "alone",
+            "extra",
+            "data",
+        ] {
+            std::fs::create_dir_all(base.join(folder)).unwrap();
+        }
+        let base = paths::real(&base).unwrap();
+        for repository in [
+            "group/api",
+            "group/wrap/web",
+            "group/deep/a/b",
+            "tasks/one/api",
+            "alone",
+            "extra",
+        ] {
+            let made = run(&base.join(repository), None, &["init", "-q"], None, 0).await;
+            assert!(made.unwrap().ok);
+        }
+        crate::home::prepare(&data).unwrap();
+        let db = Db::open(&data).unwrap();
+        let folder = |name: &str| base.join(name).to_string_lossy().into_owned();
+        let projects = [
+            ("group", folder("group"), json!([])),
+            (
+                "alone",
+                folder("alone"),
+                json!([{ "path": folder("extra") }]),
+            ),
+            ("inside", folder("group/api/src"), json!([])),
+        ];
+        let threads = [
+            ("in the group", "group", None, "running"),
+            (
+                "in a task",
+                "group",
+                Some(folder("tasks/one/app")),
+                "waiting",
+            ),
+            ("over", "alone", None, "completed"),
+            ("alone", "alone", None, "running"),
+            ("in a folder of it", "inside", None, "starting"),
+        ];
+        let task = (folder("tasks/one"), folder("tasks/one/app"));
+        db.write(move |tx| {
+            for (id, root, tracked) in projects {
+                tx.execute(
+                    "INSERT INTO projection_projects (project_id, title, workspace_root,
+                       scripts_json, tracked_folders_json, created_at, updated_at)
+                     VALUES (?1, ?1, ?2, '[]', ?3, 'a', 'a')",
+                    [id, &root, &tracked.to_string()],
+                )?;
+            }
+            for (title, project, worktree, status) in threads {
+                let about = json!({ "title": title, "worktreePath": worktree }).to_string();
+                tx.execute(
+                    "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title,
+                       default_provider, runtime_mode, interaction_mode, created_at, updated_at,
+                       payload_json)
+                     VALUES (?1, ?2, ?1, '', '', '', 'a', 'a', ?3)",
+                    [title, project, &about],
+                )?;
+                tx.execute(
+                    "INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal,
+                       provider, status, requested_at, payload_json)
+                     VALUES (?1, ?1, 1, '', ?2, 'a', '{}')",
+                    [title, status],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO task_folders (root, real_root, project_id, project_root, anchor,
+                   project_path, project_is_worktree, created_at)
+                 VALUES (?1, ?1, 'group', '', '', ?2, 0, 'a')",
+                [task.0, task.1],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let who = async |name: &str| {
+            let root = base.join(name);
+            let mut names = busy(&db, &root, &root).await.unwrap();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            who("group/api").await,
+            ["in a folder of it", "in the group"]
+        );
+        assert_eq!(who("group/wrap/web").await, ["in the group"]);
+        assert!(who("group/deep/a/b").await.is_empty());
+        assert_eq!(who("tasks/one/api").await, ["in a task"]);
+        assert_eq!(who("alone").await, ["alone"]);
+        assert_eq!(who("extra").await, ["alone"]);
+        drop(db);
         std::fs::remove_dir_all(base).unwrap();
     }
 

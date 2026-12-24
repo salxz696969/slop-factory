@@ -34,8 +34,19 @@ impl Finished {
 }
 
 /// Stops a program and its children when dropped, unless it already ended.
-struct Tree {
+pub struct Tree {
     pid: Option<u32>,
+}
+
+impl Tree {
+    /// The program must have a group of its own, see `own_group`.
+    pub fn of(child: &Child) -> Self {
+        Tree { pid: child.id() }
+    }
+
+    pub fn ended(mut self) {
+        self.pid = None;
+    }
 }
 
 impl Drop for Tree {
@@ -154,11 +165,11 @@ pub async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn()?;
-    let mut tree = Tree { pid: child.id() };
+    let tree = Tree::of(&child);
     let ended = tokio::time::timeout(limits.time, finish(&mut child, input, limits.bytes)).await;
     match ended {
         Ok(finished) => {
-            tree.pid = None;
+            tree.ended();
             finished.map(Some)
         }
         Err(_) => Ok(None),

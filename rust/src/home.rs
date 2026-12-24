@@ -8,12 +8,16 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("schema.sql");
+const OWNER: &str = "server-owner.sqlite";
+/// The database of an import that is not finished.
+const HALF_COPY: &str = "statev2.sqlite.importing";
 /// Files next to the database that belong to a running server, not to the data.
-const NOT_COPIED: [&str; 6] = [
+const NOT_COPIED: [&str; 7] = [
     "statev2.sqlite",
     "statev2.sqlite-wal",
     "statev2.sqlite-shm",
-    "server-owner.sqlite",
+    OWNER,
+    HALF_COPY,
     "server-runtime.json",
     "logs",
 ];
@@ -61,7 +65,7 @@ pub fn check_allowed(data_dir: &Path) -> Result<PathBuf, Failure> {
 pub struct Lock(#[allow(dead_code, reason = "holds the lock while it is open")] Connection);
 
 pub fn lock(data_dir: &Path) -> Result<Lock, Failure> {
-    let connection = Connection::open(data_dir.join("server-owner.sqlite"))?;
+    let connection = Connection::open(data_dir.join(OWNER))?;
     connection.busy_timeout(Duration::from_millis(250))?;
     connection.execute_batch("BEGIN EXCLUSIVE").map_err(|error| {
         if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
@@ -87,6 +91,19 @@ pub fn write_new(path: &Path, content: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Makes the folder if needed. Threads, logs and pairing codes in it are only for this user.
+pub fn make_private(data_dir: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(data_dir)?;
+    #[cfg(unix)]
+    if let Err(error) = std::fs::set_permissions(
+        data_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    ) {
+        eprintln!("The data folder could not be closed to other users: {error}");
+    }
+    Ok(())
+}
+
 /// Makes what is missing in a folder: an empty database, the signing key and the server's id.
 pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
     let secrets = data_dir.join("secrets");
@@ -105,6 +122,13 @@ pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
         write_new(&id, format!("{}\n", time::uuid()).as_bytes())?;
     }
     let database = data_dir.join("statev2.sqlite");
+    if data_dir.join(HALF_COPY).exists() {
+        return Err(format!(
+            "The import into {} did not finish. Delete that folder and import again.",
+            data_dir.display()
+        )
+        .into());
+    }
     if !database.exists() {
         // Built under another name, so a start that is cut short leaves no half database.
         let building = data_dir.join("statev2.sqlite.new");
@@ -118,6 +142,19 @@ pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Whether a folder holds nothing but the lock of an import that stopped before it began.
+fn is_free(folder: &Path) -> Result<bool, Failure> {
+    if !folder.exists() {
+        return Ok(true);
+    }
+    for entry in std::fs::read_dir(folder)? {
+        if !entry?.file_name().to_string_lossy().starts_with(OWNER) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Copies a data folder. The original is opened read-only and may be in use: SQLite's own backup
 /// gives a copy of one moment. Threads that were working are cleaned up by the first start.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
@@ -126,8 +163,9 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     if to.starts_with(&from) || from.starts_with(&to) {
         return Err("The new folder must be outside the one it is copied from.".into());
     }
-    if to.exists() && std::fs::read_dir(&to)?.next().is_some() {
-        return Err(format!("{} is not empty. Nothing was copied.", to.display()).into());
+    let not_empty = || format!("{} is not empty. Nothing was copied.", to.display());
+    if !is_free(&to)? {
+        return Err(not_empty().into());
     }
     let database = from.join("statev2.sqlite");
     if !database.is_file() {
@@ -143,8 +181,14 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     if version != KNOWN_MIGRATION {
         return Err(format!("That database is at version {version}, and this server knows version {KNOWN_MIGRATION}. Nothing was copied.").into());
     }
-    std::fs::create_dir_all(&to)?;
-    let mut target = Connection::open(to.join("statev2.sqlite"))?;
+    make_private(&to)?;
+    // Until all of it is there, no server starts in the new folder and nothing else copies to it.
+    let _lock = lock(&to)?;
+    if !is_free(&to)? {
+        return Err(not_empty().into());
+    }
+    let half = to.join(HALF_COPY);
+    let mut target = Connection::open(&half)?;
     // Read as one transaction, so a server that writes meanwhile cannot make the copy start over.
     source.execute_batch("BEGIN")?;
     source.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
@@ -165,7 +209,14 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
             copy(&entry.path(), &to.join(&name))?;
         }
     }
+    // The other logs belong to the server that wrote them, but this is what terminals show.
+    let terminals = Path::new("logs").join("terminals");
+    if from.join(&terminals).is_dir() {
+        copy(&from.join(&terminals), &to.join(&terminals))?;
+    }
     move_my_laptop(&target, &from, &to)?;
+    target.close().map_err(|(_, error)| error)?;
+    std::fs::rename(&half, to.join("statev2.sqlite"))?;
     println!("Copied to {}", to.display());
     Ok(())
 }
@@ -265,7 +316,31 @@ mod tests {
                    VALUES ('e', 'project', 'p', 0, 'project.created', 'a', 'scratch-project:p', 'server', '{{}}', '{{}}');"
             ))
             .unwrap();
+        for (file, text) in [
+            ("logs/server.log", "l"),
+            ("logs/terminals/terminal_dA.log", "$ "),
+        ] {
+            std::fs::create_dir_all(from.join(file).parent().unwrap()).unwrap();
+            std::fs::write(from.join(file), text).unwrap();
+        }
+        // A server that has the new folder keeps it.
+        std::fs::create_dir_all(&to).unwrap();
+        let held = lock(&to).unwrap();
+        let error = import(&from, &to).unwrap_err().to_string();
+        assert!(error.contains("already uses"), "{error}");
+        drop(held);
         import(&from, &to).unwrap();
+        let terminal = to.join("logs/terminals/terminal_dA.log");
+        assert_eq!(std::fs::read_to_string(terminal).unwrap(), "$ ");
+        assert!(!to.join("logs/server.log").exists() && !to.join(HALF_COPY).exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&to).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let error = import(&from, &to).unwrap_err().to_string();
+        assert!(error.contains("is not empty"), "{error}");
         let root = |data: &Path, id: &str| -> String {
             Connection::open(data.join("statev2.sqlite"))
                 .unwrap()
@@ -284,6 +359,9 @@ mod tests {
             ("/q", elsewhere.clone())
         );
         assert_eq!(earlier_folders(&to), [PathBuf::from(elsewhere)]);
+        // Nothing starts in a folder whose import was cut short.
+        std::fs::write(to.join(HALF_COPY), "").unwrap();
+        assert!(prepare(&to).is_err());
         drop(source);
         std::fs::remove_dir_all(base).unwrap();
     }

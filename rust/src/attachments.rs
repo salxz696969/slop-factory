@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, LazyLock, PoisonError};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
@@ -24,6 +25,8 @@ const MAX_IMAGES: u64 = 80 * 1024 * 1024;
 const MAX_COUNT: usize = 100;
 /// More than this is stored as this size beside the real one, which older clients can read.
 pub const USUAL_MAX_FILE: u64 = 50 * 1024 * 1024;
+/// What a large upload leaves free, for the database and everything else on the disk.
+const STAYS_FREE: u64 = 1024 * 1024 * 1024;
 pub const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 const UPLOAD_TIME: i64 = 10 * 60_000;
 const SWEEP_EVERY: i64 = 15 * 60_000;
@@ -274,6 +277,59 @@ impl Drop for Part {
     }
 }
 
+/// The room that large uploads hold now, and all that was ever held.
+#[derive(Default)]
+struct Held {
+    now: u64,
+    ever: u64,
+}
+type Space = std::sync::Mutex<Held>;
+static SPACE: LazyLock<Arc<Space>> = LazyLock::new(Arc::default);
+
+/// Room on the disk for one large upload, until this is dropped.
+struct Room {
+    space: Arc<Space>,
+    bytes: u64,
+}
+
+impl Room {
+    /// Twice the size, because sending copies the upload into its thread. `free` looks how much
+    /// the disk has: what others take meanwhile may be missing from its answer, so that counts too.
+    async fn hold(space: &Arc<Space>, size: u64, free: impl Future<Output = u64>) -> Option<Self> {
+        let held = || space.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = size.saturating_mul(2);
+        let before = {
+            let held = held();
+            (held.now, held.ever)
+        };
+        let free = free.await;
+        let mut held = held();
+        let taken = before.0 + (held.ever - before.1);
+        if free < STAYS_FREE.saturating_add(taken).saturating_add(bytes) {
+            return None;
+        }
+        held.now += bytes;
+        held.ever += bytes;
+        Some(Room {
+            space: space.clone(),
+            bytes,
+        })
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let mut held = self.space.lock().unwrap_or_else(PoisonError::into_inner);
+        held.now -= self.bytes;
+    }
+}
+
+/// A disk that does not say how much it has must not stop uploads.
+async fn free_space(folder: PathBuf) -> u64 {
+    let look = tokio::task::spawn_blocking(move || fs4::available_space(folder));
+    look.await.ok().and_then(Result::ok).unwrap_or(u64::MAX)
+}
+
 async fn store(http: Http) -> Response {
     let path = http.request.uri().path();
     let upload = path
@@ -303,10 +359,22 @@ async fn store(http: Http) -> Response {
         &upload.name,
         &upload.mime_type,
     );
+    // Made first, so that a new folder has a disk to ask.
+    if let Err(error) = tokio::fs::create_dir_all(&folder).await {
+        return not_stored(&error);
+    }
+    let size = upload.size_bytes;
+    let mut room = None;
+    if size > USUAL_MAX_FILE {
+        room = Room::hold(&SPACE, size, free_space(folder.clone())).await;
+        if room.is_none() {
+            let text = "Not enough disk space for this file.";
+            return (StatusCode::INSUFFICIENT_STORAGE, text).into_response();
+        }
+    }
     let part = Part(folder.join(format!("{name}.{}.part", uuid())));
     let mut body = http.request.into_body().into_data_stream();
     let receive = async {
-        tokio::fs::create_dir_all(&folder).await?;
         let mut file = tokio::fs::File::create_new(&part.0).await?;
         let mut received = 0;
         while let Some(Ok(bytes)) = body.next().await {
@@ -328,10 +396,13 @@ async fn store(http: Http) -> Response {
         Err(error) => return not_stored(&error),
     }
     let stored = folder.join(name);
-    let publish = move || match publish(&part.0, &stored) {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (StatusCode::CONFLICT, "Attachment already uploaded.").into_response(),
-        Err(error) => not_stored(&error),
+    let publish = move || {
+        let _room = room;
+        match publish(&part.0, &stored) {
+            Ok(true) => StatusCode::NO_CONTENT.into_response(),
+            Ok(false) => (StatusCode::CONFLICT, "Attachment already uploaded.").into_response(),
+            Err(error) => not_stored(&error),
+        }
     };
     tokio::task::spawn_blocking(publish)
         .await
@@ -660,6 +731,27 @@ mod tests {
         sweep(&folder, Duration::ZERO, Duration::ZERO);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn large_uploads_leave_room_on_the_disk() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        let space = Arc::<Space>::default();
+        let hold = |size: u64, free: u64| Room::hold(&space, size, async move { free });
+        assert!(hold(GB, 3 * GB - 1).await.is_none());
+        let first = hold(GB, 3 * GB).await;
+        assert!(first.is_some());
+        assert!(hold(GB, 5 * GB - 1).await.is_none());
+        // Another one that starts while the disk is asked counts as well.
+        let during = async {
+            assert!(hold(GB, 5 * GB).await.is_some());
+            5 * GB
+        };
+        assert!(Room::hold(&space, GB, during).await.is_none());
+        drop(first);
+        assert!(hold(GB, 3 * GB).await.is_some());
+        assert_eq!(space.lock().unwrap().now, 0);
+        assert!(free_space(std::env::temp_dir()).await > 0);
     }
 
     #[test]
