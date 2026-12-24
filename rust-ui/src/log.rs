@@ -28,6 +28,8 @@ pub struct Log {
     since: i64,
     last: i64,
     away: bool,
+    /// Requests go one after another, so that a page reads what was written just before.
+    work: mpsc::Sender<Box<dyn FnOnce() + Send>>,
     send: mpsc::Sender<Answer>,
     pub receive: mpsc::Receiver<Answer>,
 }
@@ -35,8 +37,10 @@ pub struct Log {
 impl Default for Log {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
+        let (work, todo) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::spawn(move || todo.iter().for_each(|work| work()));
         let now = clock::now();
-        Log { queue: Vec::new(), sent: now, place: Map::new(), since: now, last: now, away: false, send, receive }
+        Log { queue: Vec::new(), sent: now, place: Map::new(), since: now, last: now, away: false, work, send, receive }
     }
 }
 
@@ -169,13 +173,13 @@ impl App {
     pub fn post_activity(&self, body: Value, answer: fn(Result<Value, String>) -> Option<Answer>) -> Option<()> {
         let cookie = self.stored.sessions.get(&self.address)?.clone();
         let (address, send, ctx) = (self.address.clone(), self.log.send.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
+        let work = move || {
             if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body)) {
                 let _ = send.send(answer);
                 ctx.request_repaint();
             }
-        });
-        Some(())
+        };
+        self.log.work.send(Box::new(work)).ok()
     }
 }
 

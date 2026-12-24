@@ -172,8 +172,10 @@ impl App {
         let busy = self.ui_busy();
         let mut right = frame.right();
         let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
-        if question.is_some() && busy {
-            if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
+        if question.is_some() {
+            if !busy {
+                right += 37.0;
+            } else if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
                 self.stop();
             }
             let ready = !empty || !self.composer.picked.is_empty();
@@ -615,11 +617,16 @@ impl App {
 
     fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         let choice = self.chosen_model();
+        let name = self.model_name(&choice);
         let painter = ui.painter().clone();
         let effort = self.effort_name(&choice).unwrap_or_default();
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
         let space = (room - 44.0 - effort.size().x).clamp(24.0, 260.0);
-        let name = sm(TEXT).weight(500.0).lay(&painter, short(&self.model_name(&choice)), space);
+        let name = sm(TEXT).weight(500.0).lay(
+            &painter,
+            if choice.model.is_empty() { "No agent found" } else { short(&name) },
+            space,
+        );
         let width = 31.0 + name.size().x + 4.0 + effort.size().x + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
