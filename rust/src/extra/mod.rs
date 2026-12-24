@@ -1,6 +1,7 @@
 //! The rest of the server: what the web app and the agents use beside threads, files and the
 //! terminal. Each part has a module that registers the methods it answers.
 
+mod checkpoints;
 mod paths;
 mod permissions;
 mod process;
@@ -12,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub fn register(registry: &mut Registry) {
+    checkpoints::register(registry);
     shell_command::register(registry);
     thread_lookups::register(registry);
 }

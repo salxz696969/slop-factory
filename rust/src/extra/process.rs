@@ -19,6 +19,8 @@ pub struct Finished {
     pub stderr: Vec<u8>,
     /// Absent when a signal ended the program.
     pub code: Option<i32>,
+    /// Whether either output was longer than the limit.
+    pub truncated: bool,
 }
 
 impl Finished {
@@ -78,26 +80,38 @@ pub fn system32(name: &str) -> std::path::PathBuf {
 pub fn command(program: impl AsRef<std::ffi::OsStr>, cwd: &Path) -> Command {
     let mut command = Command::new(program);
     command.current_dir(cwd);
-    #[cfg(unix)]
-    command.process_group(0);
+    own_group(&mut command);
     #[cfg(windows)]
     command.creation_flags(NO_WINDOW);
     command
 }
 
-async fn collect(stream: Option<impl AsyncRead + Unpin>, limit: usize) -> std::io::Result<Vec<u8>> {
+/// Lets `run` stop a command together with what it starts. Windows needs nothing for that.
+pub fn own_group(command: &mut Command) {
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    let _ = command;
+}
+
+async fn collect(
+    stream: Option<impl AsyncRead + Unpin>,
+    limit: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
     let mut kept = Vec::new();
     let Some(mut stream) = stream else {
-        return Ok(kept);
+        return Ok((kept, false));
     };
     let mut buffer = vec![0; 32 * 1024];
+    let mut truncated = false;
     loop {
         let count = stream.read(&mut buffer).await?;
         if count == 0 {
-            return Ok(kept);
+            return Ok((kept, truncated));
         }
         let take = count.min(limit - kept.len());
         kept.extend_from_slice(&buffer[..take]);
+        truncated |= take < count;
     }
 }
 
@@ -115,12 +129,13 @@ async fn finish(
     };
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ((), stdout, stderr) = tokio::join!(write, collect(stdout, bytes), collect(stderr, bytes));
-    let (stdout, stderr) = (stdout?, stderr?);
+    let ((stdout, first), (stderr, second)) = (stdout?, stderr?);
     let status = child.wait().await?;
     Ok(Finished {
         stdout,
         stderr,
         code: status.code(),
+        truncated: first || second,
     })
 }
 
@@ -179,7 +194,7 @@ mod tests {
         .unwrap();
         assert_eq!(finished.text(), "0123456789");
         assert_eq!(finished.error_text(), "oops\n");
-        assert_eq!(finished.code, Some(3));
+        assert_eq!((finished.code, finished.truncated), (Some(3), true));
     }
 
     #[tokio::test]
