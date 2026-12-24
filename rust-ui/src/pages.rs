@@ -89,10 +89,10 @@ impl App {
         self.sheet = Some(sheet);
         match sheet {
             Sheet::Activity => self.load_activity(),
+            Sheet::Usage => self.read_limits(false),
             Sheet::Settings => {
                 self.ask("server.refreshProviders", json!({}), Topic::Quiet);
             }
-            Sheet::Usage => {}
         }
     }
 
@@ -154,11 +154,7 @@ impl App {
                         self.activity_page(ui, body);
                     }
                 }
-                Sheet::Usage => {
-                    let words = "The usage page is not in this version yet.";
-                    let words = sm(MUTED).lay(&painter, words, 400.0);
-                    painter.galley(body.center() - words.size() / 2.0, words, MUTED);
-                }
+                Sheet::Usage => self.usage_page(ui, body),
             }
         });
         if close || (shown.backdrop_response.clicked() && !busy) {

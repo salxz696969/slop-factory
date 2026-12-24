@@ -148,7 +148,15 @@ impl App {
             None => PLACEHOLDER,
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
+        if let Some(cursor) = self.menu_keys(ui, &mut text) {
+            set_cursor(ui, cursor);
+        }
         let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
+        if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
+            set_cursor(ui, cursor);
+            self.stored.drafts.insert(key.clone(), text.clone());
+            self.composer.focus = true;
+        }
         let bottom = frame.bottom();
         let clip = square(left + 9.0, bottom - 41.0, 28.0);
         if icon_button(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED).clicked() {
@@ -214,7 +222,7 @@ impl App {
     /// The text itself. Gives whether Enter was pressed to send it.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> bool {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
-        let id = egui::Id::unique("message box");
+        let id = message_box();
         let mut sends = false;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
@@ -241,6 +249,12 @@ impl App {
                 .show(ui)
         });
         self.composer.height = output.inner.galley.size().y;
+        let cursor = output.inner.cursor_range.map(|range| range.primary.index.0);
+        match cursor.filter(|_| output.inner.response.response.has_focus()) {
+            Some(cursor) => self.find_word(text, cursor),
+            None if text.is_empty() => self.find_word("", 0),
+            None => {}
+        }
         if text.is_empty() {
             body(MUTED).within(ui.painter(), area.min - vec2(0.0, 0.4), hint, area.width());
         }
@@ -278,6 +292,12 @@ impl App {
             }
             return;
         }
+        if self.composer.editing.is_none()
+            && let Some(command) = text.trim_start().strip_prefix('!')
+        {
+            self.start_command(command.trim());
+            return;
+        }
         let files = match self.files_to_send() {
             Ok(files) => files,
             Err(why) => {
@@ -299,27 +319,51 @@ impl App {
             self.command("The queued message was not changed", command);
             return;
         }
-        let mode = self.chosen_mode();
-        let Some(thread) = self.open.clone() else {
+        if self.open.is_none() {
+            let mode = self.chosen_mode();
             self.launch(&text, &model, &mode, files);
             return;
-        };
-        let queues = self.config.settings["followUpBehavior"] == "queue";
+        }
+        let queues = (self.config.settings["followUpBehavior"] == "queue") != other;
+        self.dispatch(key, text, files, &model, self.ui_busy() && queues);
+    }
+
+    fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
             "commandId": new_id(),
         });
-        if self.ui_busy() && queues != other {
+        if queued {
             command["dispatchMode"] = json!({ "type": "queue_after_active" });
             command["explicitQueue"] = true.into();
         } else {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
-        self.log_message(&model);
-        let files = self.take_attached();
-        self.ask("orchestration.dispatchCommand", command, Topic::Sent { draft: key, text, files, launch: false });
+        self.log_message(model);
+        let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
+        self.ask("orchestration.dispatchCommand", command, Topic::Sent { draft: thread, text, files, launch: false });
+    }
+
+    /// Sends the output of a command to the page it was started on.
+    pub fn send_text_to(&mut self, draft: &str, text: String) {
+        let model = match self.shell.threads.get(draft) {
+            Some(thread) => self.composer.models.get(draft).cloned().unwrap_or_else(|| thread.model_selection.clone()),
+            None if self.open.is_none() && self.draft_key() == draft => {
+                let (model, mode) = (self.chosen_model(), self.chosen_mode());
+                self.launch(&text, &model, &mode, Vec::new());
+                return;
+            }
+            // The page for the new thread was left, so the output waits there.
+            None => {
+                self.stored.drafts.insert(draft.to_owned(), text);
+                return;
+            }
+        };
+        let queued = self.config.settings["followUpBehavior"] == "queue"
+            && self.shell.threads.get(draft).is_some_and(Thread::is_running);
+        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued);
     }
 
     fn log_message(&mut self, model: &ModelSelection) {
@@ -331,6 +375,7 @@ impl App {
         let Some(project) = self.project_id() else { return };
         let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
         let title: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+        let files_sent = !files.is_empty();
         let payload = json!({
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
@@ -339,7 +384,8 @@ impl App {
         });
         self.composer.models.remove(&self.draft_key());
         self.log_message(model);
-        let (draft, files) = (self.draft_key(), self.take_attached());
+        let draft = self.draft_key();
+        let files = if files_sent { self.take_attached() } else { Vec::new() };
         let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true };
         self.ask("orchestration.launchThread", payload, topic);
     }
@@ -894,6 +940,19 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
+}
+
+fn message_box() -> egui::Id {
+    egui::Id::unique("message box")
+}
+
+/// Puts the cursor of the message box after this many letters.
+fn set_cursor(ui: &Ui, letters: usize) {
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box()) {
+        let cursor = egui::text::CCursor::new(letters);
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        state.store(ui.ctx(), message_box());
+    }
 }
 
 /// A button with words: blue for the main one, with an outline for the others.

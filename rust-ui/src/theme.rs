@@ -285,6 +285,8 @@ pub mod icons {
         LOCK '\u{e10b}'
         LOCK_OPEN '\u{e10c}'
         TERMINAL '\u{e181}'
+        SQUARE_TERMINAL '\u{e20a}'
+        PUZZLE '\u{e29c}'
         HAMMER '\u{e0ec}'
         WRENCH '\u{e1b1}'
         CLOCK '\u{e087}'

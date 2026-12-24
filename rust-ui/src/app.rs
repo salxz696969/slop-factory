@@ -7,6 +7,7 @@ use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
 use crate::inside::Inside;
 use crate::log::{Area, Log};
+use crate::menu::{Menu, Runs};
 use crate::model::{Conversation, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
@@ -59,6 +60,8 @@ pub enum Topic {
         files: Vec<Attached>,
         launch: bool,
     },
+    /// Files whose name fits what follows the `@`.
+    Mention(String),
     /// Where a file of the message box goes.
     Upload(String),
     /// Something the person did. A failure must be said.
@@ -142,6 +145,8 @@ pub struct App {
     other_viewers: HashMap<String, Viewers>,
     pub pictures: Pictures,
     pub attachments: Attachments,
+    pub menu: Menu,
+    pub runs: Runs,
     /// The picture shown over the window, and whether it is one of the message box.
     pub enlarged: Option<(String, bool)>,
     pub sheet: Option<Sheet>,
@@ -204,6 +209,8 @@ impl App {
             other_viewers: HashMap::new(),
             pictures: Pictures::default(),
             attachments: Attachments::default(),
+            menu: Menu::default(),
+            runs: Runs::default(),
             enlarged: None,
             sheet: None,
             pages: Pages::default(),
@@ -456,6 +463,7 @@ impl App {
             (Some(Topic::Sent { draft, text, files, launch }), outcome) => {
                 self.message_sent(&draft, text, files, launch, outcome);
             }
+            (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Upload(key)), outcome) => self.hear_upload(&key, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
@@ -717,6 +725,7 @@ impl eframe::App for App {
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
         self.take_files(ui);
+        self.take_commands();
         self.project_bar(ui, top);
         if side > 0.0 {
             self.sidebar(ui, left);

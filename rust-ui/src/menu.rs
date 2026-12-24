@@ -1,0 +1,467 @@
+//! The list over the message box: files after `@`, skills after `$`, commands after `/`.
+//! And commands that the person runs with `!`, whose output goes to the agent.
+
+use crate::app::{App, Topic};
+use crate::composer::{button, take_shortcut};
+use crate::theme::{self, MUTED, TEXT, icons, rgb, tint, xs};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc;
+
+const ROW: f32 = 32.0;
+const MOST_ROWS: usize = 9;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Path,
+    Skill,
+    Command,
+}
+
+/// The word at the cursor that opens the list, by its place in the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Word {
+    kind: Kind,
+    query: String,
+    from: usize,
+    to: usize,
+}
+
+struct Choice {
+    name: String,
+    about: String,
+    /// What replaces the word.
+    text: String,
+    folder: bool,
+}
+
+#[derive(Default)]
+pub struct Menu {
+    word: Option<Word>,
+    choices: Vec<Choice>,
+    place: usize,
+    /// The word whose list was closed with Escape.
+    closed: Option<Word>,
+    loading: bool,
+}
+
+/// A command started with `!`.
+pub struct Run {
+    command: String,
+    connection: Option<TcpStream>,
+    outcome: mpsc::Receiver<Result<Value, String>>,
+}
+
+#[derive(Default)]
+pub struct Runs(HashMap<String, Run>);
+
+/// `$5` and `$10k` are money, not skills.
+fn is_money(query: &str) -> bool {
+    query.trim_start_matches('.').starts_with(|letter: char| letter.is_ascii_digit())
+}
+
+fn word_at(text: &str, cursor: usize) -> Option<Word> {
+    let before = &text[..cursor];
+    let from = before.char_indices().rev().find(|(_, letter)| letter.is_whitespace());
+    let mut from = from.map_or(0, |(place, letter)| place + letter.len_utf8());
+    if before[from..].starts_with("(@") {
+        from += 1;
+    }
+    let word = &before[from..];
+    let query = word.get(1..)?.to_owned();
+    let kind = match word.chars().next()? {
+        '/' => {
+            let rest = text[cursor..].split(char::is_whitespace).next().unwrap_or_default();
+            let is_path = query.contains(['/', '\\']) || rest.contains(['/', '\\']);
+            // Commands work only at the start of a message.
+            if is_path || !text[..from].trim().is_empty() {
+                return None;
+            }
+            Kind::Command
+        }
+        '$' if !is_money(&query) => Kind::Skill,
+        '@' => {
+            let line =
+                query.rsplit_once(':').is_some_and(|(_, line)| line.starts_with(|one: char| one.is_ascii_digit()));
+            if line {
+                return None;
+            }
+            Kind::Path
+        }
+        _ => return None,
+    };
+    Some(Word { kind, query, from, to: cursor })
+}
+
+/// The file as a Markdown link, which is how the other apps write it too.
+fn file_link(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let mut label = String::new();
+    for letter in name.chars() {
+        match letter {
+            '[' => label.push_str("&#91;"),
+            ']' => label.push_str("&#93;"),
+            '\\' | '*' | '_' | '~' | '&' | '`' | '<' => label.extend(['\\', letter]),
+            _ => label.push(letter),
+        }
+    }
+    let mut target = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*';/:@=+$,".contains(&byte) {
+            target.push(char::from(byte));
+        } else {
+            target.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let first = path.split('/').next().unwrap_or_default();
+    let dot = if first.contains(':') || !path.contains(['.', '/']) { "./" } else { "" };
+    format!("[{label}]({dot}{target})")
+}
+
+/// The better, the lower. Nothing if the words do not fit.
+fn fit(name: &str, about: &str, query: &str) -> Option<usize> {
+    let (name, about, query) = (name.to_lowercase(), about.to_lowercase(), query.to_lowercase());
+    match () {
+        () if name == query => Some(0),
+        () if name.starts_with(&query) => Some(1),
+        () if name.contains(&query) => Some(2),
+        () if about.contains(&query) => Some(3),
+        () => None,
+    }
+}
+
+fn fence(text: &str) -> String {
+    let longest = text.split(|letter| letter != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(longest.max(2) + 1)
+}
+
+/// The same words as the web app writes, so that every app and agent can read it.
+fn report(command: &str, result: &Value) -> String {
+    let output = result["output"].as_str().unwrap_or_default();
+    let end = match result["exitCode"].as_i64() {
+        None => "It was stopped after 10 minutes".to_owned(),
+        Some(0) => "It finished".to_owned(),
+        Some(code) => format!("It failed with exit code {code}"),
+    };
+    let mark = fence(command);
+    let start = format!("I ran this command:\n\n{mark}sh\n{command}\n{mark}\n\n{end}");
+    if output.is_empty() {
+        return format!("{start} without output.");
+    }
+    let mark = fence(output);
+    format!("{start}. Output:\n\n{mark}text\n{output}\n{mark}")
+}
+
+/// The body of a plain HTTP answer.
+fn body_of(answer: &[u8]) -> Option<(u16, Vec<u8>)> {
+    let end = answer.windows(4).position(|four| four == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&answer[..end]).to_lowercase();
+    let status = head.split(' ').nth(1)?.parse().ok()?;
+    let mut rest = &answer[end + 4..];
+    if !head.contains("transfer-encoding: chunked") {
+        return Some((status, rest.to_vec()));
+    }
+    let mut body = Vec::new();
+    loop {
+        let line = rest.windows(2).position(|two| two == b"\r\n")?;
+        let size = std::str::from_utf8(&rest[..line]).ok()?.split(';').next()?.trim();
+        let size = usize::from_str_radix(size, 16).ok()?;
+        rest = &rest[line + 2..];
+        if size == 0 {
+            return Some((status, body));
+        }
+        body.extend(rest.get(..size)?);
+        rest = rest.get(size + 2..)?;
+    }
+}
+
+fn run(mut connection: TcpStream, host: &str, cookie: &str, body: &Value) -> Result<Value, String> {
+    let body = body.to_string();
+    let request = format!(
+        "POST /api/shell-command HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nCookie: {cookie}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut answer = Vec::new();
+    let read = connection.write_all(request.as_bytes()).and_then(|()| connection.read_to_end(&mut answer));
+    read.map_err(|error| error.to_string())?;
+    match body_of(&answer) {
+        Some((200, body)) => serde_json::from_slice(&body).map_err(|error| error.to_string()),
+        _ => Err("The command could not run. Check that its folder still exists.".into()),
+    }
+}
+
+impl App {
+    fn choices_for(&self, word: &Word) -> Vec<Choice> {
+        let model = self.chosen_model();
+        let Some(provider) = self.config.provider(&model.instance_id) else { return Vec::new() };
+        let list = |name: &str| provider[name].as_array().cloned().unwrap_or_default();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let mut all = Vec::new();
+        if word.kind == Kind::Command {
+            for command in list("slashCommands") {
+                let name = text(&command["name"]);
+                let hint = text(&command["input"]["hint"]);
+                let about = [text(&command["description"]), hint].join("  ");
+                all.push(Choice { text: format!("/{name} "), name: format!("/{name}"), about, folder: false });
+            }
+        }
+        for skill in list("skills") {
+            if skill["enabled"] == false {
+                continue;
+            }
+            let name = text(&skill["name"]);
+            let about =
+                skill["shortDescription"].as_str().or(skill["description"].as_str()).unwrap_or_default().to_owned();
+            all.push(Choice { text: format!("${name} "), name: format!("${name}"), about, folder: false });
+        }
+        let mut all: Vec<_> =
+            all.into_iter().filter_map(|one| Some((fit(&one.name[1..], &one.about, &word.query)?, one))).collect();
+        all.sort_by_key(|(fit, _)| *fit);
+        all.into_iter().map(|(_, one)| one).collect()
+    }
+
+    /// Looks at the word before the cursor after each change of the text.
+    pub fn find_word(&mut self, text: &str, cursor: usize) {
+        let cursor = text.char_indices().nth(cursor).map_or(text.len(), |(place, _)| place);
+        let word = word_at(text, cursor);
+        if word.is_none() {
+            self.menu.closed = None;
+        }
+        let word = word.filter(|word| {
+            !self.menu.closed.as_ref().is_some_and(|closed| closed.from == word.from && closed.kind == word.kind)
+        });
+        if word == self.menu.word {
+            return;
+        }
+        self.menu.place = 0;
+        match &word {
+            Some(word) if word.kind == Kind::Path => {
+                self.menu.loading = true;
+                if !self.menu.word.as_ref().is_some_and(|before| before.kind == Kind::Path) {
+                    self.menu.choices.clear();
+                }
+                let folder = self.view_folder();
+                let payload = json!({ "cwd": folder, "query": word.query, "limit": 50 });
+                self.ask("projects.searchEntries", payload, Topic::Mention(word.query.clone()));
+            }
+            Some(word) => {
+                self.menu.loading = false;
+                self.menu.choices = self.choices_for(word);
+            }
+            None => self.menu.choices.clear(),
+        }
+        self.menu.word = word;
+    }
+
+    pub fn hear_mention(&mut self, query: &str, outcome: Result<Value, String>) {
+        let asked = self.menu.word.as_ref().is_some_and(|word| word.kind == Kind::Path && word.query == query);
+        if !asked {
+            return;
+        }
+        self.menu.loading = false;
+        let answer = outcome.unwrap_or_default();
+        let entries = answer["entries"].as_array().into_iter().flatten();
+        self.menu.choices = entries
+            .filter_map(|entry| {
+                let path = entry["path"].as_str()?;
+                let (about, name) = path.rsplit_once('/').unwrap_or(("", path));
+                let text = format!("{} ", file_link(path));
+                let folder = entry["kind"] == "directory";
+                Some(Choice { name: name.into(), about: about.into(), text, folder })
+            })
+            .collect();
+    }
+
+    /// Takes the keys of the list before the text gets them. Gives the new place of the cursor
+    /// if something was chosen.
+    pub fn menu_keys(&mut self, ui: &Ui, text: &mut String) -> Option<usize> {
+        self.menu.word.as_ref()?;
+        let key = |key| ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, key));
+        if key(Key::Escape) {
+            self.menu.closed = self.menu.word.take();
+            return None;
+        }
+        let count = self.menu.choices.len();
+        if count == 0 {
+            return None;
+        }
+        if key(Key::ArrowDown) {
+            self.menu.place = (self.menu.place + 1) % count;
+        }
+        if key(Key::ArrowUp) {
+            self.menu.place = (self.menu.place + count - 1) % count;
+        }
+        (key(Key::Enter) || key(Key::Tab)).then(|| self.choose_entry(text, self.menu.place))?
+    }
+
+    fn choose_entry(&mut self, text: &mut String, place: usize) -> Option<usize> {
+        let (word, choice) = (self.menu.word.take()?, self.menu.choices.get(place)?);
+        let valid = word.to <= text.len() && text.is_char_boundary(word.from) && text.is_char_boundary(word.to);
+        if !valid {
+            return None;
+        }
+        text.replace_range(word.from..word.to, &choice.text);
+        let cursor = text[..word.from + choice.text.len()].chars().count();
+        self.menu.choices.clear();
+        Some(cursor)
+    }
+
+    /// The list, or the command that runs, right over the message box.
+    pub fn menu_list(&mut self, ui: &mut Ui, frame: Rect, text: &mut String) -> Option<usize> {
+        self.run_bar(ui, frame);
+        let word = self.menu.word.clone()?;
+        let shown = self.menu.choices.len().min(MOST_ROWS);
+        let height = if shown == 0 { 40.0 } else { shown as f32 * ROW + 12.0 };
+        let panel = Rect::from_min_max(frame.left_top() - vec2(0.0, height + 6.0), frame.right_top() - vec2(0.0, 6.0));
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("menu"));
+        let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(panel));
+        ui.set_clip_rect(panel.expand(2.0));
+        let painter = ui.painter().clone();
+        theme::fill(&painter, panel, 14.0, rgb(0x1b1b1e));
+        theme::outline(&painter, panel, 14.0, tint(TEXT, 0.09));
+        ui.interact(panel, ui.scope_id().with("menu panel"), Sense::click());
+        if shown == 0 {
+            let words = match (self.menu.loading, word.kind) {
+                (true, _) => "Searching workspace files...",
+                (_, Kind::Path) => "No matching files or folders.",
+                (_, Kind::Skill) => "No skills found. Try / to browse provider commands.",
+                (_, Kind::Command) => "No matching command.",
+            };
+            xs(MUTED).at(&painter, panel.min + vec2(18.0, 12.0), words);
+            return None;
+        }
+        let first = (self.menu.place + 1).saturating_sub(MOST_ROWS);
+        let mut chosen = None;
+        for (line, place) in (first..first + shown).enumerate() {
+            let choice = &self.menu.choices[place];
+            let row = Rect::from_min_size(
+                pos2(panel.left() + 6.0, panel.top() + 6.0 + line as f32 * ROW),
+                vec2(panel.width() - 12.0, ROW),
+            );
+            let response = ui.interact(row, ui.scope_id().with(("choice", place)), Sense::click());
+            if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+                self.menu.place = place;
+            }
+            if place == self.menu.place {
+                theme::fill(&painter, row, 8.0, tint(TEXT, 0.09));
+            }
+            let icon = match word.kind {
+                Kind::Path if choice.folder => icons::FOLDER,
+                Kind::Path => icons::FILE,
+                Kind::Skill => icons::PUZZLE,
+                Kind::Command => icons::SQUARE_TERMINAL,
+            };
+            icon.at(&painter, row.min + vec2(10.0, 8.0), 16.0, MUTED);
+            let name =
+                xs(TEXT).weight(500.0).within(&painter, row.min + vec2(34.0, 8.0), &choice.name, row.width() * 0.45);
+            xs(MUTED).within(&painter, row.min + vec2(42.0 + name, 8.0), &choice.about, row.width() - 54.0 - name);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                chosen = Some(place);
+            }
+        }
+        chosen.and_then(|place| self.choose_entry(text, place))
+    }
+
+    pub fn start_command(&mut self, command: &str) {
+        let key = self.draft_key();
+        if command.is_empty() {
+            return;
+        }
+        if self.runs.0.contains_key(&key) {
+            return self.say("Wait for the running command, or stop it first.");
+        }
+        let host = self.address.trim_start_matches("http://").trim_end_matches('/').to_owned();
+        let connection = match TcpStream::connect(&host) {
+            Ok(connection) => connection,
+            Err(error) => return self.say(format!("The command could not run. {error}")),
+        };
+        let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
+        let body = json!({ "cwd": self.view_folder(), "command": command });
+        let (send, outcome) = mpsc::channel();
+        let (kept, ctx) = (connection.try_clone().ok(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(run(connection, &host, &cookie, &body));
+            ctx.request_repaint();
+        });
+        self.stored.drafts.remove(&key);
+        self.log(json!({ "type": "command", "name": "shell-command" }));
+        self.runs.0.insert(key, Run { command: command.to_owned(), connection: kept, outcome });
+    }
+
+    /// Sends the output of commands that ended, to the thread they were started in.
+    pub fn take_commands(&mut self) {
+        let done: Vec<_> =
+            self.runs.0.iter().filter_map(|(key, run)| Some((key.clone(), run.outcome.try_recv().ok()?))).collect();
+        for (key, outcome) in done {
+            let Some(run) = self.runs.0.remove(&key) else { continue };
+            match outcome {
+                Ok(result) => self.send_text_to(&key, report(&run.command, &result)),
+                Err(_) if run.connection.is_none() => {
+                    self.stored.drafts.entry(key).or_insert(format!("!{}", run.command));
+                }
+                Err(problem) => {
+                    self.stored.drafts.entry(key).or_insert(format!("!{}", run.command));
+                    self.say(problem);
+                }
+            }
+        }
+    }
+
+    fn run_bar(&mut self, ui: &mut Ui, frame: Rect) {
+        let key = self.draft_key();
+        let Some(run) = self.runs.0.get_mut(&key) else { return };
+        let bar = Rect::from_min_max(frame.left_top() + vec2(16.0, -36.0), frame.right_top() - vec2(16.0, 0.0));
+        let painter = ui.painter().clone();
+        theme::fill(&painter, bar, 10.0, rgb(0x1b1b1e));
+        icons::TERMINAL.at(&painter, bar.min + vec2(12.0, 11.0), 14.0, MUTED);
+        let line = format!("$ {}", run.command);
+        xs(TEXT).mono().within(&painter, bar.min + vec2(34.0, 9.0), &line, bar.width() - 110.0);
+        let stop = Rect::from_min_size(pos2(bar.right() - 56.0, bar.top() + 6.0), vec2(48.0, 24.0));
+        if button(ui, stop, "Stop", "Stop the command", false).clicked()
+            // The server ends the command when nobody waits for it any more.
+            && let Some(connection) = run.connection.take()
+        {
+            let _ = connection.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(text: &str) -> Option<(Kind, String)> {
+        word_at(text, text.len()).map(|word| (word.kind, word.query))
+    }
+
+    #[test]
+    fn finds_what_the_person_begins_to_name() {
+        assert_eq!(found("look at @src/ma"), Some((Kind::Path, "src/ma".into())));
+        assert_eq!(found("(@a"), Some((Kind::Path, "a".into())));
+        assert_eq!(found("/com"), Some((Kind::Command, "com".into())));
+        assert_eq!(found("use $rev"), Some((Kind::Skill, "rev".into())));
+        for text in ["", "costs $10k", "a@b.example", "/usr/bin", "then /compact", "@main.rs:12", "done @a "] {
+            assert_eq!(found(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn writes_links_and_reports_as_the_web_app() {
+        assert_eq!(file_link("src/my file(1).rs"), "[my file(1).rs](src/my%20file%281%29.rs)");
+        let told = report("ls", &json!({ "output": "a ``` b", "exitCode": 2 }));
+        let wanted =
+            "I ran this command:\n\n```sh\nls\n```\n\nIt failed with exit code 2. Output:\n\n````text\na ``` b\n````";
+        assert_eq!(told, wanted);
+    }
+
+    #[test]
+    fn reads_answers_in_pieces() {
+        let answer = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+        assert_eq!(body_of(answer), Some((200, b"abcde".to_vec())));
+        assert_eq!(body_of(b"HTTP/1.1 404 Not Found\r\nA: b\r\n\r\nx"), Some((404, b"x".to_vec())));
+    }
+}

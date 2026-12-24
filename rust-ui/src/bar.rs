@@ -257,38 +257,7 @@ impl App {
                 xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0));
             }
         }
-        if let Some(usage) = self.plan_usage() {
-            let text = xs(MUTED).lay(painter, &usage, area.width() / 2.0);
-            painter.galley(pos2(area.right() - 16.0 - text.size().x, line), text, MUTED);
-        }
-    }
-
-    /// What is left of the plan of the account in use, or why it is not known.
-    fn plan_usage(&self) -> Option<String> {
-        let instance = match self.open_thread() {
-            Some(thread) => thread.provider_instance_id.clone(),
-            None => self.new_model().instance_id,
-        };
-        let limits = &self.config.provider(&instance)?["usageLimits"];
-        if limits.is_null() {
-            return None;
-        }
-        let name = self.config.account_name(&instance);
-        let given = limits["unavailable"]["message"].as_str();
-        let windows = limits["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let notice = match limits["unavailable"]["reason"].as_str() {
-            Some("unsupported") => given.unwrap_or("This account has no subscription limits.").to_owned(),
-            Some("probeFailed") => given.unwrap_or("Could not read limits.").to_owned(),
-            _ if windows.is_empty() => "No limits reported.".into(),
-            _ => {
-                let shown = windows.iter().take(2).filter_map(|window| {
-                    let used = window["usedPercent"].as_f64()?;
-                    Some(format!("{} {used:.0}% used", window["label"].as_str()?))
-                });
-                shown.collect::<Vec<_>>().join(", ")
-            }
-        };
-        Some(format!("{name}: {notice}"))
+        self.plan_rings(painter, area.right() - 16.0, line, area.width() / 2.0);
     }
 }
 
