@@ -115,6 +115,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 - The usage page has limits, no costs and tokens.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - Extra windows do not come back at the next start; the last one that was closed does. The web app keeps all.
+- No icon chooser for a project, only its color. No "Copy link" of a thread.
 - No in-app browser: its tab says so.
 
 ## Speed

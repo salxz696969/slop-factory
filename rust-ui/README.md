@@ -16,11 +16,15 @@ of `../rust` runs in the same program. It is made to compare with the web versio
    It refuses every folder named `.t3`, and a folder that another program has open.
 5. **It uses the real Claude and Codex** of the laptop, with their accounts. Start with a project under Git.
 
+`--status-port <number>` tells a measuring program on the same computer what the window shows; see NOTES.md.
+
 `--server http://127.0.0.1:13773` shows the threads of a server that runs already; the window then asks for
 its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 
 ## What to look at there, because it could not be tried in the cloud
 
+- The text size of 120 percent next to the web app, also after changing it while the window is open.
+- Several windows: closing the first one while another is open, and on two screens with different scaling.
 - The real Claude and Codex. In the cloud only stand-ins answered.
 - A terminal (Ctrl+J). Wine has no PowerShell, so on Windows only the opening of the panel was seen.
 - Memory and speed next to the web version, with the same threads: Task Manager, column "Memory (private working set)".
@@ -39,11 +43,16 @@ that goes away and comes back; import of a copy.
 
 Under Wine the published program was started, typed in, copied and pasted in, and opened its file picker.
 
+New on 25 December: the text size of Windows; the turn map; answering one reply; search in the list and in all
+messages (Ctrl+K); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
+their lines; changing and saving text files; the color of a project. "Edit from here" was tried with the
+TypeScript server only.
+
 ## What is missing
 
-See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, side chats, speaking,
-editing files, comments on changes, going back to an earlier message, signing in and out, costs and tokens,
-and several windows. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, speech, signing in and
+out, costs and tokens, choosing an icon for a project, and "Edit from here" with the Rust server, which does not
+know it yet. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 

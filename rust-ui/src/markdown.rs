@@ -229,6 +229,19 @@ struct Inline {
     slanted: bool,
     struck: bool,
     link: bool,
+    /// The color of a thread or a comment that a message names.
+    named: Option<Color32>,
+}
+
+/// The sign and the color of something a message names by its link in this app.
+fn named(address: &str) -> Option<(Icon, Color32)> {
+    match address.strip_prefix("t3-context://v1/")?.split('/').next()? {
+        "thread" => Some((icons::MESSAGES_SQUARE, rgb(0x52dfd7))),
+        "review-comment" => Some((icons::MESSAGE_CIRCLE, rgb(0xcdc4ff))),
+        "image" => Some((icons::IMAGE, TEXT)),
+        "file" => Some((icons::FILE, TEXT)),
+        _ => Some((icons::LINK, TEXT)),
+    }
 }
 
 struct Builder<'a> {
@@ -268,6 +281,9 @@ impl Words {
         if look.link {
             base.color = LINK_TEXT;
         }
+        if let Some(color) = look.named {
+            base = Type { color, ..base }.weight(500.0);
+        }
         let mut format = base.format();
         if look.slanted {
             format.font_id.family = FontFamily::Name("italic".into());
@@ -291,9 +307,9 @@ impl Words {
         self.add(text, format);
     }
 
-    fn icon(&mut self, icon: Icon) {
+    fn icon(&mut self, icon: Icon, color: Color32) {
         let mut format = self.base.format();
-        format.color = LINK_TEXT;
+        format.color = color;
         format.valign = egui::Align::Center;
         self.add("\u{2009}", format.clone());
         self.add(
@@ -444,17 +460,25 @@ impl<'a> Builder<'a> {
                         Tag::Emphasis => look.slanted = true,
                         Tag::Strikethrough => look.struck = true,
                         Tag::Link { dest_url, .. } => {
+                            if let Some((icon, color)) = named(&dest_url) {
+                                look.named = Some(color);
+                                // It opens nothing, so it is no link here.
+                                open.push((usize::MAX, String::new()));
+                                words.icon(icon, color);
+                                looks.push(look);
+                                continue;
+                            }
                             look.link = true;
                             open.push((words.letters, dest_url.to_string()));
                             if is_web(&dest_url) {
-                                words.icon(icons::GLOBE);
+                                words.icon(icons::GLOBE, LINK_TEXT);
                             }
                         }
                         // A picture from the web would tell its server that this was read.
                         Tag::Image { dest_url, .. } => {
                             look.link = true;
                             open.push((words.letters, dest_url.to_string()));
-                            words.icon(icons::IMAGE);
+                            words.icon(icons::IMAGE, LINK_TEXT);
                         }
                         _ => {}
                     }
@@ -464,6 +488,7 @@ impl<'a> Builder<'a> {
                     looks.pop();
                     if matches!(tag, TagEnd::Link | TagEnd::Image)
                         && let Some((start, address)) = open.pop()
+                        && start != usize::MAX
                     {
                         words.links.push((start..words.letters, address));
                     }
