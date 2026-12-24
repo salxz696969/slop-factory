@@ -173,8 +173,9 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 22:50 UTC: a second session takes, from the list above, **the
-details of a model on the usage page**. Please leave these to it.
+25 December, from 23:10 UTC: a second session takes, from the list above, **emoji in color, the keys from
+`keybindings.json`, "Copy link" of a thread and the details of a model on the usage page**. Please leave
+these to it.
 
 Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page (`spend.rs`, the window's part;
 the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
