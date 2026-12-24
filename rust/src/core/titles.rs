@@ -509,8 +509,9 @@ async fn finish(
     first: bool,
     made: Result<Option<String>, String>,
 ) -> Result<(), Failure> {
-    if let Err(why) = &made {
-        eprintln!("A title could not be made: {why}");
+    if made.is_err() {
+        // The reason can repeat what the thread is about. It is in the record of the thread.
+        eprintln!("a title could not be made");
     }
     let (id, request) = (thread.to_owned(), command.to_owned());
     let renamed = app

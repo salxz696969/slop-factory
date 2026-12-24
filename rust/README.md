@@ -1,90 +1,110 @@
-# The server, tried in Rust
+# The server, written again in Rust
 
-This folder is a trial. It holds a small server in Rust that speaks to the same web app as the normal TypeScript server (`apps/server`) and reads the same data. Nothing outside this folder uses it, and deleting the folder removes the trial.
+This folder holds the server of Slop Factory in Rust. The screens are the same web app as always; only the program behind them is different. The goal is to see how much memory, processor time, start-up time and disk space the other language saves. It is a trial: nothing outside this folder uses it, and deleting the folder removes it.
 
-It only reads. It opens the database read-only, so it cannot start a thread, send a message or change a setting.
+**Use it only on a copy of your data.** It refuses to write in a folder named `.t3`.
 
-## Is it worth going on?
+## How to start it
 
-**For speed alone, not yet.** What Rust can do, it does faster and with less memory. But the TypeScript server already opens a long thread in about 50 ms and lists 305 threads in about 100 ms. You would hardly feel the difference while you work.
+You need the program: `slop-factory-server.exe` from the branch `cloud/rust-build`, or make it yourself with `cargo build --release` in this folder.
 
-What you could notice is a quicker start (about 2 seconds less) and less memory. Those two numbers are also the least fair ones, because the TypeScript server starts many things this one does not have. Part of the gap will close as Rust gains them.
+1. Make a copy of your data. The original is only read, and may be in use:
 
-The hard part has not been started: running the providers, saving every step, approvals, worktrees, checkpoints, and moving old databases forward. That is most of the server. Upstream also changes it often, and each upstream update would have to be done again in Rust by hand.
+   ```
+   slop-factory-server import %USERPROFILE%\.t3\dev %USERPROFILE%\.slop-factory-rust\userdata
+   ```
 
-My advice: keep this as a trial and do not plan to replace the whole server. Go on only if memory or start-up really bothers you. In that case, first measure Slop Factory on your laptop while it does real work. The coding agents it runs may use far more memory than the server itself, and Rust would not change that.
+   The first folder is the one that holds `statev2.sqlite` and `settings.json`.
 
-## Numbers
+2. Start the server, and tell it where the web app comes from:
 
-Both servers were release builds, on the same machine (4 cores at 2.1 GHz, 16 GB, Linux), with the same generated data: 305 threads, one of them with 400 turns and 4000 rows, in a 97 MB database. Each server ran 5 times, in turn. The table shows the middle result, with the lowest and highest in brackets.
+   ```
+   slop-factory-server --port 14773 --web-origin http://127.0.0.1:5743
+   ```
 
-|                                            | TypeScript             | Rust                   |
-| ------------------------------------------ | ---------------------- | ---------------------- |
-| List 305 threads                           | 96 ms (86 to 106)      | 16.5 ms (14.5 to 17.8) |
-| Open a long thread at its last turns       | 46 ms (40 to 50)       | 12.8 ms (11.2 to 14.3) |
-| Load all of a long thread                  | 556 ms (542 to 575)    | 213 ms (192 to 240)    |
-| Answers per second for 8 windows at once   | 21 (19 to 22)          | 230 (212 to 240)       |
-| CPU time per answer, 8 windows at once     | 80 ms (77 to 85)       | 12.7 ms (11.9 to 13.3) |
-| Highest memory, 8 windows at once          | 750 MB (726 to 765)    | 218 MB (202 to 233)    |
-| CPU while idle, per second                 | 2.5 ms (0 to 5)        | 2.5 ms (0 to 2.5)      |
-| Not like for like: start to the first list | 2070 ms (1992 to 2270) | 42 ms (37 to 45)       |
-| Not like for like: memory while idle       | 336 MB (335 to 338)    | 74 MB (74 to 74)       |
+3. In a second window, start the web app from the top folder of the repo and send it to this server:
 
-The answers are the same in both servers, apart from the small differences listed below.
+   ```
+   cd apps\web
+   set PORT=5743
+   set T3CODE_PORT=14773
+   set T3CODE_SINGLE_ORIGIN_DEV=1
+   set HOST=127.0.0.1
+   vp dev
+   ```
 
-**Where Rust is not clearly better**
+4. Open the pairing link that the server printed. It works once and for five minutes; `slop-factory-server pair` prints a new one.
 
-- **Changes in a project (diffs):** the list of changes took 15 ms against 84 ms, and one commit 13 ms against 50 ms (middle of 10 tries, a small project with 6 changed files). Git does the work in both. Rust is quicker mostly because it asks Git for less: it leaves out the check that lets the app skip files it already loaded. It also looks for changes every 3 seconds while a project is open, where the TypeScript server waits for a signal. In a large project, or on Windows, where starting Git is slow, Rust could be the worse one.
-- **CPU while idle:** no difference that can be measured.
-- **CPU while a reply streams:** not proven. With 10 windows watching one reply, Rust used 120 ms of CPU time. The TypeScript server used 1820 ms with the 10 windows and 2040 ms with none, but that is almost all the work of running the reply, which Rust does not do. The cost of the 10 windows alone is too small to see in the TypeScript numbers.
-- **Delay of live text:** Rust was about 15 ms later, because it checks the database for new events every 50 ms. The TypeScript server knows at once, because it writes them.
-
-My first Rust version was slower than TypeScript with 8 windows at once (248 ms of CPU time per answer against 96). Better database queries fixed that. Some of those would help the TypeScript server too, for much less work than a new server.
-
-## How to repeat the numbers
-
-You need Rust, and the packages of this repo installed. Use test data that has one finished `Replay (dev)` thread, never your own data folder. From the top folder of the repo:
-
-```sh
-cd apps/server && vp pack && cd ../../rust
-cargo build --release
-node bench/make-data.mjs <test data folder> <new folder>
-node bench/compare.mjs <new folder> 5
-```
-
-It takes about 8 minutes. Memory and CPU are measured only on Linux; the times work everywhere.
-
-## How to run it
-
-```sh
-cargo run --release -- --data-dir <folder with statev2.sqlite> --port 13773 --web-origin http://localhost:5733
-```
-
-Start it instead of the TypeScript server, on the port that the dev web server expects, and open the web app as usual. It listens only on this computer. You must already be signed in, because pairing is not here yet.
+Stop the server with Ctrl+C. It uses your real Claude and Codex, with your accounts and in your real project folders. Threads that you make here stay in the copy.
 
 ## What works
 
-- Signing in with a session from the normal server: the same signed cookie or token, checked against the same database, with the same permissions. A page from another site is refused.
-- The same WebSocket messages as the web app uses now.
-- The list of projects and threads, and changes to it.
-- Opening a thread, loading older messages, and following a reply live while the TypeScript server writes it.
-- The files of a project, and opening code, text and Markdown.
-- The review panel: uncommitted changes, changes against another branch, and single commits. New changes appear by themselves.
+"Tried" means: in the real web app, in a browser, with a look at the screen. Claude and Codex were **stand-ins**: small programs that speak the same language as the real ones. The real ones were never used, because nobody is signed in on the computer where this was made.
 
-## What is missing
+|     | What                                 | State   | How it was tested                                                                                                                                                                                                                                           |
+| --- | ------------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Start and sign in                    | works   | Tried. The link, the session after a restart, the list of signed-in devices, making and taking back a link                                                                                                                                                  |
+| 2   | Projects and threads                 | works   | Tried: the four groups, a new project, "My laptop". Removing a project was tested without the screen                                                                                                                                                        |
+| 3   | A long thread and its older messages | works   | Tried earlier with 400 turns; the answers were compared with the original                                                                                                                                                                                   |
+| 4   | Claude                               | partly  | Tried, and 16 conversations were compared with what the original stores. Missing: helper agents of Claude shown apart, and tools of this app for Claude                                                                                                     |
+| 5   | Codex                                | partly  | The same, with 16 conversations. Missing: tools of this app for Codex, the "shadow home" setting                                                                                                                                                            |
+| 6   | Stop, queue and steer                | works   | Tried: stop, send while it works, two messages in the queue                                                                                                                                                                                                 |
+| 7   | Approvals, questions, access modes   | partly  | Tried: approve, decline with words, a question, "Supervised". A question can also be answered after a restart. Missing: files with an answer                                                                                                                |
+| 8   | Thread actions                       | partly  | Tried: rename, new title, pin, unread, archive, bring back, delete. Finished threads go to the Archive after a week. Missing: copy a thread, side chats, groups and tags                                                                                    |
+| 9   | Images and files                     | works   | By the session that made it, compared with the original                                                                                                                                                                                                     |
+| 10  | Terminal                             | works   | By the session that made it. **Not tried in a real Windows console**                                                                                                                                                                                        |
+| 11  | Files and changes                    | partly  | By the session that made it: code, Markdown, images, PDF, uncommitted changes, commits, one turn. Missing: "Open in editor", folders that hold several repositories                                                                                         |
+| 12  | Settings                             | partly  | Tried: an account on and off, its name, variables. Models and shortcuts are read and kept. Missing: signing in and out, installing an agent, adding a Codex account through ChatGPT, spreading work by "Account priority", the numbers under "Usage limits" |
+| 13  | Restart                              | works   | Tried with the window open. Also killed during a reply, with Claude and Codex: the thread goes on by itself, waiting messages stay, and no agent is left behind. The same on Windows, in Wine                                                               |
+| 14  | Activity log and idea box            | works   | Tried: Alt+N, the page Activity. The files are the same as those of the original                                                                                                                                                                            |
+| 15  | In-app browser                       | missing | Opening a page says that this server cannot do it yet                                                                                                                                                                                                       |
 
-- All writing: sending messages, changing threads, projects or settings.
-- Running any provider, `Replay (dev)` too. The message box therefore says "Enable a provider".
-- Pairing, so also adding the phone app. The phone app was not tried.
-- The terminal and the in-app browser. A terminal can run any command, and it works in a different way on Windows, so it should be built where it can be tested.
-- PDFs, pictures in the file viewer and images in messages. They show "This file is unavailable."
-- The changes of one single turn in the review panel, and choosing another branch from a list.
-- Your own settings and shortcuts. The app shows its defaults.
-- Older settled threads and pending background tasks.
-- Small differences in the answers: a project has no repository link, the end states of extensions are empty, a long thread opens with two turns' worth fewer hidden records, and a renamed file is one line in the project's state instead of two.
+The program for Windows was started in Wine (a layer that runs Windows programs on Linux) with stand-ins that were installed as npm does it, as `.cmd` files in a folder with a space in its name. Import, a conversation with both agents, special characters, approve, stop, an agent that dies, and a killed server all worked. That found two mistakes that only happen on Windows; both are fixed. It is still not the same as a real Windows.
+
+## The numbers
+
+NUMBERS
+
+## What is not as safe as the original
+
+- **It is new.** The original has thousands of tests and many users. This has about 110 tests and a few days.
+- **Never tried with the real Claude and Codex.** A detail of their language that the stand-ins do not know can go wrong. Start with a project that you can lose, or with Git.
+- **Updates of the database.** It knows one version of the database (179) and refuses any other. It cannot bring an older or newer one to that version, so after an update of Slop Factory you need a new program and a new copy.
+- **A server that an agent started,** such as `npm run dev`, ends when that agent has been idle for two minutes, unless the agent told that it is still running. The original looks for open ports first.
+- **The computer can fall asleep** while an agent works. The original prevents that.
+- **Two programs in one folder:** each server keeps others out of its data folder, but both can work in the same project folder. Do not let an agent of each work in the same project at the same time.
+- **Secrets from a password manager** (such as 1Password) in the variables of an account are not read. Other secret values are, and they never go to the window.
+
+As safe as the original, and tested: it listens only on this computer, it checks the session, its rights and the web page on every request, it prints no messages, typed text or secrets, and it stores a step and its result together or not at all.
+
+## Everything that is still missing
+
+Missing parts make a program look lighter than it is, so this list is complete as far as known. `trial/MISSING.md` has it for each single method, with what the app shows instead.
+
+**What you may notice**
+
+- The in-app browser, and links that open in it.
+- Pull requests: the panel, the list, comments, checks, making one, starting a thread from one.
+- Commit, push and pull with a button, and commit messages written by a model. Removing the folder of a worktree after its thread is deleted.
+- Searching inside one thread with Ctrl+F. Searching in all threads works.
+- Copying a thread, side chats, moving a thread to another folder or making a project from it, groups and tags.
+- Going back to an earlier point of a thread. The snapshots for it are taken.
+- Tools of this app for the agents: starting other threads, looking at the browser, reading projects. Two of them work, but the agents are not told about them yet. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
+- Helper agents shown apart, and stopping one of them.
+- Suggested next messages, summarizing a long conversation by itself, "Account priority", usage limits, and waiting for a limit to end.
+- Signing in and out of an account, installing or updating an agent, `/feedback`.
+- Speech, also reading aloud.
+- Scheduled tasks and workflows.
+- Cloning a repository, publishing one, "Open in editor".
+
+**What others may need**
+
+- All agents except Claude and Codex, such as Cursor, OpenCode or Grok. An account of theirs says that this server cannot run it.
+- The phone app was never tried. Remote access, T3 Connect, other computers and guests are not there, on purpose: this server talks only to this computer.
+- Issues, devices, widgets, themes from the server.
+- Bringing old databases up to date, cleaning up old data, updating itself, its own diagnostics.
+- The desktop app does not know this server. It is used in a browser.
 
 ## Checks
 
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
-
-**Windows was not tested.** The code uses no Linux-only parts and only packages that support Windows, but it was built and run only on Linux. Building there needs the Visual Studio C++ build tools, because SQLite is compiled in.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo build --release --target x86_64-pc-windows-gnu`. `NOTES.md` explains the code and `standins/` holds the programs that stand in for Claude and Codex.
