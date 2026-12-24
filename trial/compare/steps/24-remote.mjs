@@ -1,6 +1,6 @@
 // A project with a place to push to: commit and push with the buttons of the app.
 export const options = { alone: true };
-export default async ({ it, look, page, openThread, sleep, log }) => {
+export default async ({ it, look, page, openThread, sleep, log, reload }) => {
   const { execFileSync } = await import("node:child_process");
   const git = (...args) => execFileSync("git", args, { cwd: it.project, encoding: "utf8" }).trim();
   const remote = `${it.project}-remote.git`;
@@ -9,7 +9,7 @@ export default async ({ it, look, page, openThread, sleep, log }) => {
   git("config", "user.email", "test@example.com");
   git("remote", "add", "origin", remote);
   git("push", "-q", "-u", "origin", "HEAD");
-  await page.reload();
+  await reload();
   await sleep(2500);
   await openThread("use tools");
   await page.keyboard.press("Control+d");

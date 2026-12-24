@@ -1,5 +1,5 @@
 // Terminals: type, split, another one, a lot of text, resize, close, and after a reload.
-export default async ({ look, page, openThread, sleep }) => {
+export default async ({ look, page, openThread, sleep, reload }) => {
   await openThread("ask a question");
   const type = async (text) => {
     await page.keyboard.type(`${text}\n`);
@@ -22,7 +22,7 @@ export default async ({ look, page, openThread, sleep }) => {
   await page.keyboard.press("Control+w");
   await sleep(800);
   await look("terminal-closed");
-  await page.reload();
+  await reload();
   await sleep(3000);
   await look("terminal-after-reload");
 };

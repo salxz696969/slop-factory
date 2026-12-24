@@ -23,6 +23,7 @@ const currentPage = (main) =>
 async function emptyProfile(main) {
   for (const window of main.app.windows())
     if (window !== main.page && window.url().startsWith(main.start)) await window.close();
+  await main.page.setViewportSize({ width: 1440, height: 900 });
   await main.page.evaluate(() => sessionStorage.clear());
   // From outside, because the page writes its layout once more when it goes away.
   await main.page.goto("about:blank");
@@ -109,7 +110,12 @@ export async function runSteps(
           .screenshot({ path: NodePath.join(root, `failed-${name}-${side}.png`) })
           .catch(() => undefined);
       }
-      if (!electron) await context.close();
+      if (!electron) {
+        // A closed page still sends its last lines for the activity log. A closed profile does not.
+        await page.close();
+        await sleep(500);
+        await context.close();
+      }
       for (const problem of new Set(it.problems.map(quiet)))
         if (problem) log(`problem: ${problem.slice(0, 400)}`);
       if (lines.length) out.push(`${it.name}:`, ...lines);

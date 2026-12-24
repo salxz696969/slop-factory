@@ -1,6 +1,6 @@
 // A second account of an agent, and the shortcuts the owner changed.
 export const options = { alone: true };
-export default async ({ it, look, page, send, done, store, sleep }) => {
+export default async ({ it, look, page, send, done, store, sleep, reload }) => {
   const { readFileSync, writeFileSync } = await import("node:fs");
   const file = `${it.data}/settings.json`;
   const settings = JSON.parse(readFileSync(file, "utf8"));
@@ -12,7 +12,7 @@ export default async ({ it, look, page, send, done, store, sleep }) => {
     JSON.stringify([{ key: "mod+alt+k", command: "terminal.toggle" }]),
   );
   await sleep(4000);
-  await page.reload();
+  await reload();
   await sleep(2500);
   await page
     .getByRole("main")

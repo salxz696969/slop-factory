@@ -31,6 +31,7 @@ const known = second === "rs" ? KNOWN : ELECTRON;
 const NAME = SIDES[second].name;
 /** What threads of other steps, which run at the same time, put on the screen. */
 const NOISE = [
+  /button "[^"]* is overloaded"$/,
   /text: "(Done|Failed|Stopped|Needs approval|Needs your input): /,
   /button "[\w-]+( \d+ needs? your input)?"(: [\w-]+ \d+)?$/,
 ];
@@ -101,6 +102,13 @@ export function tools(it, page = it.page) {
     },
     get threads() {
       return page.getByRole("navigation", { name: "Threads" });
+    },
+    async reload() {
+      await page.reload();
+      await page
+        .locator("[contenteditable=true], [role=dialog]")
+        .first()
+        .waitFor({ timeout: 45_000 });
     },
     async newThread() {
       await self.threads.getByRole("button", { name: "New thread" }).first().click();

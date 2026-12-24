@@ -26,7 +26,9 @@ export default async ({ it, look, page, send, done, store, sleep, pickModel, log
   await goBack("Revert files too");
   await look("edit-with-files");
   log("and after going back:", made() - before);
+  await page.locator("[contenteditable=true]").first().click();
   await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
   await send("hello changed");
   await done();
   await look("edit-goes-on");
