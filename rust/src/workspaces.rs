@@ -64,7 +64,9 @@ fn managed(app: &App) -> Vec<PathBuf> {
         .map(|path| paths::tidy(&paths::from_client(path)))
         // A whole drive would make every folder known.
         .filter(|path| path.is_absolute() && path.parent().is_some());
-    std::iter::once(own).chain(chosen).collect()
+    let earlier = crate::home::earlier_folders(data_dir);
+    let earlier = earlier.into_iter().filter(|path| path.parent().is_some());
+    std::iter::once(own).chain(chosen).chain(earlier).collect()
 }
 
 /// Whether a folder is in one that the server knows, after links are followed.

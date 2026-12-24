@@ -90,6 +90,8 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
+- `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
+  said before. `find.rs` is Ctrl+F in a thread.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
   `cmd.exe` would change special characters, and it ends a program with all its children.
 

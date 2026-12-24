@@ -3,7 +3,7 @@
 
 use crate::db::{Failure, KNOWN_MIGRATION};
 use crate::time;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -170,6 +170,22 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Where the threads of "My laptop" worked before an import. They keep those folders.
+const EARLIER_FOLDERS: &str = "earlier-scratch-folders";
+
+const MADE_FOR_MY_LAPTOP: &str = "SELECT p.project_id, p.workspace_root FROM projection_projects p
+     WHERE p.deleted_at IS NULL AND EXISTS (SELECT 1 FROM orchestration_events
+       WHERE stream_id = p.project_id AND command_id = 'scratch-project:' || p.project_id)
+     ORDER BY p.created_at DESC LIMIT 1";
+
+pub fn earlier_folders(data_dir: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(data_dir.join(EARLIER_FOLDERS)).unwrap_or_default();
+    text.lines()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
 /// "My laptop" is the project in the folder `scratch` beside the data. The copy has a folder of
 /// its own, so that the two servers do not write to one. A thread that has a folder keeps it.
 fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Failure> {
@@ -177,7 +193,11 @@ fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Fai
         return Ok(());
     };
     let old = old.join("scratch");
-    let new = new.join("scratch").to_string_lossy().into_owned();
+    let mut before = std::collections::BTreeSet::new();
+    let new = new.join("scratch");
+    // The app takes the folder of a project for granted.
+    std::fs::create_dir_all(&new)?;
+    let new = new.to_string_lossy().into_owned();
     let roots = target
         .prepare("SELECT DISTINCT workspace_root FROM projection_projects")?
         .query_map([], |row| row.get(0))?
@@ -188,8 +208,22 @@ fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Fai
                 "UPDATE projection_projects SET workspace_root = ?1 WHERE workspace_root = ?2",
                 [&new, &root],
             )?;
+            before.insert(root);
         }
     }
+    let made: Option<String> = target
+        .query_row(MADE_FOR_MY_LAPTOP, [], |row| row.get(1))
+        .optional()?;
+    // The folder may have been somewhere else before, but the project is always made like this.
+    if let Some(root) = made.filter(|root| *root != new && before.is_empty()) {
+        target.execute(
+            "UPDATE projection_projects SET workspace_root = ?1 WHERE workspace_root = ?2",
+            [&new, &root],
+        )?;
+        before.insert(root);
+    }
+    let before: Vec<String> = before.into_iter().collect();
+    std::fs::write(to.join(EARLIER_FOLDERS), before.join("\n"))?;
     Ok(())
 }
 
@@ -206,4 +240,51 @@ fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
     }
     // Links are left out: the copy would still point into the original.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn my_laptop_moves_along_and_the_original_stays() {
+        let base = std::env::temp_dir().join(time::uuid());
+        std::fs::create_dir_all(base.join("elsewhere")).unwrap();
+        let base = crate::paths::plain(base.canonicalize().unwrap());
+        let (from, to) = (base.join("old/data"), base.join("new/data"));
+        std::fs::create_dir_all(&from).unwrap();
+        prepare(&from).unwrap();
+        let elsewhere = base.join("elsewhere").to_string_lossy().into_owned();
+        let source = Connection::open(from.join("statev2.sqlite")).unwrap();
+        source
+            .execute_batch(&format!(
+                "INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+                   VALUES ('p', 'No project', '{elsewhere}', '[]', 'a', 'a'), ('q', 'other', '/q', '[]', 'b', 'b');
+                 INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, event_type,
+                   occurred_at, command_id, actor_kind, payload_json, metadata_json)
+                   VALUES ('e', 'project', 'p', 0, 'project.created', 'a', 'scratch-project:p', 'server', '{{}}', '{{}}');"
+            ))
+            .unwrap();
+        import(&from, &to).unwrap();
+        let root = |data: &Path, id: &str| -> String {
+            Connection::open(data.join("statev2.sqlite"))
+                .unwrap()
+                .query_row(
+                    "SELECT workspace_root FROM projection_projects WHERE project_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let scratch = base.join("new/scratch");
+        assert_eq!(root(&to, "p"), scratch.to_string_lossy());
+        assert!(scratch.is_dir());
+        assert_eq!(
+            (root(&to, "q").as_str(), root(&from, "p")),
+            ("/q", elsewhere.clone())
+        );
+        assert_eq!(earlier_folders(&to), [PathBuf::from(elsewhere)]);
+        drop(source);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

@@ -8,11 +8,19 @@ use crate::rpc::Reply;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 pub const ORCHESTRATION_PROTOCOL: u64 = 2;
+
+/// The version of Slop Factory that this server stands in for.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let package = include_str!("../../apps/server/package.json");
+    let package: Value = serde_json::from_str(package).expect("valid JSON");
+    package["version"].as_str().unwrap_or_default().to_owned()
+});
+
 #[derive(Clone)]
 pub struct Identity {
     pub environment_id: Arc<str>,
@@ -49,14 +57,14 @@ impl Identity {
                 "os": match std::env::consts::OS { "macos" => "darwin", other => other },
                 "arch": match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "arm64", _ => "other" },
             },
-            "serverVersion": env!("CARGO_PKG_VERSION"),
+            "serverVersion": &*VERSION,
             "orchestrationProtocolVersion": ORCHESTRATION_PROTOCOL,
             "databaseMigration": KNOWN_MIGRATION,
             "capabilities": {
                 "repositoryIdentity": false,
                 "connectionProbe": true,
                 "attachmentUploads": true,
-                "fileAttachments": { "maxUploadBytes": crate::attachments::MAX_FILE },
+                "fileAttachments": { "maxUploadBytes": crate::attachments::USUAL_MAX_FILE },
                 "sideChats": true,
                 "vcsBranchStatus": true,
                 "inlineMessageContext": true,
@@ -143,6 +151,7 @@ impl Identity {
                 "shellThreadFamilies": true,
                 "threadResumeCompletionMarker": true,
                 "threadSnapshotPagination": true,
+                "threadFind": true,
                 "scratchWorkspaceRoot": &*self.scratch,
                 "serverTime": now,
         })

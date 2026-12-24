@@ -307,7 +307,7 @@ impl Session {
         if option(plan, "effort").is_some_and(|effort| effort == "ultrathink") {
             message.text = format!("Ultrathink:\n{}", message.text);
         }
-        if plan.turn.run_ordinal > 1 {
+        {
             let (whole, native) = (plan.clone(), self.native.clone());
             let earlier = app
                 .db

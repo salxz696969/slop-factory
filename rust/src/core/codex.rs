@@ -373,8 +373,7 @@ impl Conversation {
     async fn turn(&self, app: &App, plan: &Plan, record: Option<Value>) -> Result<(), Failure> {
         app.shared::<Credentials>().touch(&plan.turn.thread);
         let mut message = prompt::read(&app.identity.data_dir, &plan.message);
-        let ordinal = plan.turn.run_ordinal;
-        let (later, whole, native) = (ordinal > 1, plan.clone(), self.native.clone());
+        let (whole, native) = (plan.clone(), self.native.clone());
         let (scratch, project, cwd) = (
             app.identity.scratch.to_string(),
             text(&plan.thread, "projectId").to_owned(),
@@ -383,11 +382,7 @@ impl Conversation {
         let (earlier, computer) = app
             .db
             .read(move |tx| {
-                let earlier = if later {
-                    prompt::earlier(tx, &whole, &native)?
-                } else {
-                    String::new()
-                };
+                let earlier = prompt::earlier(tx, &whole, &native)?;
                 Ok((
                     earlier,
                     prompt::whole_computer(tx, &scratch, &project, &cwd)?,
