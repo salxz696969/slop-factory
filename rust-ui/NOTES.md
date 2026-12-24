@@ -108,8 +108,6 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step.
-- Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
-  so far, and the window says so.
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
   new accounts, no account priority, no order of models and none of the person's own, no list of shortcuts.

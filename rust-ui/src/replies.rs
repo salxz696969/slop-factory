@@ -87,6 +87,8 @@ pub fn without_reference(text: &str) -> String {
 pub struct Rewind {
     text: String,
     files: Vec<Value>,
+    /// What the message names, such as a comment on a line.
+    records: Vec<Value>,
     scope: String,
     checkpoint: String,
     /// The files can go back too: the thread works in a folder of its own, and it was kept.
@@ -122,6 +124,7 @@ impl App {
         self.rewind = Some(Rewind {
             text: entry.text.clone(),
             files: entry.more.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default(),
+            records: entry.more.get("context").and_then(|it| it["records"].as_array()).cloned().unwrap_or_default(),
             scope: text("scopeId"),
             checkpoint: text("id"),
             with_files: kept && self.conversation.thread.worktree_path.is_some(),
@@ -134,13 +137,21 @@ impl App {
             "type": "checkpoint.rollback", "commandId": crate::app::new_id(), "threadId": thread,
             "scopeId": rewind.scope, "checkpointId": rewind.checkpoint, "restoreFiles": files_too,
         });
-        let topic = Topic::Rewound { thread, text: rewind.text, files: rewind.files };
+        let topic = Topic::Rewound { thread, text: rewind.text, files: rewind.files, records: rewind.records };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
     /// The message is out of the conversation, so its words and files are in the box again.
-    pub fn rewound(&mut self, thread: &str, text: &str, files: Vec<Value>) {
-        let (_, words) = split_reference(text);
+    pub fn rewound(&mut self, thread: &str, text: &str, files: Vec<Value>, records: Vec<Value>) {
+        let (answered, words) = split_reference(text);
+        for record in records {
+            let Some(id) = record["contextId"].as_str().map(str::to_owned) else { continue };
+            if record["kind"] == "response" && answered.is_some() {
+                self.stored.replies.insert(thread.to_owned(), record);
+            } else {
+                self.stored.records.insert(id, record);
+            }
+        }
         let draft = self.stored.drafts.entry(thread.to_owned()).or_default();
         *draft = if draft.trim().is_empty() { words.to_owned() } else { format!("{words}\n\n{draft}") };
         for file in files {

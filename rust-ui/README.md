@@ -45,14 +45,13 @@ Under Wine the published program was started, typed in, copied and pasted in, an
 
 New on 25 December: the text size of Windows; the turn map; answering one reply; search in the list and in all
 messages (Ctrl+K); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
-their lines; changing and saving text files; the color of a project. "Edit from here" was tried with the
-TypeScript server only.
+their lines; changing and saving text files; the color of a project. "Edit from here" was tried with both
+servers, also with a picture; "Revert files too" was not tried.
 
 ## What is missing
 
 See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, speech, signing in and
-out, costs and tokens, choosing an icon for a project, and "Edit from here" with the Rust server, which does not
-know it yet. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+out, costs and tokens, and choosing an icon for a project. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 
