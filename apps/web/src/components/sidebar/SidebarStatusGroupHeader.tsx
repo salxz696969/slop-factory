@@ -18,25 +18,25 @@ const GROUPS = {
     label: msg({ context: "sidebar section" })`Recently done`,
     Icon: CheckIcon,
     colorClassName: "[--status-group:var(--success)]",
-    shortcut: "Alt+1",
+    shortcut: "Alt+Shift+1",
   },
   input: {
     label: msg({ context: "sidebar section" })`Needs my input`,
     Icon: MessageCircleQuestionIcon,
     colorClassName: "[--status-group:var(--warning)]",
-    shortcut: "Alt+2",
+    shortcut: "Alt+Shift+2",
   },
   working: {
     label: msg({ context: "sidebar section" })`Working`,
     Icon: LoaderIcon,
     colorClassName: "[--status-group:var(--info)]",
-    shortcut: "Alt+3",
+    shortcut: "Alt+Shift+3",
   },
   archive: {
     label: msg({ context: "sidebar section" })`Archive`,
     Icon: ArchiveIcon,
     colorClassName: "[--status-group:var(--color-violet-400)]",
-    shortcut: "Alt+4",
+    shortcut: "Alt+Shift+4",
   },
 } as const;
 

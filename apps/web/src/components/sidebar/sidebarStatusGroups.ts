@@ -100,7 +100,7 @@ export type SidebarGroupShortcut =
   | { readonly kind: "select"; readonly id: SidebarStatusGroupId }
   | { readonly kind: "cycle"; readonly direction: "previous" | "next" };
 
-/** Alt+1 to Alt+4 select a group; Ctrl+Tab and Ctrl+Shift+Tab move through the selected one. */
+/** Alt+Shift+1 to Alt+Shift+4 select a group; Ctrl+Tab and Ctrl+Shift+Tab move through the selected one. */
 export function resolveSidebarGroupShortcut(
   event: Pick<KeyboardEvent, "code" | "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
 ): SidebarGroupShortcut | null {
@@ -108,7 +108,7 @@ export function resolveSidebarGroupShortcut(
   if (event.key === "Tab" && event.ctrlKey && !event.altKey) {
     return { kind: "cycle", direction: event.shiftKey ? "previous" : "next" };
   }
-  if (!event.altKey || event.ctrlKey || event.shiftKey) return null;
+  if (!event.altKey || event.ctrlKey || !event.shiftKey) return null;
   // Matched by position, since Alt changes the typed character on some layouts.
   const id = SIDEBAR_STATUS_GROUP_IDS[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
   return id === undefined ? null : { kind: "select", id };
