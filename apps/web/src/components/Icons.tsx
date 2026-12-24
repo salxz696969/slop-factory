@@ -585,6 +585,22 @@ export const GoogleIcon: Icon = (props) => (
   </svg>
 );
 
+export const ChromeIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" {...props}>
+    <path fill="#EA4335" d="M12 6.5h9.53a11 11 0 0 0-19.06 0l4.77 8.25Z" />
+    <path fill="#FBBC05" d="M12 6.5h9.53a11 11 0 0 1-9.53 16.5l4.76-8.25Z" />
+    <path fill="#34A853" d="M16.76 14.75 12 23A11 11 0 0 1 2.47 6.5l4.77 8.25Z" />
+    <circle cx="12" cy="12" r="5.5" fill="#fff" />
+    <circle cx="12" cy="12" r="4.3" fill="#4285F4" />
+  </svg>
+);
+
+export const WindowsIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+    <path d="M2 2h9.5v9.5H2Zm10.5 0H22v9.5h-9.5ZM2 12.5h9.5V22H2Zm10.5 0H22V22h-9.5Z" />
+  </svg>
+);
+
 /** A filled Lucide silhouette with `glyph` cut out of it and `accent` strokes drawn on top. */
 function FilledGlyphIcon({
   shape,

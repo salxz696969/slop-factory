@@ -12,7 +12,7 @@ import { MemoryStickIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatBytes, formatFixed } from "../../lib/formatBytes";
+import { formatFixed } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { type OpenThreadUsage, useOpenThreadUsageStore } from "../../openThreadUsageStore";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -29,7 +29,8 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { type MemoryRow, memoryRows, RAM_WARNING_PERCENT, usageRings } from "./statusBar.logic";
+import { MemoryBreakdown } from "./MemoryBreakdown";
+import { memoryRows, RAM_WARNING_PERCENT, usageRings } from "./statusBar.logic";
 import { UsageRing } from "./UsageRing";
 
 const GIGABYTE = 1024 ** 3;
@@ -106,7 +107,12 @@ function ComputerLoad({ environmentId }: { readonly environmentId: EnvironmentId
         )}
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" width="md">
-        <MemoryUse environmentId={environmentId} usedBytes={usedBytes} />
+        <MemoryUse
+          environmentId={environmentId}
+          usedBytes={usedBytes}
+          totalBytes={latest.totalMemoryBytes}
+          nearlyFull={nearlyFull}
+        />
       </PopoverPopup>
     </Popover>
   );
@@ -115,9 +121,13 @@ function ComputerLoad({ environmentId }: { readonly environmentId: EnvironmentId
 function MemoryUse({
   environmentId,
   usedBytes,
+  totalBytes,
+  nearlyFull,
 }: {
   readonly environmentId: EnvironmentId;
   readonly usedBytes: number;
+  readonly totalBytes: number;
+  readonly nearlyFull: boolean;
 }) {
   const gt = useGT();
   const result = useAtomValue(serverEnvironment.processDiagnostics({ environmentId, input: {} }));
@@ -131,52 +141,13 @@ function MemoryUse({
       </p>
     );
   }
-  const { own, others } = memoryRows(entries, usedBytes);
   return (
-    <div className="flex flex-col gap-3 text-sm tabular-nums">
-      <MemorySection title="Slop Factory" rows={own} />
-      <MemorySection title={gt`Everything else`} rows={others} />
-    </div>
-  );
-}
-
-function MemorySection({
-  title,
-  rows,
-}: {
-  readonly title: string;
-  readonly rows: ReadonlyArray<MemoryRow>;
-}) {
-  const gt = useGT();
-  const label = ({ kind, name }: MemoryRow) => {
-    if (kind === "agent") {
-      const agent = name === "claude" ? "Claude" : name === "codex" ? "Codex" : name;
-      return gt`${{ agent }} agents`;
-    }
-    if (kind === "server") return gt`Server`;
-    if (kind === "terminal") return gt`Terminals`;
-    if (kind === "chrome") return gt`Chrome, with these windows`;
-    if (kind === "rest") return gt`Windows and other programs`;
-    if (name === "Memory Compression") return gt`Compressed memory`;
-    if (name === "MsMpEng") return gt`Windows antivirus`;
-    if (name === "svchost") return gt`Windows services`;
-    return name;
-  };
-  return (
-    <section>
-      <h3 className="flex justify-between gap-4 border-b border-border pb-1.5 font-semibold">
-        <span>{title}</span>
-        <span>{formatBytes(rows.reduce((total, { bytes }) => total + bytes, 0))}</span>
-      </h3>
-      <ul className="pt-1">
-        {rows.map((row) => (
-          <li key={row.key} className="flex justify-between gap-4 py-1 text-muted-foreground">
-            <span className="truncate">{label(row)}</span>
-            <span className="shrink-0">{formatBytes(row.bytes)}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <MemoryBreakdown
+      {...memoryRows(entries, usedBytes)}
+      usedBytes={usedBytes}
+      totalBytes={totalBytes}
+      nearlyFull={nearlyFull}
+    />
   );
 }
 
