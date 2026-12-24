@@ -6,7 +6,9 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 
 - The app runs on Linux and matches the browser version. Everything in the job was walked through.
 - The Windows build is on `cloud/electron-build`, made from the commit in its `COMMIT.txt`.
-- Not seen yet: the window drawn on real Windows. See "Tested" for what Wine could show.
+- The build from 7048af46 was tried on real Windows with made-up data and stand-ins: the list, a long thread,
+  sending and a live reply work. It needed 9.7 seconds until the thread list, 8.7 of them for the server.
+- The build after that one starts faster the first time, see "Start time". It was not tried on real Windows yet.
 
 ## How it differs from the original desktop app
 
@@ -28,6 +30,30 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 Small differences that are left on purpose: the attach button also offers a folder, Settings can turn on
 network access and Tailscale itself, and Ctrl+Tab goes to the next thread.
 
+## Start time
+
+The Windows build now has `resources/compile-cache`: the compiled code of a first start, made under Wine by
+`trial/make-compile-cache.sh`. The window and the server read it, and add what is missing
+(`enableShippedCache` in `apps/desktop/src/compileCache.ts`). It has to be inside the app folder: the cache of
+the original app is linked into the temp folder, and Windows cannot make those links from D: to C:. The names in
+it do not depend on where the app folder is.
+
+Server only, under Wine, from its start until it accepts work. These are for comparing, not for the laptop:
+
+| Start                                   | Before       | Now          |
+| --------------------------------------- | ------------ | ------------ |
+| First start of a new build, data exists | 3.6-4.1 s    | 3.1-3.5 s    |
+| Later starts                            | 3.0-3.1 s    | 2.7-3.1 s    |
+| First start with an empty data folder   | not measured | 5.4 s (once) |
+
+- So the cache only helps the first start after a new build. Later starts already had a cache in the temp folder.
+- An empty data folder costs about 2.5 seconds more, once, because 179 database steps run. If the 8.7 seconds on
+  the laptop were such a start, the next ones are much shorter. Measure the second start too.
+- What is left is work of the server itself, on one processor core, spread over many small parts. About a quarter
+  is the Effect library. V8 settings (more memory for new objects, no optimizing, compiling early) did not help.
+  PowerShell is not in the way: the server starts without waiting for it. Going much lower means building fewer
+  parts of the server at the start, which today's app would need too.
+
 ## Tested
 
 - Linux, virtual display, real key presses, `Replay (dev)`, stand-ins for Claude and Codex: sending, tabs,
@@ -42,19 +68,22 @@ network access and Tailscale itself, and Ctrl+Tab goes to the next thread.
 - `join-electron.ps1` was run with PowerShell 7 on Linux, not with Windows PowerShell 5.1.
 - Not tested: an agent that drives the browser panel, voice input, real agents.
 
-Failures of `vp run check:changed` that were there before: translations, unused pull request files, and the
-copy rule in two files of `apps/mobile` and `apps/web`. `DesktopCliShim.test.ts` (mounter session) and the
+- The uploaded parts were downloaded again, joined and checked, and that copy started its server under Wine.
+
+Failures of `vp run check:changed` that were there before: translations, unused pull request files,
+`AgentContextBudget.test.ts`, and the copy rule in two files of `apps/mobile` and `apps/web`. `DesktopCliShim.test.ts` (mounter session) and the
 libsecret test fail in the sandbox only.
 
 ## Build again
 
-1. Setup as in the job, plus `apt-get install gcc-mingw-w64-x86-64`.
-2. Commit first, then `trial/build-electron.sh <folder>` (about 1.5 minutes) and
+1. Setup as in the job, plus `apt-get install gcc-mingw-w64-x86-64 wine xvfb`. Start Wine with an empty
+   environment (`env -i`), or it crashes in the sandbox.
+2. Commit first, then `trial/build-electron.sh <folder>` (about 2 minutes) and
    `trial/pack-electron.sh <folder>` (about 2 minutes, pushes a new commit to `cloud/electron-build`).
 
 To run it on Linux after a build: `cd apps/desktop && node_modules/electron/dist/electron . --no-sandbox
 --data-dir=<folder>`. A login shell can find the real `claude` of the sandbox, so mount a stand-in over it
-first (`unshare -m`, then `mount --bind`), and start with a clean environment and another `HOME`. A built
+first (`unshare -m -n`, then `mount --bind`; `-n` also takes the network away), and start with a clean environment and another `HOME`. A built
 server has no `Replay (dev)`: add it to `settings.json` as an `acpRegistry` provider with
 `source: local`, `commandPath: node` and `commandArgs: [apps/server/scripts/dev-replay-agent.ts]`.
 
@@ -67,6 +96,9 @@ powershell -ExecutionPolicy Bypass -File D:\electron-parts\join-electron.ps1 -De
 & 'D:\SlopFactoryElectron\slop-factory-electron\Slop Factory.exe' --data-dir=D:\slop-trial\electron --port=13973
 ```
 
+- `join-electron.ps1` wants an empty folder. Remove the older `D:\SlopFactoryElectron` and `D:\electron-parts`
+  first (`git worktree remove D:\electron-parts`), and keep the data folder.
+- Measure the start three times with the same data folder, and write down the first and the later ones apart.
 - To use copied data, close the app it comes from, then copy the files of `~/.t3/dev` to
   `D:\slop-trial\electron\userdata`. Never start it on the original.
 - Windows may warn about an unknown publisher, because the program is not signed.
