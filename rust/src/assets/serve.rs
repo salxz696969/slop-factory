@@ -125,7 +125,7 @@ fn disposition(name: Option<&str>) -> String {
     format!("attachment; filename=\"{simple}\"; filename*=UTF-8''{full}")
 }
 
-fn set(headers: &mut HeaderMap, name: header::HeaderName, value: &str) {
+pub fn set(headers: &mut HeaderMap, name: header::HeaderName, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         headers.insert(name, value);
     }
@@ -180,7 +180,7 @@ fn headers_of(asset: &Asset) -> (HeaderMap, String) {
 }
 
 /// Whether the browser already has this version.
-fn has(request: &HeaderMap, tag: &str) -> bool {
+pub fn has(request: &HeaderMap, tag: &str) -> bool {
     let bare = tag.trim_start_matches("W/");
     let held = request
         .get(header::IF_NONE_MATCH)
