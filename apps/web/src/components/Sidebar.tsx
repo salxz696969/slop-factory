@@ -281,6 +281,7 @@ import {
 } from "./sidebar/SidebarDraftBlock";
 import {
   SidebarStatusGroupHeader,
+  sidebarStatusGroupBackdropClassName,
   sidebarStatusGroupRowId,
 } from "./sidebar/SidebarStatusGroupHeader";
 import {
@@ -1407,6 +1408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setStatusGroupSelection({ id: routeStatusGroupId, routeKey: routeRowThreadKey });
   }
   const selectedStatusGroupId = statusGroupSelection.id;
+  const showMoreSettledRow = settledShelfExpanded && hiddenSettledCount > 0;
 
   const { outlines, groupOutlines, groupOutlinesByGroup, orderedThreadKeys } = useSidebarOutlines({
     // Slop Factory has no custom thread groups.
@@ -3696,6 +3698,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       groupId: SidebarStatusGroupId,
+                      backdropClassName: string | undefined,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3717,6 +3720,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           dragInGroup={null}
                           activeGroup={undefined}
                           groupTint={undefined}
+                          backdropClassName={backdropClassName}
                           layout={rowLayout}
                           section="active"
                           navigationParent={sidebarStatusGroupRowId(groupId)}
@@ -3801,25 +3805,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     if (sidebarListItems.length === 0) return items;
                     for (const group of statusGroups) {
+                      const selected = group.id === selectedStatusGroupId;
+                      const moreRowFollows = group.id === "done" && showMoreSettledRow;
                       items.push(
                         <SidebarStatusGroupHeader
                           key={`status-group:${group.id}`}
                           id={group.id}
                           count={group.count}
                           collapsed={group.collapsed}
-                          selected={group.id === selectedStatusGroupId}
+                          selected={selected}
+                          hasRows={group.visibleThreads.length > 0 || moreRowFollows}
                           onSelect={selectStatusGroup}
                           onToggle={toggleStatusGroup}
                         />,
                       );
-                      for (const thread of group.visibleThreads) {
-                        items.push(renderThreadRow(thread, group.id));
+                      for (const [index, thread] of group.visibleThreads.entries()) {
+                        const last = index === group.visibleThreads.length - 1 && !moreRowFollows;
+                        items.push(
+                          renderThreadRow(
+                            thread,
+                            group.id,
+                            selected
+                              ? sidebarStatusGroupBackdropClassName(group.id, last)
+                              : undefined,
+                          ),
+                        );
                       }
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
-                    <li className="list-none">
+                  {showMoreSettledRow ? (
+                    <li
+                      className={cn(
+                        "list-none",
+                        selectedStatusGroupId === "done" &&
+                          sidebarStatusGroupBackdropClassName("done", true),
+                      )}
+                    >
                       <button
                         type="button"
                         data-sidebar-row="settled:more"
