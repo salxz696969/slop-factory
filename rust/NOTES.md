@@ -87,3 +87,9 @@ cargo run --release -- --data-dir <new folder> --port 13773 --web-origin http://
 
 Checks before each push: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, and `cargo build --release --target x86_64-pc-windows-gnu` (needs `mingw-w64`).
+
+Part of the Windows build can be tried on Linux with Wine: `cargo test --no-run --target
+x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
+Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
+the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
+that opens `CONIN$` and `CONOUT$` for `cmd.exe`.

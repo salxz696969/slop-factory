@@ -1,5 +1,4 @@
-//! Terminals with a real shell. The parts for Windows have tests of their own beside them.
-#![cfg(unix)]
+//! Terminals with a real shell: `sh`, and `cmd` on Windows.
 
 use super::*;
 use crate::rpc::test_reply;
@@ -22,7 +21,11 @@ impl Lab {
     fn input(&self, more: Value) -> Value {
         let input = json!({
             "threadId": "t", "terminalId": "term-1", "cwd": self.folder,
-            "env": { "T3CODE_TERMINAL_SHELL": "/bin/sh", "PS1": "$ " },
+            "env": {
+                "T3CODE_TERMINAL_SHELL": std::env::var("SLOP_TEST_SHELL")
+                    .unwrap_or_else(|_| if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into()),
+                "PS1": "$ ",
+            },
         });
         merge(input, more)
     }
@@ -56,30 +59,43 @@ impl Drop for Lab {
 }
 
 async fn next(out: &mut Receiver<String>) -> Value {
-    let frame = tokio::time::timeout(Duration::from_secs(10), out.recv())
-        .await
-        .expect("the terminal said nothing")
-        .unwrap();
-    serde_json::from_str::<Value>(&frame).unwrap()["values"][0].take()
+    try_next(out).await.expect("the terminal said nothing")
+}
+
+async fn try_next(out: &mut Receiver<String>) -> Option<Value> {
+    let frame = tokio::time::timeout(Duration::from_secs(10), out.recv()).await;
+    let frame = frame.ok()??;
+    Some(serde_json::from_str::<Value>(&frame).unwrap()["values"][0].take())
 }
 
 /// Reads until the output holds a text.
 async fn until(out: &mut Receiver<String>, wanted: &str) -> String {
     let mut all = String::new();
     while !all.contains(wanted) {
-        let event = next(out).await;
+        let Some(event) = try_next(out).await else {
+            panic!("no {wanted:?} in {all:?}");
+        };
         all += event["data"].as_str().unwrap_or_default();
         all += event["snapshot"]["history"].as_str().unwrap_or_default();
     }
     all
 }
 
+#[cfg(windows)]
+fn is_alive(pid: u64) -> bool {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    system.process(sysinfo::Pid::from(pid as usize)).is_some()
+}
+
+#[cfg(unix)]
 fn is_alive(pid: u64) -> bool {
     // A process that ended but was not collected yet still has a folder.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap_or("Z").starts_with('Z'))
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn types_reads_resizes_and_ends() {
     let lab = Lab::new("basic");
@@ -134,6 +150,7 @@ async fn types_reads_resizes_and_ends() {
     window.abort();
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_ends_the_programs_and_can_delete_the_text() {
     let lab = Lab::new("close");
@@ -176,6 +193,7 @@ async fn closing_ends_the_programs_and_can_delete_the_text() {
     assert!(!file.exists());
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_window_gets_the_newest_screen() {
     let lab = Lab::new("slow");
@@ -203,6 +221,7 @@ async fn a_slow_window_gets_the_newest_screen() {
     assert!(pictures > 0);
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_in_parts_stays_whole() {
     let lab = Lab::new("paste");
@@ -232,6 +251,7 @@ async fn a_paste_in_parts_stays_whole() {
     assert!(lab.call("terminal.write", part("end", "x")).await.is_err());
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn one_window_answers_a_program() {
     let lab = Lab::new("answers");
@@ -271,6 +291,7 @@ async fn one_window_answers_a_program() {
     until(&mut out, "one").await;
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn refuses_what_the_contract_refuses() {
     let lab = Lab::new("limits");
@@ -347,6 +368,7 @@ fn labels_are_the_ones_of_the_original() {
     assert_eq!(plain_label("setup"), "setup");
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn shows_the_command_and_keeps_busy_terminals_open() {
     let lab = Lab::new("busy");
@@ -385,4 +407,46 @@ async fn shows_the_command_and_keeps_busy_terminals_open() {
             .count(),
         0
     );
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_windows_shell_starts_types_and_takes_its_programs_along() {
+    let lab = Lab::new("windows");
+    // Nobody watches yet, so the server itself must tell Windows where the cursor is.
+    lab.call("terminal.open", json!({})).await.unwrap();
+    let (_window, mut out) = lab.window(1, json!({ "cols": 90, "rows": 20 }));
+    let write = |data: &str| json!({ "data": data });
+    lab.call("terminal.write", write("set /a 40+2\r"))
+        .await
+        .unwrap();
+    until(&mut out, "42").await;
+    lab.call("terminal.write", write("echo %TERM_PROGRAM%=\r"))
+        .await
+        .unwrap();
+    until(&mut out, "t3code=").await;
+    // A program inside a program inside the shell.
+    lab.call(
+        "terminal.write",
+        write("cmd /c \"cmd /k echo in%TERM_PROGRAM%\"\r"),
+    )
+    .await
+    .unwrap();
+    until(&mut out, "int3code").await;
+    let slot = lab.terminals.found(&("t".into(), "term-1".into())).unwrap();
+    let shell = lock(&slot.state).session.as_ref().unwrap().pid().unwrap();
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut family = vec![shell];
+    for (pid, process) in system.processes() {
+        let parents = std::iter::successors(process.parent(), |pid| system.process(*pid)?.parent());
+        if parents.take(5).any(|pid| pid.as_u32() == shell) {
+            family.push(pid.as_u32());
+        }
+    }
+    assert!(family.len() >= 3, "{family:?}");
+    lab.call("terminal.close", json!({})).await.unwrap();
+    assert!(family.iter().all(|pid| !is_alive((*pid).into())));
+    let saved = std::fs::read_to_string(lab.terminals.file(&slot.key)).unwrap();
+    assert!(saved.contains("int3code"));
 }

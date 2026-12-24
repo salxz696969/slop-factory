@@ -239,6 +239,7 @@ async fn with_untracked(root: &Path) -> Result<Option<Index>, Failure> {
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("slop-review-{}-{number}", std::process::id());
     let index = Index(std::env::temp_dir().join(name));
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
