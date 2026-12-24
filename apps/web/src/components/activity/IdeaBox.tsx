@@ -54,7 +54,7 @@ export function IdeaBox() {
     if (!saved) return;
     setIdeaDraft("");
     closeIdeaBox();
-    toastManager.add({ type: "success", title: gt`Idea saved` });
+    toastManager.add({ type: "success", title: gt`Idea saved`, timeout: 2_000 });
   };
 
   return (

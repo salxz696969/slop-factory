@@ -1,5 +1,5 @@
 /** Without a key, click or mouse move for this long, the owner is away. */
-export const IDLE_MS = 5 * 60_000;
+const IDLE_MS = 5 * 60_000;
 /** A long stay is written in pieces, so a crash loses little. */
 const PIECE_MS = 5 * 60_000;
 

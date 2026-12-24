@@ -125,7 +125,7 @@ function readPlace(): Place {
 }
 
 /** The open project and thread, for an event that happens in them. */
-export function activityPlace(): Pick<Place, "project" | "threadId"> {
+function activityPlace(): Pick<Place, "project" | "threadId"> {
   const { threadRef, project } = openThread();
   return {
     ...(project ? { project } : {}),
