@@ -34,6 +34,7 @@ The answers are the same in both servers, apart from the small differences liste
 
 **Where Rust is not clearly better**
 
+- **Changes in a project (diffs):** the list of changes took 15 ms against 84 ms, and one commit 13 ms against 50 ms (middle of 10 tries, a small project with 6 changed files). Git does the work in both. Rust is quicker mostly because it asks Git for less: it leaves out the check that lets the app skip files it already loaded. It also looks for changes every 3 seconds while a project is open, where the TypeScript server waits for a signal. In a large project, or on Windows, where starting Git is slow, Rust could be the worse one.
 - **CPU while idle:** no difference that can be measured.
 - **CPU while a reply streams:** not proven. With 10 windows watching one reply, Rust used 120 ms of CPU time. The TypeScript server used 1820 ms with the 10 windows and 2040 ms with none, but that is almost all the work of running the reply, which Rust does not do. The cost of the 10 windows alone is too small to see in the TypeScript numbers.
 - **Delay of live text:** Rust was about 15 ms later, because it checks the database for new events every 50 ms. The TypeScript server knows at once, because it writes them.
@@ -67,17 +68,20 @@ Start it instead of the TypeScript server, on the port that the dev web server e
 - The same WebSocket messages as the web app uses now.
 - The list of projects and threads, and changes to it.
 - Opening a thread, loading older messages, and following a reply live while the TypeScript server writes it.
-- The branch name, the file list of a project, and reading a file inside a project.
+- The files of a project, and opening code, text and Markdown.
+- The review panel: uncommitted changes, changes against another branch, and single commits. New changes appear by themselves.
 
 ## What is missing
 
 - All writing: sending messages, changing threads, projects or settings.
 - Running any provider, `Replay (dev)` too. The message box therefore says "Enable a provider".
 - Pairing, so also adding the phone app. The phone app was not tried.
-- The terminal, the in-app browser and images in messages.
+- The terminal and the in-app browser. A terminal can run any command, and it works in a different way on Windows, so it should be built where it can be tested.
+- PDFs, pictures in the file viewer and images in messages. They show "This file is unavailable."
+- The changes of one single turn in the review panel, and choosing another branch from a list.
 - Your own settings and shortcuts. The app shows its defaults.
 - Older settled threads and pending background tasks.
-- Small differences in the answers: a project has no repository link, the end states of extensions are empty, and a long thread opens with two turns' worth fewer hidden records.
+- Small differences in the answers: a project has no repository link, the end states of extensions are empty, a long thread opens with two turns' worth fewer hidden records, and a renamed file is one line in the project's state instead of two.
 
 ## Checks
 
