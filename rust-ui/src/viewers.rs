@@ -11,6 +11,7 @@ use crate::markdown::Document;
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
 use crate::review::{self, Written};
+use crate::strip::Strip;
 use crate::theme::{self, BORDER, ERROR_TEXT, Icon, MUTED, SUCCESS, TEXT, Type, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use serde_json::{Value, json};
@@ -356,8 +357,12 @@ impl App {
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
         theme::fill(&painter, area, 0.0, theme::CANVAS);
-        let mut left = area.left() + 8.0;
         let top = area.top() + 14.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let strip = Strip::begin(ui, "views", room);
+        let painter = ui.painter().clone();
+        let mut left = strip.left();
+        let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
             let (icon, name) = view.look();
             let words = xs(TEXT).lay(&painter, &name, 160.0);
@@ -366,6 +371,9 @@ impl App {
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             if on || response.hovered() {
                 theme::fill(&painter, tab, 6.0, if on { rgb(0x202330) } else { theme::HOVER });
+            }
+            if on {
+                front = Some((place, tab));
             }
             let color = if on { TEXT } else { MUTED };
             if response.hovered() {
@@ -378,13 +386,20 @@ impl App {
             painter.galley_with_override_text_color(tab.min + vec2(24.0, 4.0), words, color);
             let on_cross = response.interact_pointer_pos().is_some_and(|at| at.x < tab.left() + 22.0);
             if response.middle_clicked() || (response.clicked() && on_cross) {
-                self.close_view(place);
-                return;
-            }
-            if response.clicked() {
-                self.open_view(view);
+                closes = Some(place);
+            } else if response.clicked() {
+                opens = Some(view);
             }
             left = tab.right() + 4.0;
+        }
+        let left = strip.end(ui, left, front);
+        let painter = ui.painter().clone();
+        if let Some(view) = opens {
+            self.open_view(view);
+        }
+        if let Some(place) = closes {
+            self.close_view(place);
+            return;
         }
         let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| {

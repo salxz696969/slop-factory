@@ -42,6 +42,7 @@ mod sidebar;
 mod spend;
 mod status;
 mod stored;
+mod strip;
 mod terminal;
 mod text_size;
 mod theme;

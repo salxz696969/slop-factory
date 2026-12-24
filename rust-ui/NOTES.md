@@ -62,6 +62,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `emoji.rs`         | Emoji from the font of the computer that has them in color                  |
 | `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table            |
 | `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads          |
+| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                      |
 | `replies.rs`       | Answering one reply, going back to an earlier message                       |
 | `chips.rs`         | Files and threads in the message box as chips                               |
 | `search.rs`        | Search in the thread list, and messages in Ctrl+K                           |
@@ -189,3 +190,4 @@ messages each time a thread is opened.
 ## Next
 
 Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
+`trial/MISSING.md` on `cloud/rust-app` says that nobody needs it, but the parts Cost and Tokens of the usage page ask for it.

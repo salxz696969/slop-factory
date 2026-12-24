@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::model::Project;
+use crate::strip::Strip;
 use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
@@ -76,7 +77,9 @@ impl App {
         if icon_button(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED).clicked() {
             self.stored.sidebar_hidden = !hidden;
         }
-        let mut left = 46.0;
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(area.right() - 36.0, area.bottom() - 1.0));
+        let strip = Strip::begin(ui, "projects", room);
+        let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
         let waiting = self.shell.waiting(&laptop);
         let active = self.stored.active.is_none();
@@ -84,12 +87,17 @@ impl App {
         if response.clicked() {
             self.show_project(None);
         }
+        let place = |left: f32, width: f32| Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0));
+        let mut front = active.then(|| (0, place(left, width)));
         left += width + 4.0;
-        for project in self.stored.tabs.clone() {
+        for (number, project) in self.stored.tabs.clone().into_iter().enumerate() {
             let name = self.project_name(&project);
             let waiting = self.shell.waiting(&project);
             let active = self.stored.active.as_ref() == Some(&project);
             let (response, width) = self.tab(ui, left, Some(24.0), &project, &name, waiting, active);
+            if active {
+                front = Some((number + 1, place(left, width)));
+            }
             if response.middle_clicked() {
                 self.close_tab(&project);
             } else if response.clicked() {
@@ -101,6 +109,7 @@ impl App {
             egui::Popup::menu(&menu).frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
             left += width + 4.0;
         }
+        let left = strip.end(ui, left, front);
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Add a project to this window", icons::PLUS, 16.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| self.project_menu(ui));
     }
