@@ -388,6 +388,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
     axum::serve(listener, routes)
         .with_graceful_shutdown(stop_asked())
         .await?;
+    core::stop(&closing).await?;
     closing.shared::<core::Core>().close().await;
     tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())

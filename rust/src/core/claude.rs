@@ -1,6 +1,7 @@
 //! Claude, as the program `claude` with streaming JSON on its input and output. The original is
 //! `ClaudeAdapter.ts`, which uses the Agent SDK for the same messages.
 
+use super::claude_end::why_failed;
 use super::events::{Event, Table, get};
 use super::program::{self, Output, Program};
 use super::runs::{self, End, Plan, text};
@@ -74,6 +75,8 @@ struct Active {
     last_message: Option<String>,
     said: Vec<String>,
     limited: bool,
+    /// When the limit ends, in seconds since 1970.
+    resets: Option<i64>,
     todo: Option<Value>,
 }
 
@@ -662,7 +665,11 @@ impl Session {
             "user" => active.results(&message),
             "system" if message["subtype"] == "compact_boundary" => active.compacted(),
             "rate_limit_event" => {
-                active.limited |= message["rate_limit_info"]["status"] == "rejected";
+                let info = &message["rate_limit_info"];
+                if info["status"] == "rejected" {
+                    active.limited = true;
+                    active.resets = info["resetsAt"].as_i64();
+                }
                 Vec::new()
             }
             _ => Vec::new(),
@@ -684,53 +691,11 @@ impl Session {
             count("cache_read_input_tokens"),
             count("cache_creation_input_tokens"),
         );
-        let said = message["result"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let api_error =
-            message["terminal_reason"] == "api_error" || message["api_error_status"].is_number();
-        let limited = active.limited || message["api_error_status"] == 429;
-        let (status, why) = if state.stopping {
-            ("interrupted", None)
-        } else if limited {
-            let why = "Claude usage limit reached. Send the message again once the limit resets.";
-            (
-                "failed",
-                Some(failure("usage_limit", Some("sdk_result_error"), why)),
-            )
-        } else if text(message, "subtype") != "success" {
-            let errors: Vec<_> = message["errors"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let why = if errors.is_empty() {
-                "Claude Code stopped with an error.".to_owned()
-            } else {
-                errors.join("\n")
-            };
-            (
-                "failed",
-                Some(failure(
-                    "provider_error",
-                    Some(text(message, "subtype")),
-                    &why,
-                )),
-            )
-        } else if message["is_error"] == true && (api_error || !active.said.contains(&said)) {
-            let short: String = said.chars().take(500).collect();
-            let code = message["terminal_reason"]
-                .as_str()
-                .unwrap_or("sdk_result_error");
-            (
-                "failed",
-                Some(failure("provider_error", Some(code), &short)),
-            )
-        } else {
-            ("completed", None)
+        let why = why_failed(message, active.limited, active.resets);
+        let (status, why) = match why {
+            _ if state.stopping => ("interrupted", None),
+            Some(why) => ("failed", Some(why)),
+            None => ("completed", None),
         };
         let spent = json!({
             "inputTokens": count("input_tokens") + cached + created,
@@ -1073,6 +1038,7 @@ impl Active {
             last_message: None,
             said: Vec::new(),
             limited: false,
+            resets: None,
             todo: None,
         }
     }

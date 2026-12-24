@@ -5,6 +5,7 @@
 //! agent reports comes back through the same writer (`events.rs`).
 
 mod claude;
+mod claude_end;
 mod codex;
 mod commands;
 pub mod events;
@@ -24,10 +25,11 @@ use crate::db::Failure;
 use crate::registry::Registry;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use providers::refresh as refresh_providers;
-pub use recovery::recover;
+pub use recovery::{recover, stop};
 
 /// The agent of a thread.
 #[derive(Clone)]
@@ -77,6 +79,7 @@ pub struct Core {
     slots: Mutex<HashMap<String, Slot>>,
     codex: codex::Programs,
     providers: providers::Providers,
+    stopping: AtomicBool,
 }
 
 impl Core {
@@ -116,7 +119,8 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
 
 /// Stores events of a thread that no command asked for.
 async fn store(app: &App, thread: &str, events: Vec<events::Event>) -> Result<(), Failure> {
-    if events.is_empty() {
+    // Once the server stops, the records say that the turn was cut off, and that has to stay.
+    if events.is_empty() || app.shared::<Core>().stopping.load(Ordering::Acquire) {
         return Ok(());
     }
     let thread = thread.to_owned();
