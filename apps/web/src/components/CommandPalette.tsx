@@ -308,7 +308,13 @@ const PALETTE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
   "action:issues": "issues",
   "action:workflows": "workflows",
   "action:toggle-boring-sidebar": "projectFolders",
+  "action:port-forwards": "browser",
 };
+/** F6 and Shift+F6 still move between the areas. */
+const REMOVED_PALETTE_ACTIONS: ReadonlySet<string> = new Set([
+  "action:workspace-focus:1",
+  "action:workspace-focus:-1",
+]);
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
@@ -1388,10 +1394,7 @@ function OpenCommandPaletteDialog(props: {
                 <T>Setup Required</T>
               </Button>
             }
-            label={
-              disabledHint ??
-              gt`Open Settings -> Source control & issues to configure this provider.`
-            }
+            label={disabledHint ?? gt`Open Settings -> Source control to configure this provider.`}
             side="left"
             align="end"
           />
@@ -2113,7 +2116,9 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const shownActionItems = actionItems.filter(
-    (item) => !isFeatureHidden(PALETTE_ACTION_FEATURES[item.value]),
+    (item) =>
+      !REMOVED_PALETTE_ACTIONS.has(item.value) &&
+      !isFeatureHidden(PALETTE_ACTION_FEATURES[item.value]),
   );
   const rootGroups = buildRootGroups(
     { actionItems: shownActionItems, recentThreadItems },

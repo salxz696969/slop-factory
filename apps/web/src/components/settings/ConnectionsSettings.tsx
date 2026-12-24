@@ -57,6 +57,7 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { textDirection } from "~/textDirection";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { isSettingHidden } from "~/hiddenFeatures";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -1454,7 +1455,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             {isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
-            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
+            {accessServerConfig?.environment.capabilities.previewTunnelSetting &&
+            !isSettingHidden("preview-tunnel") ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
                 description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
