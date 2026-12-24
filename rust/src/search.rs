@@ -1,4 +1,5 @@
-//! Finds files by name and by what is in them. Files that Git ignores are left out, as are links.
+//! Finds files by name and by what is in them. Files that Git ignores are left out. A link is found
+//! by its name when it stays in the project; what it leads to is searched at its own place.
 
 use crate::media;
 use crate::paths;
@@ -36,7 +37,23 @@ struct List {
 }
 
 type Lists = HashMap<PathBuf, (Instant, Arc<List>)>;
+/// Nothing while no list is kept. Whoever keeps the first one starts `forget_old`.
 static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
+
+/// Lets go of lists that nobody asks for, until none is left. A large one takes some megabytes.
+async fn forget_old() {
+    loop {
+        tokio::time::sleep(KEEP).await;
+        let mut held = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(lists) = held.as_mut() {
+            lists.retain(|_, (read, _)| read.elapsed() < KEEP);
+        }
+        if held.as_ref().is_none_or(HashMap::is_empty) {
+            *held = None;
+            return;
+        }
+    }
+}
 
 pub fn register(registry: &mut Registry) {
     registry.method("projects.searchEntries", "filesystem:read", entries);
@@ -49,10 +66,8 @@ fn list(cwd: &str) -> Option<(PathBuf, Arc<List>)> {
     if !root.is_dir() || paths::is_network(cwd) != paths::is_network(&root.to_string_lossy()) {
         return None;
     }
-    let mut held = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let lists = held.get_or_insert_default();
-    lists.retain(|_, (read, _)| read.elapsed() < KEEP);
-    if let Some((read, list)) = lists.get(&root)
+    let held = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((read, list)) = held.as_ref().and_then(|lists| lists.get(&root))
         && read.elapsed() < FRESH
     {
         return Some((root, list.clone()));
@@ -60,11 +75,26 @@ fn list(cwd: &str) -> Option<(PathBuf, Arc<List>)> {
     drop(held);
     let list = Arc::new(walk(&root));
     let mut held = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if held.is_none() {
+        tokio::spawn(forget_old());
+    }
     held.get_or_insert_default()
         .insert(root.clone(), (Instant::now(), list.clone()));
     Some((root, list))
 }
 
+/// Whether a link leads to a folder, or nothing when it leads out of the project or nowhere.
+fn link_to_folder(root: &Path, link: &Path) -> Option<bool> {
+    let target = paths::real(link)?;
+    let below = target.strip_prefix(root).ok()?;
+    if below.iter().any(|name| name == ".git") {
+        return None;
+    }
+    let info = std::fs::metadata(&target).ok()?;
+    (info.is_dir() || info.is_file()).then_some(info.is_dir())
+}
+
+/// Needs the real path of the project.
 fn walk(root: &Path) -> List {
     let walk = ignore::WalkBuilder::new(root)
         .hidden(false)
@@ -73,10 +103,12 @@ fn walk(root: &Path) -> List {
     let mut entries = Vec::new();
     let mut truncated = false;
     for entry in walk.flatten().filter(|entry| entry.depth() > 0) {
-        let Some(kind) = entry
-            .file_type()
-            .filter(|kind| kind.is_dir() || kind.is_file())
-        else {
+        let is_folder = match entry.file_type() {
+            Some(kind) if kind.is_symlink() => link_to_folder(root, entry.path()),
+            Some(kind) if kind.is_dir() || kind.is_file() => Some(kind.is_dir()),
+            _ => None,
+        };
+        let Some(is_folder) = is_folder else {
             continue;
         };
         if entries.len() >= MAX_ENTRIES {
@@ -91,7 +123,7 @@ fn walk(root: &Path) -> List {
             path: path
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "/"),
-            is_folder: kind.is_dir(),
+            is_folder,
             changed: changed.unwrap_or(SystemTime::UNIX_EPOCH),
         });
     }
@@ -262,28 +294,31 @@ impl Wanted {
             .collect()
     }
 
-    /// The lines of one file that match, as the app shows them: positions count as in JavaScript.
-    fn in_file(&self, root: &Path, path: &str) -> Vec<Value> {
+    /// The lines of one file that match, as the app shows them, and whether there are more.
+    /// Positions count as in JavaScript.
+    fn in_file(&self, root: &Path, path: &str) -> (Vec<Value>, bool) {
+        let nothing = (Vec::new(), false);
         let file = root.join(path);
         if crate::review::is_binary(path)
             || !std::fs::symlink_metadata(&file)
                 .is_ok_and(|info| info.is_file() && info.len() <= MAX_FILE)
         {
-            return Vec::new();
+            return nothing;
         }
         let Ok(bytes) = std::fs::read(&file) else {
-            return Vec::new();
+            return nothing;
         };
         if bytes[..bytes.len().min(8192)].contains(&0) {
-            return Vec::new();
+            return nothing;
         }
         let text = String::from_utf8_lossy(&bytes);
         // Most files have nothing, which one look at the whole text tells.
         if !self.pattern.is_match(&text) {
-            return Vec::new();
+            return nothing;
         }
         let units = |text: &str| text.encode_utf16().count();
-        text.lines()
+        let mut found: Vec<Value> = text
+            .lines()
             .enumerate()
             .filter_map(|(at, line)| {
                 let mut ranges = self.ranges(line);
@@ -299,8 +334,11 @@ impl Wanted {
                     json!({ "path": path, "lineNumber": at + 1, "lineContent": line, "matchRanges": ranges })
                 })
             })
-            .take(MAX_IN_FILE)
-            .collect()
+            .take(MAX_IN_FILE + 1)
+            .collect();
+        let more = found.len() > MAX_IN_FILE;
+        found.truncate(MAX_IN_FILE);
+        (found, more)
     }
 }
 
@@ -309,14 +347,15 @@ fn search(root: &Path, files: &[&Entry], wanted: &Wanted, limit: usize) -> (Vec<
     let start = Instant::now();
     let (next, count) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let work = || {
-        let mut found = Vec::new();
+        let (mut found, mut left_out) = (Vec::new(), false);
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
             let done = count.load(Ordering::Relaxed) > limit || start.elapsed() > SEARCH_TIME;
             let Some(file) = files.get(at).filter(|_| !done) else {
-                return (found, at < files.len());
+                return (found, left_out || at < files.len());
             };
-            let matches = wanted.in_file(root, &file.path);
+            let (matches, more) = wanted.in_file(root, &file.path);
+            left_out |= more;
             if !matches.is_empty() {
                 count.fetch_add(matches.len(), Ordering::Relaxed);
                 found.push((at, matches));
@@ -331,11 +370,11 @@ fn search(root: &Path, files: &[&Entry], wanted: &Wanted, limit: usize) -> (Vec<
             .filter_map(|thread| thread.join().ok())
             .collect()
     });
-    let stopped = parts.iter().any(|(_, stopped)| *stopped);
+    let left_out = parts.iter().any(|(_, left_out)| *left_out);
     let mut found: Vec<_> = parts.into_iter().flat_map(|(found, _)| found).collect();
     found.sort_by_key(|(at, _)| *at);
     let mut matches: Vec<_> = found.into_iter().flat_map(|(_, matches)| matches).collect();
-    let truncated = stopped || matches.len() > limit;
+    let truncated = left_out || matches.len() > limit;
     matches.truncate(limit);
     (matches, truncated)
 }
@@ -461,6 +500,64 @@ mod tests {
         assert_eq!(found[0]["lineContent"], "é needle");
         assert_eq!(found[0]["matchRanges"], json!([{ "start": 2, "end": 8 }]));
         assert!(search(&root, &files, &wanted, 1).1);
+        // Lines past the most that one file gives are not shown, and the answer says so.
+        for (lines, cut) in [(MAX_IN_FILE, false), (MAX_IN_FILE + 1, true)] {
+            std::fs::write(root.join("src/d.txt"), "needle\n".repeat(lines)).unwrap();
+            let (found, truncated) = search(&root, &files, &wanted, 500);
+            assert_eq!((found.len(), truncated), (MAX_IN_FILE, cut));
+        }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_links_that_stay_in_the_project() {
+        let base = std::env::temp_dir().join(crate::time::uuid());
+        for folder in ["project/.git", "project/src/shared", "out"] {
+            std::fs::create_dir_all(base.join(folder)).unwrap();
+        }
+        let base = paths::real(&base).unwrap();
+        let root = base.join("project");
+        for file in ["src/shared/a.txt", ".git/config"] {
+            std::fs::write(root.join(file), "needle").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "hidden\n").unwrap();
+        for (name, to) in [
+            ("shared", "src/shared"),
+            ("a-link", "src/shared/a.txt"),
+            ("hidden", "src/shared/a.txt"),
+            ("leads-out", "../out"),
+            ("gone", "nothing"),
+            ("git", ".git/config"),
+        ] {
+            std::os::unix::fs::symlink(root.join(to), root.join(name)).unwrap();
+        }
+        let list = walk(&root);
+        let mut names: Vec<_> = list
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.is_folder))
+            .collect();
+        names.sort_unstable();
+        let found = [
+            (".gitignore", false),
+            ("a-link", false),
+            ("shared", true),
+            ("src", true),
+            ("src/shared", true),
+            ("src/shared/a.txt", false),
+        ];
+        assert_eq!(names, found);
+        // Text is found once, in the file itself.
+        let files: Vec<_> = list
+            .entries
+            .iter()
+            .filter(|entry| !entry.is_folder)
+            .collect();
+        let wanted = Wanted::new("needle", false, true, false).0;
+        let (matches, _) = search(&root, &files, &wanted, 10);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["path"], "src/shared/a.txt");
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
