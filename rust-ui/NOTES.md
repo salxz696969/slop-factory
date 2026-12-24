@@ -49,6 +49,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `log.rs`       | What goes into the activity log                                             |
 | `inside.rs`    | The server in the same program                                              |
 | `theme.rs`     | Colors, fonts, icons, text styles                                           |
+| `status.rs`    | What a measuring program may ask                                            |
+| `text_size.rs` | The text size of Windows                                                    |
 | `stored.rs`    | What the window remembers: tabs, drafts, sign-in                            |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
@@ -124,10 +126,24 @@ the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read 
 has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
 returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
-## Now being worked on
+- 25 December: everything is drawn as much larger as the text size of Windows says (`text_size.rs`,
+  tried in Wine with the registry value 120), and messages of other days are dated as in the web app.
+- 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
+  `dbf78fb4` on.
 
-25 December, night 2: merging `cloud/rust-app`, the text size of Windows, the date of older messages,
-`--status-port` for the measuring, then what is left under "Known differences".
+## The status port
+
+Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` on `cloud/rust-compare` uses it.
+
+| Question            | Answer                                                                     |
+| ------------------- | -------------------------------------------------------------------------- |
+| `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                  |
+| `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later              |
+| `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen          |
+| `GET /session`      | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+
+"On the screen" is said when the picture after the one with the rows begins, so it is never too early.
+A question with another host name than `127.0.0.1:<number>` is refused, so that no web page can ask.
 
 ## Next
 
