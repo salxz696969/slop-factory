@@ -145,6 +145,12 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
 A question with another host name than `127.0.0.1:<number>` is refused, so that no web page can ask.
 
+## At work on `cloud/rust-full-more`
+
+25 December, from 22:14 UTC: a second session makes the small map of turns, the search through the messages
+of all threads, the reply button and several windows. It leaves side chats and going back to an earlier
+message to the session on `cloud/rust-full`.
+
 ## Next
 
 The list of the job is done in a first form. What is left is under "Known differences", the most useful
