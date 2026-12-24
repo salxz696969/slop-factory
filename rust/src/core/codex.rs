@@ -835,6 +835,13 @@ impl Conversation {
         .await;
     }
 
+    /// `codex resume` lists the conversation by this name. An older Codex cannot do it.
+    pub async fn rename(&self, title: &str) {
+        let params = json!({ "threadId": self.native, "name": title });
+        let asked = self.shared.ask("thread/name/set", &params);
+        let _ = tokio::time::timeout(Duration::from_secs(10), asked).await;
+    }
+
     /// Leaves the conversation. The program goes on for other threads.
     pub async fn close(&self) {
         if self.state.lock().await.turn.is_some() {

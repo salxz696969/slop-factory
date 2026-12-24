@@ -10,6 +10,7 @@ import {
   lineDiff,
   picture,
   requests,
+  tables,
 } from "./compare.mjs";
 import { root, sleep } from "./stage.mjs";
 
@@ -23,6 +24,11 @@ const KNOWN = [
   /button "Attach files( or a secret)?"/,
   /button "Start voice input"/,
   /(Codex|Claude): (No limits reported|This account has no subscription limits)/,
+];
+/** What threads of other steps, which run at the same time, put on the screen. */
+const NOISE = [
+  /text: "(Done|Failed|Stopped|Needs approval|Needs your input): /,
+  /button "[\w-]+( \d+ needs? your input)?"(: [\w-]+ \d+)?$/,
 ];
 const shots = NodePath.join(root, "shots");
 export function tools(it, page = it.page) {
@@ -54,7 +60,10 @@ export function tools(it, page = it.page) {
     },
     /** Opens a thread of the list on the left by its title. */
     async openThread(title) {
+      const more = self.threads.getByRole("button", { name: /^Show \d+ more/ });
+      while (await more.count()) await more.first().click();
       await self.threads.getByText(title, { exact: true }).first().click();
+      await self.settle();
     },
     /** A new window asks which project it is for. */
     async openProject(name) {
@@ -84,18 +93,19 @@ export function tools(it, page = it.page) {
       await self.threads.getByRole("button", { name: "New thread" }).first().click();
       await page.waitForTimeout(300);
     },
-    async pickModel(name) {
-      await page
-        .getByRole("button", { name: /(Luna|Sol|Sonnet|Opus|Fable|Haiku).*(Low|Medium|High|Max)/ })
+    async pickModel(provider, model) {
+      const main = page.getByRole("main");
+      await main
+        .getByRole("button", { name: /, (Low|Medium|High|Max|Extra high)$/ })
         .first()
         .click();
-      await page.waitForTimeout(400);
       await page
-        .getByRole("option", { name })
-        .or(page.getByRole("menuitem", { name }))
-        .first()
+        .getByRole("toolbar", { name: "Providers" })
+        .getByRole("button", { name: provider, exact: true })
         .click();
-      await page.waitForTimeout(300);
+      await page.getByRole("option", { name: model }).first().click();
+      await page.keyboard.press("Escape");
+      await sleep(300);
     },
     async send(text) {
       await composer.click();
@@ -118,7 +128,9 @@ export async function report(stage) {
       continue;
     }
     const lines = lineDiff(look.text, other.text).filter(
-      (line) => !KNOWN.some((known) => known.test(line)),
+      (line) =>
+        !KNOWN.some((known) => known.test(line)) &&
+        (look.list || !NOISE.some((noise) => noise.test(line))),
     );
     const seen = await picture(
       page,
@@ -127,9 +139,14 @@ export async function report(stage) {
       NodePath.join(shots, `${look.name}.png`),
       look.list ? 0 : 258,
     );
+    // The bar at the bottom and the button for voice input, which are named once.
+    const boxes = (seen.boxes ?? []).filter(
+      ([x1, y1, x2, y2]) =>
+        y1 < 866 && !(x1 > 860 && x2 < 1370 && y2 - y1 < 45 && lines.length === 0),
+    );
     out.push(
-      `## ${look.name}: ${lines.length ? `${lines.length} lines differ` : "same text"}, ${seen.changed ? `${seen.changed} pixels differ in ${seen.box.join(",")}` : "same picture"}`,
-      ...lines,
+      `## ${look.name}: ${lines.length ? `${lines.length} lines differ` : "same text"}, ${boxes.length ? `picture differs in ${boxes.map((box) => box.join(",")).join(" and ")}` : "same picture"}`,
+      ...lines.slice(0, 14),
     );
   }
   for (const look of rs.looks)
@@ -141,29 +158,52 @@ export async function report(stage) {
       out.push(`## stored ${name}: Rust did not get here`);
       continue;
     }
-    // The order in which the parts of one answer are stored differs from run to run.
-    const lines = (it, id) =>
-      clean(it.side, events(it.data, id)).map((event) => JSON.stringify(event));
-    const [a, b] = [lines(ts, threadId), lines(rs, other)];
-    const kinds = (list) => list.map((line) => JSON.parse(line).type).join("\n");
-    const order = lineDiff(kinds(a), kinds(b));
+    const kinds = (it, id) => {
+      const count = {};
+      for (const { type } of events(it.data, id)) count[type] = (count[type] ?? 0) + 1;
+      return count;
+    };
+    const [many, few] = [kinds(ts, threadId), kinds(rs, other)];
     out.push(
-      `## stored ${name}: ${a.length} and ${b.length} events, ${order.length} of another kind`,
-      ...order.slice(0, 30),
+      `## stored ${name}`,
+      `  events, TypeScript | Rust: ${[...new Set([...Object.keys(many), ...Object.keys(few)])]
+        .filter((type) => many[type] !== few[type])
+        .map((type) => `${type} ${many[type] ?? 0} | ${few[type] ?? 0}`)
+        .join(", ")}`,
     );
-    const left = b.map((line) => JSON.parse(line));
-    const seen = new Set();
-    for (const event of a.map((line) => JSON.parse(line))) {
-      const index = left.findIndex((one) => one.type === event.type);
-      if (index === -1) continue;
-      const [match] = left.splice(index, 1);
-      for (const { path, ts, rs } of differences(event, match)) {
-        const text = [ts, rs].map((value) => JSON.stringify(value)?.slice(0, 200));
-        const key = `${event.type}${path}`;
-        if (text.every((value) => /ID\d+|TIME/.test(value ?? "")) || seen.has(key)) continue;
-        seen.add(key);
-        if (seen.size <= 40) out.push(`    ${key}: ${text.join(" | ")}`);
+    // Rows of a table are matched by their kind, because the order of two parts can differ.
+    const kindOf = (row) => {
+      const { type, role, kind, ordinal } = row.payload_json ?? {};
+      return [type, role, kind, type ? undefined : ordinal]
+        .filter((part) => part !== undefined)
+        .join(" ");
+    };
+    const [a, b] = [clean("ts", tables(ts.data, threadId)), clean("rs", tables(rs.data, other))];
+    for (const table of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const left = [...(b[table] ?? [])];
+      const seen = new Set();
+      for (const row of a[table] ?? []) {
+        const index = left.findIndex((one) => kindOf(one) === kindOf(row));
+        if (index === -1) {
+          out.push(
+            `    ${table}: only TypeScript has a row "${kindOf(row)}" ${JSON.stringify(row.payload_json ?? row).slice(0, 220)}`,
+          );
+          continue;
+        }
+        const [match] = left.splice(index, 1);
+        for (const { path, ts, rs } of differences(row, match)) {
+          const text = [ts, rs].map((value) => JSON.stringify(value)?.slice(0, 160));
+          const key = `${table} ${kindOf(row)} ${path.replace(".payload_json", "")}`;
+          if (text.every((value) => /ID\d+|TIME|scopes?:/.test(value ?? "")) || seen.has(key))
+            continue;
+          seen.add(key);
+          out.push(`    ${key}: ${text.join(" | ")}`);
+        }
       }
+      for (const row of left)
+        out.push(
+          `    ${table}: only Rust has a row "${kindOf(row)}" ${JSON.stringify(row.payload_json ?? row).slice(0, 220)}`,
+        );
     }
   }
   for (const it of [ts, rs]) {

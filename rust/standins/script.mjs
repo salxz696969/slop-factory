@@ -39,3 +39,11 @@ export function lines(input, onMessage, onEnd) {
   });
   input.on("end", onEnd);
 }
+
+/** The answer to a request for a title: the first words of the message. "notitle" gives an error. */
+export async function title(prompt) {
+  await sleep(300);
+  const said = /(?:User message|USER):\n(.*)/.exec(prompt)?.[1] ?? "";
+  if (/\bnotitle\b/.test(prompt)) return undefined;
+  return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
+}

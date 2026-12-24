@@ -1,12 +1,13 @@
 // Keeps both servers and browsers open and runs small scripts in them, to look for differences by
-// hand. Put `name.mjs` in the folder `jobs` of the compare folder: its default export gets one side
-// (`it`) and the stage, and runs on both sides at the same time. The output lands in `name.out`.
+// hand. Put `name.mjs` in the folder `jobs` of the compare folder, written like the files in
+// `steps/`. The output lands in `name.out`.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { openStage, root, sleep, watch } from "./stage.mjs";
-import { answersReport, report, signIn, tools } from "./steps.mjs";
+import { runSteps } from "./runner.mjs";
+import { openStage, root, sleep } from "./stage.mjs";
+import { signIn } from "./steps.mjs";
 
-const stage = await openStage();
+const stage = await openStage({ fresh: process.argv.includes("--fresh") });
 const jobs = NodePath.join(root, "jobs");
 NodeFS.rmSync(jobs, { recursive: true, force: true });
 NodeFS.mkdirSync(jobs);
@@ -19,46 +20,14 @@ async function run(name) {
   const file = NodePath.join(jobs, name);
   const work = NodePath.join(jobs, `${name}.${++count}.run`);
   NodeFS.renameSync(file, work);
-  const out = [];
-  // Each script has pages of its own, so several can run at the same time.
-  const here = { browser: stage.browser, sides: {} };
+  let out;
   try {
-    const code = NodeFS.readFileSync(work, "utf8");
-    const url = `data:text/javascript;base64,${Buffer.from(`${code}\n// ${count}`).toString("base64")}`;
-    const script = (await import(url)).default;
-    await Promise.all(
-      Object.entries(stage.sides).map(async ([side, main]) => {
-        const lines = [];
-        const log = (...values) =>
-          lines.push(
-            values
-              .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
-              .join(" "),
-          );
-        const page = await main.context.newPage();
-        const it = { ...main, page, problems: [], frames: [], looks: [] };
-        here.sides[side] = it;
-        watch(it, page);
-        try {
-          await page.goto("/");
-          await page.getByRole("banner", { name: "Projects in this window" }).waitFor();
-          await tools(it).openProject(code.includes("// laptop") ? "My laptop" : "demo-shop");
-          await script({ it, log, stage, page, ...tools(it) });
-        } catch (error) {
-          log(`FAILED ${error.stack?.slice(0, 1200)}`);
-          await page.screenshot({ path: NodePath.join(root, `failed-${name}-${side}.png`) });
-        }
-        await page.close();
-        for (const problem of it.problems) log(`problem: ${problem.slice(0, 400)}`);
-        out.push(`===== ${it.name}`, ...lines);
-      }),
-    );
-    out.push("===== differences", ...(await report(here)));
-    if (code.includes("// answers")) out.push("===== answers", ...answersReport(here));
+    const code = Buffer.from(`${NodeFS.readFileSync(work, "utf8")}\n// ${count}`);
+    const script = await import(`data:text/javascript;base64,${code.toString("base64")}`);
+    out = await runSteps(stage, script.default, name, script.options);
   } catch (error) {
-    out.push(String(error.stack));
+    out = [String(error.stack)];
   }
-  await here.paper?.close();
   NodeFS.writeFileSync(`${file}.tmp`, `${out.join("\n")}\n`);
   NodeFS.renameSync(`${file}.tmp`, file.replace(/\.mjs$/, ".out"));
 }

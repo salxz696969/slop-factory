@@ -7,7 +7,7 @@ import { root } from "./stage.mjs";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 // Made from a hash of other ids.
-const HASHED = /(?<=:)[\w-]{22}(?=$|[:"%])/g;
+const HASHED = /(?<=:|%3A|%253A)(?!provider)[\w-]{22}(?=$|[:"%])/g;
 const ID =
   /(?<=(?:provider-thread|provider-turn|provider-session|toolu|msg|rs|exec|patch|node|provider|effect|call)[:_-])[A-Za-z0-9]{20,24}\b/g;
 
@@ -121,11 +121,8 @@ export async function picture(page, a, b, target, from = 0) {
         context.drawImage(image, 0, 0);
         return context.getImageData(0, 0, width, height).data;
       });
-      let left = width;
-      let top = height;
-      let right = -1;
-      let bottom = -1;
       let changed = 0;
+      const boxes = [];
       for (let index = 0; index < width * height; index += 1) {
         const at = index * 4;
         const far =
@@ -137,10 +134,13 @@ export async function picture(page, a, b, target, from = 0) {
         // The bar at the bottom shows the memory and CPU of the computer.
         if (x < from || (y > height - 34 && x < width / 2)) continue;
         changed += 1;
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y);
+        // Rows that lie close together make one box.
+        const band = boxes.at(-1);
+        if (band && y - band[3] < 14) {
+          band[0] = Math.min(band[0], x);
+          band[2] = Math.max(band[2], x);
+          band[3] = y;
+        } else boxes.push([x, y, x, y]);
       }
       if (!changed) return { changed };
       const both = new OffscreenCanvas(width * 2 + 10, height);
@@ -151,19 +151,20 @@ export async function picture(page, a, b, target, from = 0) {
       context.strokeStyle = "red";
       context.lineWidth = 2;
       for (const at of [0, width + 10])
-        context.strokeRect(at + left - 4, top - 4, right - left + 8, bottom - top + 8);
+        for (const [x1, y1, x2, y2] of boxes)
+          context.strokeRect(at + x1 - 4, y1 - 4, x2 - x1 + 8, y2 - y1 + 8);
       const bytes = new Uint8Array(
         await (await both.convertToBlob({ type: "image/png" })).arrayBuffer(),
       );
       let text = "";
       for (let index = 0; index < bytes.length; index += 8192)
         text += String.fromCharCode(...bytes.subarray(index, index + 8192));
-      return { changed, box: [left, top, right, bottom], image: btoa(text) };
+      return { changed, boxes, image: btoa(text) };
     },
     [load(a), load(b), from],
   );
   if (result.image) NodeFS.writeFileSync(target, Buffer.from(result.image, "base64"));
-  return { changed: result.changed, box: result.box, file: result.image && target };
+  return { changed: result.changed, boxes: result.boxes, file: result.image && target };
 }
 
 /** The questions the app asked over the WebSocket, with every answer. */
@@ -203,4 +204,32 @@ export function events(data, threadId) {
     payload: JSON.parse(row.payload),
     metadata: JSON.parse(row.metadata),
   }));
+}
+
+/** What the tables say about a thread at the end, one list of rows for each table. */
+export function tables(data, threadId) {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"), {
+    readOnly: true,
+    timeout: 5000,
+  });
+  const names = db
+    .prepare(
+      "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'thread_id' WHERE m.type = 'table' AND m.name LIKE 'orchestration_v2_projection_%'",
+    )
+    .all()
+    .map(({ name }) => name);
+  const out = {};
+  for (const name of names) {
+    const rows = db.prepare(`SELECT * FROM "${name}" WHERE thread_id = ?`).all(threadId);
+    out[name.replace("orchestration_v2_projection_", "")] = rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => {
+          if (key.endsWith("_json") && typeof value === "string") return [key, JSON.parse(value)];
+          return [key, value instanceof Uint8Array ? `${value.length} bytes` : value];
+        }),
+      ),
+    );
+  }
+  db.close();
+  return out;
 }

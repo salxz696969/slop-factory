@@ -5,7 +5,7 @@ use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
-use super::{Core, ids, prompt};
+use super::{Core, ids, prompt, titles};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
@@ -31,6 +31,10 @@ pub enum Then {
     /// Ends the agent of the thread. Its records say so afterwards.
     Close,
     Next,
+    /// Makes the title that the command with this id asked for.
+    Title(String),
+    /// Tells the agent that the thread has another name.
+    Renamed(String),
     CloseTerminals,
     Purge,
 }
@@ -187,6 +191,11 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                     eprintln!("the next message could not start: {error}");
                 }
             }
+            Then::Title(command) => titles::make(app, thread, &command),
+            Then::Renamed(title) => {
+                let (app, thread) = (app.clone(), thread.to_owned());
+                tokio::spawn(async move { tell_title(&app, &thread, &title).await });
+            }
             Then::Close => {
                 let (app, thread) = (app.clone(), thread.to_owned());
                 tokio::spawn(async move { close_agent(&app, &thread).await });
@@ -230,6 +239,15 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 });
             }
         }
+    }
+}
+
+/// The agent's own list of conversations shows the same name.
+pub async fn tell_title(app: &App, thread: &str, title: &str) {
+    let slot = app.shared::<Core>().slot(thread);
+    let agent = slot.lock().await.clone();
+    if let Some(agent) = agent {
+        agent.rename(title).await;
     }
 }
 
@@ -544,7 +562,8 @@ pub fn new_conversation(
     })
 }
 
-const KNOWN: [&str; 30] = [
+const KNOWN: [&str; 31] = [
+    "thread.user-input.dismiss",
     "thread.stop",
     "thread.archive",
     "thread.unarchive",
@@ -678,7 +697,7 @@ impl Deciding<'_> {
                 let hold = *self.asked("holdQueue") == true;
                 return self.stop(Some(&run), &reason, hold);
             }
-            "runtime-request.respond" => return self.respond(),
+            "runtime-request.respond" | "thread.user-input.dismiss" => return self.respond(),
             kind if kind.starts_with("queue") => return self.queue(kind),
             "thread.archive" => {
                 if self.is("archivedAt") {
@@ -898,6 +917,7 @@ impl Deciding<'_> {
 
     fn metadata(&mut self) -> Result<Decision, Failure> {
         let mut fields = json!({});
+        let mut then = Vec::new();
         if let Some(title) = self.command.get("title") {
             let title = title.as_str().unwrap_or_default().trim();
             if title.is_empty() {
@@ -910,6 +930,7 @@ impl Deciding<'_> {
             if self.is("titleRegeneration") {
                 fields["titleRegeneration"] = Value::Null;
             }
+            then.push(Then::Renamed(title.to_owned()));
         }
         for name in ["branch", "worktreePath", "limitRecovery"] {
             if let Some(value) = self.command.get(name) {
@@ -917,9 +938,15 @@ impl Deciding<'_> {
             }
         }
         if *self.asked("regenerateTitle") == true {
-            return Ok(Err(
-                "The Rust server cannot make a new title yet.".to_owned()
-            ));
+            fields["titleRegeneration"] = titles::wanted(self.id, &self.now);
+            let kind = json!({ "type": "regenerate" });
+            titles::ask(
+                self.tx,
+                self.command["threadId"].as_str().unwrap_or_default(),
+                self.id,
+                &kind,
+            )?;
+            then.push(Then::Title(self.id.to_owned()));
         }
         if self.command.get("linkedPullRequest").is_some() {
             return Ok(Err(
@@ -929,7 +956,7 @@ impl Deciding<'_> {
         if fields.as_object().is_some_and(|fields| !fields.is_empty()) {
             self.change("thread.metadata-updated", &fields, true);
         }
-        Ok(Ok(Vec::new()))
+        Ok(Ok(then))
     }
 
     fn message(&mut self) -> Result<Decision, Failure> {
@@ -1337,6 +1364,40 @@ impl Deciding<'_> {
         Ok(())
     }
 
+    /// The answer to a question whose agent is gone: it reaches the next one as a message.
+    fn answer_by_message(&mut self, request: &str, reply: &str) -> Result<Decision, Failure> {
+        let running = self
+            .active_run()?
+            .is_some_and(|run| run["status"] == "running");
+        let mode = if running {
+            "steer_active"
+        } else {
+            "queue_after_active"
+        };
+        let mut command = json!({
+            "type": "message.dispatch", "commandId": self.id, "threadId": self.thread["id"],
+            "messageId": format!("async-answer:{request}"), "text": reply, "attachments": [],
+            "createdBy": "user", "creationSource": self.asked("creationSource").as_str().unwrap_or("server"),
+            "dispatchMode": { "type": mode },
+        });
+        if self.asked("modelSelection").is_object() && self.active_run()?.is_none() {
+            command["modelSelection"] = self.asked("modelSelection").clone();
+        }
+        let mut deciding = Deciding {
+            tx: self.tx,
+            id: self.id,
+            command: &command,
+            accounts: self.accounts,
+            thread: std::mem::take(&mut self.thread),
+            now: self.now.clone(),
+            events: std::mem::take(&mut self.events),
+        };
+        let decision = deciding.message();
+        self.events = deciding.events;
+        self.thread = deciding.thread;
+        decision
+    }
+
     fn respond(&mut self) -> Result<Decision, Failure> {
         let id = self
             .asked("requestId")
@@ -1353,9 +1414,26 @@ impl Deciding<'_> {
             )));
         }
         let question = request["kind"] == "user_input";
+        // The agent that asked is gone, so the answer goes to it as a message.
+        let by_message = request["responseCapability"]["type"] == "message";
+        if request["responseCapability"]["type"] == "not_resumable" {
+            return Ok(Err(
+                text(&request["responseCapability"], "reason").to_owned()
+            ));
+        }
+        let dismissed = self.command["type"] == "thread.user-input.dismiss";
+        if dismissed && !(question && by_message) {
+            return Ok(Err(
+                "This question needs an answer. Answer it or stop the turn.".to_owned(),
+            ));
+        }
         let answers = self.asked("answers").clone();
-        let decision = self.asked("decision").clone();
-        if question != answers.is_object() || (!question && !decision.is_string()) {
+        let decision = if dismissed {
+            json!("cancel")
+        } else {
+            self.asked("decision").clone()
+        };
+        if !dismissed && (question != answers.is_object() || (!question && !decision.is_string())) {
             return Ok(Err(format!(
                 "Runtime request {id} needs another kind of answer."
             )));
@@ -1379,14 +1457,16 @@ impl Deciding<'_> {
         )?
         .into_iter()
         .find(|item| item["requestId"] == id.as_str());
-        let accepted = question
+        let accepted = (question && !dismissed)
             || matches!(
                 decision.as_str(),
                 Some("accept" | "acceptForSession" | "acceptAlways")
             );
         let end = if accepted { "completed" } else { "cancelled" };
         let mut fields = json!({});
-        if question {
+        let feedback = self.asked("feedback").as_str().unwrap_or_default();
+        let mut reply = String::new();
+        if question && !dismissed {
             let questions = item
                 .as_ref()
                 .map(|item| item["questions"].clone())
@@ -1402,16 +1482,33 @@ impl Deciding<'_> {
                     )
                 })
                 .collect();
-            let said = prompt::answers_as_text(&questions, &answers);
+            reply = prompt::answers_as_text(&questions, &answers);
+            if by_message && reply.is_empty() {
+                return Ok(Err("Answer each question before sending.".to_owned()));
+            }
             fields["questionAnswer"] = json!({
                 "requestId": id, "answers": answers,
                 "attachmentsByQuestionId": self.command.get("attachmentsByQuestionId").cloned().unwrap_or_else(|| json!({})),
                 "questionTextById": texts,
             });
+            request["answers"] = answers.clone();
+        } else {
+            request["decision"] = decision.clone();
+            if !feedback.is_empty() {
+                request["feedback"] = json!(feedback);
+                reply = feedback.to_owned();
+            }
+        }
+        if !reply.is_empty() && !by_message {
+            let (kind, source) = if question {
+                ("async-answer", "web")
+            } else {
+                ("approval-feedback", "server")
+            };
             let message = json!({
-                "id": format!("async-answer:{id}"), "threadId": self.thread["id"], "runId": run_id,
-                "nodeId": node_id, "role": "user", "text": said, "attachments": [], "streaming": false,
-                "createdBy": "user", "creationSource": "web", "createdAt": self.now, "updatedAt": self.now,
+                "id": format!("{kind}:{id}"), "threadId": self.thread["id"], "runId": run_id,
+                "nodeId": node_id, "role": "user", "text": reply, "attachments": [], "streaming": false,
+                "createdBy": "user", "creationSource": source, "createdAt": self.now, "updatedAt": self.now,
             });
             let run = json!({
                 "id": run_id, "rootNodeId": node_id,
@@ -1423,9 +1520,6 @@ impl Deciding<'_> {
             self.events
                 .push(Event::new("message.updated", message, own.clone()));
             self.events.push(Event::new("turn-item.updated", row, own));
-            request["answers"] = answers.clone();
-        } else {
-            request["decision"] = decision.clone();
         }
         merge(
             &mut request,
@@ -1450,6 +1544,12 @@ impl Deciding<'_> {
             item["updatedAt"] = json!(self.now);
             self.events
                 .push(Event::new("turn-item.updated", item, meta));
+        }
+        if dismissed {
+            return Ok(Ok(Vec::new()));
+        }
+        if by_message {
+            return self.answer_by_message(&id, &reply);
         }
         let answer =
             json!({ "decision": decision, "answers": answers, "feedback": self.asked("feedback") });

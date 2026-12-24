@@ -5,6 +5,7 @@ use super::commands::{NewRun, Then, carry_out, message_row, new_conversation};
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::ids;
 use super::runs::text;
+use super::titles;
 use super::turn::merge;
 use crate::App;
 use crate::db::Failure;
@@ -245,7 +246,11 @@ async fn launch(call: Call) -> Outcome {
     let stored = app.db.write(move |tx| store(tx, &asked, &place)).await?;
     match stored {
         Ok((run, sequence)) => {
-            carry_out(&app, &thread, vec![Then::Start(run)]).await;
+            let mut then = vec![Then::Start(run)];
+            if makes_title(&input) {
+                then.push(Then::Title(text(&input, "commandId").to_owned()));
+            }
+            carry_out(&app, &thread, then).await;
             answer(&app, &thread, sequence, false).await
         }
         Err(message) => {
@@ -263,6 +268,12 @@ async fn answer(app: &App, thread: &str, sequence: i64, resumed: bool) -> Outcom
         "threadId": thread, "projection": projection, "resumed": resumed, "sequence": sequence,
     });
     Ok(Ok(answer.to_string()))
+}
+
+/// `/compact` says nothing about what the thread is for.
+fn makes_title(input: &Value) -> bool {
+    let first = text(&input["initialMessage"], "text").trim();
+    input["generateTitle"] == true && first != "/compact"
 }
 
 struct Place {
@@ -327,6 +338,11 @@ fn store(
         conversation,
         json!({ "driver": place.driver, "providerInstanceId": instance }),
     ));
+    if makes_title(input) {
+        thread["titleRegeneration"] = titles::wanted(command, &now);
+        let kind = json!({ "type": "initial", "messageId": input["initialMessage"]["messageId"] });
+        titles::ask(tx, id, command, &kind)?;
+    }
     events.push(Event::new("thread.metadata-updated", thread, meta));
     let first = &input["initialMessage"];
     let new = NewRun {
