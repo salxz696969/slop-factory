@@ -3,8 +3,8 @@
 // (`it`) and the stage, and runs on both sides at the same time. The output lands in `name.out`.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { openStage, root, sleep } from "./stage.mjs";
-import { signIn, tools } from "./steps.mjs";
+import { openStage, root, sleep, watch } from "./stage.mjs";
+import { answersReport, report, signIn, tools } from "./steps.mjs";
 
 const stage = await openStage();
 const jobs = NodePath.join(root, "jobs");
@@ -15,42 +15,56 @@ console.log("ready");
 let running = true;
 process.on("SIGTERM", () => (running = false));
 let count = 0;
-while (running) {
-  for (const name of NodeFS.readdirSync(jobs).filter((name) => name.endsWith(".mjs"))) {
-    const file = NodePath.join(jobs, name);
-    const work = NodePath.join(jobs, `${name}.${++count}.run`);
-    NodeFS.renameSync(file, work);
-    const out = [];
-    try {
-      const code = NodeFS.readFileSync(work, "utf8");
-      const run = (
-        await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)
-      ).default;
-      await Promise.all(
-        Object.values(stage.sides).map(async (it) => {
-          const lines = [];
-          const log = (...values) =>
-            lines.push(
-              values
-                .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
-                .join(" "),
-            );
-          const from = it.problems.length;
-          try {
-            await run({ it, log, stage, page: it.page, ...tools(it) });
-          } catch (error) {
-            log(`FAILED ${error.stack?.slice(0, 1200)}`);
-          }
-          for (const problem of it.problems.slice(from)) log(`problem: ${problem.slice(0, 400)}`);
-          out.push(`===== ${it.name}`, ...lines);
-        }),
-      );
-    } catch (error) {
-      out.push(String(error.stack));
-    }
-    NodeFS.writeFileSync(`${file}.tmp`, `${out.join("\n")}\n`);
-    NodeFS.renameSync(`${file}.tmp`, file.replace(/\.mjs$/, ".out"));
+async function run(name) {
+  const file = NodePath.join(jobs, name);
+  const work = NodePath.join(jobs, `${name}.${++count}.run`);
+  NodeFS.renameSync(file, work);
+  const out = [];
+  // Each script has pages of its own, so several can run at the same time.
+  const here = { browser: stage.browser, sides: {} };
+  try {
+    const code = NodeFS.readFileSync(work, "utf8");
+    const url = `data:text/javascript;base64,${Buffer.from(`${code}\n// ${count}`).toString("base64")}`;
+    const script = (await import(url)).default;
+    await Promise.all(
+      Object.entries(stage.sides).map(async ([side, main]) => {
+        const lines = [];
+        const log = (...values) =>
+          lines.push(
+            values
+              .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
+              .join(" "),
+          );
+        const page = await main.context.newPage();
+        const it = { ...main, page, problems: [], frames: [], looks: [] };
+        here.sides[side] = it;
+        watch(it, page);
+        try {
+          await page.goto("/");
+          await page.getByRole("banner", { name: "Projects in this window" }).waitFor();
+          await tools(it).openProject(code.includes("// laptop") ? "My laptop" : "demo-shop");
+          await script({ it, log, stage, page, ...tools(it) });
+        } catch (error) {
+          log(`FAILED ${error.stack?.slice(0, 1200)}`);
+          await page.screenshot({ path: NodePath.join(root, `failed-${name}-${side}.png`) });
+        }
+        await page.close();
+        for (const problem of it.problems) log(`problem: ${problem.slice(0, 400)}`);
+        out.push(`===== ${it.name}`, ...lines);
+      }),
+    );
+    out.push("===== differences", ...(await report(here)));
+    if (code.includes("// answers")) out.push("===== answers", ...answersReport(here));
+  } catch (error) {
+    out.push(String(error.stack));
   }
+  await here.paper?.close();
+  NodeFS.writeFileSync(`${file}.tmp`, `${out.join("\n")}\n`);
+  NodeFS.renameSync(`${file}.tmp`, file.replace(/\.mjs$/, ".out"));
+}
+while (running) {
+  for (const name of NodeFS.readdirSync(jobs).filter((name) => name.endsWith(".mjs")))
+    void run(name);
   await sleep(100);
 }
 await stage.close();

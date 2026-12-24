@@ -414,6 +414,12 @@ export function watch(it, page) {
   page.on("console", (message) => {
     if (message.type() === "error") it.problems.push(`console: ${message.text().slice(0, 600)}`);
   });
+  page.on("response", (answer) => {
+    if (answer.status() >= 400 && !answer.url().includes("/ws?"))
+      it.problems.push(
+        `${answer.status()} ${answer.request().method()} ${answer.url().slice(0, 300)}`,
+      );
+  });
   page.on("websocket", (socket) => {
     if (!socket.url().includes("/ws?")) return;
     let parts = "";
