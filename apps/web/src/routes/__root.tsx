@@ -33,6 +33,7 @@ import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstall
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { LastUsedProjectMemory } from "../components/LastUsedProjectMemory";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
+import { DesktopInAppLinks } from "../components/desktop/DesktopInAppLinks";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
@@ -152,6 +153,8 @@ function RootRouteView() {
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
           <RootRouteBranch />
+          {/* Beside the branches: a link clicked where it is not mounted would open nowhere. */}
+          {isElectron ? <DesktopInAppLinks /> : null}
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>

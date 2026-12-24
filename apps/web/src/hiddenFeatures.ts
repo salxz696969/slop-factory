@@ -7,7 +7,11 @@ export type HideableFeature =
   | "issues"
   | "labs"
   | "language"
+  /** The menu entries for a thread's linked pull requests. A badge with several still opens them. */
+  | "linkedItems"
   | "otherComputers"
+  /** Terminal tabs in the right panel. The terminal below the chat is "terminal". */
+  | "panelTerminal"
   | "projectFolders"
   | "pullRequests"
   | "reviewGuides"

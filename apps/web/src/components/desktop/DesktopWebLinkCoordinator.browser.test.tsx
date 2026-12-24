@@ -26,7 +26,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useRouter: (() => ({
     navigate: state.navigate,
     subscribe: () => () => undefined,
-    state: { matches: [{ params: state.routeParams }] },
+    state: { location: { pathname: "/", state: {} }, matches: [{ params: state.routeParams }] },
   })) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -104,6 +104,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
+import { DesktopInAppLinks } from "./DesktopInAppLinks";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -231,6 +232,30 @@ it("starts a webpage's browser thread on the backend of the thread on screen", a
   await using _coordinator = await mount("https://example.com/docs");
   await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
   expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
+});
+
+it("opens a link clicked in the app beside the thread on screen", async () => {
+  setup();
+  state.routeParams = { environmentId: "local", threadId: "thread" };
+  let send: ((action: string) => void) | undefined;
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientSettings: async () => null,
+    onMenuAction: (listener: (action: string) => void) => {
+      send = listener;
+      return () => undefined;
+    },
+  });
+  await using _links = await render(
+    <AppAtomRegistryProvider>
+      <DesktopInAppLinks />
+    </AppAtomRegistryProvider>,
+  );
+  send?.("open-settings");
+  expect(state.openLink).not.toHaveBeenCalled();
+  send?.("open-link:https://example.com/docs?a=1");
+  expect(state.openLink).toHaveBeenCalledExactlyOnceWith("https://example.com/docs?a=1", {
+    threadRef,
+  });
 });
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {

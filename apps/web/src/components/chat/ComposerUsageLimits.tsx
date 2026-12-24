@@ -5,7 +5,6 @@ import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { ensureLocalApi } from "../../localApi";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -170,7 +169,7 @@ function UsageLimitsBannerBody({
                   size="sm"
                   variant="link"
                   className="self-start"
-                  onClick={() => void ensureLocalApi().shell.openExternal(externalUsage.url)}
+                  onClick={() => window.open(externalUsage.url, "_blank", "noopener,noreferrer")}
                 >
                   <T>Manage usage</T>
                 </Button>

@@ -251,10 +251,10 @@ const SURFACE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
   B: "browser",
   D: "diff",
   F: "files",
-  L: "pullRequests",
+  L: "linkedItems",
   M: "devices",
   P: "pullRequests",
-  T: "terminal",
+  T: "panelTerminal",
 };
 const isOfferedSurface = (action: { readonly shortcut: string }) =>
   !isFeatureHidden(SURFACE_ACTION_FEATURES[action.shortcut]);

@@ -28,7 +28,6 @@ import {
   useState,
 } from "react";
 
-import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import {
@@ -744,7 +743,7 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
     <Button
       variant="ghost-muted"
       size="xs"
-      onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+      onClick={() => window.open(link.url, "_blank", "noopener,noreferrer")}
     >
       {gt`Manage usage`}
       <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
