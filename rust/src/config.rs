@@ -53,6 +53,9 @@ impl Identity {
             "capabilities": {
                 "repositoryIdentity": false,
                 "connectionProbe": true,
+                "attachmentUploads": true,
+                "questionAttachments": true,
+                "fileAttachments": { "maxUploadBytes": crate::attachments::MAX_FILE },
                 "sideChats": true,
                 "vcsBranchStatus": true,
                 "inlineMessageContext": true,

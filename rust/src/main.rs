@@ -1,10 +1,14 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
+mod assets;
+mod attachments;
 mod auth;
 mod config;
 mod db;
 mod files;
 mod home;
+mod media;
+mod paths;
 mod registry;
 mod review;
 mod rpc;
@@ -61,6 +65,8 @@ fn modules(
     review::register(registry);
     register(registry);
     terminal::register(registry, data_dir)?;
+    assets::register(registry, data_dir)?;
+    attachments::register(registry);
     let _ = config;
     Ok(())
 }
