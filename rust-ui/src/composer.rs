@@ -536,6 +536,13 @@ impl App {
             head = format!("{head} · {} of {}", self.composer.question + 1, questions.len());
         }
         xs(MUTED).at(&painter, pos2(left, panel.top() + 13.0), &head);
+        let cross = square(panel.right() - 41.0, panel.top() + 9.0, 24.0);
+        let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+        if cross.on_hover_text("Dismiss without an answer").clicked() {
+            let dismiss =
+                json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
+            self.command("The question was not dismissed", dismiss);
+        }
         painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
         let id = text_of(&question["id"]);
         let many = question["multiSelect"] == true;
@@ -768,6 +775,10 @@ impl App {
                 if wanted.is_empty() { shown } else { name.contains(&wanted) || slug.contains(&wanted) }
             })
             .collect();
+        // Hidden models are not offered, and favorites come first.
+        let mut models = models;
+        models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
+        models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
         let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {

@@ -46,7 +46,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `actions.rs`    | Thread menu, rename, questions, all keys                                    |
 | `palette.rs`    | Ctrl+K and the idea box                                                     |
 | `dialogs.rs`    | Find in a thread, add a project                                             |
-| `pages.rs`      | The pages over the window; settings and ideas                               |
+| `pages.rs`      | The pages over the window; ideas                                            |
+| `accounts.rs`   | The settings                                                                |
 | `activity.rs`   | The activity page                                                           |
 | `limits.rs`     | Rings and the usage page                                                    |
 | `log.rs`        | What goes into the activity log                                             |
@@ -111,8 +112,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
   so far, and the window says so.
 - No microphone. The web app shows one only with a server that can turn speech into text.
-- Settings show name, program, home folder and arguments of each account. No signing in or out, no new
-  accounts, no list of models, no shortcuts.
+- Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
+  new accounts, no account priority, no order of models and none of the person's own, no list of shortcuts.
 - Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
   the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
@@ -168,8 +169,8 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 22:35 UTC: a second session takes, from the list above, **the mouse in terminals**, and
-after that signing in and out in the settings. Please leave these to it. Done there: costs and tokens on the
+25 December, from 22:35 UTC: a second session takes, from the list above, **the mouse in terminals**.
+Please leave this to it. Done there: costs and tokens on the
 usage page (`spend.rs`), terminals side by side (`panes.rs`), and windows that come back at the next start. It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
 time a thread is opened.
 

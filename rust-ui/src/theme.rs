@@ -316,6 +316,8 @@ pub mod icons {
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
         REPLY '\u{e22a}'
+        STAR '\u{e176}'
+        FACTORY '\u{e29f}'
         SAVE '\u{e14d}'
         ROWS_2 '\u{e439}'
         COLUMNS_2 '\u{e098}'

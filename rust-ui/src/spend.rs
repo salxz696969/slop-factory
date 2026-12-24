@@ -466,10 +466,10 @@ impl App {
         if !allows && !denies {
             return;
         }
-        for (account, driver) in questions {
+        for (account, _) in questions {
             let yes = allows && !self.pages.spend.declined.contains(account);
             let answer = if yes { "allowed" } else { "denied" };
-            self.change_account_of(account, driver, |instance| instance["usageAccess"] = answer.into());
+            self.change_account(account, |instance| instance["usageAccess"] = answer.into());
         }
         self.pages.spend.summary = None;
         self.read_spend(true, false);
