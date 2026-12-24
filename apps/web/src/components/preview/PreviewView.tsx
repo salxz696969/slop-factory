@@ -90,6 +90,7 @@ import { PreviewFindBar } from "./PreviewFindBar";
 import { toastManager } from "~/components/ui/toast";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { requestBrowserPageFocus } from "~/lib/workspaceFocus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface Props {
@@ -607,7 +608,10 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         onForward={handleForward}
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
-        onSubmit={(next) => void handleSubmitUrl(next)}
+        onSubmit={(next) => {
+          void handleSubmitUrl(next);
+          requestBrowserPageFocus(view.document);
+        }}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
