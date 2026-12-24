@@ -10,6 +10,8 @@ mod claude_end;
 mod codex;
 mod commands;
 pub mod events;
+mod find;
+mod fork;
 mod idle;
 mod ids;
 mod launch;
@@ -133,6 +135,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     projects::register(registry);
     providers::register(registry, config);
     questions::register(registry);
+    find::register(registry);
 }
 
 /// Stores events of a thread that no command asked for.

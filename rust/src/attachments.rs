@@ -23,7 +23,7 @@ const MAX_IMAGE: u64 = 10 * 1024 * 1024;
 const MAX_IMAGES: u64 = 80 * 1024 * 1024;
 const MAX_COUNT: usize = 100;
 /// More than this is stored as this size beside the real one, which older clients can read.
-const USUAL_MAX_FILE: u64 = 50 * 1024 * 1024;
+pub const USUAL_MAX_FILE: u64 = 50 * 1024 * 1024;
 pub const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 const UPLOAD_TIME: i64 = 10 * 60_000;
 const SWEEP_EVERY: i64 = 15 * 60_000;
@@ -409,6 +409,22 @@ fn thread_part(thread: &str) -> Option<String> {
 pub struct Claimed {
     pub attachments: Vec<Value>,
     pub files: Vec<PathBuf>,
+}
+
+/// The records in a message name an upload by its id, which is another one after `claim`.
+pub fn follow_ids(message: &mut Value, before: &[Value], after: &[Value]) {
+    for record in message["context"]["records"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        let place = before
+            .iter()
+            .position(|known| !known["id"].is_null() && known["id"] == record["attachmentId"]);
+        if let Some(now) = place.and_then(|place| after.get(place)) {
+            record["attachmentId"] = now["id"].clone();
+        }
+    }
 }
 
 /// Copies the uploads of a message to its thread, before the message is stored. The uploads stay,

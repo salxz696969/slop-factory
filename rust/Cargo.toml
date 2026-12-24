@@ -16,6 +16,7 @@ hmac = "0.12"
 ignore = "0.4"
 nucleo-matcher = "0.3"
 portable-pty = "0.9"
+pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }

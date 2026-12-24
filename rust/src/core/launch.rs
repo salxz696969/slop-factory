@@ -68,6 +68,7 @@ async fn scratch_folder(root: &Path, message: &str, thread: &str) -> Result<Path
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
+    tokio::fs::create_dir_all(root).await?;
     let (date, words) = (time::now()[..10].to_owned(), words(message));
     for end in [&id[id.len().saturating_sub(8)..], &id, &time::uuid()] {
         let parts = [date.as_str(), &words, end];
@@ -110,9 +111,14 @@ async fn worktree(
         .unwrap_or(&app.identity.data_dir)
         .join("worktrees");
     let name = root.file_name().unwrap_or_default();
+    // Two branches can look the same once their slashes are gone.
+    let end: String = time::random::<8>()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let folder = base_folder
         .join(name)
-        .join(branch.replace(['/', '\\', ':'], "-"));
+        .join(format!("{}-{end}", branch.replace(['/', '\\', ':'], "-")));
     tokio::fs::create_dir_all(folder.parent().unwrap_or(&base_folder))
         .await
         .map_err(|error| format!("The folder for the worktree could not be made: {error}"))?;
@@ -214,13 +220,22 @@ async fn launch(call: Call) -> Outcome {
             let preparation = json!({ "type": "existing_worktree", "worktreePath": folder });
             (Some(folder), preparation)
         }
-        _ => (None, strategy.clone()),
+        _ => {
+            if branch.is_null() {
+                let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+                if let Ok(name) = crate::extra::run_git(Path::new(&root), &head).await {
+                    branch = json!(name.trim());
+                }
+            }
+            (None, strategy.clone())
+        }
     };
     let attachments = input["initialMessage"]["attachments"]
         .as_array()
         .cloned()
         .unwrap_or_default();
     let mut files = Vec::new();
+    let before = attachments.clone();
     if !attachments.is_empty() {
         let (data_dir, owner) = (app.identity.data_dir.clone(), thread.clone());
         let claimed = tokio::task::spawn_blocking(move || {
@@ -229,7 +244,9 @@ async fn launch(call: Call) -> Outcome {
         .await?;
         match claimed {
             Ok(claimed) => {
-                input["initialMessage"]["attachments"] = claimed.attachments.into();
+                let first = &mut input["initialMessage"];
+                crate::attachments::follow_ids(first, &before, &claimed.attachments);
+                first["attachments"] = claimed.attachments.into();
                 files = claimed.files;
             }
             Err(message) => return Ok(Err(refused(&input, &message))),

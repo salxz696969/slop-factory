@@ -294,7 +294,7 @@ async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Va
         "version": version,
         "status": if signed_in { "ready" } else { "error" },
         "auth": if signed_in {
-            json!({ "status": "authenticated", "type": kind, "label": kind.map(|kind| format!("{kind} Subscription")), "email": who["email"] })
+            json!({ "status": "authenticated", "type": kind, "label": kind.map(claude_plan), "email": who["email"] })
         } else {
             json!({ "status": "unauthenticated" })
         },
@@ -318,6 +318,57 @@ async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Va
         auth.retain(|_, value| !value.is_null());
     }
     Ok(out)
+}
+
+/// The plans under the names that people know. As `codexPlanLabel`.
+fn codex_plan(plan: &str) -> String {
+    let name = match plan {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "pro" => "Pro 200",
+        "prolite" => "Pro 100",
+        "promax" => "Pro 500",
+        "self_serve_business_prolite" => "Business Premium",
+        "team" | "self_serve_business_usage_based" | "business" => "Business",
+        "ent26" | "enterprise_cbp_automation" | "enterprise_cbp_usage_based" | "enterprise" => {
+            "Enterprise"
+        }
+        "edu" | "edu_plus" | "edu_pro" => "Edu",
+        _ => return "ChatGPT Subscription".to_owned(),
+    };
+    format!("ChatGPT {name} Subscription")
+}
+
+/// As `formatClaudeSubscriptionAuthLabel`.
+fn claude_plan(plan: &str) -> String {
+    let plain: String = plan
+        .to_lowercase()
+        .chars()
+        .filter(|letter| !letter.is_whitespace() && !"_-".contains(*letter))
+        .collect();
+    let name = match plain.as_str() {
+        "claudemaxsubscription" | "claudemax5xsubscription" | "max" | "maxplan" | "max5" => "Max",
+        "claudemax20xsubscription" | "max20" => "Ultra",
+        "claudeenterprisesubscription" => "Enterprise",
+        "claudeteamsubscription" => "Team",
+        "claudeprosubscription" => "Pro",
+        "claudefreesubscription" => "Free",
+        _ => {
+            let words = plan.split([' ', '_', '-']).filter(|word| !word.is_empty());
+            let words: Vec<_> = words
+                .map(|word| effort_name(&word.to_lowercase()))
+                .collect();
+            let name = words.join(" ");
+            return match (plain.starts_with("claude"), plain.ends_with("subscription")) {
+                (true, true) => name,
+                (true, false) => format!("{name} Subscription"),
+                (false, true) => format!("Claude {name}"),
+                (false, false) => format!("Claude {name} Subscription"),
+            };
+        }
+    };
+    format!("Claude {name} Subscription")
 }
 
 fn effort_name(effort: &str) -> String {
@@ -401,8 +452,10 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
         .collect();
     let kind = text(&who["account"], "type");
     let label = match (kind, who["account"]["planType"].as_str()) {
-        ("chatgpt", Some(plan)) => format!("ChatGPT {} Subscription", effort_name(plan)),
+        ("chatgpt", plan) => codex_plan(plan.unwrap_or_default()),
         ("apiKey", _) => "OpenAI API Key".to_owned(),
+        ("amazonBedrock", _) => "Amazon Bedrock".to_owned(),
+        ("gcp", _) => "Google Cloud Vertex AI".to_owned(),
         _ => kind.to_owned(),
     };
     let mut out = json!({

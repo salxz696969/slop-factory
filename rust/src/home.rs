@@ -177,7 +177,10 @@ fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Fai
         return Ok(());
     };
     let old = old.join("scratch");
-    let new = new.join("scratch").to_string_lossy().into_owned();
+    let new = new.join("scratch");
+    // The app takes the folder of a project for granted.
+    std::fs::create_dir_all(&new)?;
+    let new = new.to_string_lossy().into_owned();
     let roots = target
         .prepare("SELECT DISTINCT workspace_root FROM projection_projects")?
         .query_map([], |row| row.get(0))?

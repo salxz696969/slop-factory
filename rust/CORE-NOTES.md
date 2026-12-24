@@ -11,6 +11,9 @@ What the next session could do, in the order the owner would miss it:
    tell the agents its address yet. `EXTRA-NOTES.md` says how.
 3. Going back to a checkpoint: `extra/checkpoints` can do it, the command `checkpoint.rollback` is
    missing in `core/commands.rs`.
-4. Searching inside a thread, copying a thread, side chats, groups and tags.
+4. Groups and tags. Forks that take over the agent's own conversation (`core/fork.rs` tells it as text).
 5. The in-app browser.
 6. Signing in to accounts, usage limits.
+
+`trial/DIFFERENCES.md` on `cloud/rust-compare` lists what still differs in the app. Done of that list, after
+commit `2be7dd42`: 1 to 6, 12, 13, 17, 18, most of 9, and `explicitQueue` of 21.
