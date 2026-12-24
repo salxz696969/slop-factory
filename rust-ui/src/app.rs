@@ -1,5 +1,6 @@
 //! The state of the window, and what connects its parts to the server.
 
+use crate::actions::{Question, Renaming};
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::inside::Inside;
@@ -96,6 +97,8 @@ pub struct App {
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     room: f32,
+    pub renaming: Option<Renaming>,
+    pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
     pub now: i64,
@@ -138,6 +141,8 @@ impl App {
             composer: Composer::default(),
             all_done: false,
             room: 136.0,
+            renaming: None,
+            question: None,
             notice: None,
             stored,
             now: clock::now(),
@@ -520,6 +525,7 @@ impl eframe::App for App {
             self.stored.save();
             return;
         }
+        self.keys(ui);
         let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
@@ -536,6 +542,7 @@ impl eframe::App for App {
         }
         self.room = self.composer(ui, content);
         self.show_notice(ui, content);
+        self.ask_question(ui);
         self.footer(ui, bottom);
         self.stored.save();
     }

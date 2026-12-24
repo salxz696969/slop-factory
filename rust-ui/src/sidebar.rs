@@ -1,5 +1,6 @@
 //! The list of threads in its four groups. Each group is a panel in its own color.
 
+use crate::actions::Renaming;
 use crate::app::App;
 use crate::bar::{icon_button, square};
 use crate::clock;
@@ -197,6 +198,9 @@ impl App {
         };
         let width = if unread || hovered { 195.0 } else { 209.0 };
         let width = if hovered && !busy { width - 50.0 } else { width };
+        if self.rename_field(ui, rect, &thread.id) {
+            return;
+        }
         sm(TEXT).weight(weight).within(&painter, rect.min + vec2(10.0, 8.0), &thread.title, width);
         if hovered && !busy {
             self.row_action(ui, rect, thread);
@@ -211,8 +215,13 @@ impl App {
         x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
         self.row_status(&painter, pos2(x, line), thread, status);
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        egui::Popup::context_menu(&response).show(|ui| self.thread_menu(ui, &thread.id));
         if response.clicked() {
             self.show_thread(&thread.id);
+        }
+        if response.double_clicked() {
+            let text = thread.title.clone();
+            self.renaming = Some(Renaming { thread: thread.id.clone(), text, started: false });
         }
     }
 

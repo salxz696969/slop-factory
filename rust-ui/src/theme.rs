@@ -113,10 +113,11 @@ pub fn install(ctx: &egui::Context) {
         let visuals = &mut style.visuals;
         *visuals = egui::Visuals::dark();
         visuals.panel_fill = CANVAS;
-        visuals.window_fill = SURFACE;
-        visuals.window_stroke = Stroke::new(1.0, BORDER);
+        visuals.window_fill = rgb(0x0c0a0e);
+        visuals.window_stroke = Stroke::new(1.0, tint(TEXT, 0.1));
         visuals.window_corner_radius = CornerRadius::same(12);
-        visuals.menu_corner_radius = CornerRadius::same(12);
+        visuals.menu_corner_radius = CornerRadius::same(8);
+        style.spacing.menu_margin = egui::Margin::same(4);
         visuals.extreme_bg_color = CANVAS;
         visuals.override_text_color = Some(TEXT);
         visuals.hyperlink_color = LINK;

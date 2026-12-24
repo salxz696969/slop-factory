@@ -107,6 +107,10 @@ impl App {
         Some(text_of(&value["label"]))
     }
 
+    pub fn has_text(&self) -> bool {
+        self.stored.drafts.get(&self.draft_key()).is_some_and(|text| !text.trim().is_empty())
+    }
+
     pub fn ui_busy(&self) -> bool {
         self.conversation.live_run().is_some() || self.open_thread().is_some_and(Thread::is_running)
     }

@@ -1,0 +1,285 @@
+//! What can be done with a thread, by menu or by key, and the questions asked before it.
+
+use crate::app::App;
+use crate::composer::{button, take_shortcut};
+use crate::model::{Group, Status};
+use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
+use serde_json::json;
+
+/// The name of a thread while the person changes it in the list.
+pub struct Renaming {
+    pub thread: String,
+    pub text: String,
+    /// The field has the focus since the last picture.
+    pub started: bool,
+}
+
+/// Something that cannot be undone and waits for a yes.
+pub enum Question {
+    DeleteThread { id: String, title: String },
+}
+
+/// A line of a context menu, with words only.
+fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if response.hovered() {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+}
+
+impl App {
+    pub fn thread_menu(&mut self, ui: &mut Ui, id: &str) {
+        let Some(thread) = self.shell.threads.get(id).cloned() else { return };
+        ui.set_width(166.0);
+        let action = |kind: &str| json!({ "type": kind, "threadId": id });
+        if thread.pinned_at.is_some() {
+            if choice(ui, "Unpin", TEXT).clicked() {
+                self.command("The thread was not unpinned", action("thread.unpin"));
+            }
+        } else if choice(ui, "Pin", TEXT).clicked() {
+            self.command("The thread was not pinned", action("thread.pin"));
+        }
+        let settled = thread.settled_at.is_some();
+        if choice(ui, if settled { "Move out of Archive" } else { "Move to Archive" }, TEXT).clicked() {
+            self.set_settled(id, !settled);
+        }
+        if !thread.is_unread() && choice(ui, "Mark unread", TEXT).clicked() {
+            self.command("The thread was not marked as unread", action("thread.mark-unread"));
+        }
+        divider(ui);
+        if choice(ui, "Rename…", TEXT).clicked() {
+            self.renaming = Some(Renaming { thread: id.to_owned(), text: thread.title.clone(), started: false });
+        }
+        if choice(ui, "Regenerate title", TEXT).clicked() {
+            let command = json!({ "type": "thread.metadata.update", "threadId": id, "regenerateTitle": true });
+            self.command("The title was not made again", command);
+        }
+        divider(ui);
+        if choice(ui, "Copy thread ID", TEXT).clicked() {
+            ui.copy_text(id.to_owned());
+        }
+        if choice(ui, "Copy title", TEXT).clicked() {
+            ui.copy_text(thread.title.clone());
+        }
+        divider(ui);
+        if choice(ui, "Delete…", ERROR_TEXT).clicked() {
+            self.question = Some(Question::DeleteThread { id: id.to_owned(), title: thread.title.clone() });
+        }
+    }
+
+    /// The field for a new name in the row of its thread. Gives whether it is there.
+    pub fn rename_field(&mut self, ui: &mut Ui, row: Rect, thread: &str) -> bool {
+        let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread == thread) else { return false };
+        let rect = Rect::from_min_size(row.min + vec2(6.0, 7.0), vec2(row.width() - 12.0, 22.0));
+        theme::fill(ui.painter(), rect, 4.0, theme::SURFACE);
+        theme::outline(ui.painter(), rect, 4.0, TEXT);
+        let edit = egui::TextEdit::singleline(&mut renaming.text)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(sm(TEXT).format().font_id);
+        let response = ui.put(rect.shrink2(vec2(4.0, 2.0)), edit);
+        if !renaming.started {
+            renaming.started = true;
+            response.request_focus();
+            let end = egui::text::CCursor::new(renaming.text.chars().count());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id) {
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), response.id);
+            }
+        } else if response.lost_focus() {
+            let cancelled = ui.input(|input| input.key_pressed(Key::Escape));
+            let title = renaming.text.trim().to_owned();
+            self.renaming = None;
+            let old = self.shell.threads.get(thread).map(|thread| thread.title.clone());
+            if !cancelled && !title.is_empty() && old.as_ref() != Some(&title) {
+                let command = json!({ "type": "thread.metadata.update", "threadId": thread, "title": title });
+                self.command("The thread was not renamed", command);
+            }
+        }
+        true
+    }
+
+    /// A question over the whole window. Nothing else can be used until it is answered.
+    pub fn ask_question(&mut self, ui: &mut Ui) {
+        let Some(question) = &self.question else { return };
+        let (title, about, yes) = match question {
+            Question::DeleteThread { title, .. } => (
+                format!("Delete thread \"{title}\"?"),
+                "This permanently clears conversation history for this thread.",
+                "Delete",
+            ),
+        };
+        let mut answer = None;
+        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
+            answer = Some(false);
+        }
+        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter)) {
+            answer = Some(true);
+        }
+        let shape =
+            egui::Frame::NONE.fill(theme::SURFACE).stroke(egui::Stroke::new(1.0, theme::INPUT)).corner_radius(16);
+        let modal = egui::Modal::new(egui::Id::unique("question")).frame(shape);
+        modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+            let painter = ui.painter().clone();
+            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, 392.0);
+            let about = sm(MUTED).wrap(&painter, about, 392.0);
+            let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(440.0, height), Sense::hover());
+            let after = rect.top() + 32.0 + title.size().y;
+            painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
+            painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);
+            let line = rect.bottom() - 52.0;
+            let delete = Rect::from_min_size(pos2(rect.right() - 24.0 - 76.0, line), vec2(76.0, 32.0));
+            let cancel = Rect::from_min_size(pos2(delete.left() - 84.0, line), vec2(76.0, 32.0));
+            if button(ui, cancel, "Cancel", "Cancel", false).clicked() {
+                answer = Some(false);
+            }
+            let response = ui.interact(delete, ui.scope_id().with("yes"), Sense::click());
+            let fill = if response.hovered() { theme::mix(theme::ERROR, 0.85, Color32::WHITE) } else { theme::ERROR };
+            theme::fill(&painter, delete, 8.0, fill);
+            let words = sm(TEXT).weight(500.0).lay(&painter, yes, 70.0);
+            painter.galley(delete.center() - words.size() / 2.0, words, TEXT);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                answer = Some(true);
+            }
+        });
+        match answer {
+            Some(true) => {
+                if let Some(Question::DeleteThread { id, .. }) = self.question.take() {
+                    self.delete_thread(&id);
+                }
+            }
+            Some(false) => self.question = None,
+            None => {}
+        }
+    }
+
+    fn delete_thread(&mut self, id: &str) {
+        if self.open.as_deref() == Some(id) {
+            self.show_draft();
+        }
+        self.command("The thread was not deleted", json!({ "type": "thread.delete", "threadId": id }));
+    }
+
+    /// Marks the open thread as done, or removes that mark, as Ctrl+Shift+S does.
+    fn settle_open(&mut self) {
+        let Some(thread) = self.open_thread().cloned() else { return };
+        if thread.settled_at.is_some() {
+            self.set_settled(&thread.id, false);
+            return;
+        }
+        match thread.status() {
+            Status::Preparing | Status::Working => {
+                self.say("This thread is still working, so it stays where it is.");
+                return;
+            }
+            // A thread that waits for an answer is stopped first.
+            Status::Approval | Status::Input | Status::Action => self.stop(),
+            _ => {}
+        }
+        let next = self.neighbour(1);
+        self.set_settled(&thread.id, true);
+        if let Some(next) = next.filter(|next| *next != thread.id) {
+            self.show_thread(&next);
+        }
+    }
+
+    /// The thread after or before the open one in its group.
+    fn neighbour(&self, step: isize) -> Option<String> {
+        let project = self.project_id()?;
+        let group = self.open_thread().map_or(Group::Done, |thread| thread.group());
+        let threads = self.shell.in_group(&project, group);
+        let place = threads.iter().position(|thread| Some(&thread.id) == self.open.as_ref());
+        let count = threads.len() as isize;
+        let next = place.map_or(0, |place| (place as isize + step).rem_euclid(count.max(1)));
+        threads.get(next as usize).map(|thread| thread.id.clone())
+    }
+
+    fn step_tab(&mut self, step: isize) {
+        let mut tabs: Vec<Option<String>> = vec![None];
+        tabs.extend(self.stored.tabs.iter().cloned().map(Some));
+        let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
+        let next = (place + step).rem_euclid(tabs.len() as isize) as usize;
+        self.show_project(tabs.swap_remove(next));
+    }
+
+    /// The keys that work everywhere in the window.
+    pub fn keys(&mut self, ui: &Ui) {
+        if self.question.is_some() || self.renaming.is_some() {
+            return;
+        }
+        let (ctrl, shift, alt) = (Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT);
+        let pressed = |modifiers: Modifiers, key: Key| {
+            // An exact match, because Ctrl+S must not answer to Ctrl+Shift+S.
+            let exact = |held: Modifiers| {
+                held.ctrl == modifiers.ctrl && held.shift == modifiers.shift && held.alt == modifiers.alt
+            };
+            let there = ui.input(|input| {
+                let hit = |event: &egui::Event| {
+                    matches!(event, egui::Event::Key { key: it, pressed: true, modifiers, .. } if *it == key && exact(*modifiers))
+                };
+                input.events.iter().any(hit)
+            });
+            there && ui.input_mut(|input| take_shortcut(input, modifiers, key) || there)
+        };
+        if pressed(ctrl, Key::B) {
+            self.stored.sidebar_hidden = !self.stored.sidebar_hidden;
+        }
+        if pressed(ctrl | shift, Key::S) {
+            self.settle_open();
+        }
+        if pressed(ctrl, Key::N) || pressed(ctrl | shift, Key::O) {
+            self.show_draft();
+        }
+        if pressed(ctrl | alt, Key::N) {
+            self.show_project(None);
+            self.show_draft();
+        }
+        if pressed(ctrl | alt, Key::P)
+            && let Some(thread) = self.open_thread().cloned()
+        {
+            let kind = if thread.pinned_at.is_some() { "thread.unpin" } else { "thread.pin" };
+            self.command("The thread was not pinned", json!({ "type": kind, "threadId": thread.id }));
+        }
+        for (step, modifiers) in [(1, ctrl), (-1, ctrl | shift)] {
+            if pressed(modifiers, Key::Tab)
+                && let Some(next) = self.neighbour(step)
+            {
+                self.show_thread(&next);
+            }
+        }
+        let groups = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+        for (group, key) in Group::ALL.into_iter().zip(groups) {
+            let shifted = [Key::Exclamationmark, Key::Num2, Key::Num3, Key::Num4];
+            let other = shifted[Group::ALL.iter().position(|it| *it == group).unwrap_or(0)];
+            if (pressed(alt | shift, key) || pressed(alt | shift, other))
+                && let Some(project) = self.project_id()
+            {
+                let first = self.shell.in_group(&project, group).first().map(|thread| thread.id.clone());
+                match first {
+                    Some(first) => self.show_thread(&first),
+                    None => self.say(format!("No threads in {}.", group.name())),
+                }
+            }
+        }
+        // Words in the box keep Ctrl with the arrows for moving by word.
+        let empty = !self.has_text();
+        for (step, key) in [(1, Key::ArrowRight), (-1, Key::ArrowLeft)] {
+            if empty && pressed(ctrl, key) {
+                self.step_tab(step);
+            }
+        }
+        if empty && self.ui_busy() && pressed(Modifiers::NONE, Key::Escape) {
+            self.stop();
+        }
+    }
+}

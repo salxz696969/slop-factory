@@ -64,6 +64,10 @@ deleted. The tool above was written after that; it refuses to start when it find
 - 24 December: without `--server` the Rust server of `../rust` runs inside. It is used as a library through
   `run_inside` and `import` in `rust/src/main.rs`; that file is both the program and the library.
 
+- 24 December: thread menu, rename, archive, pin, mark unread, delete, new title; keys Ctrl+B, Ctrl+N,
+  Ctrl+Alt+N, Ctrl+Shift+S, Ctrl+Tab, Alt+Shift+1 to 4, Ctrl+arrows, Escape, Ctrl+Alt+P.
+- 24 December: the Windows program was started in Wine with its server inside: it signs in and takes typing.
+
 ## Known differences in what is done
 
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
@@ -77,6 +81,13 @@ Without `--server` the program starts agents itself, so start it only through `t
 
 `Xvfb` with `xdotool` and `import` works. Without a window manager the window gets no focus, so call
 `xdotool search --name "Slop Factory" windowfocus` before typing.
+
+## The Windows program in Wine
+
+Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of
+the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read the CPU, and real Windows
+has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
+returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
 ## Next
 
