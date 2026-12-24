@@ -356,6 +356,9 @@ pub fn of_method(method: &str) -> Option<&'static str> {
 
 /// Every permission a call needs, given the one its method needs.
 pub fn of_call(method: &str, scope: &'static str, payload: &Value) -> Vec<&'static str> {
+    if method == "server.updateSettings" {
+        return of_settings(payload);
+    }
     let mut scopes = vec![scope];
     let for_thread = payload.get("threadId").is_some_and(|id| !id.is_null());
     match method {
@@ -384,10 +387,107 @@ pub fn of_call(method: &str, scope: &'static str, payload: &Value) -> Vec<&'stat
     scopes
 }
 
+/// As `requiredScopesForServerSettingsPatch` and `requiredScopesForSettingsUpdate`: an account names
+/// a program that this computer runs, and a project's script is a command that it runs.
+fn of_settings(payload: &Value) -> Vec<&'static str> {
+    let patch = &payload["patch"];
+    let entries = |name: &str| patch[name].as_object().into_iter().flatten();
+    let asks = |name: &str| patch.get(name).is_some();
+    let mut account = !payload["providerInstanceMutation"].is_null();
+    let (mut settings, mut access) = (false, false);
+    for name in patch
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name)
+    {
+        match name.as_str() {
+            "requireConnectDeviceApproval" | "enablePreviewTunnel" => access = true,
+            "providers"
+            | "providerInstances"
+            | "usageLimitSources"
+            | "textGenerators"
+            | "secretProviders"
+            | "autoUpdateProviders"
+            | "mcpServers" => account = true,
+            _ => settings = true,
+        }
+    }
+    account |= asks("removeProjectMcpServer") || names_secret(patch);
+    settings |= entries("secretProviders").any(|(_, entry)| entry.is_null());
+    account |= entries("projectSettingsOverrides")
+        .filter_map(|(_, entry)| entry["mcpServers"].as_object())
+        .flatten()
+        .any(|(_, server)| server.get("transport").is_some());
+    let scripts = asks("defaultProjectScripts")
+        || entries("projectScriptOverrides").any(|(_, scripts)| !scripts.is_null())
+        || entries("projectSettingsOverrides")
+            .any(|(_, entry)| entry.get("defaultProjectScripts").is_some());
+    let mut scopes = Vec::new();
+    if settings || !(account || access) {
+        scopes.push("settings:write");
+    }
+    if account {
+        scopes.push("providers:manage");
+    }
+    if access {
+        scopes.push("access:write");
+    }
+    if scripts {
+        scopes.push("orchestration:operate");
+    }
+    scopes
+}
+
+/// Whether a value anywhere in it is a reference to a password manager.
+fn names_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields.contains_key("provider") && fields.contains_key("reference")
+                || fields.values().any(names_secret)
+        }
+        Value::Array(all) => all.iter().any(names_secret),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_account_needs_more_than_a_setting() {
+        let of = |payload| needed("server.updateSettings", payload);
+        let (setting, account) = ("settings:write", "providers:manage");
+        assert_eq!(
+            of(json!({ "patch": { "newWorktreesStartFromOrigin": true } })),
+            [setting]
+        );
+        assert_eq!(of(json!({ "patch": {} })), [setting]);
+        let change = json!({ "operation": "update", "instanceId": "codex" });
+        assert_eq!(
+            of(json!({ "patch": {}, "providerInstanceMutation": change })),
+            [account]
+        );
+        assert_eq!(
+            of(json!({ "patch": { "favorites": [] }, "providerInstanceMutation": change })),
+            [setting, account]
+        );
+        assert_eq!(
+            of(json!({ "patch": { "providerInstances": {} } })),
+            [account]
+        );
+        assert_eq!(
+            of(json!({ "patch": { "enablePreviewTunnel": true } })),
+            ["access:write"]
+        );
+        let scripts = json!({ "p": { "defaultProjectScripts": [] } });
+        assert_eq!(
+            of(json!({ "patch": { "projectSettingsOverrides": scripts } })),
+            [setting, "orchestration:operate"]
+        );
+    }
 
     fn needed(method: &str, payload: Value) -> Vec<&'static str> {
         of_call(method, of_method(method).unwrap(), &payload)
