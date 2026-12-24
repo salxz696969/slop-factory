@@ -170,91 +170,119 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
             }
         }
     });
-    let mut open: HashMap<Arc<str>, (Reply, AbortHandle)> = HashMap::new();
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut open = Requests::default();
     let _connected = crate::clients::connect(&app, &session.id).await;
-    // A session that is taken away loses its connection at once.
-    let mut clients = app.shared::<crate::clients::Clients>().changes();
-    loop {
-        let message = tokio::select! {
-            message = incoming.next() => message,
-            _ = async {
-                tokio::select! {
-                    _ = check.tick() => {}
-                    _ = clients.changed() => {}
-                }
-            } => {
-                open.retain(|_, (_, task)| !task.is_finished());
-                if app.auth.still_active(&app.db, &session).await {
-                    continue;
-                }
-                break;
-            }
-        };
-        let text = match message {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-            Some(Ok(_)) => continue,
-        };
-        // A frame is one message or a list of them.
-        let raw = text.trim_start();
-        let frames = if raw.starts_with('[') {
-            serde_json::from_str::<Vec<Frame>>(raw)
-        } else {
-            serde_json::from_str::<Frame>(raw).map(|frame| vec![frame])
-        };
-        let Ok(frames) = frames else {
-            break;
-        };
-        for frame in frames {
-            match frame.kind.as_str() {
-                "Request" => {
-                    let reply = Reply {
-                        connection,
-                        id: frame.id.to_string().into(),
-                        out: out.clone(),
-                        window: Window::for_method(&frame.tag, ack_window),
-                    };
-                    if frame.tag == "terminal.write" {
-                        let _ = typed.send((frame, reply));
-                        continue;
-                    }
-                    if open.len() >= MAX_OPEN_REQUESTS {
-                        open.retain(|_, (_, task)| !task.is_finished());
-                        if open.len() >= MAX_OPEN_REQUESTS {
-                            reply.exit(Err(defect("Too many open requests."))).await;
+    let work = async {
+        loop {
+            let text = match incoming.next().await {
+                Some(Ok(Message::Text(text))) => text,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => continue,
+            };
+            // A frame is one message or a list of them.
+            let raw = text.trim_start();
+            let frames = if raw.starts_with('[') {
+                serde_json::from_str::<Vec<Frame>>(raw)
+            } else {
+                serde_json::from_str::<Frame>(raw).map(|frame| vec![frame])
+            };
+            let Ok(frames) = frames else {
+                return;
+            };
+            for frame in frames {
+                match frame.kind.as_str() {
+                    "Request" => {
+                        let reply = Reply {
+                            connection,
+                            id: frame.id.to_string().into(),
+                            out: out.clone(),
+                            window: Window::for_method(&frame.tag, ack_window),
+                        };
+                        if frame.tag == "terminal.write" {
+                            let _ = typed.send((frame, reply));
                             continue;
                         }
+                        let task = answer(app.clone(), session.clone(), frame, reply.clone());
+                        if !open.start(&reply, task) {
+                            reply.exit(Err(defect("Too many open requests."))).await;
+                        }
                     }
-                    let task = answer(app.clone(), session.clone(), frame, reply.clone());
-                    let task = tokio::spawn(task);
-                    open.insert(reply.id.clone(), (reply, task.abort_handle()));
-                }
-                "Ack" => {
-                    if let Some((reply, _)) = open.get(frame.request_id.to_string().as_str()) {
-                        reply.window.confirm();
+                    "Ack" => {
+                        if let Some((reply, _)) = open.0.get(frame.request_id.to_string().as_str())
+                        {
+                            reply.window.confirm();
+                        }
                     }
-                }
-                "Interrupt" => {
-                    if let Some((reply, task)) = open.remove(frame.request_id.to_string().as_str())
-                    {
-                        task.abort();
-                        let cause = json!({ "_tag": "Interrupt", "fiberId": null });
-                        reply.exit(Err(cause)).await;
+                    "Interrupt" => {
+                        if let Some((reply, task)) =
+                            open.0.remove(frame.request_id.to_string().as_str())
+                        {
+                            task.abort();
+                            let cause = json!({ "_tag": "Interrupt", "fiberId": null });
+                            reply.exit(Err(cause)).await;
+                        }
                     }
+                    "Ping" => {
+                        let _ = out.send(r#"{"_tag":"Pong"}"#.to_owned()).await;
+                    }
+                    _ => {}
                 }
-                "Ping" => {
-                    let _ = out.send(r#"{"_tag":"Pong"}"#.to_owned()).await;
-                }
-                _ => {}
             }
         }
+    };
+    // Beside the work and not in it, so that a client that is slow to read cannot put it off.
+    tokio::select! {
+        biased;
+        () = session_lost(&app, &session) => {}
+        () = work => {}
     }
-    for (_, task) in open.into_values() {
-        task.abort();
-    }
+    drop(open);
     typing.abort();
     writer.abort();
+}
+
+/// Returns when the session of a connection was taken away or is over.
+async fn session_lost(app: &App, session: &Session) {
+    let mut clients = app.shared::<crate::clients::Clients>().changes();
+    let mut check = tokio::time::interval(SESSION_CHECK);
+    loop {
+        tokio::select! {
+            _ = check.tick() => {}
+            _ = clients.changed() => {}
+        }
+        if !app.auth.still_active(&app.db, session).await {
+            return;
+        }
+    }
+}
+
+/// The requests of one connection that still run. They end with it.
+#[derive(Default)]
+struct Requests(HashMap<Arc<str>, (Reply, AbortHandle)>);
+
+impl Requests {
+    /// `false` when there are too many. One whose id is in use is ignored, as in the original:
+    /// an answer would end the request that has the id.
+    fn start(&mut self, reply: &Reply, task: impl Future<Output = ()> + Send + 'static) -> bool {
+        self.0.retain(|_, (_, task)| !task.is_finished());
+        if self.0.contains_key(&reply.id) {
+            return true;
+        }
+        if self.0.len() >= MAX_OPEN_REQUESTS {
+            return false;
+        }
+        let task = tokio::spawn(task).abort_handle();
+        self.0.insert(reply.id.clone(), (reply.clone(), task));
+        true
+    }
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        for (_, task) in self.0.values() {
+            task.abort();
+        }
+    }
 }
 
 async fn answer(app: App, session: Arc<Session>, frame: Frame, reply: Reply) {
@@ -480,6 +508,33 @@ mod tests {
             window.confirm();
         }
         assert_eq!(window.free.available_permits(), 8);
+    }
+
+    #[tokio::test]
+    async fn a_second_request_with_an_open_id_never_starts() {
+        let (reply, _out) = test_reply(1);
+        let held = Arc::new(());
+        let task = |held: Arc<()>| async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        };
+        let mut open = Requests::default();
+        assert!(open.start(&reply, task(held.clone())));
+        assert!(open.start(&reply, task(held.clone())));
+        assert_eq!((open.0.len(), Arc::strong_count(&held)), (1, 2));
+        for at in 1..MAX_OPEN_REQUESTS {
+            let id = at.to_string() + "x";
+            let other = Reply {
+                id: id.into(),
+                ..reply.clone()
+            };
+            assert!(open.start(&other, task(held.clone())));
+        }
+        let one_more = Reply {
+            id: "more".into(),
+            ..reply.clone()
+        };
+        assert!(!open.start(&one_more, task(held.clone())));
     }
 
     #[test]
