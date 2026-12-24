@@ -72,8 +72,9 @@ fn threads_sql() -> String {
            coalesce((SELECT item_count FROM orchestration_v2_projection_thread_item_counts c
              WHERE c.thread_id = t.thread_id), 0),
            (SELECT json_extract(session.payload_json, '$.lastError')
+             -- CROSS JOIN keeps the bindings first: one account can hold every session.
              FROM orchestration_v2_projection_provider_session_bindings b
-             JOIN orchestration_v2_projection_provider_sessions session USING (provider_session_id)
+             CROSS JOIN orchestration_v2_projection_provider_sessions session USING (provider_session_id)
              WHERE b.thread_id = t.thread_id AND session.provider_instance_id = t.provider_instance_id
              ORDER BY session.updated_at DESC LIMIT 1),
            t.thread_id

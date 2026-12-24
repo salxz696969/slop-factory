@@ -359,11 +359,20 @@ const RECORDS: [(&str, &str); 11] = [
     ),
     (
         "nodes",
+        // By row number from the indexes, so an earlier turn's steps are never read.
         "SELECT n.payload_json FROM orchestration_v2_projection_nodes n
-         WHERE n.thread_id = ?1 AND (?2 IS NULL OR n.run_id IS NULL
-           OR n.status IN ('pending', 'starting', 'running', 'waiting')
-           OR n.run_id IN (
-             SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND ordinal >= ?2))
+         WHERE n.rowid IN (
+           SELECT rowid FROM orchestration_v2_projection_nodes WHERE thread_id = ?1 AND ?2 IS NULL
+           UNION
+           SELECT owned.rowid FROM orchestration_v2_projection_runs r
+           CROSS JOIN orchestration_v2_projection_nodes owned
+             ON owned.thread_id = ?1 AND owned.run_id = r.run_id
+           WHERE r.thread_id = ?1 AND r.ordinal >= ?2
+           UNION
+           SELECT rowid FROM orchestration_v2_projection_nodes WHERE thread_id = ?1 AND run_id IS NULL
+           UNION
+           SELECT rowid FROM orchestration_v2_projection_nodes
+           WHERE thread_id = ?1 AND status IN ('pending', 'starting', 'running', 'waiting'))
          ORDER BY coalesce(n.started_at, ''), n.node_id",
     ),
     (
@@ -456,8 +465,11 @@ fn messages(
            OR message.message_id IN (SELECT value FROM json_each(?2))
            OR message.message_id IN (SELECT prompt_id FROM live)
            OR message.run_id IN (SELECT run_id FROM live)
-           OR json_type(message.payload_json, '$.delegatedCompletion') IS NOT NULL
-           OR json_extract(message.payload_json, '$.workflowScript') = 1)
+           -- The text search is a cheap first look: parsing every message would cost far more.
+           OR (instr(message.payload_json, '\"delegatedCompletion\"')
+             AND json_type(message.payload_json, '$.delegatedCompletion') IS NOT NULL)
+           OR (instr(message.payload_json, '\"workflowScript\"')
+             AND json_extract(message.payload_json, '$.workflowScript') = 1))
          ORDER BY coalesce((
              SELECT min(item.ordinal) FROM orchestration_v2_projection_turn_items item
                INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx

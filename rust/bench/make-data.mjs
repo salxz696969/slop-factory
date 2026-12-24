@@ -17,7 +17,8 @@ await backup(original, path.join(data, "statev2.sqlite"));
 original.close();
 fs.cpSync(path.join(source, "secrets"), path.join(data, "secrets"), { recursive: true });
 for (const file of ["environment-id", "settings.json", "keybindings.json"]) {
-  if (fs.existsSync(path.join(source, file))) fs.copyFileSync(path.join(source, file), path.join(data, file));
+  if (fs.existsSync(path.join(source, file)))
+    fs.copyFileSync(path.join(source, file), path.join(data, file));
 }
 
 const db = new DatabaseSync(path.join(data, "statev2.sqlite"));
@@ -36,22 +37,36 @@ const encoded = encodeURIComponent(T);
 const rowsOf = (table) => db.prepare(`SELECT * FROM ${P}${table} WHERE thread_id = ?`).all(T);
 const insert = (table, row) => {
   const names = Object.keys(row);
-  db.prepare(
-    `INSERT OR REPLACE INTO ${table} (${names}) VALUES (${names.map(() => "?")})`,
-  ).run(...Object.values(row));
+  db.prepare(`INSERT OR REPLACE INTO ${table} (${names}) VALUES (${names.map(() => "?")})`).run(
+    ...Object.values(row),
+  );
 };
 
-const perThread = ["threads", "provider_threads", "provider_sessions", "provider_session_bindings", "checkpoint_scopes"].map(
-  (table) => [table, rowsOf(table)],
-);
-const perTurn = ["runs", "run_attempts", "nodes", "provider_turns", "messages", "plans", "turn_items"].map(
-  (table) => [
-    table,
-    rowsOf(table).filter((row) => (table === "provider_turns" ? row.ordinal === 1 : row.run_id === template.run)),
-  ],
-);
+const perThread = [
+  "threads",
+  "provider_threads",
+  "provider_sessions",
+  "provider_session_bindings",
+  "checkpoint_scopes",
+].map((table) => [table, rowsOf(table)]);
+const perTurn = [
+  "runs",
+  "run_attempts",
+  "nodes",
+  "provider_turns",
+  "messages",
+  "plans",
+  "turn_items",
+].map((table) => [
+  table,
+  rowsOf(table).filter((row) =>
+    table === "provider_turns" ? row.ordinal === 1 : row.run_id === template.run,
+  ),
+]);
 const ids = new Set(
-  perTurn.flatMap(([, rows]) => rows.map((row) => JSON.parse(row.payload_json).id)).filter((id) => id !== T),
+  perTurn
+    .flatMap(([, rows]) => rows.map((row) => JSON.parse(row.payload_json).id))
+    .filter((id) => id !== T),
 );
 // The first message has its thread's id, so it gets a name of its own before the others are renamed.
 const FIRST_MESSAGE = "first-message";
@@ -62,7 +77,9 @@ const mapStrings = (value, change, key, record) => {
   if (typeof value === "string") return change(value, key, record);
   if (Array.isArray(value)) return value.map((entry) => mapStrings(entry, change, key, record));
   if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, mapStrings(entry, change, name, value)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([name, entry]) => [name, mapStrings(entry, change, name, value)]),
+  );
 };
 
 function renamer(thread, number, turn) {
@@ -86,7 +103,8 @@ function addThread(thread, number, turns, title) {
   for (const [table, rows] of perThread) {
     for (const row of rows) {
       const next = mapStrings(row, rename);
-      if (row.payload_json) next.payload_json = JSON.stringify(mapStrings(JSON.parse(row.payload_json), rename));
+      if (row.payload_json)
+        next.payload_json = JSON.stringify(mapStrings(JSON.parse(row.payload_json), rename));
       if (table === "threads") {
         next.title = title;
         next.payload_json = JSON.stringify({ ...JSON.parse(next.payload_json), title });
@@ -99,12 +117,16 @@ function addThread(thread, number, turns, title) {
     for (const [table, rows] of perTurn) {
       for (const row of rows) {
         const first = table === "messages" && row.message_id === T;
-        const next = mapStrings({ ...row, ...(first ? { message_id: FIRST_MESSAGE } : {}) }, change);
+        const next = mapStrings(
+          { ...row, ...(first ? { message_id: FIRST_MESSAGE } : {}) },
+          change,
+        );
         if (first) next.message_id = `message:${thread}:${turn}`;
         const payload = mapStrings(JSON.parse(row.payload_json), change);
         if (table === "runs") payload.checkpointId = null;
         if (table === "runs" || table === "provider_turns") next.ordinal = payload.ordinal = turn;
-        if (table === "turn_items") next.ordinal = payload.ordinal = turn * 1_000_000 + (payload.ordinal % 1_000_000);
+        if (table === "turn_items")
+          next.ordinal = payload.ordinal = turn * 1_000_000 + (payload.ordinal % 1_000_000);
         // A person's turns, because the app opens a thread at its last ten of those.
         if (payload.role === "user" || payload.type === "user_message") {
           Object.assign(payload, { createdBy: "user", creationSource: "web" });
@@ -125,8 +147,11 @@ function addThread(thread, number, turns, title) {
 
 db.exec("BEGIN");
 addThread("bench-long", 9999, 400, "Long thread");
-for (let number = 0; number < 300; number += 1) addThread(`bench-${number}`, number, 3, `Thread ${number}`);
+for (let number = 0; number < 300; number += 1)
+  addThread(`bench-${number}`, number, 3, `Thread ${number}`);
 db.exec("COMMIT; ANALYZE; PRAGMA wal_checkpoint(TRUNCATE)");
 const count = (table) => db.prepare(`SELECT count(*) AS n FROM ${P}${table}`).get().n;
-console.log(`${count("threads")} threads, ${count("runs")} turns, ${count("turn_items")} timeline rows in ${data}`);
+console.log(
+  `${count("threads")} threads, ${count("runs")} turns, ${count("turn_items")} timeline rows in ${data}`,
+);
 db.close();
