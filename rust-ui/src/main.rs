@@ -17,6 +17,7 @@ mod diff;
 mod edit;
 mod highlight;
 mod inside;
+mod light;
 mod limits;
 mod log;
 mod markdown;

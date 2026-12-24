@@ -50,6 +50,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `pages.rs`         | The pages over the window; ideas                                            |
 | `accounts.rs`      | The settings                                                                |
 | `activity.rs`      | The activity page                                                           |
+| `light.rs`         | The light over the words of what runs now                                   |
 | `limits.rs`        | Rings and the usage page                                                    |
 | `log.rs`           | What goes into the activity log                                             |
 | `inside.rs`        | The server in the same program                                              |
@@ -109,10 +110,9 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- No moving light over the words of a running step.
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
-  new accounts, no account priority, no order of models and none of the person's own, no list of shortcuts.
+  new accounts, no account priority, no order of models and none of the person's own.
 - Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
   the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
@@ -169,12 +169,13 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 22:50 UTC: a second session takes, from the list above, **the list of
-shortcuts in the settings and the moving light over a running step**. Please leave these to it.
+25 December, from 22:50 UTC: a second session takes, from the list above, **the
+details of a model on the usage page**. Please leave these to it.
 
 Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page (`spend.rs`, the window's part;
 the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
-windows that come back at the next start, the icons of projects with their chooser (`project_icons.rs`; the
+windows that come back at the next start, the "Thinking" line and the moving light
+(`light.rs`), the icons of projects with their chooser (`project_icons.rs`; the
 color of a project was not saved by the TypeScript server before), Find on a found message, "Scroll to end", and no loading of older
 messages each time a thread is opened.
 

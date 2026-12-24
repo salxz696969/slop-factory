@@ -69,6 +69,8 @@ pub enum Row {
     Failure(usize),
     /// An agent asks whether it may go on.
     Approval,
+    /// The agent works and has nothing else to show for it at the moment.
+    Thinking,
     /// Messages that wait for their turn.
     Queue,
 }
@@ -194,6 +196,13 @@ fn turn(
     if run.is_live() {
         rows.push(Row::Live { since: run.started_at.or(run.requested_at) });
         work(open, rest, opened, false, rows);
+        let busy = |place: &usize| {
+            let item = item(place);
+            item.streaming || (item.is_running() && item.kind != "user_message")
+        };
+        if !rest.iter().any(busy) && open.open_request().is_none() {
+            rows.push(Row::Thinking);
+        }
         return;
     }
     let stopped = rest.iter().any(|place| item(place).kind == "run_interrupt_result");
@@ -459,7 +468,7 @@ fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
-    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(_));
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(_) | Row::Thinking);
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
@@ -665,7 +674,7 @@ impl App {
             }
             Row::Fold { .. } => 35.75,
             Row::Live { .. } => 37.0,
-            Row::Group { .. } | Row::Entry { .. } => 28.0,
+            Row::Group { .. } | Row::Entry { .. } | Row::Thinking => 28.0,
             Row::Detail(item) => self.detail_text(ui, *item, width).size().y + 24.0,
             Row::Text(item) => self.document(ui, *item, width - 8.0),
             Row::Foot { .. } => 24.0,
@@ -834,7 +843,7 @@ impl App {
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
                 let at = self.conversation.items[items[0]].started_at;
-                if self.work_line(ui, rect, key, icon, &text, None, at, false) {
+                if self.work_line(ui, rect, key, icon, &text, None, at, false, false) {
                     self.toggle(key);
                 }
             }
@@ -846,11 +855,14 @@ impl App {
                     "run_interrupt_result" => Some(entry.field("message").to_owned()),
                     _ => None,
                 };
-                let (id, at) = (entry.id.clone(), entry.started_at);
+                let (id, at, live) = (entry.id.clone(), entry.started_at, entry.is_running());
                 let rect = if *inset { rect.with_min_x(rect.left() + 16.0) } else { rect };
-                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true) {
+                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true, live) {
                     self.toggle(&id);
                 }
+            }
+            Row::Thinking => {
+                self.work_line(ui, rect, "thinking", icons::CLOCK, "Thinking", None, None, false, true);
             }
             Row::Detail(item) => {
                 let galley = self.detail_text(ui, *item, rect.width());
@@ -908,6 +920,7 @@ impl App {
         answer: Option<&str>,
         at: Option<i64>,
         arrow: bool,
+        live: bool,
     ) -> bool {
         let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
         let painter = ui.painter();
@@ -925,7 +938,16 @@ impl App {
         );
         let line = rect.min + vec2(32.0, 2.6);
         let weight = if icon == icons::CIRCLE_ALERT { 500.0 } else { 400.0 };
-        let end = body(color).weight(weight).within(painter, line, text, rect.width() - 130.0);
+        let words = body(color).weight(weight).lay(painter, text, rect.width() - 130.0);
+        let end = words.size().x;
+        painter.galley(line, words.clone(), color);
+        // A thought can be opened, which its words alone do not tell.
+        if arrow && icon == icons::CLOCK {
+            icons::CHEVRON_RIGHT.draw(painter, line + vec2(end + 14.0, 12.0), 14.0, color);
+        }
+        if live && ui.is_rect_visible(rect) {
+            crate::light::over(ui, line, &words, TEXT);
+        }
         if let Some(answer) = answer {
             let room = rect.width() - 140.0 - end;
             body(if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT }).within(
@@ -1140,7 +1162,9 @@ mod tests {
     fn running_work_stays_open() {
         let all = rows(&tools("running"), &HashSet::new());
         assert!(matches!(all[1], Row::Live { .. }));
-        assert_eq!(all.len(), 5);
+        assert_eq!((all.len(), all.last()), (6, Some(&Row::Thinking)));
+        let kinds = [("user_message", json!({ "text": "go" })), ("command_execution", json!({ "status": "running" }))];
+        assert!(!rows(&conversation("running", &kinds), &HashSet::new()).contains(&Row::Thinking));
     }
 
     #[test]
