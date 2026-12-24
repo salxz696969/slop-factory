@@ -96,8 +96,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 - Files cannot be edited. Changes have no two columns and no comments.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
-- No moving light over the words of a running step, no small map of the turns at the left edge, no fade
-  at the end of a shortened message, no going back to an earlier message, no side chats.
+- No moving light over the words of a running step, no small map of the turns at the left edge,
+  no going back to an earlier message, no side chats.
 - Speak is drawn and does nothing.
 - Settings show name, program, home folder and arguments of each account. No signing in or out, no new
   accounts, no list of models, no shortcuts.

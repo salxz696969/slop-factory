@@ -862,6 +862,20 @@ impl App {
         inside.shrink_clip_rect(Rect::from_min_size(bubble.min, vec2(width, text + 14.0)));
         document.show(&mut inside, corner, ui.scope_id().with(&id));
         self.show_media(ui, rect.right_top(), places);
+        if long && !opened {
+            // The last lines go over into the color of the bubble, so that the cut is no surprise.
+            let end = bubble.top() + text + 14.0;
+            let fade = Rect::from_min_max(pos2(bubble.left(), end - 28.0), pos2(bubble.right(), end));
+            let mut mesh = egui::Mesh::default();
+            for (corner, share) in
+                [(fade.left_top(), 0.0), (fade.right_top(), 0.0), (fade.left_bottom(), 1.0), (fade.right_bottom(), 1.0)]
+            {
+                mesh.colored_vertex(corner, tint(theme::MESSAGE, share));
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 2, 3);
+            painter.add(mesh);
+        }
         if long {
             let words = if opened { "Show less" } else { "Show full message" };
             let words = xs(rgb(0xb3cae0)).weight(500.0).lay(&painter, words, 200.0);

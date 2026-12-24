@@ -127,6 +127,12 @@ fn window(size: [f32; 2], full: bool) -> eframe::NativeOptions {
 
 fn show_problem(problem: String) -> std::process::ExitCode {
     eprintln!("{problem}");
+    show(problem);
+    std::process::ExitCode::FAILURE
+}
+
+/// A small window with a few words.
+fn show(problem: String) {
     let _ = eframe::run_native(
         "slop-factory",
         window([900.0, 360.0], false),
@@ -135,7 +141,6 @@ fn show_problem(problem: String) -> std::process::ExitCode {
             Ok(Box::new(Problem(problem)))
         }),
     );
-    std::process::ExitCode::FAILURE
 }
 
 fn main() -> std::process::ExitCode {
@@ -143,7 +148,13 @@ fn main() -> std::process::ExitCode {
         Ok(Command::Window(options)) => options,
         Ok(Command::Import(from, to)) => {
             return match slop_factory_server::import(&from, &to) {
-                Ok(()) => std::process::ExitCode::SUCCESS,
+                Ok(()) => {
+                    // Without a console on Windows nobody would see that it is done.
+                    if cfg!(windows) {
+                        show(format!("The threads were copied to {}", to.display()));
+                    }
+                    std::process::ExitCode::SUCCESS
+                }
                 Err(error) => show_problem(error.to_string()),
             };
         }
