@@ -211,7 +211,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
-  const { pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
+  const { pinThread, confirmAndUnpinThread, markThreadUnread, setThreadDone } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -736,6 +736,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       } else {
         markThreadUnread(activeThreadRef);
       }
+    },
+    "thread.settle": ({ event }) => {
+      if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+        return false;
+      if (!threadTriagePermitted(environmentId)) return false;
+      // A held key would toggle back on every repeat; act on the first press only.
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      void setThreadDone(activeThreadRef, activeThreadShell.settledOverride !== "settled");
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

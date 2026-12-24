@@ -37,13 +37,13 @@ export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => (
 
 const SUMMARY = {
   Settled: ({ count }: { count: number }) =>
-    msg`Settled ${plural(
+    msg`Marked ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )}`,
+    )} as done`,
   Snoozed: ({ count }: { count: number }) =>
     msg`Snoozed ${plural(
       { count },
@@ -80,7 +80,7 @@ const SUMMARY = {
 
 const UNDONE = {
   Settled: ({ count }: { count: number }) =>
-    msg`Undid settle of ${plural(
+    msg`Removed the done mark from ${plural(
       { count },
       {
         one: part`${{ count }} thread`,

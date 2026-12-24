@@ -84,6 +84,7 @@ export function useThreadActionMenu(input: {
     archiveThread,
     deleteThread,
     markThreadUnread,
+    setThreadDone,
     turnThreadIntoProject,
   } = useThreadActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
@@ -115,7 +116,7 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
-      settlement: false,
+      settlement: configLoaded,
       autoSettleOptOut: false,
       snooze: false,
       pinning: configLoaded,
@@ -135,7 +136,7 @@ export function useThreadActionMenu(input: {
         canRename: onStartRename !== undefined,
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
-        isSettled: false,
+        isSettled: configLoaded && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: false,
         canSnoozeNow: false,
@@ -227,6 +228,10 @@ export function useThreadActionMenu(input: {
           }
           return;
         }
+        case "settle":
+        case "unsettle":
+          await setThreadDone(threadRef, action === "settle");
+          return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
           return;

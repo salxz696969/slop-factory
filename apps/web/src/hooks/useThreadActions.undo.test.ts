@@ -17,6 +17,7 @@ const commands = vi.hoisted(() => ({
   delete: vi.fn(),
   settle: vi.fn(),
   unsettle: vi.fn(),
+  interruptTurn: vi.fn(),
   snooze: vi.fn(),
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
@@ -79,15 +80,20 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
+  runtime: null as { status: string } | null,
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const waitForThreadStopped = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
 const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
+  waitForThreadStopped,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -106,6 +112,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.settle;
       case threadEnvironment.unsettle:
         return commands.unsettle;
+      case threadEnvironment.interruptTurn:
+        return commands.interruptTurn;
       case threadEnvironment.snooze:
         return commands.snooze;
       case threadEnvironment.unsnooze:
@@ -141,6 +149,8 @@ beforeEach(() => {
   threadShell.activeOrderKey = null;
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
+  threadShell.runtime = null;
+  threadShell.hasPendingUserInput = false;
   shellLoaded.current = true;
 });
 afterEach(() => {
@@ -291,6 +301,35 @@ describe("settle and snooze Undo", () => {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, reason: "user" },
     });
+  });
+});
+
+describe("mark as done", () => {
+  it("stops a thread that waits for an answer before it settles", async () => {
+    threadShell.runtime = { status: "running" };
+    threadShell.hasPendingUserInput = true;
+    let finishStop!: () => void;
+    waitForThreadStopped.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishStop = () => resolve(true);
+      }),
+    );
+    const marked = useThreadActions().setThreadDone(target, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands.interruptTurn).toHaveBeenCalledOnce();
+    expect(commands.settle).not.toHaveBeenCalled();
+    finishStop();
+    await marked;
+    expect(commands.settle).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a working thread alone and says so", async () => {
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    threadShell.runtime = { status: "running" };
+    await useThreadActions().setThreadDone(target, true);
+    expect(commands.interruptTurn).not.toHaveBeenCalled();
+    expect(commands.settle).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledOnce();
   });
 });
 

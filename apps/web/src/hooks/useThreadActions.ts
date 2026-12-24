@@ -9,9 +9,17 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  threadRuntimeCanArchive,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -60,6 +68,7 @@ import {
   readThreadShell,
   readThreadShells,
   waitForThreadShell,
+  waitForThreadStopped,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -383,6 +392,9 @@ export function useThreadActions() {
     { reportFailure: false },
     threadTriagePermitted,
   );
+  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
   const pinThreadMutation = useOrchestrationCommand(threadEnvironment.pin, {
     reportFailure: false,
   });
@@ -1059,9 +1071,54 @@ export function useThreadActions() {
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: msg("Failed to undo settle"),
+      failureTitle: msg("Failed to undo mark as done"),
     });
     return result;
+  };
+
+  /** Moves a thread to Done, or takes that mark off again. Shows its own failure. */
+  const setThreadDone = async (target: ScopedThreadRef, done: boolean) => {
+    const report = (result: AtomCommandResult<unknown, unknown>) => {
+      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: done
+            ? m(msg("Could not mark the thread as done"))
+            : m(msg("Could not remove the done mark")),
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    };
+    if (!done) {
+      report(await unsettleThread(target));
+      return;
+    }
+    const thread = readThreadShell(target);
+    if (thread && threadRuntimeIsActive(thread.runtime)) {
+      if (!thread.hasPendingApprovals && !thread.hasPendingUserInput) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: m(msg("This thread is still working")),
+            description: m(msg("Stop it first, then mark it as done.")),
+          }),
+        );
+        return;
+      }
+      // The server settles no thread that waits for an answer, so the question ends first.
+      const stopped = await interruptThreadTurn({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId },
+      });
+      if (stopped._tag === "Failure") {
+        report(stopped);
+        return;
+      }
+      await waitForThreadStopped(target);
+    }
+    report(await settleThread(target));
   };
 
   const requestUnpinConfirmation = (message: string) => {
@@ -1296,6 +1353,7 @@ export function useThreadActions() {
     confirmAndDeleteThread,
     settleThread,
     unsettleThread,
+    setThreadDone,
     snoozeThread,
     unsnoozeThread,
     pinThread,

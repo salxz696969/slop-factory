@@ -2,7 +2,10 @@ import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
-import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import {
+  delegatedChildIsWorking,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -504,6 +507,20 @@ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Pro
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
     predicate: (thread) => thread !== null,
+    timeoutMs,
+  });
+}
+
+/** Waits until a stopped thread has no run and no open question; Stop answers before they end. */
+export function waitForThreadStopped(ref: ScopedThreadRef, timeoutMs = 10_000): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentThreadShells.threadShellAtom(ref),
+    predicate: (thread) =>
+      thread === null ||
+      (!thread.hasPendingApprovals &&
+        !thread.hasPendingUserInput &&
+        !threadRuntimeIsActive(thread.runtime)),
     timeoutMs,
   });
 }

@@ -8,6 +8,9 @@ const FULL_STRENGTH_TEXT_CSS = ["foreground", "sidebar-foreground", "popover-for
   })
   .join("\n");
 
+// The theme's hover color is darker than the gray text box, so controls inside it need a lighter one.
+const COMPOSER_CONTROL_CSS = `[data-slot="composer-host"] { --contrast-accent: #414141; }`;
+
 /**
  * Slop Factory's standard dark look on web and desktop. Colors come from the MIT-licensed
  * Tokyo Night Dark VS Code theme (Andrew X. Shah), with plain text raised to pure white.
@@ -16,7 +19,7 @@ export const SLOP_DARK_THEME: ThemeDefinition = {
   id: "slop-dark",
   label: "Slop Factory",
   appearance: "dark",
-  css: FULL_STRENGTH_TEXT_CSS,
+  css: `${FULL_STRENGTH_TEXT_CSS}\n${COMPOSER_CONTROL_CSS}`,
   colors: {
     canvas: "#0a0a0d",
     chrome: "#0a0a0d",
@@ -27,7 +30,7 @@ export const SLOP_DARK_THEME: ThemeDefinition = {
     toolbarControlForeground: "#ffffff",
     toolbarControlHover: "#1c1d29",
     surface: "#08080b",
-    surfaceRaised: "#08080b",
+    surfaceRaised: "#303030",
     surfaceOverlay: "#08080b",
     text: "#ffffff",
     textMuted: "#a3a9c6",
