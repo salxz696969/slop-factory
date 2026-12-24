@@ -27,6 +27,8 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
+  /** Waits longer for the selector, then settles for the area. */
+  slow?: boolean;
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -447,13 +449,17 @@ export function createWorkspaceFocusController(doc: Document) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
+      attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable", "disabled"],
     });
-    deadline = window.setTimeout(() => {
-      const recovery = deferredRecovery;
-      cancelRequest();
-      recovery?.();
-    }, 2000);
+    deadline = window.setTimeout(
+      () => {
+        const recovery = deferredRecovery;
+        cancelRequest();
+        if (target.slow) focus(target.area, target.restore);
+        recovery?.();
+      },
+      target.slow ? 10_000 : 2000,
+    );
     schedule();
   };
   const onUserInput = () => {
@@ -513,7 +519,9 @@ export function startWorkspaceFocus(): () => void {
         // The panel of a thread in its own window is in that window.
         const threadRef = parseScopedThreadKey(threadKey);
         const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
-        requestWorkspaceFocus({ area: "panel" }, view?.document);
+        const surface = next.surfaces.find((candidate) => candidate.id === next.activeSurfaceId);
+        if (surface?.kind === "preview") requestBrowserFocus(view?.document);
+        else requestWorkspaceFocus({ area: "panel" }, view?.document);
       }
     }
   });
@@ -542,6 +550,15 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string, doc?: D
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Document) {
   focusRequestVersion++;
   controllerOf(doc)?.request(target);
+}
+
+/** Focuses the open browser's page, or its address bar while no page is loaded. */
+export function requestBrowserFocus(doc?: Document) {
+  // The server's Chrome can take seconds to start, and neither takes keys before that.
+  requestWorkspaceFocus(
+    { area: "panel", selector: "[data-browser-focus]:enabled", slow: true },
+    doc,
+  );
 }
 
 export function requestWorkspaceContentFocus(doc?: Document) {

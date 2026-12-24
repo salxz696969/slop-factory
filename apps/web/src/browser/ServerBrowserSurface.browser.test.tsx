@@ -122,6 +122,36 @@ describe("ServerBrowserSurface clipboard commands", () => {
   });
 });
 
+describe("ServerBrowserSurface app keys", () => {
+  it("keeps layout keys and Ctrl+J from the page and sends it every other key", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    input.focus();
+    for (const shortcut of [
+      "{Alt>}1{/Alt}",
+      "{Alt>}{0>}{/Alt}{/0}",
+      "{Control>}j{/Control}",
+      "{Control>}{Alt>}{ArrowLeft}{/Alt}{/Control}",
+    ]) {
+      mocks.sent.length = 0;
+      await userEvent.keyboard(shortcut);
+      const sent = keys().map((key) => key.key);
+      expect(
+        sent.filter((key) => key !== "Alt" && key !== "Control"),
+        shortcut,
+      ).toEqual([]);
+    }
+    mocks.sent.length = 0;
+    await userEvent.keyboard("1{Alt>}5{/Alt}{ArrowLeft}");
+    expect(
+      keys()
+        .filter((key) => key.key !== "Alt")
+        .map((key) => `${key.action} ${key.key}`),
+    ).toEqual(["down 1", "up 1", "down 5", "up 5", "down ArrowLeft", "up ArrowLeft"]);
+  });
+});
+
 describe("ServerBrowserSurface page copies without the async clipboard", () => {
   it("puts text the page copied on the clipboard over plain http", async () => {
     setup();
