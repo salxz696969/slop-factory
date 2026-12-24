@@ -124,6 +124,11 @@ the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read 
 has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
 returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
+## Now being worked on
+
+25 December, night 2: merging `cloud/rust-app`, the text size of Windows, the date of older messages,
+`--status-port` for the measuring, then what is left under "Known differences".
+
 ## Next
 
 The list of the job is done in a first form. What is left is under "Known differences", the most useful
