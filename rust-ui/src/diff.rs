@@ -287,9 +287,9 @@ mod tests {
 
     #[test]
     fn changed_words_are_marked() {
-        let marks = compare("let count = 5;", "let total = 5;").unwrap();
-        assert_eq!(marks, [vec![4..9], vec![4..9]]);
-        assert_eq!(compare("é = a", "é = a + b").unwrap()[1], [5..9]);
+        let marks = |old, new| compare(old, new).unwrap().map(|marks| format!("{marks:?}"));
+        assert_eq!(marks("let count = 5;", "let total = 5;"), ["[4..9]", "[4..9]"]);
+        assert_eq!(marks("é = a", "é = a + b"), ["[]", "[5..9]"]);
         assert!(compare("return x", "while other { }").is_none());
     }
 
