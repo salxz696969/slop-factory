@@ -10,7 +10,7 @@ From the top of this worktree, run this first. It tries each available version o
 node trial/measure.mjs --quick --missing trial/MISSING.md
 ```
 
-For a quick comparison with the owner working on the laptop, use `--headless` if the Chrome app windows should stay out of the way. Use the same choice for every comparison. Headless Chrome has different graphics and window costs.
+For a quick comparison with the owner working on the laptop, use `--headless` if the Chrome app windows should stay out of the way. Use the same choice for every comparison. Headless Chrome has different graphics and window costs, and it ignores the Windows text size that real windows follow, so use real windows for final numbers.
 
 Individual versions:
 
@@ -55,14 +55,14 @@ The reports are `measure.json` (including every sample, process ID, parent ID an
 
 [measure-versions.json](measure-versions.json) specifies the executable, arguments, per-process environment, port, ready URL and job role. The server, web and Chrome debug ports are 15071, 15072 and 15073 by default. All configured ports must be within 15000–15999; the tool checks availability and checks that the launched job owns the listening process before using it.
 
-| ID         | Programs                                                                                  | Ready and window observation                                                        |
-| ---------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| typescript | Node running `apps/server/src/bin.ts serve`, Vite through its development API, Chrome app | HTTP environment descriptor, Vite, then Chrome DevTools                             |
-| rust       | `rust/target/release/slop-factory-server.exe`, same Vite and Chrome                       | Same HTTP and UI observations                                                       |
-| electron   | Packed `trial/programs/electron/Slop Factory.exe`                                         | Descriptor placeholder, expected HTTP readiness and DevTools                        |
-| rust-only  | `trial/programs/rust-only/slop-factory.exe`                                               | Descriptor placeholder, expected HTTP readiness and native UI measurement endpoints |
+| ID         | Programs                                                                                  | Ready and window observation                                              |
+| ---------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| typescript | Node running `apps/server/src/bin.ts serve`, Vite through its development API, Chrome app | HTTP environment descriptor, Vite, then Chrome DevTools                   |
+| rust       | `rust/target/release/slop-factory-server.exe`, same Vite and Chrome                       | Same HTTP and UI observations                                             |
+| electron   | Packed `trial/programs/electron/Slop Factory.exe`                                         | Window with its own server, HTTP readiness and DevTools                   |
+| rust-only  | `trial/programs/rust-only/slop-factory.exe`                                               | Window with the server inside, HTTP readiness and its own `--status-port` |
 
-The last two have pending configurations. An absent executable is reported as **not there** with no measurements. An executable with a pending configuration is reported as **configuration pending**.
+The packed Electron app signs in with the token of its own bridge, and gets none of the development settings: `VITE_DEV_SERVER_URL` would switch it to development with a DevTools window. The Rust only app needs a build that knows `--status-port`. An absent executable is reported as **not there** with no measurements. An executable with a pending configuration is reported as **configuration pending**.
 
 To add a version, edit only its JSON entry. Specify its actual executable, args, data and profile options, loopback ports, environment and ready endpoint. Remove the `pending` description once those details are known and tested. The common environment supplies an isolated `T3CODE_HOME`, `T3CODE_PORT`, loopback host, temporary Windows home, temporary AppData, temporary directory, restricted PATH, provider homes, and Vite proxy settings. Process-specific `env` values are also accepted. The placeholders `{repo}`, `{app}`, `{installed}`, `{home}`, `{data}`, `{profile}`, `{node}`, `{chrome}`, `{chromeDir}`, `{origin}`, `{server}`, `{web}` and `{debug}` expand to paths, ports or an origin for the run.
 

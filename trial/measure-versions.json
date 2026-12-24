@@ -139,20 +139,20 @@
         "id": "desktop",
         "role": "window",
         "program": "{repo}/trial/programs/electron/Slop Factory.exe",
-        "args": ["--remote-debugging-port={debug}"],
+        "args": ["--data-dir={home}", "--port={server}", "--remote-debugging-port={debug}"],
         "env": { "T3CODE_HOME": "{home}" }
       }
     ],
     "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
     "ui": {
       "kind": "cdp",
+      "bearer": "window.desktopBridge.getLocalEnvironmentBearerToken()",
       "debug": "http://127.0.0.1:{debug}",
       "listSelector": "[data-thread-item]",
       "messageSelector": "[data-message-id]",
       "longSelector": "[data-thread-item$='bench-long']"
     },
-    "programSize": { "installation": ["{repo}/trial/programs/electron"] },
-    "pending": "Configure the packaged app's isolated data, port, backend PID and authenticated measurement interface."
+    "programSize": { "installation": ["{repo}/trial/programs/electron"] }
   },
   "rust-only": {
     "label": "Rust only",
@@ -163,7 +163,16 @@
         "id": "desktop",
         "role": "window",
         "program": "{repo}/trial/programs/rust-only/slop-factory.exe",
-        "args": ["--data-dir", "{data}", "--port", "{server}"]
+        "args": [
+          "--data-dir",
+          "{data}",
+          "--port",
+          "{server}",
+          "--state-dir",
+          "{home}/window",
+          "--status-port",
+          "{debug}"
+        ]
       }
     ],
     "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
@@ -171,9 +180,10 @@
       "kind": "http",
       "ready": "http://127.0.0.1:{debug}/list-visible",
       "open": "http://127.0.0.1:{debug}/open-long",
-      "state": "http://127.0.0.1:{debug}/long-visible"
+      "state": "http://127.0.0.1:{debug}/long-visible",
+      "session": "http://127.0.0.1:{debug}/session"
     },
     "programSize": { "installation": ["{repo}/trial/programs/rust-only"] },
-    "pending": "Configure the native app's isolated data, port and visible-state measurement interface."
+    "pending": "Needs a program that knows --status-port."
   }
 }
