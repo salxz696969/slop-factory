@@ -104,14 +104,15 @@ export async function startServer(side, append = false) {
       );
     return answers(server, "/.well-known/t3/environment");
   });
-  child.code = await until("a pairing link", () => {
-    const found = [
-      ...NodeFS.readFileSync(child.log, "utf8")
-        .slice(from)
-        .matchAll(/pair#token=([\w-]+)/g),
-    ];
-    return found.at(-1)?.[1];
-  });
+  child.code = await until(
+    "a pairing link",
+    () => {
+      // Counted in bytes, because the TypeScript server also prints a QR code.
+      const text = NodeFS.readFileSync(child.log).subarray(from).toString("utf8");
+      return [...text.matchAll(/pair#token=([\w-]+)/g)].at(-1)?.[1];
+    },
+    20_000,
+  );
   return child;
 }
 export async function cookieOf(side, code) {

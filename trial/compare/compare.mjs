@@ -7,7 +7,7 @@ import { root } from "./stage.mjs";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 // Made from a hash of other ids.
-const HASHED = /(?<=:)[\w-]{22}(?=$|[:"%])/g;
+const HASHED = /(?<=:|%3A|%253A)(?!provider)[\w-]{22}(?=$|[:"%])/g;
 const ID =
   /(?<=(?:provider-thread|provider-turn|provider-session|toolu|msg|rs|exec|patch|node|provider|effect|call)[:_-])[A-Za-z0-9]{20,24}\b/g;
 

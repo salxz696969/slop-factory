@@ -25,6 +25,11 @@ const KNOWN = [
   /button "Start voice input"/,
   /(Codex|Claude): (No limits reported|This account has no subscription limits)/,
 ];
+/** What threads of other steps, which run at the same time, put on the screen. */
+const NOISE = [
+  /text: "(Done|Failed|Stopped|Needs approval|Needs your input): /,
+  /button "[\w-]+( \d+ needs? your input)?"(: [\w-]+ \d+)?$/,
+];
 const shots = NodePath.join(root, "shots");
 export function tools(it, page = it.page) {
   const composer = page.locator("[contenteditable=true]").first();
@@ -88,18 +93,19 @@ export function tools(it, page = it.page) {
       await self.threads.getByRole("button", { name: "New thread" }).first().click();
       await page.waitForTimeout(300);
     },
-    async pickModel(name) {
-      await page
-        .getByRole("button", { name: /(Luna|Sol|Sonnet|Opus|Fable|Haiku).*(Low|Medium|High|Max)/ })
+    async pickModel(provider, model) {
+      const main = page.getByRole("main");
+      await main
+        .getByRole("button", { name: /, (Low|Medium|High|Max|Extra high)$/ })
         .first()
         .click();
-      await page.waitForTimeout(400);
       await page
-        .getByRole("option", { name })
-        .or(page.getByRole("menuitem", { name }))
-        .first()
+        .getByRole("toolbar", { name: "Providers" })
+        .getByRole("button", { name: provider, exact: true })
         .click();
-      await page.waitForTimeout(300);
+      await page.getByRole("option", { name: model }).first().click();
+      await page.keyboard.press("Escape");
+      await sleep(300);
     },
     async send(text) {
       await composer.click();
@@ -122,7 +128,9 @@ export async function report(stage) {
       continue;
     }
     const lines = lineDiff(look.text, other.text).filter(
-      (line) => !KNOWN.some((known) => known.test(line)),
+      (line) =>
+        !KNOWN.some((known) => known.test(line)) &&
+        (look.list || !NOISE.some((noise) => noise.test(line))),
     );
     const seen = await picture(
       page,
