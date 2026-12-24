@@ -1,5 +1,5 @@
 // The words of a message choose what the stand-in agents do: tools, approve, question, todo, slow,
-// error, limit, die, removal, rule, network, linger, refuse, deaf, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
+// error, limit, die, removal, rule, network, linger, refuse, deaf, propose, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
 import * as NodeFS from "node:fs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,6 +32,7 @@ export function choose(text) {
     "linger",
     "refuse",
     "deaf",
+    "propose",
   ]) {
     if (new RegExp(`\\b${name}\\b`).test(words)) return { name };
   }

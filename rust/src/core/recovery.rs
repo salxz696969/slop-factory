@@ -223,6 +223,7 @@ pub async fn recover(app: &App) -> Result<(), Failure> {
         })
         .await?;
     titles::left_over(app).await?;
+    super::rewind::left_over(app).await?;
     for turn in captures {
         runs::after(app, turn);
     }
@@ -259,11 +260,11 @@ async fn settle(app: &App, when: When) -> Result<usize, Failure> {
             // Nobody knows what a program did with work that was handed to it.
             tx.execute(
                 "UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', updated_at = ?1, completed_at = ?1, last_error = ?2
-                 WHERE status IN ('pending', 'running') AND effect_type NOT IN ('checkpoint.capture', ?3, ?4)
+                 WHERE status IN ('pending', 'running') AND effect_type NOT IN ('checkpoint.capture', ?3, ?4, ?5)
                    AND NOT (effect_type = 'provider-turn.start' AND EXISTS (
                      SELECT 1 FROM orchestration_v2_projection_runs r
                      WHERE r.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId') AND r.status = 'starting'))",
-                rusqlite::params![now, why, CONTINUE, titles::WORK],
+                rusqlite::params![now, why, CONTINUE, titles::WORK, super::rewind::WORK],
             )?;
             tx.execute(
                 "UPDATE orchestration_v2_effect_outbox SET status = 'pending', updated_at = ?1 WHERE status = 'running'",

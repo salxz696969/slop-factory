@@ -311,6 +311,22 @@ const checks = {
       value?.method === "thread/backgroundTerminals/terminate" && value.params.threadId === native;
     await until("the end of the command", () => heard(ended).length === 1);
   },
+  async planShowsWhileItIsWritten() {
+    const thread = new Thread("codex");
+    await thread.launch("propose", { interactionMode: "plan" });
+    const plan = () => thread.items("proposed_plan")[0];
+    const early = await until("the start of the plan", plan);
+    NodeAssert.equal(early.streaming, true);
+    NodeAssert.doesNotMatch(early.markdown, /done/);
+    await thread.finished(1);
+    NodeAssert.equal(thread.items("proposed_plan").length, 1);
+    NodeAssert.equal(plan().streaming, false);
+    NodeAssert.match(plan().markdown, /^# The plan[^]*- done$/);
+    const [stored, ...more] = thread.rows("plans");
+    NodeAssert.equal(more.length, 0);
+    NodeAssert.equal(stored.id, plan().planId);
+    NodeAssert.equal(stored.markdown, plan().markdown);
+  },
   async unreadMessageGetsItsOwnRun() {
     const thread = new Thread("codex");
     await thread.launch("stream 20 60");
@@ -446,6 +462,81 @@ const checks = {
       changed.map((one) => one.files.map((file) => file.path)),
       [[], ["standin.txt"]],
     );
+  },
+  goesBackToAnEarlierPoint: both(async (driver) => {
+    const { git, projectId } = await project(`back-${driver}`);
+    const thread = new Thread(driver, "full-access", projectId);
+    await thread.launch("the number is 41", {
+      workspaceStrategy: { type: "worktree", baseRef: "main" },
+    });
+    await thread.finished(1);
+    const folder = thread.rows("threads")[0].worktreePath;
+    const file = NodePath.join(folder, "standin.txt");
+    await thread.say("tools");
+    await thread.finished(2);
+    const points = await until("the snapshots", () => {
+      const all = thread.rows("checkpoints").filter((one) => one.status === "ready");
+      return (
+        all.length === 3 && all.toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope)
+      );
+    });
+    NodeAssert.ok(NodeFS.existsSync(file));
+    NodeFS.writeFileSync(NodePath.join(folder, "a.txt"), "changed by hand\n");
+    const back = { type: "checkpoint.rollback", scopeId: points[1].scopeId };
+    await refused(thread.command({ ...back, checkpointId: "nothing" }), /was not found/);
+    // Another thread in the same folder could lose its work.
+    const beside = new Thread(driver, "full-access", projectId);
+    await beside.launch("hello", {
+      workspaceStrategy: { type: "existing_worktree", worktreePath: folder },
+    });
+    await beside.finished(1);
+    const files = { ...back, checkpointId: points[1].id };
+    await refused(thread.command(files), /requires an isolated worktree/);
+    NodeAssert.ok(NodeFS.existsSync(file));
+    await beside.command({ type: "thread.delete" });
+    await thread.command(files);
+    await until("the way back", () => thread.runs()[1].status === "rolled_back");
+    NodeAssert.ok(!NodeFS.existsSync(file));
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(folder, "a.txt"), "utf8"), "a\n");
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    // The agent knows what was said before that point, and nothing of what was taken back.
+    await thread.say("which number");
+    const runs = await until("the next reply", () => {
+      const all = thread.runs();
+      return all.length === 3 && all[2].status === "completed" && all;
+    });
+    NodeAssert.deepEqual(
+      runs.map((run) => run.status),
+      ["completed", "rolled_back", "completed"],
+    );
+    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which number/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /tools/);
+    await until("the new snapshot", () =>
+      thread
+        .rows("checkpoints")
+        .some((one) => one.ordinalWithinScope === 3 && one.status === "ready"),
+    );
+    NodeAssert.equal(git("status", "--porcelain"), "");
+    // To the very start, with the files left alone.
+    NodeFS.writeFileSync(file, "mine");
+    await thread.command({ ...back, checkpointId: points[0].id, restoreFiles: false });
+    await until("the start", () => thread.runs().every((run) => run.status === "rolled_back"));
+    NodeAssert.equal(NodeFS.readFileSync(file, "utf8"), "mine");
+  }),
+  async sharedFoldersGoBackWithoutFiles() {
+    const { folder, projectId } = await project("shared");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("tools");
+    await thread.finished(1);
+    const start = await until("the snapshots", () => {
+      const all = thread.rows("checkpoints").filter((one) => one.status === "ready");
+      return all.length === 2 && all.find((one) => one.ordinalWithinScope === 0);
+    });
+    const back = { type: "checkpoint.rollback", scopeId: start.scopeId, checkpointId: start.id };
+    await refused(thread.command(back), /requires an isolated worktree/);
+    await thread.command({ ...back, restoreFiles: false });
+    await until("the way back", () => thread.runs()[0].status === "rolled_back");
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(folder, "standin.txt")));
   },
   filesOfAnAnswerArrive: both(async (driver) => {
     const thread = new Thread(driver);

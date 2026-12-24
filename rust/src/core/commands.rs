@@ -5,7 +5,7 @@ use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, get_of, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
-use super::{Core, fork, ids, prompt, titles};
+use super::{Core, fork, ids, prompt, rewind, titles};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
@@ -38,6 +38,8 @@ pub enum Then {
     CloseTerminals,
     /// Ends every terminal of the thread, busy or not, and forgets what they printed.
     DeleteTerminals,
+    /// Goes back to an earlier point, as the command with this id asked.
+    Rewind(String),
     Purge,
 }
 
@@ -363,6 +365,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 let thread = thread.to_owned();
                 tokio::task::spawn_blocking(move || terminals.close_on_settle(&thread));
             }
+            Then::Rewind(request) => rewind::carry_out(app, thread, &request),
             Then::DeleteTerminals => {
                 let terminals = app.shared::<crate::terminal::Terminals>();
                 let thread = thread.to_owned();
@@ -778,7 +781,8 @@ pub fn new_conversation(
     })
 }
 
-const KNOWN: [&str; 33] = [
+const KNOWN: [&str; 34] = [
+    "checkpoint.rollback",
     "thread.fork",
     "thread.merge_back",
     "thread.user-input.dismiss",
@@ -894,6 +898,7 @@ impl Deciding<'_> {
                     | "thread.pin"
                     | "queue.resume"
                     | "queued-run.start"
+                    | "checkpoint.rollback"
             )
         {
             return Ok(Err(format!("Thread {id} is archived.")));
@@ -904,6 +909,15 @@ impl Deciding<'_> {
         let now = json!(self.now);
         match kind {
             "message.dispatch" => return self.message(),
+            "checkpoint.rollback" => {
+                return Ok(match rewind::decide(self.tx, &self.thread, self.command)? {
+                    Ok((mut events, then)) => {
+                        self.events.append(&mut events);
+                        Ok(then)
+                    }
+                    Err(message) => Err(message),
+                });
+            }
             "thread.stop" => return self.stop(None, "Stopped by user", true),
             "run.interrupt" => {
                 let run = self.asked("runId").as_str().unwrap_or_default().to_owned();

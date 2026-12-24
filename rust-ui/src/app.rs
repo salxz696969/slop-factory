@@ -84,6 +84,7 @@ pub enum Topic {
         thread: String,
         text: String,
         files: Vec<Value>,
+        records: Vec<Value>,
     },
     /// Messages with these words, in all threads or in those of the open project.
     Search {
@@ -552,8 +553,8 @@ impl App {
                 }
                 self.message_sent(&draft, text, files, launch, outcome);
             }
-            (Some(Topic::Rewound { thread, text, files }), outcome) => match outcome {
-                Ok(_) => self.rewound(&thread, &text, files),
+            (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
+                Ok(_) => self.rewound(&thread, &text, files, records),
                 Err(problem) => self.say(format!("The thread did not go back. {problem}")),
             },
             (Some(Topic::Search { query, everywhere }), outcome) => self.hear_search(query, everywhere, outcome),
