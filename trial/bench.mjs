@@ -67,7 +67,7 @@ const LESS = {
   guestSharingEnabled: false,
   keepAwakeWhileAgentsWork: false,
   automaticGitFetchInterval: 0,
-  backgroundActivityProfile: "minimal",
+  backgroundActivityProfile: "battery-saver",
 };
 const OTHER_AGENTS = ["cursor", "grok", "opencode", "antigravity", "kiro", "pi", "muse", "fx"];
 const typescript = (base, port) => ({
@@ -224,11 +224,24 @@ async function launch(name, base) {
   return { child, port, begun, stop, alive, said: () => said };
 }
 
+/** Waits until a server has nothing more to do: 5 seconds in a row with hardly any CPU. */
+async function calm(server) {
+  let before = look(server.child.pid).server.cpu;
+  for (let quiet = 0, tries = 0; quiet < 5; tries++) {
+    if (tries > 300) throw new Error("The server is still busy after 5 minutes.");
+    await sleep(1_000);
+    const now = look(server.child.pid).server.cpu;
+    quiet = now - before < 100 ? quiet + 1 : 0;
+    before = now;
+  }
+}
+
 /** Signs in with the one-time link a server prints, as a browser does. */
 async function signIn(name, base) {
   const server = await launch(name, base);
   for (let tries = 0; ; tries++) {
     server.alive();
+    if (/using defaults/.test(server.said())) throw new Error(`${name} does not take its settings`);
     const credential = /token=([A-Za-z0-9]{8,})/.exec(server.said())?.[1];
     if (credential) {
       const origin = `http://127.0.0.1:${server.port}`;
@@ -239,8 +252,10 @@ async function signIn(name, base) {
       }).catch(() => undefined);
       if (answer?.ok) {
         const cookie = answer.headers.get("set-cookie").split(";")[0];
-        // The first start also looks for agents and tidies up, which later starts do not repeat.
+        // The first start also looks for agents, archives old threads and tidies up, which later
+        // starts do not repeat.
         await sleep(6_000);
+        await calm(server);
         await server.stop();
         return cookie;
       }
@@ -288,13 +303,18 @@ class Thread {
   }
   saw(item) {
     if (item.type === "assistant_message" && item.status === "completed") this.waiting?.(item.text);
+    if (item.type === "error") this.failed?.(item.failure?.message ?? item.title);
   }
   /** Sends a message and waits for the last word of the answer. */
   async say(text, last) {
     const begun = performance.now();
-    const done = new Promise((resolve) => {
+    let limit;
+    const done = new Promise((resolve, reject) => {
       this.waiting = (said) => said.trimEnd().endsWith(last) && resolve();
-    });
+      this.failed = (why) => reject(new Error(`No reply to "${text}": ${why}`));
+      limit = setTimeout(() => this.failed("nothing for a minute"), 60_000);
+    }).finally(() => clearTimeout(limit));
+    done.catch(() => {});
     const message = { messageId: uuid(), text, attachments: [] };
     if (!this.open) {
       this.open = true;

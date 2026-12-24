@@ -20,7 +20,8 @@ export async function connect(port, token) {
       const request = requests.get(String(frame.requestId));
       if (frame._tag === "Chunk") {
         for (const value of frame.values) request?.onValue?.(value);
-        if (++request.chunks % 4 === 0)
+        // Streams that are limited by their size want an answer to every part.
+        if (++request.chunks % 4 === 0 || request.tag === "terminal.attach")
           socket.send(JSON.stringify({ _tag: "Ack", requestId: frame.requestId }));
       } else if (frame._tag === "Exit") {
         requests.delete(String(frame.requestId));
@@ -38,7 +39,7 @@ export async function connect(port, token) {
     call: (tag, payload, onValue) =>
       new Promise((resolve, reject) => {
         const id = next++;
-        requests.set(String(id), { resolve, reject, onValue, chunks: 0 });
+        requests.set(String(id), { tag, resolve, reject, onValue, chunks: 0 });
         socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
       }),
   };
