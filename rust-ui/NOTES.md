@@ -68,8 +68,14 @@ deleted. The tool above was written after that; it refuses to start when it find
   Ctrl+Alt+N, Ctrl+Shift+S, Ctrl+Tab, Alt+Shift+1 to 4, Ctrl+arrows, Escape, Ctrl+Alt+P.
 - 24 December: the Windows program was started in Wine with its server inside: it signs in and takes typing.
 
+- 24 December: terminals (Ctrl+J), files, code, Markdown pages, pictures and changes beside the chat, with
+  Alt+0 to Alt+4 and Ctrl+Alt+arrows.
+
 ## Known differences in what is done
 
+- Files cannot be edited, and PDF files say that they are not shown. Changes have no choice of another
+  branch, no two columns, no words marked inside a line, no comments and no commits.
+- Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
   at the end of a shortened message, no fork and reply buttons below a reply, no editing of sent messages.
 - Attach, Speak, Settings, Usage, Activity and Search are drawn and do nothing yet.

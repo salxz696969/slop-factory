@@ -15,6 +15,12 @@ pub const COLUMN: f32 = 736.0;
 /// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
 
+/// Where the conversation and the message box are in their part of the window.
+pub fn column(area: Rect) -> (f32, f32) {
+    let width = (area.width() - 97.0).clamp(200.0, COLUMN);
+    (area.center().x - width / 2.0, width)
+}
+
 /// One line or block of the conversation. The numbers are places in the list of entries.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
@@ -426,8 +432,7 @@ impl App {
     /// The conversation in `area`. Only what is visible is drawn.
     pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
         let rows = rows(&self.conversation, &self.timeline.opened);
-        let width = (area.width() - 32.0).min(COLUMN);
-        let left = area.center().x - width / 2.0;
+        let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let scroll =

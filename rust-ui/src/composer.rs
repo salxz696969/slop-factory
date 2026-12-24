@@ -118,8 +118,7 @@ impl App {
     /// The message box in the lower part of the conversation, or in the middle for a new thread.
     /// Gives how much room it takes.
     pub fn composer(&mut self, ui: &mut Ui, area: Rect) -> f32 {
-        let width = (area.width() - 32.0).min(crate::timeline::COLUMN);
-        let left = area.center().x - width / 2.0;
+        let (left, width) = crate::timeline::column(area);
         let key = self.draft_key();
         let mut text = self.stored.drafts.get(&key).cloned().unwrap_or_default();
         let request = self.conversation.open_request().cloned();
@@ -193,7 +192,8 @@ impl App {
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             right = self.mode_button(ui, right, line, sm(TEXT).weight(500.0), 16.0);
         }
-        right = self.model_button(ui, right, line);
+        let ring = if self.open.is_some() { 66.0 } else { 0.0 };
+        right = self.model_button(ui, right, line, right - left - 45.0 - ring);
         self.context_ring(ui, right, line);
         if self.open.is_none() {
             self.draft_page(ui, area, frame);
@@ -308,9 +308,10 @@ impl App {
 
     fn launch(&mut self, text: &str, model: &ModelSelection, mode: &str) {
         let Some(project) = self.project_id() else { return };
+        let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
         let title: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
         let payload = json!({
-            "commandId": new_id(), "creationSource": "web", "threadId": new_id(), "projectId": project,
+            "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
             "interactionMode": "default", "workspaceStrategy": { "type": "root" },
             "initialMessage": { "messageId": new_id(), "text": text, "attachments": [] },
@@ -527,12 +528,13 @@ impl App {
         painter.line(arc, egui::Stroke::new(1.6, theme::SUCCESS));
     }
 
-    fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32) -> f32 {
+    fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         let choice = self.chosen_model();
         let painter = ui.painter().clone();
-        let name = sm(TEXT).weight(500.0).lay(&painter, short(&self.model_name(&choice)), 260.0);
         let effort = self.effort_name(&choice).unwrap_or_default();
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
+        let space = (room - 44.0 - effort.size().x).clamp(24.0, 260.0);
+        let name = sm(TEXT).weight(500.0).lay(&painter, short(&self.model_name(&choice)), space);
         let width = 31.0 + name.size().x + 4.0 + effort.size().x + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());

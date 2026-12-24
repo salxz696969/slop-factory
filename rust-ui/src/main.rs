@@ -8,14 +8,18 @@ mod bar;
 mod client;
 mod clock;
 mod composer;
+mod diff;
 mod highlight;
 mod inside;
 mod markdown;
 mod model;
+mod pictures;
 mod sidebar;
 mod stored;
+mod terminal;
 mod theme;
 mod timeline;
+mod viewers;
 
 use eframe::egui;
 use std::path::PathBuf;

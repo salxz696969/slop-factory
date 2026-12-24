@@ -1,0 +1,107 @@
+//! Pictures from the server: loaded beside the window, made smaller if they are very large.
+
+use eframe::egui::{self, ColorImage, TextureHandle};
+use std::collections::HashMap;
+use std::sync::mpsc;
+
+/// Larger pictures are made smaller, because each one is held in the memory of the graphics card.
+const MOST: u32 = 2048;
+const MOST_BYTES: u64 = 32 << 20;
+
+pub enum Picture {
+    Loading,
+    Ready(TextureHandle),
+    Broken(String),
+}
+
+type Loaded = (String, Result<ColorImage, String>);
+
+pub struct Pictures {
+    all: HashMap<String, Picture>,
+    send: mpsc::Sender<Loaded>,
+    receive: mpsc::Receiver<Loaded>,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        let (send, receive) = mpsc::channel();
+        Pictures { all: HashMap::new(), send, receive }
+    }
+}
+
+fn load(address: &str) -> Result<ColorImage, String> {
+    let mut answer = ureq::get(address).call().map_err(|_| "The picture could not be loaded.")?;
+    let bytes = answer.body_mut().with_config().limit(MOST_BYTES).read_to_vec();
+    let bytes = bytes.map_err(|_| "The picture is too large to show.")?;
+    decode(&bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    let unknown = |_| "This kind of picture cannot be shown.".to_owned();
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(512 << 20);
+    reader.limits(limits);
+    let reader = reader.with_guessed_format().map_err(|_| "The picture could not be read.")?;
+    let mut picture = reader.decode().map_err(unknown)?;
+    if picture.width() > MOST || picture.height() > MOST {
+        picture = picture.resize(MOST, MOST, image::imageops::FilterType::Triangle);
+    }
+    let picture = picture.into_rgba8();
+    let size = [picture.width() as usize, picture.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(size, picture.as_raw()))
+}
+
+impl Pictures {
+    pub fn get(&self, key: &str) -> Option<&Picture> {
+        self.all.get(key)
+    }
+
+    /// The address is being asked for, so that it is asked for once.
+    pub fn expect(&mut self, key: &str) {
+        self.all.insert(key.to_owned(), Picture::Loading);
+    }
+
+    pub fn fail(&mut self, key: &str, why: String) {
+        self.all.insert(key.to_owned(), Picture::Broken(why));
+    }
+
+    pub fn load(&mut self, ctx: &egui::Context, key: String, address: String) {
+        let (send, ctx) = (self.send.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = send.send((key, load(&address)));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn take_loaded(&mut self, ctx: &egui::Context) {
+        for (key, outcome) in self.receive.try_iter() {
+            let picture = match outcome {
+                Ok(image) => Picture::Ready(ctx.load_texture(&key, image, egui::TextureOptions::LINEAR)),
+                Err(why) => Picture::Broken(why),
+            };
+            self.all.insert(key, picture);
+        }
+    }
+
+    /// Gives the memory of all pictures back, when another thread is shown.
+    pub fn clear(&mut self) {
+        self.all.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_pictures_are_made_smaller_and_broken_ones_say_so() {
+        let mut bytes = Vec::new();
+        let large = image::DynamicImage::new_rgb8(4096, 1024);
+        large.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        assert_eq!(decode(&bytes).unwrap().resolution(), [2048, 512]);
+        assert!(decode(b"<svg onload=alert(1)>").is_err());
+    }
+}

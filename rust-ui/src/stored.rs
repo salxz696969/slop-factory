@@ -17,6 +17,8 @@ pub struct Stored {
     pub open: BTreeMap<String, String>,
     pub collapsed: BTreeSet<String>,
     pub sidebar_hidden: bool,
+    /// How wide the chat is beside a view.
+    pub chat_width: Option<f32>,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
     #[serde(skip)]

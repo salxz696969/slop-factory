@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::composer::{button, take_shortcut};
 use crate::model::{Group, Status};
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
+use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -233,6 +234,35 @@ impl App {
         };
         if pressed(ctrl, Key::B) {
             self.stored.sidebar_hidden = !self.stored.sidebar_hidden;
+        }
+        if pressed(ctrl, Key::J) {
+            self.toggle_terminals();
+        }
+        for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
+            if pressed(alt, key) {
+                self.toggle_view(view);
+            }
+        }
+        if pressed(alt, Key::Num0) && self.viewers.shown() {
+            self.viewers.full = !self.viewers.full;
+        }
+        if pressed(alt, Key::Num1) && self.conversation.open_request().is_none() {
+            self.viewers.full = false;
+            self.composer.focus = true;
+        }
+        if pressed(ctrl | alt, Key::B) && self.viewers.shown() {
+            self.viewers.tabs.clear();
+        }
+        for (key, step) in [(Key::ArrowLeft, 40.0), (Key::ArrowRight, -40.0)] {
+            if pressed(ctrl | alt, key) {
+                let width = self.stored.chat_width.unwrap_or(420.0) + step;
+                self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
+            }
+        }
+        for (key, step) in [(Key::ArrowUp, 40.0), (Key::ArrowDown, -40.0)] {
+            if pressed(ctrl | alt, key) {
+                self.terminals.height = (self.terminals.height + step).clamp(80.0, 700.0);
+            }
         }
         if pressed(ctrl | shift, Key::S) {
             self.settle_open();

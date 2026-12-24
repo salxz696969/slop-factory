@@ -5,8 +5,11 @@ use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::inside::Inside;
 use crate::model::{Conversation, Shell, Thread};
+use crate::pictures::Pictures;
 use crate::stored::Stored;
+use crate::terminal::Terminals;
 use crate::timeline::Timeline;
+use crate::viewers::{self, Viewers};
 use crate::{Options, Server, clock, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
@@ -27,6 +30,18 @@ pub enum Topic {
     Thread(String),
     /// One entry of the open thread with all that it holds.
     Item(String),
+    /// The terminals the server has, of all threads.
+    TerminalList,
+    OpenTerminal(String, String),
+    Terminal(String, String),
+    /// The entries of a folder, by its path in the project.
+    Folder(String),
+    Found(String),
+    File(String),
+    Picture(String),
+    Changes,
+    /// Nobody needs to know how this ended.
+    Quiet,
     /// A new thread, with the text of its first message.
     Launch(String),
     /// Something the person did. A failure must be said.
@@ -97,6 +112,15 @@ pub struct App {
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     room: f32,
+    pub terminals: Terminals,
+    /// Thread and number of each terminal the server has.
+    pub known_terminals: Vec<(String, String)>,
+    /// The number the next thread of each project will have.
+    pub next_threads: HashMap<String, String>,
+    pub viewers: Viewers,
+    /// The views of threads that are not on screen.
+    other_viewers: HashMap<String, Viewers>,
+    pub pictures: Pictures,
     pub renaming: Option<Renaming>,
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
@@ -141,6 +165,12 @@ impl App {
             composer: Composer::default(),
             all_done: false,
             room: 136.0,
+            terminals: Terminals::default(),
+            known_terminals: Vec::new(),
+            next_threads: HashMap::new(),
+            viewers: Viewers::default(),
+            other_viewers: HashMap::new(),
+            pictures: Pictures::default(),
             renaming: None,
             question: None,
             notice: None,
@@ -255,8 +285,43 @@ impl App {
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
         self.ask("subscribeServerConfig", json!({}), Topic::Config);
         self.ask("projects.ensureScratch", json!({}), Topic::Laptop);
+        self.ask("subscribeTerminalMetadata", json!({}), Topic::TerminalList);
         self.host_asked = 0;
         self.follow();
+        if self.terminals.shown {
+            self.reopen_terminals();
+        }
+    }
+
+    /// Ends the streams that are about something the screen does not show any more.
+    pub fn stop_topics(&mut self, matches: impl Fn(&Topic) -> bool) {
+        let ended: Vec<u64> = self.topics.iter().filter(|(_, topic)| matches(topic)).map(|(id, _)| *id).collect();
+        for id in ended {
+            self.topics.remove(&id);
+            if let Some(client) = &self.client {
+                client.cancel(id);
+            }
+        }
+    }
+
+    fn list_terminals(&mut self, value: &Value) {
+        let of = |it: &Value| {
+            let part = |name: &str| it[name].as_str().unwrap_or_default().to_owned();
+            (part("threadId"), part("terminalId"))
+        };
+        match value["type"].as_str() {
+            Some("snapshot") => {
+                self.known_terminals = value["terminals"].as_array().into_iter().flatten().map(of).collect();
+            }
+            Some("upsert") => {
+                let one = of(&value["terminal"]);
+                if !self.known_terminals.contains(&one) {
+                    self.known_terminals.push(one);
+                }
+            }
+            Some("remove") => self.known_terminals.retain(|known| *known != of(value)),
+            _ => {}
+        }
     }
 
     fn follow(&mut self) {
@@ -276,11 +341,19 @@ impl App {
                 values.into_iter().for_each(|value| self.shell.apply(value));
                 self.settle_tabs();
             }
+            Some(Topic::TerminalList) => values.iter().for_each(|value| self.list_terminals(value)),
+            Some(Topic::Terminal(owner, terminal)) => {
+                let (owner, terminal) = (owner.clone(), terminal.clone());
+                self.hear_terminal(&owner, &terminal, &values);
+            }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
+                let worked = self.conversation.live_run().is_some();
                 let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
                 if !fits {
                     self.follow();
+                } else if worked && self.conversation.live_run().is_none() {
+                    self.refresh_views();
                 }
             }
             _ => {}
@@ -322,6 +395,12 @@ impl App {
             (Some(Topic::Item(item)), outcome) => {
                 self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
             }
+            (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
+            (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
+            (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
+            (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
+            (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
+            (Some(Topic::Changes), outcome) => self.hear_changes(outcome),
             (Some(Topic::Launch(text)), outcome) => self.launched(text, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
@@ -377,6 +456,7 @@ impl App {
         if self.open.as_deref() == Some(id) {
             return;
         }
+        self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
@@ -385,11 +465,23 @@ impl App {
             self.stored.open.insert(thread.project_id.clone(), id.to_owned());
         }
         self.follow();
+        self.leave_terminals();
         self.visit();
+    }
+
+    /// Each thread has views of its own, as in the web app. The pictures are loaded again.
+    fn put_views_away(&mut self, next: Option<&str>) {
+        let views = next.and_then(|next| self.other_viewers.remove(next)).unwrap_or_default();
+        let old = std::mem::replace(&mut self.viewers, views);
+        if let Some(open) = self.open.clone().filter(|_| old.shown()) {
+            self.other_viewers.insert(open, old);
+        }
+        self.pictures.clear();
     }
 
     /// The page for a new thread.
     pub fn show_draft(&mut self) {
+        self.put_views_away(None);
         self.open = None;
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
@@ -398,6 +490,7 @@ impl App {
             self.stored.open.remove(&project);
         }
         self.follow();
+        self.leave_terminals();
     }
 
     /// Tells the server that the person has seen the open thread up to its last reply.
@@ -442,6 +535,16 @@ impl App {
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
         }
+    }
+
+    /// The edge between a view and the chat can be moved.
+    fn chat_edge(&mut self, ui: &mut Ui, chat: Rect) {
+        let edge = Rect::from_min_max(chat.min - egui::vec2(3.0, 0.0), pos2(chat.left() + 3.0, chat.bottom()));
+        let edge = ui.interact(edge, ui.scope_id().with("chat edge"), egui::Sense::drag());
+        if edge.dragged() {
+            self.stored.chat_width = Some((chat.width() - edge.drag_delta().x).clamp(280.0, 1200.0));
+        }
+        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
     /// What went wrong, in the lower middle for some seconds.
@@ -530,17 +633,43 @@ impl eframe::App for App {
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
-        let (header, content) = middle.split_top_bottom_at_y(middle.top() + HEADER);
+        let strip =
+            if self.terminals.shown { self.terminals.height.min(middle.height() - 200.0).max(60.0) } else { 0.0 };
+        let (middle, strip) = middle.split_top_bottom_at_y(middle.bottom() - strip);
+        let chat = if self.viewers.shown() {
+            let most = middle.width() - 260.0;
+            let width =
+                if self.viewers.full { 0.0 } else { self.stored.chat_width.unwrap_or(420.0).min(most).max(280.0) };
+            middle.split_left_right_at_x(middle.right() - width).1
+        } else {
+            middle
+        };
+        let views = middle.with_max_x(chat.left());
+        let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
+        self.pictures.take_loaded(ui.ctx());
         self.project_bar(ui, top);
         if side > 0.0 {
             self.sidebar(ui, left);
         }
-        self.header(ui, header);
-        let box_top = content.bottom() - self.room;
-        if self.open.is_some() {
-            self.timeline(ui, content.with_max_y(box_top));
+        if self.viewers.shown() {
+            self.view_panel(ui, views);
         }
-        self.room = self.composer(ui, content);
+        if chat.width() > 0.0 {
+            self.header(ui, header);
+            let box_top = content.bottom() - self.room;
+            if self.open.is_some() {
+                self.timeline(ui, content.with_max_y(box_top));
+            }
+            self.room = self.composer(ui, content);
+            if self.viewers.shown() {
+                viewers::border(ui, chat);
+                self.chat_edge(ui, chat);
+            }
+        }
+        self.footer(ui, bottom);
+        if self.terminals.shown {
+            self.terminal_strip(ui, strip);
+        }
         self.show_notice(ui, content);
         self.ask_question(ui);
         self.footer(ui, bottom);
