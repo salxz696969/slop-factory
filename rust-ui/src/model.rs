@@ -256,6 +256,19 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// The projects that were used last, at most eight.
+    pub fn recent_projects(&self) -> Vec<String> {
+        let mut latest: BTreeMap<&str, i64> = BTreeMap::new();
+        for thread in self.threads.values().filter(|thread| thread.deleted_at.is_none()) {
+            let used = thread.latest_user_message_at.or(thread.created_at).unwrap_or(0);
+            let known = latest.entry(&thread.project_id).or_insert(used);
+            *known = used.max(*known);
+        }
+        let mut projects: Vec<_> = latest.into_iter().collect();
+        projects.sort_by_key(|(_, used)| -used);
+        projects.into_iter().take(8).map(|(id, _)| id.to_owned()).collect()
+    }
+
     pub fn apply(&mut self, mut item: Value) {
         match item["kind"].as_str() {
             // The server sends projects again once it knows their repositories, without the threads.

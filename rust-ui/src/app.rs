@@ -423,7 +423,7 @@ impl App {
 
     fn configure(&mut self, mut value: Value) {
         match value["type"].as_str() {
-            Some("snapshot") => {
+            Some("snapshot" | "compactSnapshot") => {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
@@ -493,6 +493,9 @@ impl App {
     fn settle_tabs(&mut self) {
         if !self.shell.loaded {
             return;
+        }
+        if !std::mem::replace(&mut self.stored.started, true) && self.stored.tabs.is_empty() {
+            self.stored.tabs = self.shell.recent_projects();
         }
         let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
@@ -706,6 +709,9 @@ impl App {
                 .frame(egui::Frame::NONE)
                 .hint_text("http://127.0.0.1:13773/pair#token=…");
             let typed = ui.put(field.shrink2(egui::vec2(10.0, 8.0)), edit);
+            if ui.memory(|memory| memory.focused().is_none()) && !typed.lost_focus() {
+                typed.request_focus();
+            }
             go = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if answer.is_some() {
                 theme::sm(theme::MUTED).at(&painter, pos2(left, top + 124.0), "Connecting…");

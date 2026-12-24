@@ -14,6 +14,8 @@ pub struct Stored {
     /// The projects with a tab, in order. The laptop's tab is always there.
     pub tabs: Vec<String>,
     pub active: Option<String>,
+    /// The first start opens a tab for each project in use. After that the tabs are the person's.
+    pub started: bool,
     /// The thread each tab last showed.
     pub open: BTreeMap<String, String>,
     pub collapsed: BTreeSet<String>,
