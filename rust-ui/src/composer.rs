@@ -536,6 +536,13 @@ impl App {
             head = format!("{head} · {} of {}", self.composer.question + 1, questions.len());
         }
         xs(MUTED).at(&painter, pos2(left, panel.top() + 13.0), &head);
+        let cross = square(panel.right() - 41.0, panel.top() + 9.0, 24.0);
+        let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+        if cross.on_hover_text("Dismiss without an answer").clicked() {
+            let dismiss =
+                json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
+            self.command("The question was not dismissed", dismiss);
+        }
         painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
         let id = text_of(&question["id"]);
         let many = question["multiSelect"] == true;

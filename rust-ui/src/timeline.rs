@@ -199,14 +199,19 @@ fn turn(
     // A stopped run stays open until a newer one starts.
     let folds = !(stopped && is_newest);
     let split = answer.unwrap_or(rest.len());
-    let stays = |place: &usize| matches!(item(place).kind.as_str(), "error" | "system_notice" | "run_interrupt_result");
+    let stays = |place: &usize| {
+        matches!(item(place).kind.as_str(), "error" | "system_notice" | "run_interrupt_result" | "notification")
+    };
     let hidden: Vec<usize> = rest[..split].iter().filter(|place| !stays(place)).copied().collect();
     if folds && !hidden.is_empty() {
         let took = match (run.started_at.or(run.requested_at), run.completed_at) {
             (Some(start), Some(end)) => clock::took(end - start),
             _ => String::new(),
         };
-        let label = match (stopped || matches!(run.status.as_str(), "interrupted" | "cancelled"), took.is_empty()) {
+        // A turn that the end of the server cut off was not stopped by the person.
+        let cut_off = hidden.len() < split && !stopped && run.status == "cancelled";
+        let by_person = stopped || (matches!(run.status.as_str(), "interrupted" | "cancelled") && !cut_off);
+        let label = match (by_person, took.is_empty()) {
             (true, false) => format!("You stopped after {took}"),
             (true, true) => "You stopped this response".into(),
             (false, false) => format!("Worked for {took}"),
@@ -359,6 +364,7 @@ fn describe(item: &Item, root: &str) -> (Icon, String) {
         "run_interrupt_result" => (icons::CIRCLE_STOP, "Run interrupted".into()),
         "compaction" => (icons::ZAP, if item.is_running() { "Compacting context" } else { "Context compacted" }.into()),
         "system_notice" => (icons::CIRCLE_ALERT, first_line(item.field("message"))),
+        "notification" => (icons::FACTORY, item.field("summary").to_owned()),
         "proposed_plan" => (icons::CHECK, "Proposed plan".into()),
         "fork" => (icons::GIT_FORK, "Thread forked".into()),
         "thread_created" => (icons::ZAP, "Thread created".into()),
@@ -872,10 +878,21 @@ impl App {
     ) -> bool {
         let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
         let painter = ui.painter();
-        let color = if response.hovered() { TEXT } else { MUTED };
-        icon.at(painter, rect.min + vec2(6.0, 5.6), 16.0, tint(color, 0.7));
+        let color = match icon {
+            icons::CIRCLE_ALERT => theme::WARNING_TEXT,
+            icons::FACTORY => TEXT,
+            _ if response.hovered() => TEXT,
+            _ => MUTED,
+        };
+        icon.at(
+            painter,
+            rect.min + vec2(6.0, 5.6),
+            16.0,
+            tint(color, if icon == icons::CIRCLE_ALERT { 1.0 } else { 0.7 }),
+        );
         let line = rect.min + vec2(32.0, 2.6);
-        let end = body(color).within(painter, line, text, rect.width() - 130.0);
+        let weight = if icon == icons::CIRCLE_ALERT { 500.0 } else { 400.0 };
+        let end = body(color).weight(weight).within(painter, line, text, rect.width() - 130.0);
         if let Some(answer) = answer {
             let room = rect.width() - 140.0 - end;
             body(if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT }).within(
