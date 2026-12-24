@@ -51,7 +51,6 @@ import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activit
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
-import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
@@ -1156,27 +1155,6 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@t3tools/client-runtime/state/thread-list";
-
-/**
- * Keys the old per-project sidebar saved folder open state under, most
- * specific first, for `resolveProjectExpanded`. Boring folders read and write
- * the same keys, so a legacy user's closed folders stay closed after regrouping.
- */
-export function sidebarFolderExpansionKeys(group: {
-  readonly projectKey: string;
-  readonly memberProjects: ReadonlyArray<{
-    readonly physicalProjectKey: string;
-    readonly workspaceRoot: string;
-  }>;
-}): string[] {
-  return [
-    group.projectKey,
-    ...group.memberProjects.map((member) => member.physicalProjectKey),
-    ...group.memberProjects.map((member) => legacyProjectCwdPreferenceKey(member.workspaceRoot)),
-  ];
-}
-
 /**
  * Boring sidebar folders. Folders follow `groups` order and threads keep their
  * input order. A project with no threads gets a folder only when `keepEmpty` says so.
@@ -1513,7 +1491,7 @@ export function sortScopedProjectsForSidebar<
   );
 }
 
-export interface ThreadGroupDestination {
+interface ThreadGroupDestination {
   readonly projectRef: ScopedProjectRef;
   readonly projectLabel: string;
   /** The machine's name, when the destinations are on more than one machine. */

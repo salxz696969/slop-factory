@@ -1,17 +1,13 @@
 import {
   repositoryGroupingKeyOf,
-  type EnvironmentId,
   type ModelSelection,
-  type PullRequestLinkedThreadsResult,
   type RepositoryIdentity,
   type ServerProvider,
   type ThreadLinkedPullRequest,
-  type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
-import type { AsyncResult } from "effect/reactivity";
 import type {
   NewThreadLink,
   PromptLinkPullRequest,
@@ -101,7 +97,7 @@ function readRepository(value: string): PromptLinkRepository | null {
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
+const promptLinkSourceControl: PromptLinkSourceControl = {
   repository: readRepository,
   pullRequest: (value) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
@@ -181,27 +177,6 @@ export function findPromptLinkPullRequestThread<
     if (linked) latest = thread;
   }
   return latest;
-}
-
-/**
- * The first open thread from per-environment pull request lookups, in the order given, once
- * every lookup before it has answered. `null` when none has one; `undefined` until then.
- */
-export function pickPromptLinkPullRequestThread(
-  lookups: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly result: AsyncResult.AsyncResult<PullRequestLinkedThreadsResult, unknown>;
-  }>,
-): { readonly environmentId: EnvironmentId; readonly id: ThreadId } | null | undefined {
-  for (const { environmentId, result } of lookups) {
-    if (result._tag === "Initial" || result.waiting) return undefined;
-    const thread =
-      result._tag === "Success"
-        ? result.value.threads.find((candidate) => candidate.archivedAt === null)
-        : undefined;
-    if (thread !== undefined) return { environmentId, id: thread.id };
-  }
-  return null;
 }
 
 const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };

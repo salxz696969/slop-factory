@@ -2,11 +2,8 @@ import {
   MAX_SCRIPT_ID_LENGTH,
   SCRIPT_RUN_COMMAND_PATTERN,
   type KeybindingCommand,
-  type ProjectId,
   type ProjectScript,
-  type ServerSettings,
 } from "@t3tools/contracts";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
@@ -86,20 +83,6 @@ export function projectScriptIdFromCommand(command: string): string | null {
   return trimmed.slice(SCRIPT_RUN_PREFIX.literal.length, -SCRIPT_RUN_SUFFIX.literal.length);
 }
 
-/** Shortcuts are keyed by script id per environment, so new ids must avoid every project's. */
-export function projectScriptIdsInEnvironment(
-  settings: ServerSettings,
-  environmentProjects: ReadonlyArray<{ id: ProjectId; scripts: readonly ProjectScript[] }>,
-): string[] {
-  return [
-    ...settings.defaultProjectScripts,
-    ...Object.values(settings.projectSettingsOverrides).flatMap(
-      (entry) => entry.defaultProjectScripts ?? [],
-    ),
-    ...environmentProjects.flatMap((project) => resolveProjectScripts(settings, project)),
-  ].map((script) => script.id);
-}
-
 export function nextProjectScriptId(name: string, existingIds: Iterable<string>): string {
   const taken = new Set(Array.from(existingIds));
   const baseId = normalizeScriptId(name);
@@ -119,9 +102,4 @@ export function nextProjectScriptId(name: string, existingIds: Iterable<string>)
   }
 
   return `${baseId}-${Date.now()}`.slice(0, MAX_SCRIPT_ID_LENGTH);
-}
-
-export function primaryProjectScript(scripts: ReadonlyArray<ProjectScript>): ProjectScript | null {
-  const regular = scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle);
-  return regular ?? scripts.find((script) => !script.runOnSettle) ?? null;
 }

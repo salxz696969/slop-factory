@@ -251,7 +251,7 @@ function resolveAppearance(value: Record<string, unknown>, canvas: VsCodeRgb): T
   return relativeLuminance(canvas) < 0.179 ? "dark" : "light";
 }
 
-export function humanizeThemeName(raw: string): string {
+function humanizeThemeName(raw: string): string {
   const trimmed = raw.trim();
   if (/\s/.test(trimmed) || !/[-_.]/.test(trimmed)) return trimmed;
   return trimmed

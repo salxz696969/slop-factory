@@ -166,7 +166,7 @@ export function UsageModelDialog({
   );
 }
 
-export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
+function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
   const locale = useLocale();
   return (
     <span className="text-xs text-muted-foreground">

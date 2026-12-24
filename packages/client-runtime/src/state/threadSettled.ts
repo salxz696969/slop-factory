@@ -324,7 +324,7 @@ function snoozePresetLabel(setting: SnoozePresetSetting, daysAhead: number, reso
   return resolve(daysAhead === 7 ? NEXT_WEEKDAY_LABELS[setting.day] : WEEKDAY_LABELS[setting.day]);
 }
 
-export function snoozePresetId(setting: SnoozePresetSetting): string {
+function snoozePresetId(setting: SnoozePresetSetting): string {
   return setting.kind === "after"
     ? `after:${setting.minutes}`
     : `at:${setting.day}:${setting.time}`;

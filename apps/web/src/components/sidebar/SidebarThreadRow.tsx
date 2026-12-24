@@ -216,7 +216,7 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
     : formatCompactRelativeTime(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
 }
 
-export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
+function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
   return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
@@ -621,9 +621,9 @@ export function sidebarCardHeightRem(input: {
  * writes it in the commit that moves it, so the group moves in one frame. On the list, each move
  * would restyle every row.
  */
-export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
-export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
-export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
+const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
+const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
+const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
 // Takes the row's props rather than a render function: a closure from the
 // sidebar body is new on every sidebar render, which rebuilt the bag and
@@ -720,7 +720,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockFilledIcon,
 } as const;
 
-export function TopStatusIcon(props: {
+function TopStatusIcon(props: {
   icon: keyof typeof TOP_STATUS_ICONS;
   className?: string | undefined;
 }) {
@@ -732,7 +732,7 @@ export function TopStatusIcon(props: {
 }
 
 /** A thread's status as rows show it: label, icon and color. Null when there is nothing to show. */
-export function resolveThreadStatusPresentation(
+function resolveThreadStatusPresentation(
   gt: ReturnType<typeof useGT>,
   input: {
     readonly status: ThreadListStatus;

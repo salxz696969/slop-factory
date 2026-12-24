@@ -327,10 +327,6 @@ export function editAutoSettleDaysField(
   return { ...field, draft, dirty: true };
 }
 
-export function cancelAutoSettleDaysField(field: AutoSettleDaysField): AutoSettleDaysField {
-  return { ...field, draft: String(field.pending ?? field.saved), dirty: false };
-}
-
 export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
   readonly field: AutoSettleDaysField;
   readonly submit: number | null;
@@ -349,12 +345,4 @@ export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
   // and fail on another, and retyping the number is how it is retried.
   if (!field.dirty || days === field.pending) return { field: settled, submit: null };
   return { field: { ...settled, pending: days, revision: field.revision + 1 }, submit: days };
-}
-
-export function failAutoSettleDaysField(
-  field: AutoSettleDaysField,
-  revision: number,
-): AutoSettleDaysField {
-  if (field.revision !== revision) return field;
-  return { ...field, pending: null, draft: field.dirty ? field.draft : String(field.saved) };
 }

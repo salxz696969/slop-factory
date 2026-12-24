@@ -59,15 +59,6 @@ const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
   });
 
 /**
- * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
- * a second account of the same agent, such as `codex-work`, is set up in Settings instead.
- */
-export const welcomeGuidesInstance = (
-  allowed: ReadonlyArray<ServerProvider>,
-  instanceId: ProviderInstanceId,
-) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
-
-/**
  * Splits allowed providers into first-class agents (each driver's default instance, else its
  * first), other agents already on the computer, and agents to add. Other groups sort by state,
  * then name. Agents still being checked go with the ones to add, so a slow check drops none.

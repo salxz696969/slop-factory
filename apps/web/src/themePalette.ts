@@ -12,7 +12,6 @@ import {
   formatThemeColorNumber,
   getDefaultThemeColors,
   getStandardThemeColors,
-  isThemeColor,
   mixThemeRgbColors,
   parseThemeColor,
   solveOklchLightness,
@@ -37,7 +36,6 @@ import {
   parseThemeCollection,
   parseThemeFile as parseSharedThemeFile,
   parseThemeSyntax,
-  renameTheme as renameSharedTheme,
   THEME_FILE_VERSION,
   type ThemeFile,
 } from "@t3tools/shared/themeFile";
@@ -75,15 +73,13 @@ import { applyThemeCss } from "./themeCss";
 import { SLOP_DARK_THEME } from "./slopDarkTheme";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 export {
   createVividThemeColors,
   getStandardThemeColors,
-  isThemeColor,
   themeColorToHex,
   toCanonicalThemeColor,
-  updateThemeColorFamily,
 } from "@t3tools/shared/themeColors";
 export {
   getThemeColorsForMode,
@@ -761,7 +757,7 @@ export function removeCustomTheme(themeId: string): void {
   removeCustomThemes([themeId]);
 }
 
-export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
+function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
   const removedIds = new Set(themeIds);
   if (removedIds.size === 0) return;
   const library = getWritableCustomThemeLibrary();
@@ -780,11 +776,6 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
 
 export function parseThemeFile(value: unknown, resolve?: MessageResolver): ThemeDefinition {
   return parseSharedThemeFile(value, resolve);
-}
-
-/** A copy of `theme` under `name` and the id it derives. The collection stays behind. */
-export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefinition {
-  return renameSharedTheme(theme, name);
 }
 
 function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {
@@ -808,35 +799,7 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
   return `${JSON.stringify(file, null, 2)}\n`;
 }
 
-export function getThemeColorVariable(role: ThemeColorRole): string {
-  return APP_THEME_VARIABLES[role];
-}
-
 export const THEME_PREVIEW_ID = "__preview";
-
-/** Callers must restore the stored theme with refreshTheme when the draft closes. */
-export function applyThemeColorPreview(
-  colors: ThemeColors,
-  appearance: ThemeAppearance,
-  syntax: ThemeDefinition["syntax"],
-  css?: string,
-): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  if (!root?.style) return;
-
-  root.dataset.themeId = THEME_PREVIEW_ID;
-  root.classList.toggle("dark", appearance === "dark");
-  for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
-    if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
-  }
-  applyContextChipVariables(root, colors);
-  applyThemeCss(css);
-  // A draft has no published wallpaper, so the stored theme's must not show under it.
-  applyThemeBackground(undefined);
-  setAppliedThemeSyntax(syntax);
-  setThemePreviewAppearance(appearance);
-}
 
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
   if (typeof document === "undefined") return;

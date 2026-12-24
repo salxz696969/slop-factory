@@ -186,13 +186,6 @@ export function immediateThreadRelationships(
   return rows;
 }
 
-export function isParentThreadRelationship(
-  edge: ThreadRelationshipEdge,
-  currentThreadId: ThreadId,
-): boolean {
-  return edge.kind !== "transfer" && edge.targetThreadId === currentThreadId;
-}
-
 export function threadRelationshipRowStatus(
   graph: ThreadRelationshipGraph,
   row: Pick<ThreadRelationshipWalkRow, "threadId" | "edge">,
@@ -202,41 +195,4 @@ export function threadRelationshipRowStatus(
   }
   const thread = graph.nodes.get(row.threadId)?.thread;
   return thread?.activityRunStatus ?? thread?.status ?? null;
-}
-
-function threadCreatedAtMillis(node: ThreadRelationshipNode | undefined): number | null {
-  const createdAt: unknown = node?.thread?.createdAt;
-  if (!DateTime.isDateTime(createdAt)) return null;
-  const millis = DateTime.toEpochMillis(createdAt);
-  return Number.isFinite(millis) ? millis : null;
-}
-
-/**
- * Web pins the parent and distinct merge-back target before newest-created-first ordering.
- * Mobile does not share this exception; do not reuse it as the canonical relationship order.
- */
-export function orderWebThreadLineageRows(input: {
-  readonly graph: ThreadRelationshipGraph;
-  readonly rows: ReadonlyArray<ThreadRelationshipWalkRow>;
-  readonly currentThreadId: ThreadId;
-  readonly mergeTargetThreadId: ThreadId | null;
-}): ReadonlyArray<ThreadRelationshipWalkRow> {
-  const pinRank = (row: ThreadRelationshipWalkRow): number => {
-    if (isParentThreadRelationship(row.edge, input.currentThreadId)) return 0;
-    if (row.threadId === input.mergeTargetThreadId) return 1;
-    return 2;
-  };
-
-  return [...input.rows].sort((left, right) => {
-    const rankDelta = pinRank(left) - pinRank(right);
-    if (rankDelta !== 0) return rankDelta;
-    const leftCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(left.threadId));
-    const rightCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(right.threadId));
-    if (leftCreatedAt !== rightCreatedAt) {
-      if (leftCreatedAt === null) return 1;
-      if (rightCreatedAt === null) return -1;
-      return rightCreatedAt - leftCreatedAt;
-    }
-    return left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0;
-  });
 }

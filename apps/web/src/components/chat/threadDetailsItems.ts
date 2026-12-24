@@ -90,7 +90,7 @@ export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibi
 
 // The card's movable blocks. A block in a group shares one section with group neighbors next to it.
 // Ids are stored in client settings, so never rename one.
-export const THREAD_DETAILS_BLOCKS = [
+const THREAD_DETAILS_BLOCKS = [
   { id: "environment", group: "workspace", label: msg("Environment") },
   { id: "workspace", group: "workspace", label: msg("Local checkout or worktree") },
   { id: "openIn", group: "workspace", label: msg("Open in editor") },

@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 
-export const SIDEBAR_STATUS_GROUP_IDS = ["input", "working", "done"] as const;
+const SIDEBAR_STATUS_GROUP_IDS = ["input", "working", "done"] as const;
 export type SidebarStatusGroupId = (typeof SIDEBAR_STATUS_GROUP_IDS)[number];
 
 export interface SidebarStatusGroup {

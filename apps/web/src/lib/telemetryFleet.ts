@@ -67,15 +67,6 @@ const primaryLockStateAtom = Atom.make((get): PrimaryTelemetryLock | null | unde
   return host.status.lockedBy === undefined ? null : { ...host, status: host.status };
 }).pipe(Atom.withLabel("web-primary-telemetry-lock-state"));
 
-/**
- * This device's own computer, when an environment variable or a managed policy locks its level.
- * The lock is that computer's, so it is never saved as this device's choice and never spreads to
- * other computers.
- */
-export const primaryTelemetryLockAtom = Atom.make(
-  (get): PrimaryTelemetryLock | null => get(primaryLockStateAtom) ?? null,
-).pipe(Atom.withLabel("web-primary-telemetry-lock"));
-
 // The lock level from the last session, for the time before the own computer reports again: a
 // saved remote computer can connect first. Storage can be blocked, which only drops this.
 const LOCK_TIER_KEY = "t3code:telemetry-primary-lock";

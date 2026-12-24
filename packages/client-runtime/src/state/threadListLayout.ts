@@ -471,7 +471,7 @@ export function getThreadListOrderedSection(input: {
 export type ThreadListVariant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
-export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
+const PROJECT_FOLDER_PREVIEW_COUNT = 6;
 
 export interface ThreadListProjectFolders {
   readonly groups: ReadonlyArray<{
@@ -493,7 +493,7 @@ export interface ThreadListProjectFolder {
   readonly canShowLess: boolean;
 }
 
-export function resolveProjectFolderDot(
+function resolveProjectFolderDot(
   threads: ReadonlyArray<ThreadListRowStatusInput>,
 ): ProjectFolderDot | null {
   let hasFailed = false;
