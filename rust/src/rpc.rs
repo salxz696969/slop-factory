@@ -2,7 +2,7 @@
 
 use crate::auth::Session;
 use crate::db::Failure;
-use crate::{App, files, review, shell, thread};
+use crate::{App, extra, files, review, shell, thread};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -243,7 +243,6 @@ fn required_scope(method: &str) -> Option<&'static str> {
         | "server.getProviderRuntimeModeLimits"
         | "server.reportClientActivity"
         | "peerLinks.names"
-        | "orchestration.getOlderSettledThreads"
         | "orchestration.getTurnItem"
         | "orchestration.subscribePromptSuggestion"
         | "orchestration.subscribeShell"
@@ -259,6 +258,18 @@ async fn handle(
     payload: Value,
     reply: &Reply,
 ) -> Result<String, Value> {
+    let call = extra::Call {
+        app,
+        session,
+        method,
+        payload: &payload,
+    };
+    if let Some(outcome) = extra::answer(call).await {
+        return outcome.unwrap_or_else(|error| {
+            eprintln!("{method} failed: {error}");
+            Err(defect("The Rust server could not answer this request."))
+        });
+    }
     let Some(scope) = required_scope(method) else {
         return Err(defect("The Rust server does not do this yet."));
     };
@@ -293,10 +304,6 @@ async fn run(app: &App, session: &Session, method: &str, payload: Value, reply: 
                 .read(move |connection| thread::turn_item(connection, &thread_id, &item_id))
                 .await?;
             item.unwrap_or_else(|| "null".to_owned())
-        }
-        "orchestration.getOlderSettledThreads" => {
-            let sequence = app.db.read(thread::snapshot_sequence).await?;
-            json!({ "snapshotSequence": sequence, "threads": [], "counts": [] }).to_string()
         }
         "orchestration.dispatchCommand" => {
             return Ok(Err(failed(json!({

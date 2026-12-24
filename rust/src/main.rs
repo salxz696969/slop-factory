@@ -3,6 +3,7 @@
 mod auth;
 mod config;
 mod db;
+mod extra;
 mod files;
 mod live;
 mod review;
@@ -210,6 +211,7 @@ async fn start() -> Result<(), Failure> {
             get(history),
         )
         .route("/ws", get(socket))
+        .merge(extra::routes())
         .fallback(missing)
         .with_state(app);
     // Only this computer can connect, whatever the options say.
