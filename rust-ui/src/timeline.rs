@@ -138,7 +138,8 @@ pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
             end += 1;
         }
         let entries = &shown[at..end];
-        let run = run.and_then(|id| open.runs.get(&id));
+        let old = run.as_ref().filter(|id| !open.runs.contains_key(*id)).and_then(|id| old_run(open, id, entries));
+        let run = run.and_then(|id| open.runs.get(&id)).or(old.as_ref());
         turn(open, run, newest, entries, opened, &mut rows);
         at = end;
     }
@@ -149,6 +150,21 @@ pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
         rows.push(Row::Queue);
     }
     rows
+}
+
+/// Older pages of a conversation come without their runs, so what is known of one is in its entries.
+fn old_run(open: &Conversation, id: &str, entries: &[usize]) -> Option<Run> {
+    let items = || entries.iter().map(|place| &open.items[*place]);
+    if items().any(|item| item.is_running() || item.streaming) {
+        return None;
+    }
+    Some(Run {
+        id: id.to_owned(),
+        status: "completed".into(),
+        started_at: items().filter_map(|item| item.started_at).min(),
+        completed_at: items().filter_map(|item| item.completed_at).max(),
+        ..Run::default()
+    })
 }
 
 fn turn(
@@ -1056,6 +1072,18 @@ mod tests {
         let all = rows(&open, &opened);
         assert_eq!(all[2], Row::Entry { item: 2, inset: false });
         assert!(matches!(&all[3], Row::Group { items, .. } if items == &[3, 4]));
+    }
+
+    #[test]
+    fn turns_of_older_pages_fold_too() {
+        let mut open = tools("completed");
+        open.runs.clear();
+        for (place, item) in open.items.iter_mut().enumerate() {
+            (item.started_at, item.completed_at) = (Some(place as i64 * 1000), Some(place as i64 * 1000 + 500));
+        }
+        let all = rows(&open, &HashSet::new());
+        assert!(matches!(&all[1], Row::Fold { label, open: false, .. } if label == "Worked for 5.5s"), "{all:?}");
+        assert_eq!(all.len(), 4);
     }
 
     #[test]
