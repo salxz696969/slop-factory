@@ -1,7 +1,8 @@
 //! The accounts of Claude and Codex: whether their programs are there and signed in, and which
 //! models they offer. The other agents of the original are not here, so they are not listed.
 
-use super::claude::account;
+use super::accounts::{self, Account};
+use super::models;
 use super::program::{self, Output, Program};
 use super::runs::text;
 use super::turn::merge;
@@ -15,27 +16,12 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-/// Both made from what the original server says.
+/// Made from what the original server says.
 static CAPABILITIES: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("capabilities.json")).expect("valid JSON"));
-static CLAUDE_MODELS: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("claude-models.json")).expect("valid JSON"));
-
-const DRIVERS: [(&str, &str, &str); 2] = [
-    ("codex", "Codex", ".codex"),
-    ("claudeAgent", "Claude", ".claude"),
-];
 
 pub fn capabilities(driver: &str) -> Value {
     CAPABILITIES[driver].clone()
-}
-
-/// The kind of agent behind an account. Only the two built-in accounts are here.
-pub fn driver_of(instance: &str) -> Option<&'static str> {
-    DRIVERS
-        .iter()
-        .map(|(driver, ..)| *driver)
-        .find(|driver| *driver == instance)
 }
 
 #[derive(Default)]
@@ -70,7 +56,8 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
 /// Looks at both programs and tells the open windows.
 pub async fn refresh(app: &App) {
     let core = app.shared::<super::Core>();
-    let looks = DRIVERS.map(|(driver, name, home)| look(app, driver, name, home));
+    let accounts = accounts::all(&app.settings.get());
+    let looks = accounts.iter().map(|account| look(app, account));
     let found = futures_util::future::join_all(looks).await;
     let changed = {
         let mut seen = core
@@ -89,23 +76,22 @@ pub async fn refresh(app: &App) {
     }
 }
 
-async fn look(app: &App, driver: &str, name: &str, home: &str) -> Value {
-    let settings = app.settings.get();
-    let instance = &settings["providerInstances"][driver];
-    let own = account(app, driver, driver);
-    let enabled = instance["enabled"] != false && own["enabled"] != false;
-    let folder = own["homePath"]
-        .as_str()
-        .filter(|path| !path.trim().is_empty())
-        .map_or_else(
-            || std::env::home_dir().unwrap_or_default().join(home),
-            Into::into,
-        );
+async fn look(app: &App, account: &Account) -> Value {
+    let (driver, enabled) = (account.driver, account.enabled);
+    let home = if driver == "codex" {
+        ".codex"
+    } else {
+        ".claude"
+    };
+    let folder = account
+        .home
+        .clone()
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(home));
     let group = if driver == "codex" { "codex" } else { "claude" };
     let mut out = json!({
-        "instanceId": driver,
+        "instanceId": account.id,
         "driver": driver,
-        "displayName": instance["displayName"].as_str().unwrap_or(name),
+        "displayName": account.name,
         "continuation": { "groupKey": format!("{group}:home:{}", folder.display()) },
         "showInteractionModeToggle": true,
         "reportsContextWindow": true,
@@ -117,35 +103,26 @@ async fn look(app: &App, driver: &str, name: &str, home: &str) -> Value {
         "status": "disabled",
         "auth": { "status": "unknown" },
         "checkedAt": time::now(),
-        "models": if driver == "claudeAgent" { CLAUDE_MODELS["models"].clone() } else { json!([]) },
+        "models": models_of(account, None, &[]),
         "slashCommands": [{ "name": "compact", "description": "Summarize the conversation and reduce context usage" }],
         "skills": [],
     });
     if !enabled {
         return out;
     }
-    let default = if driver == "codex" { "codex" } else { "claude" };
-    let binary = own["binaryPath"]
-        .as_str()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .unwrap_or(default);
-    let Some(program) = program::find(binary) else {
-        merge(
-            &mut out,
-            &json!({
-                "status": "error",
-                "message": format!("{name} CLI (`{default}`) is not installed or not on PATH."),
-            }),
-        );
-        return out;
+    let program = match account.program() {
+        Ok(program) => program,
+        Err(message) => {
+            merge(&mut out, &json!({ "status": "error", "message": message }));
+            return out;
+        }
     };
     out["installed"] = json!(true);
     let looked = tokio::time::timeout(Duration::from_secs(20), async {
         if driver == "codex" {
-            codex(&program, &own).await
+            codex(&program, account).await
         } else {
-            claude(&program, &own, &app.identity.data_dir).await
+            claude(&program, account, &app.identity.data_dir).await
         }
     })
     .await;
@@ -157,15 +134,35 @@ async fn look(app: &App, driver: &str, name: &str, home: &str) -> Value {
         ),
         Err(_) => merge(
             &mut out,
-            &json!({ "status": "warning", "message": format!("{name} did not answer in time.") }),
+            &json!({ "status": "warning", "message": format!("{} did not answer in time.", account.name) }),
         ),
     }
     out
 }
 
-async fn version(program: &Path) -> Option<String> {
+/// The models an account offers, with the person's own at the end.
+fn models_of(account: &Account, version: Option<&str>, listed: &[Value]) -> Vec<Value> {
+    let mut models = if account.driver == accounts::CLAUDE {
+        models::list(version)
+    } else {
+        listed.to_vec()
+    };
+    for custom in &account.custom_models {
+        let slug = custom.as_str().or(custom["slug"].as_str());
+        if let Some(slug) = slug.filter(|slug| !models.iter().any(|model| model["slug"] == *slug)) {
+            let name = custom["name"].as_str().unwrap_or(slug);
+            models.push(
+                json!({ "slug": slug, "name": name, "isCustom": true, "capabilities": null }),
+            );
+        }
+    }
+    models
+}
+
+async fn version(program: &Path, account: &Account) -> Option<String> {
     let mut command = program::command(program);
     command.arg("--version");
+    account.prepare(&mut command);
     let (running, mut output) = Program::start(command).ok()?;
     let line = output.next_line().await.ok()??;
     running.kill().await;
@@ -186,8 +183,8 @@ async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result
     Err("The program ended before it answered.".into())
 }
 
-async fn claude(program: &Path, account: &Value, data_dir: &Path) -> Result<Value, Failure> {
-    let version = version(program).await;
+async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Value, Failure> {
+    let version = version(program, account).await;
     let mut command = program::command(program);
     command
         .current_dir(data_dir)
@@ -203,14 +200,8 @@ async fn claude(program: &Path, account: &Value, data_dir: &Path) -> Result<Valu
             "--no-session-persistence",
             "--settings",
             r#"{"disableAllHooks":true}"#,
-        ])
-        .env_remove("CLAUDECODE");
-    if let Some(home) = account["homePath"]
-        .as_str()
-        .filter(|home| !home.trim().is_empty())
-    {
-        command.env("CLAUDE_CONFIG_DIR", home);
-    }
+        ]);
+    account.prepare(&mut command);
     let (running, mut output) = Program::start(command)?;
     running.send(&json!({
         "type": "control_request", "request_id": "look", "request": { "subtype": "initialize" },
@@ -249,6 +240,7 @@ async fn claude(program: &Path, account: &Value, data_dir: &Path) -> Result<Valu
         commands.insert(0, json!({ "name": "compact", "description": "Summarize the conversation and reduce context usage" }));
     }
     let mut out = json!({
+        "models": models_of(account, version.as_deref(), &[]),
         "version": version,
         "status": if signed_in { "ready" } else { "error" },
         "auth": if signed_in {
@@ -262,6 +254,16 @@ async fn claude(program: &Path, account: &Value, data_dir: &Path) -> Result<Valu
     if !signed_in {
         out["message"] = json!("Claude is not signed in. Run `claude` in a terminal and sign in.");
     }
+    let newer = models::too_new(out["version"].as_str());
+    if let (Some(first), true) = (newer.first(), out["message"].is_null()) {
+        out["message"] = json!(format!(
+            "Claude Code v{} is too old for {}. Upgrade to v{} or newer to access it.",
+            text(&out, "version"),
+            text(first, "name"),
+            text(first, "minVersion"),
+        ));
+    }
+    out["updateRequiredModels"] = json!(newer);
     if let Some(auth) = out["auth"].as_object_mut() {
         auth.retain(|_, value| !value.is_null());
     }
@@ -316,16 +318,11 @@ fn codex_model(model: &Value) -> Value {
     out
 }
 
-async fn codex(program: &Path, account: &Value) -> Result<Value, Failure> {
-    let version = version(program).await;
+async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
+    let version = version(program, account).await;
     let mut command = program::command(program);
     command.args(["app-server", "-c", "thread_unload_delay_secs=0"]);
-    if let Some(home) = account["homePath"]
-        .as_str()
-        .filter(|home| !home.trim().is_empty())
-    {
-        command.env("CODEX_HOME", home);
-    }
+    account.prepare(&mut command);
     let (running, mut output) = Program::start(command)?;
     running.send(&json!({ "id": 1, "method": "initialize", "params": {
         "capabilities": { "experimentalApi": true },
@@ -361,7 +358,7 @@ async fn codex(program: &Path, account: &Value) -> Result<Value, Failure> {
     let mut out = json!({
         "version": version,
         "status": if signed_in { "ready" } else { "error" },
-        "models": models,
+        "models": models_of(account, None, &models),
         "auth": { "status": if signed_in { "authenticated" } else { "unauthenticated" } },
         "updateRequiredModels": [],
     });

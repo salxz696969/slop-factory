@@ -412,3 +412,16 @@ async fn main() -> std::process::ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn no_two_modules_answer_the_same_question() {
+        let (mut registry, mut config) = Default::default();
+        let folder = std::env::temp_dir().join(format!("slop-modules-{}", crate::time::uuid()));
+        std::fs::create_dir(&folder).unwrap();
+        // It panics on a name that is taken.
+        super::modules(&mut registry, &mut config, &folder).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

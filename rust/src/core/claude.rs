@@ -1,11 +1,14 @@
 //! Claude, as the program `claude` with streaming JSON on its input and output. The original is
 //! `ClaudeAdapter.ts`, which uses the Agent SDK for the same messages.
 
+use super::accounts::{self, Account};
 use super::claude_end::why_failed;
 use super::events::{Event, Table, get};
+use super::models;
 use super::program::{self, Output, Program};
 use super::runs::{self, End, Plan, text};
-use super::turn::{Asked, Item, Turn, failure, merge, paragraphs};
+use super::streaming::{self, Mode, Writing};
+use super::turn::{Asked, Item, Turn, failure, merge};
 use super::{ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
@@ -18,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use std::time::Instant;
 use tokio::sync::{Mutex, watch};
 
 const TOOLS_SERVER: &str = "t3-code";
@@ -32,8 +36,9 @@ struct Launch {
     cwd: String,
     /// More for `--settings`, such as the fast mode.
     settings: Value,
-    more: Vec<String>,
-    home: Option<String>,
+    account: Account,
+    /// How much the model remembers, when the list of models says so.
+    window: Option<i64>,
 }
 
 pub struct Session {
@@ -58,10 +63,16 @@ struct State {
     reopening: Option<Box<Plan>>,
     heard: bool,
     stopping: bool,
+    /// Messages sent into the running turn: the id Claude knows, and ours.
+    steers: Vec<(String, String)>,
+    /// An end that came while such a message was not read yet, and how long to wait for its answer.
+    held: Option<(Value, Instant)>,
     session: Value,
 }
 
 struct Active {
+    /// How much the model remembers.
+    window: i64,
     turn: Turn,
     mode: Mode,
     message: String,
@@ -78,58 +89,6 @@ struct Active {
     /// When the limit ends, in seconds since 1970.
     resets: Option<i64>,
     todo: Option<Value>,
-}
-
-/// How a reply shows while it is written (`responseStreamingMode`).
-#[derive(Clone, Copy, PartialEq)]
-pub enum Mode {
-    Whole,
-    Paragraphs,
-}
-
-impl Mode {
-    pub fn of(app: &App) -> Self {
-        match app.settings.get()["responseStreamingMode"].as_str() {
-            Some("turn") => Mode::Whole,
-            _ => Mode::Paragraphs,
-        }
-    }
-}
-
-/// Text that arrives in pieces.
-pub struct Writing {
-    pub native: String,
-    pub text: String,
-    pub started: String,
-    shown: usize,
-}
-
-impl Writing {
-    pub fn new(native: String) -> Self {
-        Writing {
-            native,
-            text: String::new(),
-            started: time::now(),
-            shown: 0,
-        }
-    }
-
-    /// Adds a piece. Gives back how far the text can be shown when that is further than before.
-    pub fn add(&mut self, piece: &str, mode: Mode) -> Option<&str> {
-        self.text.push_str(piece);
-        let end = match mode {
-            Mode::Whole => 0,
-            Mode::Paragraphs if piece.contains(['\n', ' ', '\t', '.', ')']) => {
-                paragraphs(&self.text)
-            }
-            Mode::Paragraphs => return None,
-        };
-        if end <= self.shown {
-            return None;
-        }
-        self.shown = end;
-        Some(&self.text[..end])
-    }
 }
 
 enum Block {
@@ -161,29 +120,17 @@ fn option<'a>(plan: &'a Plan, name: &str) -> Option<&'a Value> {
         .map(|option| &option["value"])
 }
 
-/// The settings of an account, such as where its program is.
-pub fn account(app: &App, instance: &str, driver: &str) -> Value {
-    let settings = app.settings.get();
-    let own = &settings["providerInstances"][instance]["config"];
-    if own.is_object() {
-        own.clone()
-    } else {
-        settings["providers"][driver].clone()
-    }
-}
-
 fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
-    let account = account(app, &plan.turn.instance, "claudeAgent");
+    let account = accounts::find(app, &plan.turn.instance).ok_or(accounts::GONE)?;
+    let program = account.program()?;
+    let settings = app.settings.get();
+    let config = &settings["providerInstances"][&account.id]["config"];
     let of = |name: &str| {
-        account[name]
+        config[name]
             .as_str()
             .map(str::trim)
             .filter(|text| !text.is_empty())
     };
-    let name = of("binaryPath").unwrap_or("claude");
-    let program = program::find(name).ok_or_else(|| {
-        format!("Claude Code was not found ({name}). Install it, or set its path in Settings.")
-    })?;
     let mode = match (
         text(&plan.thread, "interactionMode"),
         text(&plan.thread, "runtimeMode"),
@@ -195,49 +142,21 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         _ => "bypassPermissions",
     };
     let mut settings = json!({ "showThinkingSummaries": true });
-    for name in ["fastMode", "ultracode"] {
-        if option(plan, name).is_some_and(|value| *value == true) {
-            settings[name] = json!(true);
-        }
-    }
+    let choice = models::choice(&plan.run["modelSelection"]);
+    merge(&mut settings, &choice.settings);
     if let Some(window) = of("autoCompactWindow").and_then(|window| window.parse::<i64>().ok()) {
         settings["autoCompactWindow"] = json!(window);
     }
-    // "ultrathink" is a word in the message, not a level.
-    let effort = option(plan, "effort")
-        .and_then(Value::as_str)
-        .filter(|effort| *effort != "ultrathink")
-        .unwrap_or("medium");
-    let more = of("launchArgs")
-        .map(shell_words::split)
-        .transpose()?
-        .unwrap_or_default();
     Ok(Launch {
         program,
-        model: text(&plan.run["modelSelection"], "model").to_owned(),
-        effort: Some(effort.to_owned()),
+        model: choice.model,
+        window: choice.window,
+        effort: choice.effort,
         mode,
         cwd: plan.turn.cwd.clone(),
         settings,
-        more,
-        home: of("homePath").map(str::to_owned),
+        account,
     })
-}
-
-/// Variables of a Claude that started this server, which would confuse the one started here.
-fn is_of_another_session(name: &str) -> bool {
-    matches!(
-        name,
-        "CLAUDECODE"
-            | "CLAUDE_CODE_ENTRYPOINT"
-            | "CLAUDE_CODE_SESSION_ID"
-            | "CLAUDE_CODE_CHILD_SESSION"
-            | "CLAUDE_CODE_MESSAGING_SOCKET"
-            | "CLAUDE_CODE_MESSAGING_TOKEN"
-            | "CLAUDE_EFFORT"
-            | "CLAUDE_CODE_EFFORT_LEVEL"
-            | "CLAUDE_PID"
-    )
 }
 
 fn start(
@@ -247,11 +166,7 @@ fn start(
     identity: &str,
 ) -> Result<(Program, Output), Failure> {
     let mut command = program::command(&launch.program);
-    for name in std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()) {
-        if is_of_another_session(&name) {
-            command.env_remove(name);
-        }
-    }
+    launch.account.prepare(&mut command);
     command
         .current_dir(&launch.cwd)
         .env("T3CODE_THREAD_ID", thread)
@@ -279,16 +194,13 @@ fn start(
             app.identity.data_dir.join("attachments").display()
         ))
         .args(["--settings", &launch.settings.to_string()]);
-    if let Some(home) = &launch.home {
-        command.env("CLAUDE_CONFIG_DIR", home);
-    }
     if let Some(effort) = &launch.effort {
         command.arg(format!("--effort={effort}"));
     }
     if launch.mode == "bypassPermissions" {
         command.arg("--allow-dangerously-skip-permissions");
     }
-    command.args(&launch.more);
+    command.args(&launch.account.arguments);
     Program::start(command)
 }
 
@@ -395,12 +307,11 @@ impl Session {
         if option(plan, "effort").is_some_and(|effort| effort == "ultrathink") {
             message.text = format!("Ultrathink:\n{}", message.text);
         }
-        // Nobody told this conversation what was said before, so it is told now.
-        if plan.turn.run_ordinal > 1 && plan.native_thread() != Some(&self.native) {
-            let (thread, ordinal) = (plan.turn.thread.clone(), plan.turn.run_ordinal);
+        if plan.turn.run_ordinal > 1 {
+            let (whole, native) = (plan.clone(), self.native.clone());
             let earlier = app
                 .db
-                .read(move |tx| prompt::earlier(tx, &thread, ordinal))
+                .read(move |tx| prompt::earlier(tx, &whole, &native))
                 .await?;
             message.text = earlier + &message.text;
         }
@@ -410,7 +321,11 @@ impl Session {
         let mut events = runs::running(plan, &self.native, record, &title);
         events.push(plan.turn.record(&json!({})));
         runs::store_running(app, plan, &self.native, events).await?;
-        state.turn = Some(Active::new(plan.turn.clone(), Mode::of(app)));
+        state.turn = Some(Active::new(
+            plan.turn.clone(),
+            Mode::of(app),
+            self.launch.window,
+        ));
         state.stopping = false;
         if !self.program.send(&user_message(&content)) {
             return Err("Claude Code ended before it got the message.".into());
@@ -425,10 +340,15 @@ impl Session {
 
     async fn follow(self: Arc<Self>, app: App, mut output: Output) {
         loop {
-            let line = match output.next_line().await {
-                Ok(Some(line)) => line,
-                Ok(None) | Err(_) => break,
+            let due = self.state.lock().await.due();
+            let line = tokio::select! {
+                line = output.next_line() => line,
+                () = streaming::until(due) => {
+                    self.pause(&app).await;
+                    continue;
+                }
             };
+            let Ok(Some(line)) = line else { break };
             // Anything else is not for us, such as a warning of a launcher.
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -445,6 +365,25 @@ impl Session {
         self.ends.send_modify(|count| *count += 1);
     }
 
+    /// The agent said nothing for a moment, so what was held back is shown.
+    async fn pause(&self, app: &App) {
+        let mut state = self.state.lock().await;
+        if let Some((message, _)) = state.held.take_if(|(_, until)| Instant::now() >= *until) {
+            state.steers.clear();
+            if let Err(error) = self.over(app, &mut state, message).await {
+                eprintln!("the end of a turn could not be stored: {error}");
+            }
+            return;
+        }
+        let Some(active) = state.turn.as_mut() else {
+            return;
+        };
+        let (thread, events) = (active.turn.thread.clone(), active.flush());
+        if let Err(error) = store(app, &thread, events).await {
+            eprintln!("a piece of a reply could not be stored: {error}");
+        }
+    }
+
     /// The program is gone. A turn it had open failed, unless a person stopped it.
     async fn ended(self: &Arc<Self>, app: &App) -> Result<(), Failure> {
         let code = self.program.exit_code().await;
@@ -455,6 +394,10 @@ impl Session {
         {
             drop(state);
             return self.start_over(app, *plan, active.turn).await;
+        }
+        if let Some((message, _)) = state.held.take().filter(|_| !state.stopping) {
+            state.steers.clear();
+            return self.over(app, &mut state, message).await;
         }
         let Some(active) = state.turn.take() else {
             return Ok(());
@@ -551,16 +494,16 @@ impl Session {
                 "interrupted"
             };
             match block {
-                Block::Text(writing) if !writing.text.is_empty() => {
+                Block::Text(writing) if !writing.text().is_empty() => {
                     events.extend(active.turn.reply(
                         &writing.native,
-                        &writing.text,
+                        writing.text(),
                         part,
                         &writing.started,
                         &json!({}),
                     ));
                 }
-                Block::Thought(writing) if !writing.text.trim().is_empty() => {
+                Block::Thought(writing) if !writing.text().trim().is_empty() => {
                     events.push(thought(&active.turn, &writing, part));
                 }
                 _ => {}
@@ -648,13 +591,10 @@ impl Session {
                 return Ok(());
             };
             let turn = runs::wake(app, &last).await?;
-            state.turn = Some(Active::new(turn, Mode::of(app)));
+            state.turn = Some(Active::new(turn, Mode::of(app), self.launch.window));
         }
         if message["type"] == "result" {
-            return match state.turn.take() {
-                Some(active) => self.result(app, &mut state, active, &message).await,
-                None => Ok(()),
-            };
+            return self.over(app, &mut state, message).await;
         }
         let Some(active) = state.turn.as_mut() else {
             return Ok(());
@@ -676,6 +616,34 @@ impl Session {
         };
         let thread = active.turn.thread.clone();
         store(app, &thread, events).await
+    }
+
+    /// Claude ended a turn. A message it did not read yet is answered in its next one, which still
+    /// belongs to the same run here.
+    async fn over(&self, app: &App, state: &mut State, message: Value) -> Result<(), Failure> {
+        let ids = message["user_message_uuids"].as_array();
+        let one = message["user_message_uuid"].as_str();
+        let read: Vec<&str> = match ids {
+            Some(ids) => ids.iter().filter_map(Value::as_str).collect(),
+            None => one.into_iter().collect(),
+        };
+        // An older Claude does not say what it read.
+        let (done, waits): (Vec<_>, Vec<_>) = std::mem::take(&mut state.steers)
+            .into_iter()
+            .partition(|(id, _)| read.is_empty() || read.contains(&id.as_str()));
+        state.steers = waits;
+        let Some(active) = state.turn.take() else {
+            return Ok(());
+        };
+        let events = runs::steered(app, &active.turn, done.into_iter().map(|(_, id)| id)).await?;
+        store(app, &active.turn.thread, events).await?;
+        if message["is_error"] != true && !state.stopping && !state.steers.is_empty() {
+            state.turn = Some(active);
+            state.held = Some((message, Instant::now() + Duration::from_secs(20)));
+            return Ok(());
+        }
+        state.held = None;
+        self.result(app, state, active, &message).await
     }
 
     async fn result(
@@ -818,11 +786,20 @@ impl Session {
         let content = prompt::read(&app.identity.data_dir, message)
             .for_claude()
             .await;
-        let state = self.state.lock().await;
+        let mut state = self.state.lock().await;
         if state.turn.is_none() || state.stopping || self.gone.load(Ordering::Acquire) {
             return Ok(false);
         }
-        Ok(self.program.send(&user_message(&content)))
+        let sent = user_message(&content);
+        let told = self.program.send(&sent);
+        if told {
+            let ids = (
+                text(&sent, "uuid").to_owned(),
+                text(message, "id").to_owned(),
+            );
+            state.steers.push(ids);
+        }
+        Ok(told)
     }
 
     /// Stops the turn. The program ends as well, with whatever it left running, and the next
@@ -1009,23 +986,49 @@ fn thought(turn: &Turn, writing: &Writing, status: &str) -> Event {
         status,
         started: &writing.started,
         title: json!("Thinking"),
-        fields: json!({ "text": writing.text, "streaming": false }),
+        fields: json!({ "text": writing.text(), "streaming": false }),
     };
     turn.item(&ids::item("turn-item", turn.driver, &writing.native), &item)
 }
 
-/// Models with a small context window; the others have a million tokens.
-fn window(model: &str) -> i64 {
-    if model.contains("haiku") {
-        200_000
-    } else {
-        1_000_000
+impl State {
+    /// When to look again although Claude says nothing.
+    fn due(&self) -> Option<Instant> {
+        let text = self.turn.as_ref().and_then(Active::due);
+        let held = self.held.as_ref().map(|(_, until)| *until);
+        text.into_iter().chain(held).min()
     }
 }
 
 impl Active {
-    fn new(turn: Turn, mode: Mode) -> Self {
+    fn due(&self) -> Option<Instant> {
+        let due = |block: &Block| match block {
+            Block::Text(writing) => writing.due(),
+            _ => None,
+        };
+        self.blocks.values().filter_map(due).min()
+    }
+
+    fn flush(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for block in self.blocks.values_mut() {
+            if let Block::Text(writing) = block {
+                let (native, started) = (writing.native.clone(), writing.started.clone());
+                if let Some(shown) = writing.flush() {
+                    events.extend(
+                        self.turn
+                            .reply(&native, shown, "running", &started, &json!({})),
+                    );
+                }
+            }
+        }
+        events
+    }
+
+    fn new(turn: Turn, mode: Mode, window: Option<i64>) -> Self {
         Active {
+            // Every model that the list does not know has at least this much.
+            window: window.unwrap_or(200_000),
             turn,
             mode,
             message: String::new(),
@@ -1066,9 +1069,12 @@ impl Active {
                 let (block, events) = match text(block, "type") {
                     "text" => {
                         let place = self.turn.place(&native);
-                        (Block::Text(Writing::new(native)), vec![place])
+                        (Block::Text(Writing::new(native, self.mode)), vec![place])
                     }
-                    "thinking" => (Block::Thought(Writing::new(native)), Vec::new()),
+                    "thinking" => (
+                        Block::Thought(Writing::new(native, Mode::Whole)),
+                        Vec::new(),
+                    ),
                     "tool_use" => {
                         let (id, name) =
                             (text(block, "id").to_owned(), text(block, "name").to_owned());
@@ -1092,12 +1098,11 @@ impl Active {
             }
             "content_block_delta" => {
                 let delta = &event["delta"];
-                let mode = self.mode;
                 match self.blocks.get_mut(&index) {
                     Some(Block::Text(writing)) => {
                         let started = writing.started.clone();
                         let native = writing.native.clone();
-                        match writing.add(text(delta, "text"), mode) {
+                        match writing.add(text(delta, "text")) {
                             Some(shown) => {
                                 self.turn
                                     .reply(&native, shown, "running", &started, &json!({}))
@@ -1106,7 +1111,7 @@ impl Active {
                         }
                     }
                     Some(Block::Thought(writing)) => {
-                        writing.text.push_str(text(delta, "thinking"));
+                        writing.add(text(delta, "thinking"));
                         Vec::new()
                     }
                     Some(Block::Tool { input, .. }) => {
@@ -1117,17 +1122,17 @@ impl Active {
                 }
             }
             "content_block_stop" => match self.blocks.remove(&index) {
-                Some(Block::Text(writing)) if !writing.text.is_empty() => {
-                    self.said.push(writing.text.trim().to_owned());
+                Some(Block::Text(writing)) if !writing.text().is_empty() => {
+                    self.said.push(writing.text().trim().to_owned());
                     self.turn.reply(
                         &writing.native,
-                        &writing.text,
+                        writing.text(),
                         "completed",
                         &writing.started,
                         &json!({}),
                     )
                 }
-                Some(Block::Thought(writing)) if !writing.text.trim().is_empty() => {
+                Some(Block::Thought(writing)) if !writing.text().trim().is_empty() => {
                     vec![thought(&self.turn, &writing, "completed")]
                 }
                 Some(Block::Tool { id, input }) => {
@@ -1153,7 +1158,7 @@ impl Active {
         let output = count("output_tokens");
         self.usage = json!({
             "usedTokens": input + output,
-            "maxTokens": window(self.model.as_deref().unwrap_or_default()),
+            "maxTokens": self.window,
             "inputTokens": input,
             "cachedInputTokens": cached,
             "outputTokens": output,
@@ -1210,8 +1215,8 @@ impl Active {
                     ));
                 }
                 "thinking" if !streamed && !text(block, "thinking").trim().is_empty() => {
-                    let mut writing = Writing::new(format!("{uuid}:thinking:{index}"));
-                    writing.text = text(block, "thinking").to_owned();
+                    let mut writing = Writing::new(format!("{uuid}:thinking:{index}"), Mode::Whole);
+                    writing.add(text(block, "thinking"));
                     events.push(thought(&self.turn, &writing, "completed"));
                 }
                 _ => {}

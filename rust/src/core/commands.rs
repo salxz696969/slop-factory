@@ -1,6 +1,7 @@
 //! What the app asks for. A command reads the thread, decides, and stores events and its receipt
 //! in one transaction. The rules and texts are those of `Orchestrator.ts`.
 
+use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
@@ -41,6 +42,7 @@ struct Deciding<'a> {
     tx: &'a Transaction<'a>,
     id: &'a str,
     command: &'a Value,
+    accounts: &'a [Account],
     thread: Value,
     now: String,
     events: Vec<Event>,
@@ -109,7 +111,11 @@ async fn dispatch(call: Call) -> Outcome {
         }
     }
     let asked = command.clone();
-    let result = app.db.write(move |tx| run_command(tx, &asked)).await?;
+    let accounts = super::accounts::all(&app.settings.get());
+    let result = app
+        .db
+        .write(move |tx| run_command(tx, &asked, &accounts))
+        .await?;
     match result {
         Ok((sequence, then)) => {
             carry_out(&app, &thread, then).await;
@@ -126,7 +132,11 @@ type Stored = Result<(i64, Vec<Then>), String>;
 
 /// Decides one command and stores what follows. A command that was stored before gives the same
 /// answer again and does nothing.
-pub fn run_command(tx: &Transaction, command: &Value) -> Result<Stored, Failure> {
+pub fn run_command(
+    tx: &Transaction,
+    command: &Value,
+    accounts: &[Account],
+) -> Result<Stored, Failure> {
     let (id, kind) = (text(command, "commandId"), text(command, "type"));
     let thread_id = text(command, "threadId");
     match events::receipt(tx, id)? {
@@ -143,6 +153,7 @@ pub fn run_command(tx: &Transaction, command: &Value) -> Result<Stored, Failure>
         tx,
         id,
         command,
+        accounts,
         thread,
         now: time::now(),
         events: Vec::new(),
@@ -1133,7 +1144,7 @@ impl Deciding<'_> {
             }
             return Ok(Ok(name));
         }
-        let Some(driver) = super::providers::driver_of(instance) else {
+        let Some(driver) = super::accounts::driver_of(self.accounts, instance) else {
             return Ok(Err(format!(
                 "The Rust server cannot run {instance} yet, only Claude and Codex."
             )));

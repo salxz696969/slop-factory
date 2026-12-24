@@ -281,7 +281,7 @@ fn decide(tx: &Transaction, input: &Value) -> Result<Decided, Failure> {
                 let delete = json!({
                     "type": "thread.delete", "commandId": format!("{command}:thread:{thread}"), "threadId": thread,
                 });
-                if let Ok((_, more)) = commands::run_command(tx, &delete)? {
+                if let Ok((_, more)) = commands::run_command(tx, &delete, &[])? {
                     then.push((thread, more));
                 }
             }

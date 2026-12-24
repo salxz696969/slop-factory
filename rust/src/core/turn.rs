@@ -439,51 +439,6 @@ impl Asked {
     }
 }
 
-/// How far a reply can be shown while it is still written: up to its last finished paragraph,
-/// list entry or block of code. The original is `assistantStreaming.ts`.
-pub fn paragraphs(text: &str) -> usize {
-    let mut fence: Option<(char, usize)> = None;
-    let (mut shown, mut start) = (0, 0);
-    while let Some(length) = text[start..].find('\n') {
-        let end = start + length + 1;
-        let line = text[start..end].trim_end();
-        let bare = line.trim_start();
-        let mark = bare.chars().next().unwrap_or(' ');
-        let run = bare.chars().take_while(|letter| *letter == mark).count();
-        if matches!(mark, '`' | '~') && run >= 3 {
-            match fence {
-                None if mark == '~' || !bare[run..].contains('`') => fence = Some((mark, run)),
-                Some((open, count)) if open == mark && run >= count && bare.len() == run => {
-                    fence = None;
-                    shown = end;
-                }
-                _ => {}
-            }
-        } else if fence.is_none() && start > 0 {
-            if line.is_empty() {
-                shown = end;
-            } else if starts_entry(bare) {
-                shown = start;
-            }
-        }
-        start = end;
-    }
-    if fence.is_none() && start > 0 && starts_entry(text[start..].trim_start()) {
-        shown = start;
-    }
-    shown
-}
-
-fn starts_entry(line: &str) -> bool {
-    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    let rest = if digits > 0 && digits < 10 {
-        line[digits..].strip_prefix(['.', ')'])
-    } else {
-        line.strip_prefix(['-', '*', '+'])
-    };
-    rest.is_some_and(|rest| rest.starts_with([' ', '\t']) && !rest.trim().is_empty())
-}
-
 /// A failure as the app knows it.
 pub fn failure(class: &str, code: Option<&str>, message: &str) -> Value {
     let mut failure = Map::from_iter([
@@ -496,20 +451,4 @@ pub fn failure(class: &str, code: Option<&str>, message: &str) -> Value {
         failure.insert("resetAt".to_owned(), Value::Null);
     }
     Value::Object(failure)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::paragraphs;
-
-    #[test]
-    fn shows_whole_paragraphs() {
-        let shown = |text: &str| text[..paragraphs(text)].to_owned();
-        assert_eq!(shown("one two"), "");
-        assert_eq!(shown("one\ntwo"), "");
-        assert_eq!(shown("one\n\ntwo"), "one\n\n");
-        assert_eq!(shown("- a\n- b\n- c"), "- a\n- b\n");
-        assert_eq!(shown("```\na\n\nb"), "");
-        assert_eq!(shown("```\na\n```\nb"), "```\na\n```\n");
-    }
 }

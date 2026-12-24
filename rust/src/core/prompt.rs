@@ -1,16 +1,17 @@
 //! What an agent gets to read: the message with everything a person put into it, and what it must
 //! know about this app.
 
-use super::runs::text;
+use super::runs::{Plan, text};
 use crate::db::Failure;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
+const CUT_OFF: &str = "Note: Slop Factory stopped your previous turn because of a server error, not because of the user. A tool call reported as rejected or interrupted by the user in that turn was cut short by that error; no person asked you to stop.";
 const ONLY_FILES: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 
 static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -311,16 +312,49 @@ pub fn whole_computer(
 
 /// What was said in a thread, for an agent that does not know it: another account, or one whose
 /// own record of the conversation is gone. The newest messages count most.
-pub fn earlier(tx: &Connection, thread: &str, before: i64) -> Result<String, Failure> {
+///
+/// `native` is the conversation the agent has open, if it goes on with one. Then it is only told
+/// what another agent did since.
+pub fn earlier(tx: &Connection, plan: &Plan, native: &str) -> Result<String, Failure> {
+    let (thread, before) = (&plan.turn.thread, plan.turn.run_ordinal);
+    let mut after = 0;
+    if plan.native_thread() == Some(native) {
+        let last: Option<(i64, String, Option<String>)> = tx
+            .prepare_cached(
+                "SELECT r.ordinal, r.status, t.status FROM orchestration_v2_projection_runs r
+                 LEFT JOIN orchestration_v2_projection_provider_turns t
+                   ON t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+                 WHERE r.thread_id = ?1 AND r.provider_thread_id = ?2 AND r.ordinal < ?3
+                   AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
+                 ORDER BY r.ordinal DESC, t.ordinal DESC LIMIT 1",
+            )?
+            .query_row(
+                rusqlite::params![thread, plan.turn.provider_thread, before],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((ordinal, run, turn)) = last else {
+            return Ok(String::new());
+        };
+        if run == "failed" && turn.as_deref() == Some("interrupted") {
+            return Ok(format!("{CUT_OFF}\n\n"));
+        }
+        after = ordinal;
+    }
+    said(tx, thread, after, before)
+}
+
+fn said(tx: &Connection, thread: &str, after: i64, before: i64) -> Result<String, Failure> {
     const LIMIT: usize = 60_000;
     let mut statement = tx.prepare_cached(
         "SELECT m.role, json_extract(m.payload_json, '$.text')
          FROM orchestration_v2_projection_messages m
          JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id
-         WHERE m.thread_id = ?1 AND r.ordinal < ?2 AND r.status <> 'rolled_back'
+         WHERE m.thread_id = ?1 AND r.ordinal < ?2 AND r.ordinal > ?3 AND r.status NOT IN ('queued', 'rolled_back')
+           AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
          ORDER BY r.ordinal DESC, m.created_at DESC",
     )?;
-    let mut rows = statement.query(rusqlite::params![thread, before])?;
+    let mut rows = statement.query(rusqlite::params![thread, before, after])?;
     let mut parts = Vec::new();
     let mut size = 0;
     while let Some(row) = rows.next()? {

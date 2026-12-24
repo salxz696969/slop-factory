@@ -1,10 +1,12 @@
 //! Codex, as `codex app-server`: one program for each account, which holds the conversations of
 //! many threads and speaks JSON-RPC. The original is `CodexAdapter.ts`.
 
-use super::claude::{Mode, Writing, account};
+use super::accounts::{self, Account};
 use super::events::{Event, Table, get};
 use super::program::{self, Program};
+use super::questions;
 use super::runs::{self, End, Plan, text};
+use super::streaming::{self, Mode, Writing};
 use super::turn::{Asked, Item, Turn, failure, merge};
 use super::{ids, prompt, store};
 use crate::App;
@@ -17,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex as Lock, MutexGuard};
 use std::time::Duration;
+use std::time::Instant;
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 fn held<T>(lock: &Lock<T>) -> MutexGuard<'_, T> {
@@ -42,8 +45,7 @@ struct Shared {
 #[derive(Clone, PartialEq)]
 struct Launch {
     program: PathBuf,
-    more: Vec<String>,
-    home: Option<String>,
+    account: Account,
 }
 
 enum Heard {
@@ -55,23 +57,10 @@ enum Heard {
 impl Programs {
     async fn get(&self, app: &App, instance: &str) -> Result<Arc<Shared>, Failure> {
         let mut open = self.open.lock().await;
-        let account = account(app, instance, "codex");
-        let of = |name: &str| {
-            account[name]
-                .as_str()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-        };
-        let name = of("binaryPath").unwrap_or("codex");
+        let account = accounts::find(app, instance).ok_or(accounts::GONE)?;
         let launch = Launch {
-            program: program::find(name).ok_or_else(|| {
-                format!("Codex was not found ({name}). Install it, or set its path in Settings.")
-            })?,
-            more: of("launchArgs")
-                .map(shell_words::split)
-                .transpose()?
-                .unwrap_or_default(),
-            home: of("homePath").map(str::to_owned),
+            program: account.program()?,
+            account,
         };
         if let Some(shared) = open.get(instance)
             && !shared.gone.load(Ordering::Acquire)
@@ -97,10 +86,8 @@ impl Shared {
         command
             .current_dir(&*app.identity.data_dir)
             .args(["app-server", "-c", "thread_unload_delay_secs=0"])
-            .args(&launch.more);
-        if let Some(home) = &launch.home {
-            command.env("CODEX_HOME", home);
-        }
+            .args(&launch.account.arguments);
+        launch.account.prepare(&mut command);
         let (program, mut output) = Program::start(command)?;
         let shared = Arc::new(Shared {
             program,
@@ -221,6 +208,8 @@ struct Active {
     full_access: bool,
     writing: HashMap<String, (Writing, Value)>,
     started: HashMap<String, String>,
+    /// Commands that print while they run.
+    printing: HashSet<String>,
     usage: Value,
     before: Option<Value>,
     error: Option<Value>,
@@ -357,8 +346,8 @@ impl Conversation {
     async fn turn(&self, app: &App, plan: &Plan, record: Option<Value>) -> Result<(), Failure> {
         app.shared::<Credentials>().touch(&plan.turn.thread);
         let mut message = prompt::read(&app.identity.data_dir, &plan.message);
-        let (thread, ordinal) = (plan.turn.thread.clone(), plan.turn.run_ordinal);
-        let new_here = ordinal > 1 && plan.native_thread() != Some(&self.native);
+        let ordinal = plan.turn.run_ordinal;
+        let (later, whole, native) = (ordinal > 1, plan.clone(), self.native.clone());
         let (scratch, project, cwd) = (
             app.identity.scratch.to_string(),
             text(&plan.thread, "projectId").to_owned(),
@@ -367,8 +356,8 @@ impl Conversation {
         let (earlier, computer) = app
             .db
             .read(move |tx| {
-                let earlier = if new_here {
-                    prompt::earlier(tx, &thread, ordinal)?
+                let earlier = if later {
+                    prompt::earlier(tx, &whole, &native)?
                 } else {
                     String::new()
                 };
@@ -425,6 +414,7 @@ impl Conversation {
                 full_access: mode == "full-access",
                 writing: HashMap::new(),
                 started: HashMap::new(),
+                printing: HashSet::new(),
                 usage: Value::Null,
                 before: None,
                 error: None,
@@ -456,7 +446,16 @@ impl Conversation {
     }
 
     async fn listen(self: Arc<Self>, app: App, mut heard: mpsc::UnboundedReceiver<Heard>) {
-        while let Some(heard) = heard.recv().await {
+        loop {
+            let due = self.state.lock().await.turn.as_ref().and_then(Active::due);
+            let heard = tokio::select! {
+                heard = heard.recv() => heard,
+                () = streaming::until(due) => {
+                    self.pause(&app).await;
+                    continue;
+                }
+            };
+            let Some(heard) = heard else { break };
             let stored = match heard {
                 Heard::Message(message) => self.hear(&app, &message).await,
                 Heard::End(code) => self.ended(&app, code).await,
@@ -467,6 +466,18 @@ impl Conversation {
         }
         app.shared::<Credentials>().revoke_session(&self.credential);
         self.ends.send_modify(|count| *count += 1);
+    }
+
+    /// The agent said nothing for a moment, so what was held back is shown.
+    async fn pause(&self, app: &App) {
+        let mut state = self.state.lock().await;
+        let Some(active) = state.turn.as_mut() else {
+            return;
+        };
+        let (thread, events) = (active.turn.thread.clone(), active.flush());
+        if let Err(error) = store(app, &thread, events).await {
+            eprintln!("a piece of a reply could not be stored: {error}");
+        }
     }
 
     async fn ended(&self, app: &App, code: Option<i32>) -> Result<(), Failure> {
@@ -511,6 +522,12 @@ impl Conversation {
         status: &'static str,
         why: Option<Value>,
     ) -> Result<(), Failure> {
+        for item in &active.printing {
+            questions::printed(app, item);
+        }
+        let cut_off = why
+            .as_ref()
+            .is_some_and(|why| why["code"] == "process_exited");
         let mut events = Vec::new();
         let part = if status == "completed" {
             "completed"
@@ -518,10 +535,10 @@ impl Conversation {
             "interrupted"
         };
         for (writing, more) in active.writing.values() {
-            if !writing.text.is_empty() {
+            if !writing.text().is_empty() {
                 events.extend(active.turn.reply(
                     &writing.native,
-                    &writing.text,
+                    writing.text(),
                     part,
                     &writing.started,
                     more,
@@ -529,6 +546,10 @@ impl Conversation {
             }
         }
         let mut turn = json!({});
+        if cut_off {
+            // The run failed, but not the agent. `prompt::earlier` tells it so.
+            turn["status"] = json!("interrupted");
+        }
         let mut conversation = json!({});
         if !active.usage.is_null() {
             let count = |of: &Value, name: &str| of[name].as_i64().unwrap_or(0);
@@ -602,11 +623,21 @@ impl Conversation {
                         None => Vec::new(),
                     }
                 } else {
+                    let item = active.output_of(text(&params["item"], "id"));
+                    if active.printing.remove(&item) {
+                        questions::printed(app, &item);
+                    }
                     active.item(&params["item"], true)
                 }
             }
             "item/agentMessage/delta" => {
                 active.words(text(params, "itemId"), text(params, "delta"))
+            }
+            "item/commandExecution/outputDelta" => {
+                let item = active.output_of(text(params, "itemId"));
+                questions::print(app, &item, text(params, "delta"));
+                active.printing.insert(item);
+                Vec::new()
             }
             "turn/plan/updated" => active.steps(&params["plan"]),
             "thread/tokenUsage/updated" => active.counted(&params["tokenUsage"]),
@@ -899,6 +930,28 @@ fn patch(changes: &[Value]) -> String {
 }
 
 impl Active {
+    fn due(&self) -> Option<Instant> {
+        self.writing
+            .values()
+            .filter_map(|(writing, _)| writing.due())
+            .min()
+    }
+
+    fn flush(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for (writing, more) in self.writing.values_mut() {
+            let (native, started) = (writing.native.clone(), writing.started.clone());
+            if let Some(shown) = writing.flush() {
+                events.extend(self.turn.reply(&native, shown, "running", &started, more));
+            }
+        }
+        events
+    }
+
+    fn output_of(&self, native: &str) -> String {
+        ids::item("turn-item", self.turn.driver, native)
+    }
+
     /// Codex names a turn in its answer and in a message, whichever comes first.
     fn name(&mut self, id: &str) -> Vec<Event> {
         if self.named || id.is_empty() {
@@ -914,10 +967,10 @@ impl Active {
         let (writing, more) = self
             .writing
             .entry(item.to_owned())
-            .or_insert_with(|| (Writing::new(item.to_owned()), json!({})));
+            .or_insert_with(|| (Writing::new(item.to_owned(), mode), json!({})));
         let started = writing.started.clone();
         let more = more.clone();
-        match writing.add(piece, mode) {
+        match writing.add(piece) {
             Some(shown) => self.turn.reply(item, shown, "running", &started, &more),
             None => Vec::new(),
         }
@@ -1023,7 +1076,7 @@ impl Active {
                     .as_str()
                     .map_or(json!({}), |phase| json!({ "phase": phase }));
                 if !done {
-                    let mut writing = Writing::new(id.to_owned());
+                    let mut writing = Writing::new(id.to_owned(), self.mode);
                     writing.started = started;
                     self.writing.insert(id.to_owned(), (writing, more));
                     return vec![self.turn.place(id)];

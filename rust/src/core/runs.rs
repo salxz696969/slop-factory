@@ -456,6 +456,37 @@ pub async fn finish(
     Ok(())
 }
 
+/// Rows of messages that the agent has read by now.
+pub async fn steered(
+    app: &App,
+    turn: &Turn,
+    messages: impl Iterator<Item = String>,
+) -> Result<Vec<Event>, Failure> {
+    let ids: Vec<_> = messages.map(|id| ids::message_item(&id)).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let meta = turn.meta(&turn.node);
+    app.db
+        .read(move |tx| {
+            let now = time::now();
+            let mut events = Vec::new();
+            for id in ids {
+                if let Some(mut row) =
+                    get(tx, Table::Items, &id)?.filter(|row| row["status"] == "pending")
+                {
+                    merge(
+                        &mut row,
+                        &json!({ "status": "completed", "completedAt": now, "updatedAt": now }),
+                    );
+                    events.push(Event::new("turn-item.updated", row, meta.clone()));
+                }
+            }
+            Ok(events)
+        })
+        .await
+}
+
 /// What follows a finished run. It never holds up the agent, which may already say more.
 pub fn after(app: &App, turn: Turn) {
     let app = app.clone();

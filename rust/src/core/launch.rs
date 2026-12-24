@@ -21,22 +21,6 @@ pub fn register(registry: &mut Registry) {
         "orchestration:operate",
         |call| async move { launch(call).await },
     );
-    registry.method(
-        "orchestration.getThreadProjection",
-        "orchestration:read",
-        |call| async move {
-            let id = call.text("threadId");
-            let asked = id.clone();
-            match call.app.db.read(move |tx| projection(tx, &asked)).await? {
-                Some(projection) => Ok(Ok(projection.to_string())),
-                None => Ok(Err(failed(json!({
-                    "_tag": "OrchestrationV2GetThreadProjectionError",
-                    "threadId": id,
-                    "message": format!("Failed to load orchestration V2 thread {id}"),
-                })))),
-            }
-        },
-    );
 }
 
 /// Everything about a thread, in the shape of its opening snapshot.
@@ -199,7 +183,9 @@ async fn launch(call: Call) -> Outcome {
         )));
     };
     let instance = text(&input["modelSelection"], "instanceId").to_owned();
-    let Some(driver) = super::providers::driver_of(&instance) else {
+    let Some(driver) =
+        super::accounts::driver_of(&super::accounts::all(&app.settings.get()), &instance)
+    else {
         let message = format!("The Rust server cannot run {instance} yet, only Claude and Codex.");
         return Ok(Err(refused(&input, &message)));
     };

@@ -4,6 +4,7 @@
 //! as starting an agent, happens afterwards, for one thread in one order (`runs.rs`). What an
 //! agent reports comes back through the same writer (`events.rs`).
 
+mod accounts;
 mod claude;
 mod claude_end;
 mod codex;
@@ -11,12 +12,15 @@ mod commands;
 pub mod events;
 mod ids;
 mod launch;
+mod models;
 mod program;
 mod projects;
 mod prompt;
 mod providers;
+mod questions;
 mod recovery;
 mod runs;
+mod streaming;
 mod turn;
 
 use crate::App;
@@ -115,6 +119,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     launch::register(registry);
     projects::register(registry);
     providers::register(registry, config);
+    questions::register(registry);
 }
 
 /// Stores events of a thread that no command asked for.
