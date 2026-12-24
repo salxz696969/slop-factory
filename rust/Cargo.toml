@@ -5,6 +5,15 @@ edition = "2024"
 publish = false
 description = "The Slop Factory server in Rust, made to compare with the TypeScript one"
 
+# The Rust only version (rust-ui) runs this server inside its own program.
+[lib]
+name = "slop_factory_server"
+path = "src/main.rs"
+
+[[bin]]
+name = "slop-factory-server"
+path = "src/main.rs"
+
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"

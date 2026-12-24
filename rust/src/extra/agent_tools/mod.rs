@@ -51,7 +51,7 @@ mod tests {
             port: variable("TRIAL_PORT").parse().unwrap(),
             trusted_origins: Vec::new(),
         };
-        let server = tokio::spawn(crate::serve(options));
+        let server = tokio::spawn(crate::serve(options, |_| {}, std::future::pending()));
         while CREDENTIALS.get().is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }

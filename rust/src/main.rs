@@ -164,12 +164,31 @@ fn command() -> Result<Command, Failure> {
     }
 }
 
-async fn print_pairing_link(db: &Db, options: &Options) -> Result<(), Failure> {
+async fn pairing_link(db: &Db, options: &Options) -> Result<String, Failure> {
     let code = auth::pairing_code(db).await?;
     let own = format!("http://127.0.0.1:{}", options.port);
     let origin = options.trusted_origins.first().unwrap_or(&own);
-    println!("pairingUrl: {origin}/pair#token={code}");
-    Ok(())
+    Ok(format!("{origin}/pair#token={code}"))
+}
+
+/// Runs the server inside another program, which gives the folder, the port and the end.
+pub async fn run_inside(
+    data_dir: &Path,
+    port: u16,
+    ready: impl FnOnce(String),
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Failure> {
+    let options = Options {
+        data_dir: home::check_allowed(data_dir)?,
+        port,
+        trusted_origins: Vec::new(),
+    };
+    serve(options, ready, stop).await
+}
+
+/// Copies a data folder. The original is only read.
+pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
+    home::import(from, to)
 }
 
 pub fn json_response(status: StatusCode, body: String) -> Response {
@@ -354,7 +373,12 @@ async fn stop_asked() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-async fn serve(options: Options) -> Result<(), Failure> {
+/// `ready` gets a pairing link once the server listens, and the server ends when `stop` does.
+async fn serve(
+    options: Options,
+    ready: impl FnOnce(String),
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Failure> {
     std::fs::create_dir_all(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
     let _lock = home::lock(&options.data_dir)?;
@@ -377,7 +401,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
         modules,
         db,
     };
-    print_pairing_link(&app.db, &options).await?;
+    let link = pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
     core::recover(&app).await?;
     tokio::spawn(activity::follow_threads(app.clone()));
@@ -394,9 +418,9 @@ async fn serve(options: Options) -> Result<(), Failure> {
         .route("/ws", get(socket))
         .fallback(missing)
         .with_state(app);
-    println!("Listening on http://{address}");
+    ready(link);
     axum::serve(listener, routes)
-        .with_graceful_shutdown(stop_asked())
+        .with_graceful_shutdown(stop)
         .await?;
     core::stop(&closing).await?;
     closing.shared::<core::Core>().close().await;
@@ -406,12 +430,24 @@ async fn serve(options: Options) -> Result<(), Failure> {
 
 async fn start() -> Result<(), Failure> {
     match command()? {
-        Command::Serve(options) => serve(options).await,
-        Command::Pair(options) => print_pairing_link(&Db::open(&options.data_dir)?, &options).await,
-        Command::Import { from, to } => home::import(&from, &to),
+        Command::Serve(options) => {
+            let port = options.port;
+            let ready = move |link| {
+                println!("pairingUrl: {link}\nListening on http://127.0.0.1:{port}");
+            };
+            serve(options, ready, stop_asked()).await
+        }
+        Command::Pair(options) => {
+            let link = pairing_link(&Db::open(&options.data_dir)?, &options).await?;
+            println!("pairingUrl: {link}");
+            Ok(())
+        }
+        Command::Import { from, to } => import(&from, &to),
     }
 }
 
+// Not called where this file is a library.
+#[allow(dead_code)]
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     match start().await {

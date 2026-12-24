@@ -8,6 +8,7 @@ mod client;
 mod clock;
 mod composer;
 mod highlight;
+mod inside;
 mod markdown;
 mod model;
 mod sidebar;
@@ -19,28 +20,51 @@ use eframe::egui;
 use std::path::PathBuf;
 
 const USAGE: &str = "\
-Usage: slop-factory --server <address or pairing link> [options]
+Usage:
+  slop-factory [options]                  Start with the server inside
+  slop-factory --server <address>         Use a server that runs already
+  slop-factory import <from> <to>         Copy a data folder; the original is only read
 
 Options:
-  --server <address>     The server to use, such as http://127.0.0.1:13773, or its whole pairing link
-  --state-dir <folder>   Where the window keeps its tabs, drafts and sign-in
+  --data-dir <folder>    Where the server inside keeps its data. Default: .slop-factory-rust-full/userdata in your home folder
+  --port <number>        The port of the server inside. Default: 14073
+  --server <address>     Such as http://127.0.0.1:13773, or the whole pairing link of that server
+  --state-dir <folder>   Where the window keeps its tabs, drafts and sign-in. Default: beside the data
   --size <width>x<height>";
 
+pub enum Server {
+    Inside { data_dir: PathBuf, port: u16 },
+    At(String),
+}
+
 pub struct Options {
-    pub server: String,
+    pub server: Server,
     pub state_dir: PathBuf,
     size: [f32; 2],
 }
 
-fn options() -> Result<Options, String> {
-    let mut server = None;
-    let mut state_dir = None;
+enum Command {
+    Window(Options),
+    Import(PathBuf, PathBuf),
+}
+
+fn command() -> Result<Command, String> {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|first| first == "import") {
+        arguments.remove(0);
+        let [from, to] = <[String; 2]>::try_from(arguments).map_err(|_| USAGE)?;
+        return Ok(Command::Import(from.into(), to.into()));
+    }
+    let (mut server, mut data_dir, mut state_dir) = (None, None, None);
+    let mut port = 14073;
     let mut size = [1440.0, 900.0];
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
         match name.as_str() {
             "--server" => server = Some(value.trim_end_matches('/').to_owned()),
+            "--data-dir" => data_dir = Some(PathBuf::from(value)),
+            "--port" => port = value.parse().map_err(|_| USAGE)?,
             "--state-dir" => state_dir = Some(PathBuf::from(value)),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or(USAGE)?;
@@ -49,44 +73,70 @@ fn options() -> Result<Options, String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let state_dir = match state_dir {
-        Some(folder) => folder,
-        None => default_state_dir().ok_or("No home folder was found, so name a folder with --state-dir.")?,
+    let home = std::env::home_dir().map(|home| home.join(".slop-factory-rust-full"));
+    let missing = "No home folder was found, so name the folders with --data-dir and --state-dir.";
+    let (server, usual) = match server {
+        Some(address) => (Server::At(address), home),
+        None => {
+            let data_dir = data_dir.or_else(|| Some(home?.join("userdata"))).ok_or(missing)?;
+            let beside = data_dir.parent().map(PathBuf::from);
+            (Server::Inside { data_dir, port }, beside)
+        }
     };
-    let forbidden = state_dir.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".t3"));
-    if forbidden {
+    let state_dir = state_dir.or_else(|| Some(usual?.join("window"))).ok_or(missing)?;
+    if state_dir.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".t3")) {
         return Err("The folder .t3 belongs to the normal Slop Factory. Choose another one.".into());
     }
-    Ok(Options { server: server.ok_or(USAGE)?, state_dir, size })
+    Ok(Command::Window(Options { server, state_dir, size }))
 }
 
-fn default_state_dir() -> Option<PathBuf> {
-    let folder = match std::env::var_os("LOCALAPPDATA") {
-        Some(local) => PathBuf::from(local),
-        None => std::env::home_dir()?.join(".local").join("share"),
-    };
-    Some(folder.join("SlopFactoryRust"))
+/// Says in a window why the program cannot start, because on Windows it has no console.
+struct Problem(String);
+
+impl eframe::App for Problem {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let area = ui.max_rect().shrink(24.0);
+        theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::CANVAS);
+        let look = theme::sm(theme::TEXT);
+        let look = if self.0.starts_with("Usage") { look.size(12.0, 18.0).mono() } else { look };
+        let text = look.wrap(ui.painter(), &self.0, area.width());
+        ui.painter().galley(area.min, text, theme::TEXT);
+    }
+}
+
+fn window(size: [f32; 2]) -> eframe::NativeOptions {
+    let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
+    eframe::NativeOptions { viewport: viewport.with_min_inner_size([480.0, 320.0]), ..Default::default() }
+}
+
+fn show_problem(problem: String) -> std::process::ExitCode {
+    eprintln!("{problem}");
+    let _ = eframe::run_native(
+        "slop-factory",
+        window([900.0, 360.0]),
+        Box::new(move |context| {
+            theme::install(&context.egui_ctx);
+            Ok(Box::new(Problem(problem)))
+        }),
+    );
+    std::process::ExitCode::FAILURE
 }
 
 fn main() -> std::process::ExitCode {
-    let options = match options() {
-        Ok(options) => options,
-        Err(problem) => {
-            eprintln!("{problem}");
-            return std::process::ExitCode::FAILURE;
+    let options = match command() {
+        Ok(Command::Window(options)) => options,
+        Ok(Command::Import(from, to)) => {
+            return match slop_factory_server::import(&from, &to) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => show_problem(error.to_string()),
+            };
         }
-    };
-    let native = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Slop Factory")
-            .with_inner_size(options.size)
-            .with_min_inner_size([480.0, 320.0]),
-        ..Default::default()
+        Err(problem) => return show_problem(problem),
     };
     let started = eframe::run_native(
         "slop-factory",
-        native,
-        Box::new(move |context| Ok(Box::new(app::App::new(&context.egui_ctx, &options)))),
+        window(options.size),
+        Box::new(move |context| Ok(Box::new(app::App::new(&context.egui_ctx, options)))),
     );
     match started {
         Ok(()) => std::process::ExitCode::SUCCESS,

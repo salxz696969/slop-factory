@@ -61,6 +61,9 @@ deleted. The tool above was written after that; it refuses to start when it find
   message box with model, effort and access, sending, steering, queueing, stopping; approvals and
   questions; new threads. Tried with keyboard and mouse against the TypeScript server and the stand-ins.
 
+- 24 December: without `--server` the Rust server of `../rust` runs inside. It is used as a library through
+  `run_inside` and `import` in `rust/src/main.rs`; that file is both the program and the library.
+
 ## Known differences in what is done
 
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
@@ -69,6 +72,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Usage limits of an account are words, not rings.
 
 ## Trying the window here
+
+Without `--server` the program starts agents itself, so start it only through `tools/clean-room.sh`.
 
 `Xvfb` with `xdotool` and `import` works. Without a window manager the window gets no focus, so call
 `xdotool search --name "Slop Factory" windowfocus` before typing.

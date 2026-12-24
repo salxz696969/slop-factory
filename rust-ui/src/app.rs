@@ -2,10 +2,11 @@
 
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
+use crate::inside::Inside;
 use crate::model::{Conversation, Shell, Thread};
 use crate::stored::Stored;
 use crate::timeline::Timeline;
-use crate::{Options, clock, theme};
+use crate::{Options, Server, clock, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -58,6 +59,8 @@ pub struct Host {
 }
 
 pub enum Page {
+    /// The server inside this program is not ready yet.
+    Starting(Option<String>),
     /// Nothing is known yet, or the person must sign in.
     SignIn {
         link: String,
@@ -72,6 +75,10 @@ pub struct App {
     pub address: String,
     pub page: Page,
     pub client: Option<Client>,
+    /// The server inside this program. It ends when this is dropped.
+    inside: Option<Inside>,
+    /// The link of the server inside, for when the window has no session with it.
+    own_link: Option<String>,
     pub connected: bool,
     topics: HashMap<u64, Topic>,
     pub shell: Shell,
@@ -95,18 +102,28 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, options: &Options) -> Self {
+    pub fn new(ctx: &egui::Context, options: Options) -> Self {
         theme::install(ctx);
         let stored = Stored::read(&options.state_dir);
-        let (address, link) = match client::read_link(&options.server) {
-            Some((address, _)) => (address, options.server.clone()),
-            None => (options.server.clone(), String::new()),
+        let mut inside = None;
+        let (address, page) = match options.server {
+            Server::Inside { data_dir, port } => {
+                let wake = ctx.clone();
+                inside = Some(Inside::start(data_dir, port, move || wake.request_repaint()));
+                (String::new(), Page::Starting(None))
+            }
+            Server::At(server) => {
+                let address = client::read_link(&server).map_or(server.clone(), |(address, _)| address);
+                (address, Page::SignIn { link: server, problem: None, answer: None })
+            }
         };
         let mut app = App {
             ctx: ctx.clone(),
             address,
-            page: Page::SignIn { link, problem: None, answer: None },
+            page,
             client: None,
+            inside,
+            own_link: None,
             connected: false,
             topics: HashMap::new(),
             shell: Shell::default(),
@@ -126,10 +143,13 @@ impl App {
             now: clock::now(),
         };
         app.composer.focus = true;
-        if client::read_link(&options.server).is_some() {
+        let with_code = matches!(&app.page, Page::SignIn { link, .. } if client::read_link(link).is_some());
+        if with_code {
             app.sign_in();
         } else if let Some(cookie) = app.stored.sessions.get(&app.address).cloned() {
             app.connect(cookie);
+        } else if let Page::SignIn { link, .. } = &mut app.page {
+            link.clear();
         }
         app
     }
@@ -154,6 +174,35 @@ impl App {
             let _ = send.send(client::sign_in(&address, &code));
             ctx.request_repaint();
         });
+    }
+
+    /// What the server inside this program says while it starts, or when it fails.
+    fn hear_inside(&mut self) {
+        match self.inside.as_ref().and_then(|inside| inside.news.try_recv().ok()) {
+            Some(Ok(link)) => {
+                self.address = client::read_link(&link).map(|(address, _)| address).unwrap_or_default();
+                self.own_link = Some(link);
+                match self.stored.sessions.get(&self.address).cloned() {
+                    Some(cookie) => self.connect(cookie),
+                    None => {
+                        self.sign_in_inside();
+                    }
+                }
+            }
+            Some(Err(problem)) => {
+                self.client = None;
+                self.page = Page::Starting(Some(problem));
+            }
+            None => {}
+        }
+    }
+
+    /// Each link works once, so a second refusal is shown instead of tried again.
+    fn sign_in_inside(&mut self) -> bool {
+        let Some(link) = self.own_link.take() else { return false };
+        self.page = Page::SignIn { link, problem: None, answer: None };
+        self.sign_in();
+        true
     }
 
     pub fn ask(&mut self, tag: &'static str, payload: Value, topic: Topic) -> Option<u64> {
@@ -181,6 +230,9 @@ impl App {
                     self.client = None;
                     self.connected = false;
                     self.stored.sessions.remove(&self.address);
+                    if self.sign_in_inside() {
+                        continue;
+                    }
                     let problem = Some("You are signed out. Make a new pairing link and paste it here.".into());
                     self.page = Page::SignIn { link: String::new(), problem, answer: None };
                 }
@@ -449,10 +501,20 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.hear_inside();
         self.listen();
         self.keep_time();
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
+        if let Page::Starting(problem) = &self.page {
+            let (words, color) = match problem {
+                Some(problem) => (format!("The server could not start. {problem}"), theme::ERROR_TEXT),
+                None => ("Starting…".to_owned(), theme::MUTED),
+            };
+            let text = theme::sm(color).wrap(ui.painter(), &words, 520.0);
+            ui.painter().galley(area.center() - text.size() / 2.0, text, color);
+            return;
+        }
         if matches!(self.page, Page::SignIn { .. }) {
             self.sign_in_page(ui);
             self.stored.save();
