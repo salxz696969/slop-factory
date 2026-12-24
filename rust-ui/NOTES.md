@@ -32,6 +32,21 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `markdown.rs`  | Markdown laid out in blocks that are kept while a reply grows; selection    |
 | `highlight.rs` | Colors for code, without grammars                                           |
 | `composer.rs`  | Message box, models, access, approvals, questions, queue, new thread page   |
+| `menu.rs`      | Lists after `@`, `$` and `/`, and commands run with `!`                     |
+| `attach.rs`    | Files and pictures of the message box, uploads, one picture over the window |
+| `pictures.rs`  | Pictures from the server                                                    |
+| `viewers.rs`   | Views beside the chat: files, code, Markdown, changes                       |
+| `diff.rs`      | Reads patches                                                               |
+| `pdf.rs`       | PDF files, drawn by `hayro` on a thread of their own                        |
+| `terminal.rs`  | Terminals                                                                   |
+| `actions.rs`   | Thread menu, rename, questions, all keys                                    |
+| `palette.rs`   | Ctrl+K and the idea box                                                     |
+| `dialogs.rs`   | Find in a thread, add a project                                             |
+| `pages.rs`     | The pages over the window; settings and ideas                               |
+| `activity.rs`  | The activity page                                                           |
+| `limits.rs`    | Rings and the usage page                                                    |
+| `log.rs`       | What goes into the activity log                                             |
+| `inside.rs`    | The server in the same program                                              |
 | `theme.rs`     | Colors, fonts, icons, text styles                                           |
 | `stored.rs`    | What the window remembers: tabs, drafts, sign-in                            |
 
@@ -71,15 +86,29 @@ deleted. The tool above was written after that; it refuses to start when it find
 - 24 December: terminals (Ctrl+J), files, code, Markdown pages, pictures and changes beside the chat, with
   Alt+0 to Alt+4 and Ctrl+Alt+arrows.
 
+- 24 December: Ctrl+K, Alt+N, settings of the accounts, activity page and log, usage page with the limits,
+  Ctrl+F, adding and removing projects; pictures and files with a message (button on Windows, drop, paste);
+  PDF; lists after `@`, `$` and `/`; commands with `!`; fork from a reply; older messages load while
+  scrolling up; views and window size come back at the next start.
+
 ## Known differences in what is done
 
-- Files cannot be edited, and PDF files say that they are not shown. Changes have no choice of another
-  branch, no two columns, no words marked inside a line, no comments and no commits.
+- Files cannot be edited. Changes have no choice of another branch, no two columns, no words marked
+  inside a line, no comments and no commits.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
-  at the end of a shortened message, no fork and reply buttons below a reply, no editing of sent messages.
-- Attach, Speak, Settings, Usage, Activity and Search are drawn and do nothing yet.
-- Usage limits of an account are words, not rings.
+  at the end of a shortened message, no going back to an earlier message, no side chats.
+- Speak is drawn and does nothing. A file copied in the file manager cannot be pasted, only dropped or chosen.
+- Settings show name, program, home folder and arguments of each account. No signing in or out, no new
+  accounts, no list of models, no shortcuts.
+- The usage page has limits, no costs and tokens.
+- A file named with `@` stands in the message box as a link in Markdown, not as a chip.
+- No in-app browser: its tab says so.
+
+## Speed
+
+A thread with 60 long turns takes about 1.5 ms of processor for each picture in the slow debug build
+(99 of 100 below 5 ms), measured on 24 December while scrolling through all of it.
 
 ## Trying the window here
 
@@ -97,4 +126,5 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
 
 ## Next
 
-The order of the job: conversation, message box, approvals and questions, thread actions, and so on.
+The list of the job is done in a first form. What is left is under "Known differences", the most useful
+first: changes against another branch, choosing a worktree for a new thread, snooze, side chats.

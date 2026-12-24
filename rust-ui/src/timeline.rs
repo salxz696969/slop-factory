@@ -1,6 +1,6 @@
 //! The conversation: messages, the work between them and what asks for the person.
 
-use crate::app::App;
+use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::client;
 use crate::clock;
@@ -900,7 +900,23 @@ impl App {
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
             ui.copy_text(self.conversation.items[item].text.clone());
         }
-        x += 32.0;
+        x += 28.0;
+        let run = self.conversation.items[item].run_id.clone();
+        let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
+        if let Some(run) = run.filter(ended) {
+            let fork = icon_button(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
+            if fork.on_hover_text("Fork from this response").clicked() {
+                let new = crate::app::new_id();
+                let command = json!({
+                    "type": "thread.fork", "commandId": crate::app::new_id(), "createdBy": "user",
+                    "creationSource": "web", "sourceThreadId": self.open, "targetThreadId": new,
+                    "sourcePoint": { "type": "run", "runId": run },
+                });
+                self.ask("orchestration.dispatchCommand", command, Topic::Forked(new));
+            }
+            x += 28.0;
+        }
+        x += 4.0;
         let at = self.conversation.items[item].completed_at;
         xs(MUTED).at(&painter, pos2(x, rect.top() + 4.0), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default());
     }

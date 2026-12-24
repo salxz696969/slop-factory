@@ -53,6 +53,8 @@ pub enum Topic {
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
+    /// A copy of the open thread, with its id.
+    Forked(String),
     /// A message under way: the draft it came from, its text and its files, to put back.
     Sent {
         draft: String,
@@ -400,11 +402,11 @@ impl App {
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
-                let worked = self.conversation.live_run().is_some();
+                let worked = self.conversation.live_run().is_some() || !self.conversation.loaded;
                 let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
                 if !fits {
                     self.follow();
-                } else if worked && self.conversation.live_run().is_none() {
+                } else if worked && self.conversation.loaded && self.conversation.live_run().is_none() {
                     self.refresh_views();
                 }
             }
@@ -464,6 +466,10 @@ impl App {
                 self.message_sent(&draft, text, files, launch, outcome);
             }
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
+            (Some(Topic::Forked(id)), outcome) => match outcome {
+                Ok(_) => self.show_thread(&id),
+                Err(problem) => self.say(format!("The thread was not forked. {problem}")),
+            },
             (Some(Topic::Upload(key)), outcome) => self.hear_upload(&key, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
@@ -535,12 +541,45 @@ impl App {
 
     /// Each thread has views of its own, as in the web app. The pictures are loaded again.
     fn put_views_away(&mut self, next: Option<&str>) {
-        let views = next.and_then(|next| self.other_viewers.remove(next)).unwrap_or_default();
+        let stored = |next: &str| {
+            let (tabs, active) = self.stored.views.get(next).cloned()?;
+            Some(Viewers::with(tabs, active))
+        };
+        let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
         let old = std::mem::replace(&mut self.viewers, views);
         if let Some(open) = self.open.clone().filter(|_| old.shown()) {
             self.other_viewers.insert(open, old);
         }
         self.pictures.clear();
+    }
+
+    /// Writes down what the next start brings back, at most once a second.
+    fn remember(&mut self, ui: &Ui) {
+        if let Some(open) = &self.open {
+            if self.viewers.shown() {
+                self.stored.views.insert(open.clone(), (self.viewers.tabs.clone(), self.viewers.active));
+            } else {
+                self.stored.views.remove(open);
+            }
+        }
+        if self.shell.loaded {
+            self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
+        }
+        let (size, full) = ui.input(|input| {
+            let window = input.viewport();
+            (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
+        });
+        let before = self.stored.window.map(|(size, _)| size);
+        // The size that a maximized window goes back to stays as it was.
+        if let Some(size) = size.map(|size| [size.x.round(), size.y.round()]) {
+            self.stored.window = Some((before.filter(|_| full).unwrap_or(size), full));
+        }
+        let wait = 1000 - (self.now - self.stored.saved_at);
+        if wait > 0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(wait.unsigned_abs()));
+        } else if self.stored.save() {
+            self.stored.saved_at = self.now;
+        }
     }
 
     /// The page for a new thread.
@@ -767,7 +806,7 @@ impl eframe::App for App {
         self.enlarged_picture(ui);
         self.ask_question(ui);
         self.footer(ui, bottom);
-        self.stored.save();
+        self.remember(ui);
     }
 }
 

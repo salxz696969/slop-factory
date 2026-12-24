@@ -16,7 +16,7 @@ const ROW: f32 = 24.0;
 const CODE_LINE: f32 = 20.0;
 const ADDED: Color32 = rgb(0x00d492);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum View {
     Files,
     Changes,
@@ -75,6 +75,11 @@ pub struct Viewers {
 }
 
 impl Viewers {
+    /// The views of an earlier start. What they show is read when their thread opens.
+    pub fn with(tabs: Vec<View>, active: usize) -> Self {
+        Viewers { active: active.min(tabs.len().saturating_sub(1)), tabs, ..Viewers::default() }
+    }
+
     pub fn shown(&self) -> bool {
         !self.tabs.is_empty()
     }
@@ -230,14 +235,14 @@ impl App {
         if self.viewers.tabs.contains(&View::Changes) {
             self.load_changes();
         }
+        if self.viewers.tabs.contains(&View::Files) && self.viewers.folders.is_empty() {
+            self.list_folder("");
+        }
         for folder in self.viewers.folders.keys().cloned().collect::<Vec<_>>() {
             self.list_folder(&folder);
         }
         for view in self.viewers.tabs.clone() {
-            if let View::File(path) = view
-                && !is_picture(&path)
-                && !is_pdf(&path)
-            {
+            if let View::File(path) = view {
                 self.load_file(&path);
             }
         }

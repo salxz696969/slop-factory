@@ -1,5 +1,6 @@
 //! What the window remembers between two starts. The web app keeps the same in the browser.
 
+use crate::viewers::View;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -21,10 +22,16 @@ pub struct Stored {
     pub chat_width: Option<f32>,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
+    /// The views beside each thread, and which one was in front.
+    pub views: BTreeMap<String, (Vec<View>, usize)>,
+    /// The size of the window, and whether it filled the screen.
+    pub window: Option<([f32; 2], bool)>,
     #[serde(skip)]
     pub file: PathBuf,
     #[serde(skip)]
     written: String,
+    #[serde(skip)]
+    pub saved_at: i64,
 }
 
 impl Stored {
@@ -36,15 +43,17 @@ impl Stored {
     }
 
     /// Writes the file if something changed. A failure costs only what the window remembers.
-    pub fn save(&mut self) {
-        let Ok(text) = serde_json::to_string_pretty(self) else { return };
+    /// Gives whether it was written.
+    pub fn save(&mut self) -> bool {
+        let Ok(text) = serde_json::to_string_pretty(self) else { return false };
         if text == self.written {
-            return;
+            return false;
         }
         if let Err(error) = replace(&self.file, &text) {
             eprintln!("The state of the window was not saved: {error}");
         }
         self.written = text;
+        true
     }
 }
 

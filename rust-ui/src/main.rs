@@ -54,7 +54,8 @@ pub enum Server {
 pub struct Options {
     pub server: Server,
     pub state_dir: PathBuf,
-    size: [f32; 2],
+    /// The size of the window if it was given, instead of that of the last time.
+    size: Option<[f32; 2]>,
 }
 
 enum Command {
@@ -71,7 +72,7 @@ fn command() -> Result<Command, String> {
     }
     let (mut server, mut data_dir, mut state_dir) = (None, None, None);
     let mut port = 14073;
-    let mut size = [1440.0, 900.0];
+    let mut size = None;
     let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
@@ -82,7 +83,7 @@ fn command() -> Result<Command, String> {
             "--state-dir" => state_dir = Some(PathBuf::from(value)),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or(USAGE)?;
-                size = [width.parse().map_err(|_| USAGE)?, height.parse().map_err(|_| USAGE)?];
+                size = Some([width.parse().map_err(|_| USAGE)?, height.parse().map_err(|_| USAGE)?]);
             }
             _ => return Err(USAGE.into()),
         }
@@ -118,8 +119,9 @@ impl eframe::App for Problem {
     }
 }
 
-fn window(size: [f32; 2]) -> eframe::NativeOptions {
+fn window(size: [f32; 2], full: bool) -> eframe::NativeOptions {
     let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
+    let viewport = viewport.with_maximized(full);
     eframe::NativeOptions { viewport: viewport.with_min_inner_size([480.0, 320.0]), ..Default::default() }
 }
 
@@ -127,7 +129,7 @@ fn show_problem(problem: String) -> std::process::ExitCode {
     eprintln!("{problem}");
     let _ = eframe::run_native(
         "slop-factory",
-        window([900.0, 360.0]),
+        window([900.0, 360.0], false),
         Box::new(move |context| {
             theme::install(&context.egui_ctx);
             Ok(Box::new(Problem(problem)))
@@ -147,9 +149,11 @@ fn main() -> std::process::ExitCode {
         }
         Err(problem) => return show_problem(problem),
     };
+    let last = stored::Stored::read(&options.state_dir).window.unwrap_or(([1440.0, 900.0], false));
+    let (size, full) = options.size.map_or(last, |size| (size, false));
     let started = eframe::run_native(
         "slop-factory",
-        window(options.size),
+        window(size, full),
         Box::new(move |context| Ok(Box::new(app::App::new(&context.egui_ctx, options)))),
     );
     match started {
