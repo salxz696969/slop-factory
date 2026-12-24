@@ -145,8 +145,8 @@ fn letter_pairs(text: &str) -> Option<String> {
     use unicode_normalization::UnicodeNormalization;
     let is_letter = |letter: char| {
         matches!(u32::from(letter),
-            0x3005..=0x3007 | 0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA
-            | 0x30FC..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF)
+            0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA
+            | 0x30FC..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
     };
     if !text.chars().any(|letter| letter >= '\u{1100}') {
         return None;
@@ -493,6 +493,10 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
             } else {
                 letter_pairs(value["text"].as_str().unwrap_or_default())
             };
+            let text = value["text"].as_str().unwrap_or_default();
+            let shown = (value["streaming"] != true)
+                .then(|| crate::message_search::readable(text, false))
+                .filter(|shown| shown != text);
             upsert(
                 tx,
                 "messages",
@@ -507,7 +511,7 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
                     ("created_at", of("createdAt")),
                     ("updated_at", of("updatedAt")),
                     ("payload_json", json.into()),
-                    ("search_text", types::Value::Null),
+                    ("search_text", shown.into()),
                     ("cjk_bigrams", pairs.into()),
                 ],
             )

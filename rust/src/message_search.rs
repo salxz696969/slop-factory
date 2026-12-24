@@ -407,7 +407,7 @@ fn shortest(places: &[Vec<usize>]) -> (usize, usize) {
 
 /// The text as a person reads it: a link by its name. The original stores that beside a message
 /// when it is not the same. The secret end of a webhook's address is never shown.
-fn readable(text: &str, is_readable: bool) -> String {
+pub fn readable(text: &str, is_readable: bool) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         let address = r#"(?:<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+"[^"\n]*")?"#;
         Regex::new(&format!(r"!?\[((?:\\.|[^\[\]\\\n])*)\]\({address}\)")).expect("a good pattern")
