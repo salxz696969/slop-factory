@@ -4121,7 +4121,7 @@ export default function ChatView(props: ChatViewProps) {
             chatBeside={viewerInline && !chatAway}
             layoutControls={
               rightPanelOpen ? (
-                <div className="mr-px flex items-center gap-1">
+                <div className="mr-px flex items-center gap-1" data-workspace-titlebar-controls>
                   {prefersPlanSidebarSheet ? null : (
                     <ChatColumnControl visible={!chatAway} onToggle={toggleChatStable} />
                   )}

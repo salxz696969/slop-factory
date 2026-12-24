@@ -23,7 +23,10 @@ export interface ChatColumnHandle {
  * The chat. Alone it fills the workspace; beside an open viewer it is a resizable column on the
  * right. The width lives here rather than in ChatView so a resize does not render the chat again.
  */
-export function ChatColumn(props: {
+export function ChatColumn({
+  ref,
+  ...props
+}: {
   readonly ref?: Ref<ChatColumnHandle>;
   readonly besideViewer: boolean;
   /** Hidden, or covered by a full screen viewer. */
@@ -39,7 +42,7 @@ export function ChatColumn(props: {
     widthStorageKey: CHAT_COLUMN_WIDTH_STORAGE_KEY,
     defaultWidth: CHAT_COLUMN_DEFAULT_WIDTH,
   });
-  useImperativeHandle(props.ref, () => ({ resizeBy: (delta) => setWidth(width + delta) }));
+  useImperativeHandle(ref, () => ({ resizeBy: (delta) => setWidth(width + delta) }));
 
   return (
     <div
