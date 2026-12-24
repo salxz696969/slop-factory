@@ -253,7 +253,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             },
           }),
           stub.fileSystem,
-          Layer.mock(NetService.NetService, {}),
+          Layer.mock(NetService.NetService, { canListenOnHost: () => Effect.succeed(true) }),
           Path.layer,
           Layer.succeed(
             HttpClient.HttpClient,
