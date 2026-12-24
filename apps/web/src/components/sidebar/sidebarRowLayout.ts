@@ -1,6 +1,19 @@
-import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
+import {
+  resolveSidebarRowLayout,
+  type SidebarRowToken,
+} from "@t3tools/client-runtime/thread-row-layout";
 
 export * from "@t3tools/client-runtime/thread-row-layout";
+
+/** The title, then the account and time. Each tab holds one project, so rows leave its name out. */
+export const STATUS_GROUP_ROW_DEFAULTS: NonNullable<Parameters<typeof resolveSidebarRowLayout>[1]> =
+  {
+    top: ["title"],
+    middle: [],
+    bottom: ["agents", "time", "spacer", "subagents", "terminals", "issues", "pullRequest"],
+    hidden: ["projectIcon", "projectName", "environment", "branch"],
+    keep: ["bottom"],
+  };
 
 const SHARED_TEXT_CLASS_NAME = "min-w-0 max-w-max basis-0 grow-[100]";
 

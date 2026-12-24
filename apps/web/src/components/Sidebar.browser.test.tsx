@@ -26,7 +26,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayout, STATUS_GROUP_ROW_DEFAULTS } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -357,6 +357,7 @@ describe("sidebar render isolation", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
 
@@ -1105,15 +1106,16 @@ function overflowingParts(card: HTMLElement) {
 describe("sidebar thread card layout", () => {
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
-  // Heights per thread state, in the order above, including the li's py-0.5.
+  // Heights per thread state, in the order above, including the li's py-0.5 but not its group
+  // panel's edges, which only the last row has.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [58, 58, 58, 58, 58] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       name: "everything on one line",
@@ -1175,6 +1177,7 @@ describe("sidebar thread card layout", () => {
           "subagents",
           "pullRequest",
           "issues",
+          "time",
         ],
         keep: ["middle", "bottom"],
       },
@@ -1234,7 +1237,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -1409,6 +1412,7 @@ describe("sidebar thread card layout", () => {
     if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
     }
+    const resolved = resolveSidebarRowLayout(layout, STATUS_GROUP_ROW_DEFAULTS);
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(
         `[data-thread-item$="thread-${state}"]`,
@@ -1416,7 +1420,8 @@ describe("sidebar thread card layout", () => {
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
       const reserved =
         Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
-      expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
+      const surface = card.parentElement!.getBoundingClientRect().height / scale;
+      expect(Math.round(surface) + 4, state).toBe(heights[index]);
       expect(reserved + 4, `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
       );
@@ -1456,9 +1461,8 @@ describe("sidebar thread card layout", () => {
       if (state === "working") {
         // The status takes the time's place: on its line, or the top line when the time is hidden.
         const timeLine =
-          (["middle", "bottom"] as const).find(
-            (line) =>
-              line in layout && (layout as Record<string, string[]>)[line]!.includes("time"),
+          (["middle", "bottom"] as const).find((line) =>
+            resolved[line].some((token) => token.id === "time"),
           ) ?? "top";
         const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
         let working: Node | null = null;
@@ -1472,7 +1476,6 @@ describe("sidebar thread card layout", () => {
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );

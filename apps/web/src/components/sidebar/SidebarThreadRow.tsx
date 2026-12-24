@@ -893,8 +893,8 @@ type SidebarThreadRowProps = {
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
-  /** Card rows: the tint of the selected status group, drawn behind the row. */
-  backdropClassName?: string | undefined;
+  /** Card rows: the row's slice of its status group's panel, which sets `--status-group`. */
+  panelClassName?: string | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1311,16 +1311,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-    props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-      : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-        : hasUnsentDraft
-          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
-          : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+    props.isActive && props.panelClassName
+      ? "bg-(--status-group)/35 text-sidebar-foreground ring-1 ring-inset ring-(--status-group)/80 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+      : props.isActive
+        ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+        : isSelected || props.sweepAction !== null
+          ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+          : hasUnsentDraft
+            ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+            : shouldRecede
+              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+    props.panelClassName && !props.isActive && !isSelected && "hover:bg-(--status-group)/18",
     shouldRecede &&
+      !props.panelClassName &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
@@ -1402,7 +1406,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        shouldRecede ? "font-normal" : props.isActive ? "font-semibold" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1652,7 +1656,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
   ) : topStatus ? (
-    <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
+    <ThreadTopStatusLabel
+      topStatus={
+        props.panelClassName && (status === "input" || status === "action")
+          ? { ...topStatus, className: "text-(--status-group)" }
+          : topStatus
+      }
+      status={status}
+      thread={thread}
+    />
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
@@ -1711,6 +1723,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "issues":
         return issueBadge;
       case "agents":
+        if (props.panelClassName) {
+          return (
+            <span className="min-w-0 truncate">
+              {providerEntry?.displayName ?? modelInstanceId}
+            </span>
+          );
+        }
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
             {providerIcon}
@@ -1729,8 +1748,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
-          <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+          <span
+            className={cn(
+              "min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5",
+              props.panelClassName && "flex items-center gap-1.5",
+            )}
+          >
+            {props.panelClassName ? <span aria-hidden>·</span> : null}
+            {/* The panel already says a thread is done; its dot says that it is unread. */}
+            {props.panelClassName && topStatus?.icon === "done" && !pendingSync
+              ? activityTime
+              : (statusNode ?? activityTime)}
           </span>
         );
       case "title":
@@ -2184,7 +2212,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
-        sortable?.isDragging ? "relative z-20" : props.backdropClassName,
+        sortable?.isDragging ? "relative z-20" : props.panelClassName,
         props.dragInGroup && "ps-5",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
@@ -2273,6 +2301,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     statusNode
                   ) : timeInStatusSlot ? (
                     <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                  ) : props.panelClassName && isUnread ? (
+                    <span aria-hidden className="size-2 rounded-full bg-(--status-group)" />
                   ) : null}
                 </span>
                 {hasStatusSlotControls ? (

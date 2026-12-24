@@ -77,7 +77,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -181,7 +181,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayout, STATUS_GROUP_ROW_DEFAULTS } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -282,8 +282,9 @@ import {
 } from "./sidebar/SidebarDraftBlock";
 import {
   SidebarStatusGroupHeader,
-  sidebarStatusGroupBackdropClassName,
+  SidebarStatusGroupMoreRow,
   sidebarStatusGroupLabel,
+  sidebarStatusGroupPanelClassName,
   sidebarStatusGroupRowId,
 } from "./sidebar/SidebarStatusGroupHeader";
 import { openThreadSwitcher } from "./recentThreads/recentThreadVisitsStore";
@@ -394,9 +395,6 @@ function SidebarSortableContext({
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
-
-const REVEAL_ROW_CLASS_NAME =
-  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
 
 const inboxReturns = createInboxReturnTracker();
 const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
@@ -543,6 +541,7 @@ function useSidebarThreads(input: {
     CollapsedStatusGroupIds,
   );
   const settledShelfExpanded = !collapsedStatusGroupIds.includes("archive");
+  const [showAllDone, setShowAllDone] = useState(false);
   const localLastVisitedAtByKey = useUiStateStore((store) => store.threadLastVisitedAtById);
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
@@ -608,6 +607,7 @@ function useSidebarThreads(input: {
     settledThreads: renderedSettledThreads,
     settledCount,
     collapsedIds: collapsedStatusGroupIds,
+    showAllDone,
     openThreadKey: routeRowThreadKey,
     keyOf: threadShellKey,
     lastVisitedAtOf: (thread) =>
@@ -652,6 +652,8 @@ function useSidebarThreads(input: {
         count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
       })),
     settledShelfExpanded,
+    showAllDone,
+    toggleShowAllDone: () => setShowAllDone((shown) => !shown),
     statusGroups,
     setStatusGroupCollapsed: (id: SidebarStatusGroupId, collapsed: boolean) =>
       setCollapsedStatusGroupIds((ids) => [
@@ -1313,7 +1315,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = resolveSidebarRowLayout(storedRowLayout, STATUS_GROUP_ROW_DEFAULTS);
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
@@ -1372,6 +1374,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     hiddenSettledCount,
     showMoreSettled,
     settledShelfExpanded,
+    showAllDone,
+    toggleShowAllDone,
     statusGroups,
     setStatusGroupCollapsed,
     renderedSettledThreads,
@@ -2517,9 +2521,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfLayoutKey = [...statusGroups.map((group) => group.collapsed), showEmptyState].join(
-    ":",
-  );
+  const shelfLayoutKey = [
+    ...statusGroups.map((group) => group.collapsed),
+    showAllDone,
+    showEmptyState,
+  ].join(":");
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -3697,7 +3703,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   // controls.
                   role="presentation"
                   className={cn(
-                    "relative flex flex-col gap-px",
+                    // No gap: neighbouring rows join into their group's panel.
+                    "relative flex flex-col",
                     sidebarListItems.length > 0 && "flex-1",
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
@@ -3718,7 +3725,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       groupId: SidebarStatusGroupId,
-                      backdropClassName: string | undefined,
+                      panelClassName: string,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3740,7 +3747,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           dragInGroup={null}
                           activeGroup={undefined}
                           groupTint={undefined}
-                          backdropClassName={backdropClassName}
+                          panelClassName={panelClassName}
                           layout={rowLayout}
                           section="active"
                           navigationParent={sidebarStatusGroupRowId(groupId)}
@@ -3825,8 +3832,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     if (sidebarListItems.length === 0) return items;
                     for (const group of statusGroups) {
-                      const selected = group.id === selectedStatusGroupId;
-                      const moreRowFollows = group.id === "archive" && showMoreSettledRow;
+                      const selected = group.id === routeStatusGroupId;
+                      const moreRowFollows =
+                        group.moreCount > 0 || (group.id === "archive" && showMoreSettledRow);
                       items.push(
                         <SidebarStatusGroupHeader
                           key={`status-group:${group.id}`}
@@ -3845,56 +3853,55 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           renderThreadRow(
                             thread,
                             group.id,
-                            selected
-                              ? sidebarStatusGroupBackdropClassName(group.id, last)
-                              : undefined,
+                            sidebarStatusGroupPanelClassName(group.id, { selected, last }),
                           ),
+                        );
+                      }
+                      if (group.moreCount > 0) {
+                        items.push(
+                          <SidebarStatusGroupMoreRow
+                            key={`status-group:${group.id}:more`}
+                            id={group.id}
+                            rowId={`${group.id}:more`}
+                            selected={selected}
+                            onClick={toggleShowAllDone}
+                          >
+                            {showAllDone
+                              ? gt`Show less`
+                              : gt`Show ${{ count: group.moreCount }} more`}
+                          </SidebarStatusGroupMoreRow>,
                         );
                       }
                     }
                     return items;
                   })()}
                   {showMoreSettledRow ? (
-                    <li
-                      className={cn(
-                        "list-none",
-                        selectedStatusGroupId === "archive" &&
-                          sidebarStatusGroupBackdropClassName("archive", true),
-                      )}
+                    <SidebarStatusGroupMoreRow
+                      id="archive"
+                      rowId="settled:more"
+                      selected={routeStatusGroupId === "archive"}
+                      disabled={olderSettledShelf.loading}
+                      onClick={() => {
+                        if (olderSettledShelf.loading) return;
+                        olderSettledShelf.retry();
+                        // A failed page was already counted when it was first asked for.
+                        if (!olderSettledFailed) showMoreSettled();
+                      }}
                     >
-                      <button
-                        type="button"
-                        data-sidebar-row="settled:more"
-                        data-sidebar-parent={sidebarStatusGroupRowId("archive")}
-                        aria-disabled={olderSettledShelf.loading}
-                        onClick={() => {
-                          if (olderSettledShelf.loading) return;
-                          olderSettledShelf.retry();
-                          // A failed page was already counted when it was first asked for.
-                          if (!olderSettledFailed) showMoreSettled();
-                        }}
-                        className={REVEAL_ROW_CLASS_NAME}
-                      >
-                        {/* Plus means "add", so revealing more uses a chevron. */}
-                        <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                        {olderSettledShelf.loading
-                          ? gt`Loading`
-                          : olderSettledFailed
-                            ? gt`Could not load older threads. Retry`
-                            : gt`${plural(
-                                {
-                                  count: Math.min(
-                                    hiddenSettledCount,
-                                    THREAD_LIST_SETTLED_PAGE_COUNT,
-                                  ),
-                                },
-                                {
-                                  one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                  other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                },
-                              )}`}
-                      </button>
-                    </li>
+                      {olderSettledShelf.loading
+                        ? gt`Loading`
+                        : olderSettledFailed
+                          ? gt`Could not load older threads. Retry`
+                          : gt`${plural(
+                              {
+                                count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT),
+                              },
+                              {
+                                one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                              },
+                            )}`}
+                    </SidebarStatusGroupMoreRow>
                   ) : null}
                 </ul>
               </SidebarSortableContext>

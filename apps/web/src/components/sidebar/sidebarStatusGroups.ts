@@ -5,14 +5,19 @@ import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread
 const SIDEBAR_STATUS_GROUP_IDS = ["done", "input", "working", "archive"] as const;
 export type SidebarStatusGroupId = (typeof SIDEBAR_STATUS_GROUP_IDS)[number];
 
+/** Recently done starts this short, so Needs my input and Working stay in view below it. */
+const RECENTLY_DONE_COUNT = 4;
+
 export interface SidebarStatusGroup {
   readonly id: SidebarStatusGroupId;
   readonly collapsed: boolean;
   /** Every thread in the group, with the older ones that have not loaded yet. */
   readonly count: number;
   readonly threads: readonly EnvironmentThreadShell[];
-  /** A collapsed group still lists the open thread, so the user can see where they are. */
+  /** A collapsed or shortened group still lists the open thread, so the user can see where they are. */
   readonly visibleThreads: readonly EnvironmentThreadShell[];
+  /** How many threads its Show more row reveals or hides again. Zero leaves the row out. */
+  readonly moreCount: number;
 }
 
 export function resolveSidebarStatusGroupId(
@@ -49,6 +54,7 @@ export function groupSidebarThreadsByStatus(input: {
   readonly settledThreads: readonly EnvironmentThreadShell[];
   readonly settledCount: number;
   readonly collapsedIds: readonly string[];
+  readonly showAllDone: boolean;
   readonly openThreadKey: string | null;
   readonly keyOf: (thread: EnvironmentThreadShell) => string;
   readonly lastVisitedAtOf: (thread: EnvironmentThreadShell) => string | null | undefined;
@@ -70,14 +76,22 @@ export function groupSidebarThreadsByStatus(input: {
       ...all.filter((thread) => thread.pinnedAt == null),
     ];
     const collapsed = input.collapsedIds.includes(id);
+    const isOpen = (thread: EnvironmentThreadShell) => input.keyOf(thread) === input.openThreadKey;
+    const shortThreads =
+      id === "done"
+        ? threads.filter((thread, index) => index < RECENTLY_DONE_COUNT || isOpen(thread))
+        : threads;
     return {
       id,
       collapsed,
       count: id === "archive" ? input.settledCount : all.length,
       threads,
       visibleThreads: collapsed
-        ? threads.filter((thread) => input.keyOf(thread) === input.openThreadKey)
-        : threads,
+        ? threads.filter(isOpen)
+        : input.showAllDone
+          ? threads
+          : shortThreads,
+      moreCount: collapsed ? 0 : threads.length - shortThreads.length,
     };
   });
 }
