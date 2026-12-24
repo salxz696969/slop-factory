@@ -213,6 +213,8 @@ pub struct App {
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
+    /// When the person did something last.
+    used: i64,
     /// What a measuring program may know, if one was announced.
     pub status: Status,
     /// The text size that the window has now, unless a fixed one was given.
@@ -295,6 +297,7 @@ impl App {
             question: None,
             notice: None,
             stored,
+            used: clock::now(),
             status: Status::default(),
             text_scale: None,
             now: clock::now(),
@@ -872,6 +875,11 @@ impl App {
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did));
         self.keep_log(active);
+        if active {
+            self.used = self.now;
+        }
+        // Each blink draws the whole window, so it ends when nobody types for a while.
+        ui.style_mut().visuals.text_cursor.blink = self.now - self.used < 10_000;
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
         if let Page::Starting(problem) = &self.page {
