@@ -2,7 +2,8 @@
 
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
-use crate::model::{Group, Status};
+use crate::log::Area;
+use crate::model::{Group, Status, Thread};
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -194,19 +195,78 @@ impl App {
             self.set_settled(&thread.id, false);
             return;
         }
-        match thread.status() {
-            Status::Preparing | Status::Working => {
-                self.say("This thread is still working, so it stays where it is.");
-                return;
-            }
-            // A thread that waits for an answer is stopped first.
-            Status::Approval | Status::Input | Status::Action => self.stop(),
-            _ => {}
-        }
         let next = self.neighbour(1);
-        self.set_settled(&thread.id, true);
+        if !self.set_settled(&thread.id, true) {
+            return;
+        }
         if let Some(next) = next.filter(|next| *next != thread.id) {
             self.show_thread(&next);
+        }
+    }
+
+    /// Moves a thread to Archive or out of it. Gives whether that is under way.
+    pub fn set_settled(&mut self, id: &str, settled: bool) -> bool {
+        let command = |kind: &str| json!({ "type": kind, "threadId": id });
+        if !settled {
+            let mut command = command("thread.unsettle");
+            command["reason"] = "user".into();
+            self.command("The thread could not be moved", command);
+            return true;
+        }
+        match self.shell.threads.get(id).map(Thread::status) {
+            Some(Status::Preparing | Status::Working) => {
+                self.say("This thread is still working. Stop it first, then move it to Archive.");
+                return false;
+            }
+            // The server moves no thread that waits for an answer, so the question ends first.
+            Some(Status::Approval | Status::Input | Status::Action) => {
+                self.command("The thread could not be stopped", command("thread.stop"));
+                self.stopping.retain(|(waiting, _)| waiting != id);
+                self.stopping.push((id.to_owned(), self.now));
+            }
+            _ => self.command("The thread could not be moved", command("thread.settle")),
+        }
+        true
+    }
+
+    /// Moves the threads to Archive that had to stop first.
+    pub fn settle_stopped(&mut self) {
+        for (id, since) in std::mem::take(&mut self.stopping) {
+            let Some(thread) = self.shell.threads.get(&id) else { continue };
+            let runs = matches!(
+                thread.status(),
+                Status::Preparing | Status::Working | Status::Approval | Status::Input | Status::Action
+            );
+            if !runs {
+                self.command("The thread could not be moved", json!({ "type": "thread.settle", "threadId": id }));
+            } else if self.now - since < 10_000 {
+                self.stopping.push((id, since));
+            } else {
+                self.say("The thread did not stop, so it was not moved to Archive.");
+            }
+        }
+    }
+
+    /// Writing goes to the message box when nothing else takes it.
+    fn catch_words(&mut self, ui: &Ui) {
+        let hidden = self.choosing || (self.viewers.shown() && self.viewers.full);
+        let taken = ui.memory(|memory| memory.focused().is_some()) || egui::Popup::is_any_open(ui.ctx());
+        if hidden || taken || self.is_side || (self.terminals.shown && self.area == Area::Terminal) {
+            return;
+        }
+        let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
+        let writes = ui.input(|input| {
+            let is_word = |event: &egui::Event| match event {
+                // Numbers choose the answers of a question.
+                egui::Event::Text(text) => !(asks && text.bytes().all(|sign| sign.is_ascii_digit())),
+                egui::Event::Paste(_) => true,
+                _ => false,
+            };
+            input.events.iter().any(is_word)
+        });
+        if writes {
+            let id = self.message_box();
+            ui.memory_mut(|memory| memory.request_focus(id));
         }
     }
 
@@ -272,6 +332,7 @@ impl App {
         if self.sheet.is_some() {
             return;
         }
+        self.catch_words(ui);
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
             // While a question is open these keys choose its answers.
             let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");

@@ -290,13 +290,4 @@ impl App {
             self.set_settled(&thread.id, !settled);
         }
     }
-
-    pub fn set_settled(&mut self, thread: &str, settled: bool) {
-        let command = if settled {
-            serde_json::json!({ "type": "thread.settle", "threadId": thread })
-        } else {
-            serde_json::json!({ "type": "thread.unsettle", "threadId": thread, "reason": "user" })
-        };
-        self.command("The thread could not be moved", command);
-    }
 }

@@ -136,20 +136,24 @@ impl Shortcuts {
     }
 
     /// The command of a key. Later rules win, so the person's own come first.
-    fn find(&self, names: &[String], modifiers: Modifiers, is: &impl Fn(&str) -> bool) -> Option<&str> {
+    fn find(&self, names: &[String], modifiers: Modifiers, is: &impl Fn(&str) -> bool) -> Option<&Rule> {
         let same =
             |held: Modifiers| (held.ctrl, held.shift, held.alt) == (modifiers.ctrl, modifiers.shift, modifiers.alt);
         let fits = |rule: &&Rule| same(rule.modifiers) && names.contains(&rule.key) && holds(&rule.when, is);
-        self.0.iter().rev().find(fits).map(|rule| rule.command.as_str())
+        self.0.iter().rev().find(fits)
     }
 
     /// The keys of a command as a person reads them, as in "Ctrl+Shift+S".
     pub fn label(&self, command: &str) -> String {
-        let Some(rule) = self.0.iter().rev().find(|rule| rule.command == command) else { return String::new() };
-        let mut text = String::new();
-        let held = [(rule.modifiers.ctrl, "Ctrl+"), (rule.modifiers.alt, "Alt+"), (rule.modifiers.shift, "Shift+")];
-        held.iter().filter(|(held, _)| *held).for_each(|(_, name)| text.push_str(name));
-        let mut letters = rule.key.chars();
+        self.0.iter().find(|rule| rule.command == command).map(Rule::label).unwrap_or_default()
+    }
+}
+
+impl Rule {
+    fn label(&self) -> String {
+        let held = [(self.modifiers.ctrl, "Ctrl+"), (self.modifiers.alt, "Alt+"), (self.modifiers.shift, "Shift+")];
+        let mut text: String = held.iter().filter(|(held, _)| *held).map(|(_, name)| *name).collect();
+        let mut letters = self.key.chars();
         if let Some(first) = letters.next() {
             text.extend(first.to_uppercase());
             text.push_str(letters.as_str());
@@ -189,12 +193,11 @@ impl App {
                 "isMac" => cfg!(target_os = "macos"),
                 _ => false,
             };
-            let Some(command) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
-            let command = command.to_owned();
+            let Some(rule) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
+            let (command, label) = (rule.command.clone(), rule.label());
             let on_page = command.starts_with("usage.");
             if (self.sheet.is_none() || on_page) && self.run_command(ui, &command) {
                 ui.input_mut(|input| take_events(input, key));
-                let label = self.shortcuts.label(&command);
                 let name = if command == "commandPalette.open" { "commandPalette.toggle" } else { &command };
                 self.log_command(name, Some(&label));
             }
@@ -345,7 +348,7 @@ mod tests {
     use super::*;
 
     fn command<'a>(all: &'a Shortcuts, key: Key, modifiers: Modifiers, now: &[&str]) -> Option<&'a str> {
-        all.find(&names(key, Some(key)), modifiers, &|name| now.contains(&name))
+        all.find(&names(key, Some(key)), modifiers, &|name| now.contains(&name)).map(|rule| &*rule.command)
     }
 
     #[test]

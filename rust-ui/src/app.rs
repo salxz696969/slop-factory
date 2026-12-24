@@ -265,6 +265,8 @@ pub struct App {
     /// The threads that were on screen, and which of them is.
     pub visited: Visited,
     pub shortcuts: Shortcuts,
+    /// Threads that go to Archive as soon as they have stopped, and since when.
+    pub stopping: Vec<(String, i64)>,
     /// When the person did something last.
     used: i64,
     /// What a measuring program may know, if one was announced.
@@ -354,6 +356,7 @@ impl App {
             stored,
             visited: Visited::default(),
             shortcuts: Shortcuts::default(),
+            stopping: Vec::new(),
             used: clock::now(),
             status: Status::default(),
             text_scale: None,
@@ -943,6 +946,7 @@ impl App {
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
+        self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did));
         self.keep_log(active);
