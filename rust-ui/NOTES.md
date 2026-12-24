@@ -39,6 +39,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `viewers.rs`    | Views beside the chat: files, code, Markdown, changes                       |
 | `diff.rs`       | Reads patches                                                               |
 | `review.rs`     | Changes side by side, comments on their lines                               |
+| `edit.rs`       | Changing a text file                                                        |
 | `pdf.rs`        | PDF files, drawn by `hayro` on a thread of their own                        |
 | `terminal.rs`   | Terminals                                                                   |
 | `actions.rs`    | Thread menu, rename, questions, all keys                                    |
@@ -104,7 +105,6 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Files cannot be edited.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step.
 - Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
@@ -113,6 +113,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Settings show name, program, home folder and arguments of each account. No signing in or out, no new
   accounts, no list of models, no shortcuts.
 - The usage page has limits, no costs and tokens.
+- Files over 300 KB, and files with two kinds of line ends, are only shown.
 - Extra windows do not come back at the next start; the last one that was closed does. The web app keeps all.
 - No in-app browser: its tab says so.
 
@@ -172,4 +173,4 @@ time a thread is opened.
 
 ## Next
 
-Editing files, costs and tokens on the usage page.
+Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
