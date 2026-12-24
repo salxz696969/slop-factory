@@ -3,7 +3,6 @@ import type {
   EditorId,
   EnvironmentId,
   IssueTrackerKind,
-  PreviewAnnotationPayload,
   ProjectId,
   ProjectScript,
   ResolvedKeybindingsConfig,
@@ -16,7 +15,7 @@ import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
-import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
+import type { DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { lazyPanel } from "../../lib/lazyPanel";
@@ -95,10 +94,6 @@ interface RightPanelSurfaceContentProps {
   /** What the diff is read under, as the Changes totals are; see `useWorkspaceRevision`. */
   readonly workspaceRevision: string | null;
   readonly getShortcutContext: () => ShortcutMatchContext;
-  readonly onSendAnnotation: (
-    annotation: PreviewAnnotationPayload,
-    image: ComposerImageAttachment | null,
-  ) => void;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
@@ -263,7 +258,6 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             tabId={surface.resourceId}
             configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
-            onSendAnnotation={props.onSendAnnotation}
           />
         </Suspense>
       );
