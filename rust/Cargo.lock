@@ -733,6 +733,7 @@ dependencies = [
  "base64",
  "futures-util",
  "gethostname",
+ "getrandom",
  "hmac",
  "nix",
  "regex",

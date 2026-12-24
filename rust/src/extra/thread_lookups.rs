@@ -1,15 +1,16 @@
 //! Small questions about threads: their names, who belongs to whom, and the lists that the
 //! thread list itself leaves out. The originals are in `ProjectionStore.ts` and `ws.ts`.
 
-use super::{Call, Outcome, input, invalid, paths};
+use super::{input, invalid, offer, paths};
 use crate::db::Failure;
+use crate::registry::{Call, Outcome, Registry};
 use crate::rpc::failed;
 use crate::{shell, thread};
 use rusqlite::{Connection, ToSql, params_from_iter};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-pub const METHODS: &[&str] = &[
+const METHODS: [&str; 6] = [
     "orchestration.getArchivedShellSnapshot",
     "orchestration.getOlderSettledThreads",
     "orchestration.getThreadFamily",
@@ -17,6 +18,12 @@ pub const METHODS: &[&str] = &[
     "orchestration.getThreadTitles",
     "orchestration.getWorktreeThreadIds",
 ];
+
+pub fn register(registry: &mut Registry) {
+    for method in METHODS {
+        offer(registry, method, move |call| answer(method, call));
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,8 +242,8 @@ fn plan(method: &str, payload: &Value) -> Result<(Read, &'static str), Value> {
     })
 }
 
-pub async fn answer(call: &Call<'_>) -> Outcome {
-    let (read, message) = match plan(call.method, call.payload) {
+async fn answer(method: &str, call: Call) -> Outcome {
+    let (read, message) = match plan(method, &call.payload) {
         Ok(plan) => plan,
         Err(refused) => return Ok(Err(refused)),
     };

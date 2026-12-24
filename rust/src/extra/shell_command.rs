@@ -1,16 +1,12 @@
 //! `!` in the message box: runs one command in the project and gives its output back.
 //! The original is `shellCommand/http.ts`.
 
-use super::permissions;
 use super::process::{Limits, command, run};
-use crate::App;
 use crate::db::Failure;
-use axum::Router;
-use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use crate::registry::{Http, Registry};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::MethodFilter;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::json;
@@ -19,6 +15,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_COMMAND_BYTES: usize = 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 const HEAD_CHARS: usize = 10_000;
 const TAIL_CHARS: usize = 20_000;
@@ -29,12 +26,13 @@ struct Asked {
     command: String,
 }
 
-pub fn routes() -> Router<App> {
-    Router::new().route("/api/shell-command", post(answer))
+pub fn register(registry: &mut Registry) {
+    let scope = Some("terminal:operate");
+    registry.route(MethodFilter::POST, "/api/shell-command", scope, answer);
 }
 
 /// The variables of this server and its launcher that a command should not see.
-pub fn hidden_variable(name: &str) -> bool {
+fn hidden_variable(name: &str) -> bool {
     let name = name.to_uppercase();
     name.starts_with("T3CODE_")
         || name.starts_with("VITE_")
@@ -139,16 +137,9 @@ async fn result(asked: &Asked) -> Result<String, Failure> {
 }
 
 /// The command stops when the request is dropped, because this future is dropped with it.
-async fn answer(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    let session = match crate::sign_in(&app, &headers).await {
-        Ok(session) => session,
-        Err(response) => return response,
-    };
-    if !session.allows("terminal:operate") {
-        let refusal = permissions::refusal("terminal:operate");
-        return crate::json_response(StatusCode::FORBIDDEN, refusal.to_string());
-    }
-    let Ok(asked) = serde_json::from_slice::<Asked>(&body) else {
+async fn answer(http: Http) -> Response {
+    let body = crate::read_json(http.request, MAX_COMMAND_BYTES).await;
+    let Some(asked) = body.and_then(|body| serde_json::from_value::<Asked>(body).ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     match result(&asked).await {

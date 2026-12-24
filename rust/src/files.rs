@@ -1,6 +1,7 @@
 //! Folders, files, the current branch and this computer's memory. Read-only.
 
 use crate::db::Failure;
+use crate::registry::Registry;
 use crate::rpc::failed;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,22 @@ use tokio::process::Command;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
+
+pub fn register(registry: &mut Registry) {
+    registry.method("projects.listEntries", "filesystem:read", |call| async move {
+        Ok(list_entries(&call.text("cwd"), &call.text("directoryPath")).await)
+    });
+    registry.method("projects.readFile", "filesystem:read", |call| async move {
+        let missing_is_fine = call.payload["allowMissing"] == true;
+        let (cwd, path) = (call.text("cwd"), call.text("relativePath"));
+        Ok(read_file(&call.app.identity.data_dir, &cwd, &path, missing_is_fine).await)
+    });
+    registry.method(
+        "server.getHostResources",
+        "orchestration:read",
+        |_| async move { Ok(Ok(host_resources().await?.to_string())) },
+    );
+}
 
 /// Git without a console window, a pager, or a prompt that nobody would see.
 pub fn git(cwd: &Path) -> Command {

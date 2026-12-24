@@ -1,7 +1,6 @@
-// Asks the TypeScript and the Rust server the same thing and shows where the answers differ.
-//   node bench/ask.mjs <folder that has userdata> <method> '<payload as JSON>'
-// The TypeScript server must run on that folder, and the Rust server on the same data at port
-// 16774 (or RUST_PORT). Import `connect` and `compare` to write longer checks.
+// Asks both servers the same: node bench/ask.mjs <folder with userdata> <method> '<payload>'
+// The TypeScript server runs on that folder, the Rust server (port 16774 or RUST_PORT) on a copy
+// made with `slop-factory-server import`. Copy again when a check needed a new session.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -9,16 +8,18 @@ import * as NodePath from "node:path";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const cli = NodePath.join(root, "apps/server/src/bin.ts");
 
-export function issueToken(folder, ...options) {
-  const kept = NodePath.join(folder, "trial-token");
-  if (options.length === 0 && NodeFS.existsSync(kept)) return NodeFS.readFileSync(kept, "utf8");
+/** A session of the original server, with only some permissions when `scopes` names them. */
+export function issueToken(folder, ...scopes) {
+  const kept = NodePath.join(folder, `trial-token-${scopes.join("-").replaceAll(":", ".")}`);
+  if (NodeFS.existsSync(kept)) return NodeFS.readFileSync(kept, "utf8");
+  const only = scopes.flatMap((scope) => ["--scope", scope]);
   const out = NodeChildProcess.execFileSync(
     process.execPath,
-    [cli, "auth", "session", "issue", "--base-dir", folder, "--token-only", ...options],
+    [cli, "auth", "session", "issue", "--base-dir", folder, "--token-only", ...only],
     { encoding: "utf8", env: { ...process.env, T3CODE_TELEMETRY_ENABLED: "false" } },
   );
   const token = out.split("\n").find((line) => line.startsWith("ey"));
-  if (options.length === 0) NodeFS.writeFileSync(kept, token, { mode: 0o600 });
+  NodeFS.writeFileSync(kept, token, { mode: 0o600 });
   return token;
 }
 
@@ -105,8 +106,8 @@ export function differences(left, right, at = "", found = [], limit = 20) {
   return found;
 }
 
-export async function both(folder, options = []) {
-  const token = issueToken(folder, ...options);
+export async function both(folder, scopes = []) {
+  const token = issueToken(folder, ...scopes);
   const at = ports(folder);
   const [typescript, rust] = await Promise.all([
     connect(at.typescript, token),

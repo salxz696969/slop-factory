@@ -1,9 +1,7 @@
 //! What a call needs, as `RpcAuthorization.ts` decides it: a permission per method, and for some
 //! methods more of them depending on what the call asks for.
 
-use crate::auth::Session;
-use crate::rpc::failed;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The permission each method needs, copied from `RPC_REQUIRED_SCOPES` in `RpcAuthorization.ts`.
 /// `bench/permissions.mjs` compares the two. Methods that this server lacks are listed as well.
@@ -356,9 +354,9 @@ pub fn of_method(method: &str) -> Option<&'static str> {
         .map(|(scope, _)| *scope)
 }
 
-/// Every permission a call needs. `None` means the method has no rule, so nobody may call it.
-pub fn of_call(method: &str, payload: &Value) -> Option<Vec<&'static str>> {
-    let mut scopes = vec![of_method(method)?];
+/// Every permission a call needs, given the one its method needs.
+pub fn of_call(method: &str, scope: &'static str, payload: &Value) -> Vec<&'static str> {
+    let mut scopes = vec![scope];
     let for_thread = payload.get("threadId").is_some_and(|id| !id.is_null());
     match method {
         "git.preparePullRequestThread" if for_thread && payload["mode"] == "worktree" => {
@@ -383,102 +381,38 @@ pub fn of_call(method: &str, payload: &Value) -> Option<Vec<&'static str>> {
         "server.checkSecretSource" => scopes.push("providers:manage"),
         _ => {}
     }
-    Some(scopes)
-}
-
-/// The older permission that clients from before the finer ones know.
-fn legacy(scope: &str) -> &str {
-    match scope {
-        "filesystem:read" | "diagnostics:read" => "orchestration:read",
-        "settings:write"
-        | "providers:manage"
-        | "environment:maintain"
-        | "preview:operate"
-        | "source-control:write"
-        | "filesystem:write" => "orchestration:operate",
-        "terminal:read" => "terminal:operate",
-        "relay:configure" => "relay:write",
-        other => other,
-    }
-}
-
-/// `Err` with the answer the original gives when a permission is missing.
-pub fn check(session: &Session, method: &str, payload: &Value) -> Result<(), Value> {
-    let Some(scopes) = of_call(method, payload) else {
-        return Err(json!({ "_tag": "Die", "defect": {
-            "name": "Error",
-            "message": format!("RPC method {method} has no declared authorization scope."),
-        } }));
-    };
-    match scopes.into_iter().find(|scope| !session.allows(scope)) {
-        None => Ok(()),
-        Some(scope) => Err(failed(json!({
-            "_tag": "EnvironmentAuthorizationError",
-            "message": format!("The authenticated token is missing required scope: {scope}."),
-            "requiredScope": legacy(scope),
-            "requiredPermission": scope,
-        }))),
-    }
-}
-
-/// The same refusal for an HTTP route.
-pub fn refusal(scope: &str) -> Value {
-    json!({
-        "_tag": "EnvironmentScopeRequiredError",
-        "code": "insufficient_scope",
-        "requiredScope": legacy(scope),
-        "requiredPermission": scope,
-        "traceId": "",
-    })
+    scopes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    fn session(scopes: &[&str]) -> Session {
-        Session {
-            id: "s".into(),
-            method: "bearer-access-token".into(),
-            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
-            expires_at: String::new(),
-            cookie_name: None,
-        }
-    }
-
-    #[test]
-    fn refuses_what_a_session_may_not_do() {
-        let reader = session(&["orchestration:read"]);
-        assert!(check(&reader, "vcs.listRefs", &json!({})).is_ok());
-        for method in ["vcs.pull", "vcs.createRef", "git.runStackedAction"] {
-            let refused = check(&reader, method, &json!({})).unwrap_err();
-            assert_eq!(
-                refused["error"]["requiredPermission"],
-                "source-control:write"
-            );
-            assert_eq!(refused["error"]["requiredScope"], "orchestration:operate");
-        }
-        assert!(check(&session(&[]), "orchestration.searchThreads", &json!({})).is_err());
-        assert!(check(&reader, "made.up", &json!({})).is_err());
+    fn needed(method: &str, payload: Value) -> Vec<&'static str> {
+        of_call(method, of_method(method).unwrap(), &payload)
     }
 
     #[test]
     fn a_call_can_need_more_than_its_method() {
-        let writer = session(&["source-control:write"]);
-        let action = |payload| check(&writer, "git.runStackedAction", &payload).is_ok();
-        assert!(action(json!({ "action": "commit", "threadId": "t" })));
-        assert!(action(json!({ "action": "create_pr" })));
-        assert!(!action(json!({ "action": "create_pr", "threadId": "t" })));
-        assert!(!action(
-            json!({ "action": "commit_push_pr", "threadId": "t" })
-        ));
-        let agent = session(&["orchestration:operate"]);
+        let git = |payload| needed("git.runStackedAction", payload);
+        let write = "source-control:write";
+        assert_eq!(git(json!({ "action": "commit", "threadId": "t" })), [write]);
+        assert_eq!(git(json!({ "action": "create_pr" })), [write]);
+        for action in ["create_pr", "commit_push_pr"] {
+            let asked = json!({ "action": action, "threadId": "t" });
+            assert_eq!(git(asked), [write, "orchestration:read"]);
+        }
         let answer = |kind| {
             let payload = json!({ "answer": { "type": kind } });
-            check(&agent, "secrets.answerRequest", &payload).is_ok()
+            needed("secrets.answerRequest", payload)
         };
-        assert!(answer("values"));
-        assert!(!answer("reference"));
+        assert_eq!(answer("values"), ["orchestration:operate"]);
+        assert_eq!(
+            answer("reference"),
+            ["orchestration:operate", "providers:manage"]
+        );
+        assert_eq!(of_method("made.up"), None);
     }
 
     #[test]

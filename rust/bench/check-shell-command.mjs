@@ -5,13 +5,7 @@ import { differences, issueToken, ports } from "./ask.mjs";
 
 const folder = process.argv[2];
 const token = issueToken(folder);
-const reader = issueToken(
-  folder,
-  "--scope",
-  "orchestration:read",
-  "--scope",
-  "orchestration:operate",
-);
+const reader = issueToken(folder, "orchestration:read", "orchestration:operate");
 const at = ports(folder);
 const send = async (port, body, headers = {}, signal) => {
   const response = await fetch(`http://127.0.0.1:${port}/api/shell-command`, {
