@@ -10,6 +10,7 @@ mod claude_end;
 mod codex;
 mod commands;
 pub mod events;
+mod idle;
 mod ids;
 mod launch;
 mod models;
@@ -34,6 +35,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub use idle::close_idle_agents;
 pub use providers::refresh as refresh_providers;
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
