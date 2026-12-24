@@ -36,6 +36,8 @@ pub struct Composer {
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
+    /// The next new thread starts behind the page for new ones.
+    stays: bool,
     pub focus: bool,
     /// The text of the box in the last picture. Another one was put there, so the cursor goes to its end.
     last: String,
@@ -228,7 +230,9 @@ impl App {
             self.draft_page(ui, area, frame);
         }
         if let Some(held) = sends.filter(|_| !empty || (question.is_some() && !self.composer.picked.is_empty())) {
-            self.send(held.command);
+            self.send_and_go(held, busy, &text);
+        } else if sends.is_some_and(|held| held.command) {
+            self.send_first_waiting();
         }
         taken
     }
@@ -299,6 +303,68 @@ impl App {
             self.stored.drafts.remove(&self.draft_key());
         }
         sends
+    }
+
+    /// Sends as the keys beside Enter say. With Ctrl a new thread starts while its page stays for another,
+    /// and after a message the next thread comes; with Alt too, the page for a new thread comes. While a
+    /// reply runs, Ctrl changes between waiting and joining it.
+    fn send_and_go(&mut self, held: Modifiers, busy: bool, text: &str) {
+        let answers = self.conversation.open_request().is_some() || self.composer.editing.is_some();
+        let is_command = text.trim_start().starts_with(['!', '/']);
+        if !held.command || answers || is_command || self.is_side {
+            return self.send(held.command);
+        }
+        if self.open.is_none() {
+            self.composer.stays = true;
+            self.send(false);
+            self.composer.stays = false;
+            return;
+        }
+        if busy && !held.alt {
+            return self.send(true);
+        }
+        let next = self.neighbour(1).filter(|next| Some(next) != self.open.as_ref() && !held.alt);
+        self.send(false);
+        // What could not be sent is still in the box.
+        if !self.has_text() && !self.has_files() {
+            match next {
+                Some(next) => self.show_thread(&next),
+                None => self.show_draft(),
+            }
+        }
+    }
+
+    /// Hands the first message that waits to the agent now.
+    pub fn send_first_waiting(&mut self) -> bool {
+        let first = self.conversation.queued().first().map(|run| run.id.clone());
+        first.inspect(|run| self.send_waiting(run)).is_some()
+    }
+
+    fn send_waiting(&mut self, run: &str) {
+        let thread = self.open.clone();
+        let live = self.conversation.live_run().map(|run| run.id.clone());
+        let command = match live {
+            Some(live) => {
+                json!({ "type": "queued-message.promote-to-steer", "threadId": thread, "queuedRunId": run, "targetRunId": live })
+            }
+            None => json!({ "type": "queued-run.start", "threadId": thread, "runId": run }),
+        };
+        self.command("The message was not sent", command);
+    }
+
+    /// Brings the last message that waits back into the box.
+    pub fn edit_last_waiting(&mut self) -> bool {
+        let last = self.conversation.queued().last().map(|run| (run.id.clone(), run.user_message_id.clone()));
+        let Some((run, message)) = last else { return false };
+        let text = message.and_then(|id| self.conversation.messages.get(&id).cloned()).unwrap_or_default();
+        self.edit_waiting(run, text);
+        true
+    }
+
+    fn edit_waiting(&mut self, run: String, text: String) {
+        self.stored.drafts.insert(self.draft_key(), text.clone());
+        self.composer.editing = Some((run, text));
+        self.composer.focus = true;
     }
 
     /// Sends the text. While a reply runs it waits in the queue or joins the reply, as the setting
@@ -384,7 +450,7 @@ impl App {
         }
         self.log_message(model);
         let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
-        let topic = Topic::Sent { draft: thread, text, files, launch: false, reply };
+        let topic = Topic::Sent { draft: thread, text, files, launch: false, stays: true, reply };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
@@ -424,11 +490,14 @@ impl App {
             "interactionMode": "default", "workspaceStrategy": self.workspace_strategy(),
             "initialMessage": { "messageId": new_id(), "text": text, "attachments": files },
         });
-        self.composer.models.remove(&self.draft_key());
+        let stays = self.composer.stays;
+        if !stays {
+            self.composer.models.remove(&self.draft_key());
+        }
         self.log_message(model);
         let draft = self.draft_key();
         let files = if files_sent { self.take_attached() } else { Vec::new() };
-        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true, reply: None };
+        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true, stays, reply: None };
         self.ask("orchestration.launchThread", payload, topic);
     }
 
@@ -439,12 +508,13 @@ impl App {
         text: String,
         files: Vec<Attached>,
         launch: bool,
+        stays: bool,
         outcome: Result<Value, String>,
     ) {
         match outcome {
             Ok(answer) => {
                 self.forget_files(&files);
-                if let Some(thread) = answer["threadId"].as_str().filter(|_| launch) {
+                if let Some(thread) = answer["threadId"].as_str().filter(|_| launch && !stays) {
                     self.show_thread(thread);
                 }
             }
@@ -957,9 +1027,7 @@ impl App {
             if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
                 .clicked()
             {
-                self.stored.drafts.insert(self.draft_key(), text.clone());
-                self.composer.editing = Some((run.clone(), text.clone()));
-                self.composer.focus = true;
+                self.edit_waiting(run.clone(), text.clone());
             }
             let send = Rect::from_min_size(pos2(right - 56.0 - 88.86, line), vec2(88.86, 24.0));
             let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
@@ -969,14 +1037,7 @@ impl App {
             icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
             xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                let live = self.conversation.live_run().map(|run| run.id.clone());
-                let command = match live {
-                    Some(live) => {
-                        json!({ "type": "queued-message.promote-to-steer", "threadId": thread, "queuedRunId": run, "targetRunId": live })
-                    }
-                    None => json!({ "type": "queued-run.start", "threadId": thread, "runId": run }),
-                };
-                self.command("The message was not sent", command);
+                self.send_waiting(run);
             }
             for (up, icon, x) in
                 [(false, icons::CHEVRON_DOWN, send.left() - 26.0), (true, icons::CHEVRON_UP, send.left() - 50.0)]

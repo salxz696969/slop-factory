@@ -81,6 +81,8 @@ pub enum Topic {
         text: String,
         files: Vec<Attached>,
         launch: bool,
+        /// The thread that it starts does not come to the screen.
+        stays: bool,
         /// The reply it answers.
         reply: Option<Value>,
     },
@@ -609,11 +611,11 @@ impl App {
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
-            (Some(Topic::Sent { draft, text, files, launch, reply }), outcome) => {
+            (Some(Topic::Sent { draft, text, files, launch, stays, reply }), outcome) => {
                 if let (Some(reply), true) = (reply, outcome.is_err()) {
                     self.stored.replies.entry(draft.clone()).or_insert(reply);
                 }
-                self.message_sent(&draft, text, files, launch, outcome);
+                self.message_sent(&draft, text, files, launch, stays, outcome);
             }
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),

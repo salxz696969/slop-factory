@@ -177,15 +177,26 @@ the others, which are deferred viewports of egui. egui ends the program with the
 one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
 draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
 
-## At work on `cloud/rust-full-more`
+## The night of 25 December
 
-Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page (`spend.rs`, the window's part;
-the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
-windows that come back at the next start, the "Thinking" line and the moving light
-(`light.rs`), the icons of projects with their chooser (`project_icons.rs`; the
-color of a project was not saved by the TypeScript server before), colored icons of files (`file_icons.rs`), emoji in
-color, own keys and links to threads (`shortcuts.rs`), the branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
-messages each time a thread is opened.
+Two sessions worked side by side; all of `cloud/rust-full-more` is on `cloud/rust-full` since 23:30 UTC. New since
+the program from `99ea09cb`:
+
+- Costs and tokens on the usage page (`spend.rs`, the window's part), terminals side by side (`panes.rs`), the mouse
+  in terminals (`mouse.rs`), windows that come back at the next start, "Thinking" and the moving light (`light.rs`).
+- Icons of projects with their chooser (`project_icons.rs`), colored icons of files (`file_icons.rs`), emoji in color
+  (`emoji.rs`), the logo on the window and the program (`build.rs`).
+- Keys from one table with the person's own on top, "Copy link" and links to threads (`shortcuts.rs`); Ctrl+Enter on
+  the page of a new thread starts it in the background, and in a thread sends and goes to the next one; Alt+Up edits
+  the last waiting message, Ctrl+Shift+Enter sends the first one now.
+- The branch below the box of a new thread, to see and to change; "main → Automatic", wrapped lines and white space
+  in the changes; tabs that scroll when they do not fit.
+- Repaired: Shift+Enter could send on a slow computer; a thread that waits for an answer could not be archived; words
+  typed while nothing had the focus were lost; the color of a project was not saved by the TypeScript server; older
+  messages were loaded each time a thread was opened.
+
+Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
+(next area), Ctrl+Shift+E, A, X, G and L (menus of the box), Ctrl+Shift+comma and full stop (effort), Ctrl+O.
 
 ## Next
 

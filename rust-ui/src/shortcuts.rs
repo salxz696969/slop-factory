@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 33] = [
+const USUAL: [(&str, &str, &str); 35] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -24,6 +24,8 @@ const USUAL: [(&str, &str, &str); 33] = [
     ("ctrl+p", "filePicker.toggle", "!terminalFocus"),
     ("ctrl+u", "usage.open", "!terminalFocus"),
     ("escape", "thread.stop", "!terminalFocus && composerEmpty"),
+    ("ctrl+shift+enter", "thread.steerQueuedMessage", "!terminalFocus"),
+    ("alt+arrowup", "thread.editQueuedMessage", "composerFocus"),
     ("ctrl+n", "chat.new", "!terminalFocus"),
     ("ctrl+shift+o", "chat.new", "!terminalFocus"),
     ("ctrl+alt+n", "chat.newWithoutProject", "!terminalFocus"),
@@ -252,6 +254,9 @@ impl App {
                 }
             }
             "thread.stop" if self.ui_busy() => self.stop(),
+            "thread.steerQueuedMessage" => return self.send_first_waiting(),
+            // With words in the box the key is for moving in them.
+            "thread.editQueuedMessage" if !self.has_text() => return self.edit_last_waiting(),
             "chat.new" => self.show_draft(),
             "chat.newWithoutProject" => {
                 self.show_project(None);
