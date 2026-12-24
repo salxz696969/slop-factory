@@ -72,9 +72,10 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
 /// Looks at both programs and tells the open windows.
 pub async fn refresh(app: &App) {
     let core = app.shared::<super::Core>();
-    let accounts = accounts::all(&app.settings.get());
+    let accounts = accounts::known(app);
     let looks = accounts.iter().map(|account| look(app, account));
-    let found = futures_util::future::join_all(looks).await;
+    let mut found = futures_util::future::join_all(looks).await;
+    found.extend(others(&app.settings.get()));
     let changed = {
         let mut seen = core
             .providers
@@ -90,6 +91,39 @@ pub async fn refresh(app: &App) {
             "version": 1, "type": "providerStatuses", "payload": { "providers": found },
         }));
     }
+}
+
+/// Accounts of agents that this server cannot run. They say so, and the settings keep them.
+fn others(settings: &Value) -> Vec<Value> {
+    let why = "The Rust server runs only Claude and Codex.";
+    let instances = settings["providerInstances"]
+        .as_object()
+        .into_iter()
+        .flatten();
+    instances
+        .filter(|(_, value)| {
+            value["driver"] != accounts::CODEX && value["driver"] != accounts::CLAUDE
+        })
+        .map(|(id, value)| {
+            json!({
+                "instanceId": id,
+                "driver": value["driver"],
+                "displayName": value["displayName"].as_str().unwrap_or(text(value, "driver")),
+                "enabled": false,
+                "installed": false,
+                "version": null,
+                "status": "disabled",
+                "auth": { "status": "unknown" },
+                "checkedAt": "1970-01-01T00:00:00.000Z",
+                "message": why,
+                "availability": "unavailable",
+                "unavailableReason": why,
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+            })
+        })
+        .collect()
 }
 
 async fn look(app: &App, account: &Account) -> Value {

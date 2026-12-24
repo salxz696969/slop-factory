@@ -56,7 +56,6 @@ impl Identity {
                 "repositoryIdentity": false,
                 "connectionProbe": true,
                 "attachmentUploads": true,
-                "questionAttachments": true,
                 "fileAttachments": { "maxUploadBytes": crate::attachments::MAX_FILE },
                 "sideChats": true,
                 "vcsBranchStatus": true,
@@ -126,7 +125,6 @@ impl Identity {
                     "otlpMetricsEnabled": false,
                     "otlpLogsEnabled": false,
                 },
-                "sparseSettings": {},
                 "shellResumeCompletionMarker": true,
                 "shellThreadFamilies": true,
                 "threadResumeCompletionMarker": true,
@@ -254,22 +252,27 @@ impl Config {
         let _ = self.changes.send(event.to_string().into());
     }
 
-    fn snapshot(&self, app: &App, session: &Session) -> String {
+    fn snapshot(&self, app: &App, session: &Session, sparse: bool) -> String {
         let mut config = app.identity.server_config(session, crate::time::now());
         for add in self.parts.iter() {
             add(app, session, &mut config);
         }
+        if !sparse {
+            crate::preferences::without_sparse(app, &mut config);
+        }
         json!({ "version": 1, "type": "compactSnapshot", "config": config }).to_string()
     }
 
-    async fn follow(&self, app: &App, session: &Session, reply: &Reply) -> Outcome {
+    async fn follow(&self, app: &App, session: &Session, sparse: bool, reply: &Reply) -> Outcome {
         // Listening first, so a change during the snapshot is not lost.
         let mut changes = self.changes.subscribe();
-        let mut open = reply.chunk(&self.snapshot(app, session)).await;
+        let mut open = reply.chunk(&self.snapshot(app, session, sparse)).await;
         while open {
             open = match changes.recv().await {
                 Ok(event) => reply.chunk(&event).await,
-                Err(RecvError::Lagged(_)) => reply.chunk(&self.snapshot(app, session)).await,
+                Err(RecvError::Lagged(_)) => {
+                    reply.chunk(&self.snapshot(app, session, sparse)).await
+                }
                 Err(RecvError::Closed) => break,
             };
         }
@@ -282,9 +285,10 @@ pub fn register(registry: &mut Registry) {
         "subscribeServerConfig",
         "orchestration:read",
         |call| async move {
+            let sparse = call.payload["sparseSettings"] == true;
             call.app
                 .config
-                .follow(&call.app, &call.session, &call.reply)
+                .follow(&call.app, &call.session, sparse, &call.reply)
                 .await
         },
     );

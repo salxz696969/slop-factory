@@ -51,6 +51,20 @@ pub fn merge(into: &mut Value, fields: &Value) {
     }
 }
 
+/// As `merge`, but an object in both is merged as well.
+pub fn merge_deep(into: &mut Value, fields: &Value) {
+    if let (Some(into), Some(fields)) = (into.as_object_mut(), fields.as_object()) {
+        for (name, value) in fields {
+            match into.get_mut(name) {
+                Some(known) if known.is_object() && value.is_object() => merge_deep(known, value),
+                _ => {
+                    into.insert(name.clone(), value.clone());
+                }
+            }
+        }
+    }
+}
+
 impl Turn {
     pub fn id(&self) -> String {
         ids::provider_turn(self.driver, &self.native)

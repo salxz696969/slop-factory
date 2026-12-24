@@ -20,6 +20,7 @@ mod providers;
 mod questions;
 mod recovery;
 mod runs;
+mod settle;
 mod streaming;
 mod titles;
 mod turn;
@@ -35,6 +36,8 @@ use std::sync::{Arc, Mutex};
 
 pub use providers::refresh as refresh_providers;
 pub use recovery::{recover, stop};
+pub use settle::settle_quiet_threads;
+pub use turn::{merge as merge_fields, merge_deep};
 
 /// The agent of a thread.
 #[derive(Clone)]

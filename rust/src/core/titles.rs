@@ -250,7 +250,7 @@ fn writer(app: &App) -> Result<(Account, Value), String> {
     if !chosen.is_object() {
         chosen = json!({ "instanceId": CODEX, "model": "gpt-6-luna", "options": [{ "id": "reasoningEffort", "value": "low" }] });
     }
-    let all = accounts::all(&settings);
+    let all = accounts::known(app);
     let works = |account: &&Account| account.enabled && account.program().is_ok();
     if let Some(account) = all
         .iter()
