@@ -89,6 +89,9 @@ const make = Effect.gen(function* () {
     const contents = yield* readFile;
     const now = DateTime.formatIsoZoned(yield* localNow);
     const idea = formatIdea({ ...input, date: now.slice(0, 16).replace("T", " ") });
+    // The same words in the same minute are one press of Enter that arrived twice.
+    const saved = parseIdeas(contents ?? "");
+    if (saved.some(({ source }) => source === idea)) return saved;
     const before =
       contents === null || contents === ""
         ? `${IDEAS_FILE_INTRO}\n`

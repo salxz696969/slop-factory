@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
+import { startActivityLog } from "./activity/activityLog";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -300,6 +301,8 @@ export function startAppServices(): AppRouter {
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  // First, so that it hears a key before a listener that stops it.
+  startActivityLog(router);
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);

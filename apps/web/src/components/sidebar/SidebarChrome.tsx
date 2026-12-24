@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useGT } from "gt-react";
 import { memo } from "react";
@@ -277,6 +283,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           onClick={handleUsageClick}
         />
       ) : null}
+      <SidebarUtilityItem
+        icon={<ActivityIcon />}
+        label={gt`Activity and ideas`}
+        onClick={() => {
+          closeMobileSidebar();
+          void navigate({ to: "/activity" });
+        }}
+      />
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
       <SidebarHostPressureWarning />

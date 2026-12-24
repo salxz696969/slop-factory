@@ -11,6 +11,7 @@ import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchRea
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as ActivityLog from "./activity/ActivityLog.ts";
 import * as ActivityHttp from "./activity/http.ts";
+import * as IdeaBox from "./activity/IdeaBox.ts";
 import * as ThreadActivity from "./activity/ThreadActivity.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -885,7 +886,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(Layer.merge(MilestoneHub.layer, ActivityLog.layer)),
+  Layer.provideMerge(Layer.mergeAll(MilestoneHub.layer, ActivityLog.layer, IdeaBox.layer)),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.

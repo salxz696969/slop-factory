@@ -1,3 +1,5 @@
+import { isIdeaShortcut } from "../../activity/ideaKey";
+
 export type WorkspaceLayoutKey =
   | "chat"
   | "browser"
@@ -40,12 +42,12 @@ export function workspaceLayoutKeyOf(
   return (mod ? MOD_ALT_KEYS : ALT_KEYS)[event.code] ?? null;
 }
 
-/** Keys the app keeps while a web page has focus: the layout keys and the terminal's Ctrl+J. */
+/** Keys the app keeps while a web page has focus: the layout keys, Alt+N and Ctrl+J. */
 export function isAppKeyOverPage(
   event: Parameters<typeof workspaceLayoutKeyOf>[0] & Pick<KeyboardEvent, "key">,
   isMac: boolean,
 ): boolean {
-  if (workspaceLayoutKeyOf(event, isMac) !== null) return true;
+  if (workspaceLayoutKeyOf(event, isMac) !== null || isIdeaShortcut(event)) return true;
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return mod && event.key.toLowerCase() === "j" && !event.altKey && !event.shiftKey;
 }

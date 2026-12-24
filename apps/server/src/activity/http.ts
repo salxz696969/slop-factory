@@ -2,7 +2,6 @@ import { AuthAccessWriteScope } from "@t3tools/contracts";
 import { ACTIVITY_PATH, ActivityRequest } from "@t3tools/shared/activityLog";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import {
   HttpIncomingMessage,
   HttpRouter,
@@ -73,4 +72,4 @@ export const routeLayer = HttpRouter.add(
       ),
     ),
   ),
-).pipe(Layer.provide(IdeaBox.layer));
+);

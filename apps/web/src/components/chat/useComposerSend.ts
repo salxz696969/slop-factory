@@ -1,3 +1,4 @@
+import { logActivity, projectName } from "../../activity/activityLog";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -736,6 +737,7 @@ export function useComposerSend(input: ComposerSendInput) {
         clearComposerDraftContent(composerDraftTarget);
         writeToEditor("");
       }
+      logActivity({ type: "command", name: "side-chat" });
       const started = await settlePromise(async () => {
         if (!hasSendableContent) return onSideChat(undefined);
         const attachments = await prepareTurnAttachments({
@@ -1733,6 +1735,16 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        logActivity({
+          type: "message",
+          project: projectName(activeProject),
+          threadId: threadIdForSend,
+          model: ctxSelectedModelSelection.model,
+          account:
+            providerInstanceEntries.find(
+              (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+            )?.displayName ?? "",
+        });
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

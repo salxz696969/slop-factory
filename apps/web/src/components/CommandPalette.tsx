@@ -1,5 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { logActivity } from "../activity/activityLog";
+import { openIdeaBox } from "../activity/ideaBoxStore";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -65,7 +67,9 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
+  ActivityIcon,
   ChartNoAxesColumnIcon,
+  LightbulbIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -1898,6 +1902,28 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:activity",
+      searchTerms: ["activity", "history", "log", "time", "today", "week", "ideas"],
+      title: gt`Open activity and ideas`,
+      icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/activity" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:idea",
+      searchTerms: ["idea", "note", "suggest", "feature", "wish"],
+      title: gt`Write down an idea`,
+      description: gt`Alt+N`,
+      icon: <LightbulbIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openIdeaBox(),
+    },
+  );
+
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
@@ -3176,6 +3202,13 @@ function OpenCommandPaletteDialog(props: {
       pushPaletteView(item);
       return;
     }
+
+    // Other items name a thread, a project or a folder in their value.
+    const [kind = "", action = ""] = item.value.split(":");
+    logActivity({
+      type: "command",
+      name: kind === "action" ? action : `open-${kind.replace(/[^\w-]/g, "").slice(0, 40)}`,
+    });
 
     if (!item.keepOpen) {
       setOpen(false);

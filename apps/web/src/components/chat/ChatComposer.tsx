@@ -422,6 +422,7 @@ import {
   parseShellCommandPrompt,
 } from "@t3tools/shared/shellCommand";
 import { ShellCommandRunBar } from "./ShellCommandRunBar";
+import { logActivity } from "../../activity/activityLog";
 import { runShellCommand, useShellCommandRuns } from "./shellCommandRuns";
 
 /** `$`, `@` and `/` are the shell's own characters in a `!` command. A `#` is plain text. */
@@ -3057,6 +3058,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!typedSince) writePrompt(typedPrompt);
       };
       if (typedPrompt !== null) writePrompt("");
+      logActivity({ type: "command", name: "shell-command" });
       const outcome = await settlePromise(() =>
         runShellCommand({ composerKey, environmentId, cwd: gitCwd, command }),
       );
