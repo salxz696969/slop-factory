@@ -110,12 +110,15 @@ export function tools(it, page = it.page) {
     async send(text) {
       await composer.click();
       await composer.pressSequentially(text, { delay: 3 });
-      // After a restart the app keeps the text until it is connected again.
+      // After a restart the app keeps the text until it is connected again, and says so.
+      const refused = page.getByText("Not connected: message not sent");
       for (let tries = 0; tries < 20; tries += 1) {
         await page.keyboard.press("Enter");
-        await sleep(400);
-        if (!(await composer.innerText()).trim()) return;
-        await sleep(800);
+        await sleep(600);
+        if (!(await refused.count())) return;
+        await page.getByRole("button", { name: "Dismiss notification" }).first().click();
+        await sleep(1000);
+        await composer.click();
       }
       throw new Error("the message could not be sent");
     },

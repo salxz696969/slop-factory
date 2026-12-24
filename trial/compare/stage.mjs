@@ -28,6 +28,10 @@ export const folders = (side) => ({
 });
 
 const children = new Set();
+// Also after a crash, because a server that stays would keep the folder and the web app's lock.
+process.on("exit", () => {
+  for (const child of children) child.kill("SIGKILL");
+});
 export function start(command, args, options = {}) {
   NodeFS.mkdirSync(NodePath.join(root, "logs"), { recursive: true });
   const log = NodePath.join(root, "logs", `${options.log}.log`);

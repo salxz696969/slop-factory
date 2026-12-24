@@ -94,15 +94,23 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **"New project"**, "Start a new Git repository from a name", in the command palette and behind the + next to the project tabs (`projects.createNew`).
 - **Check:** `02-lists`.
 
+### 12. Advice to update Codex is missing
+
+- **Steps:** open the model picker with a Codex that is too old for the newest model.
+- **Today:** "Update the Codex CLI to v0.177.3 or newer to use GPT-6.3 Astra.", with a button "Provider settings". GPT-6 Sol is behind "Show more".
+- **Rust:** no advice, and GPT-6 Sol is in the first list.
+- **Where:** `core/providers.rs` fills `updateRequiredModels` in one place, but the list for Codex still arrives empty in the app. The picker also shows the advice only with what the server says about the models (`ProviderModelPicker.tsx`).
+- **Check:** `20-modes`, `23-accounts`.
+
 ## Small
 
-12. **The panel for changes follows the folder by itself.** A new file shows up within a second in Rust. Today's app showed nothing new for 16 seconds, until you refresh. Nicer, but it is another behaviour, and it costs Rust a look at the folder every 3 seconds, which counts in the measurements (`11-live-changes`).
-13. **The number of changed files** counts a renamed file once (5 instead of 6), and counts the lines of new files too (5 added instead of 2). Seen in the data only.
-14. **A picture reaches Codex as the path of a file,** where the original sends the picture itself (`localImage` instead of `image`, `09-attachments`). The real Codex should read both. Try it on the laptop.
-15. **After the server was stopped during a reply,** the original also keeps the state of the files at the end of the reply that was cut off (checkpoint 1 without a run number). Rust skips it, and the next one names it as its parent although it is not there. The changes of the next turn could then be missing or too many (`core/recovery.rs`, `extra/checkpoints/service.rs`, `13-restart`).
-16. **`GET /api/orchestration/threads/…/bounded` gives 404.** The app asks it first for a thread that was just started, and then falls back to the socket, so nobody sees it.
-17. **Stored records nobody sees:** almost no `provider-session.updated` events; the column `parent_checkpoint_id` is filled where the original leaves it empty (the text beside it is the same); `provider_threads` misses `nativeMetadata.claudeAttachmentBudget`, and has `contextUsage`, `goal` and `pendingBackgroundTasks` where the original has nothing; a queued message keeps `runs.explicitQueue` after it ran; a Claude reply that ended early still names a model; deleting a thread stores `thread.deleted` twice and clears its records at once, where the original still had them a second later.
-18. **At its start** the original also prints a QR code, the address, the code alone and a link for the phone app. Rust prints only `pairingUrl:`.
+13. **The panel for changes follows the folder by itself.** A new file shows up within a second in Rust. Today's app showed nothing new for 16 seconds, until you refresh. Nicer, but it is another behaviour, and it costs Rust a look at the folder every 3 seconds, which counts in the measurements (`11-live-changes`).
+14. **The number of changed files** counts a renamed file once (5 instead of 6), and counts the lines of new files too (5 added instead of 2). Seen in the data only.
+15. **A picture reaches Codex as the path of a file,** where the original sends the picture itself (`localImage` instead of `image`, `09-attachments`). The real Codex should read both. Try it on the laptop.
+16. **After the server was stopped during a reply,** the original also keeps the state of the files at the end of the reply that was cut off (checkpoint 1 without a run number). Rust skips it, and the next one names it as its parent although it is not there. The changes of the next turn could then be missing or too many (`core/recovery.rs`, `extra/checkpoints/service.rs`, `13-restart`).
+17. **`GET /api/orchestration/threads/…/bounded` gives 404.** The app asks it first for a thread that was just started, and then falls back to the socket, so nobody sees it.
+18. **Stored records nobody sees:** almost no `provider-session.updated` events; the column `parent_checkpoint_id` is filled where the original leaves it empty (the text beside it is the same); `provider_threads` misses `nativeMetadata.claudeAttachmentBudget`, and has `contextUsage`, `goal` and `pendingBackgroundTasks` where the original has nothing; a queued message keeps `runs.explicitQueue` after it ran; a Claude reply that ended early still names a model; deleting a thread stores `thread.deleted` twice and clears its records at once, where the original still had them a second later.
+19. **At its start** the original also prints a QR code, the address, the code alone and a link for the phone app. Rust prints only `pairingUrl:`.
 
 ## Fixed since the first list
 
@@ -114,6 +122,7 @@ These looked different at first. They came from the way of testing, so nobody ne
 
 - The stand-in of Codex always reports the same number of tokens. The original then calls the use of a second turn "unavailable", and Rust "complete". The real program counts up.
 - The stand-in of Claude has no memory. The original looks for the file of the conversation and starts a new one without it. `trial/compare/claude.mjs` keeps such a file now.
+- Under load, the list in the panel for changes sometimes came a moment later in Rust. Six tries each gave the same middle time, about 1.3 seconds.
 
 ## Not compared yet
 
