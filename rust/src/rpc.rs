@@ -42,16 +42,41 @@ struct Frame {
 pub struct Reply {
     id: Arc<str>,
     out: mpsc::Sender<String>,
-    /// Chunks the client has not confirmed yet are bounded, so a slow client slows the sender.
-    window: Arc<Semaphore>,
+    window: Window,
+}
+
+/// Chunks the client has not confirmed yet are bounded, so a slow client slows the sender.
+/// The client confirms `per_ack` chunks at once, so two such groups may be on their way.
+#[derive(Clone)]
+struct Window {
+    free: Arc<Semaphore>,
+    per_ack: usize,
+}
+
+impl Window {
+    fn new(per_ack: usize) -> Self {
+        Window {
+            free: Arc::new(Semaphore::new(per_ack * 2)),
+            per_ack,
+        }
+    }
+
+    async fn take(&self) {
+        if let Ok(permit) = self.free.acquire().await {
+            permit.forget();
+        }
+    }
+
+    fn confirm(&self) {
+        let taken = (self.per_ack * 2).saturating_sub(self.free.available_permits());
+        self.free.add_permits(self.per_ack.min(taken));
+    }
 }
 
 impl Reply {
     /// `false` once the client is gone.
     pub async fn chunk(&self, values: &str) -> bool {
-        if let Ok(permit) = self.window.acquire().await {
-            permit.forget();
-        }
+        self.window.take().await;
         let frame = format!(
             r#"{{"_tag":"Chunk","requestId":{},"values":[{values}]}}"#,
             self.id
@@ -150,7 +175,7 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
                     let reply = Reply {
                         id: frame.id.to_string().into(),
                         out: out.clone(),
-                        window: Arc::new(Semaphore::new(ack_window)),
+                        window: Window::new(ack_window),
                     };
                     if open.len() >= MAX_OPEN_REQUESTS {
                         open.retain(|_, (_, task)| !task.is_finished());
@@ -169,7 +194,7 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
                 }
                 "Ack" => {
                     if let Some((reply, _)) = open.get(frame.request_id.to_string().as_str()) {
-                        reply.window.add_permits(1);
+                        reply.window.confirm();
                     }
                 }
                 "Interrupt" => {
@@ -451,6 +476,21 @@ mod tests {
         joined.push_str(last);
         assert_eq!(joined, frame);
         assert_eq!(split(frame.clone(), false), [frame]);
+    }
+
+    #[tokio::test]
+    async fn one_confirmation_frees_a_whole_group() {
+        let window = Window::new(4);
+        for _ in 0..8 {
+            window.take().await;
+        }
+        assert_eq!(window.free.available_permits(), 0);
+        window.confirm();
+        assert_eq!(window.free.available_permits(), 4);
+        for _ in 0..5 {
+            window.confirm();
+        }
+        assert_eq!(window.free.available_permits(), 8);
     }
 
     #[test]
