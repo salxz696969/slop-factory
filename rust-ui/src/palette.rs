@@ -1,7 +1,7 @@
 //! The command list, and the box for writing down an idea.
 
 use crate::app::App;
-use crate::composer::take_shortcut;
+use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::pages::Sheet;
 use crate::search::Hit;
@@ -306,7 +306,7 @@ impl App {
             return;
         }
         let escape = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
-        let enter = ui.input_mut(|input| !input.modifiers.shift && input.consume_key(Modifiers::NONE, Key::Enter));
+        let enter = ui.input_mut(take_enter).is_some();
         let mut close = escape;
         let modal = egui::Modal::new(egui::Id::unique("idea")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {

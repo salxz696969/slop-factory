@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::icon_button;
-use crate::composer::take_shortcut;
+use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::palette::{SCRIM, idea_field, sheet_frame};
 use crate::spend::{Spend, TABS};
@@ -198,7 +198,7 @@ impl App {
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
-        let enter = ui.input_mut(|input| !input.modifiers.shift && input.consume_key(Modifiers::NONE, Key::Enter));
+        let enter = ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
         let hint = "Press Enter to add it. Alt+N opens a box for this from anywhere in the app.";
         xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), hint);

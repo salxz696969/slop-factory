@@ -227,9 +227,8 @@ impl App {
         if self.open.is_none() {
             self.draft_page(ui, area, frame);
         }
-        if sends && (!empty || (question.is_some() && !self.composer.picked.is_empty())) {
-            let other = ui.input(|input| input.modifiers.command);
-            self.send(other);
+        if let Some(held) = sends.filter(|_| !empty || (question.is_some() && !self.composer.picked.is_empty())) {
+            self.send(held.command);
         }
         taken
     }
@@ -249,18 +248,14 @@ impl App {
         state.store(ui.ctx(), id);
     }
 
-    /// The text itself. Gives whether Enter was pressed to send it.
-    fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> bool {
+    /// The text itself. Gives the keys that were held with Enter, if it was pressed to send.
+    fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> Option<Modifiers> {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
         let id = self.message_box();
-        let mut sends = false;
+        let mut sends = None;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
-            sends = ui.input_mut(|input| {
-                !input.modifiers.shift
-                    && (input.consume_key(Modifiers::NONE, Key::Enter)
-                        || input.consume_key(Modifiers::COMMAND, Key::Enter))
-            });
+            sends = ui.input_mut(take_enter);
         }
         if ui.memory(|memory| memory.has_focus(id)) {
             crate::chips::delete_key(ui, id, text);
@@ -1000,6 +995,18 @@ impl App {
     }
 }
 
+/// Takes Enter without Shift out of what was typed, and gives the other keys that were held with it.
+/// It asks the event itself: when the window is slow, Shift can be up again before the frame is drawn.
+pub fn take_enter(input: &mut egui::InputState) -> Option<Modifiers> {
+    let held = |event: &egui::Event| match event {
+        egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift => Some(*modifiers),
+        _ => None,
+    };
+    let first = input.events.iter().find_map(held)?;
+    input.events.retain(|event| held(event).is_none());
+    Some(first)
+}
+
 /// Takes a shortcut out of what was typed, with the letter that some systems send beside it.
 pub fn take_shortcut(input: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
     let taken = input.consume_key(modifiers, key);
@@ -1039,6 +1046,25 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_counts_as_it_was_when_enter_was_pressed() {
+        let press = |modifiers| egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        // Shift is already up again: `modifiers` of the whole frame says nothing.
+        let mut input = egui::InputState::default();
+        input.events = vec![press(Modifiers::SHIFT)];
+        assert_eq!(take_enter(&mut input), None);
+        assert_eq!(input.events.len(), 1);
+        input.events.push(press(Modifiers::COMMAND));
+        assert_eq!(take_enter(&mut input), Some(Modifiers::COMMAND));
+        assert_eq!(input.events.len(), 1);
+    }
 
     #[test]
     fn models_are_named_as_in_the_web_app() {
