@@ -1,12 +1,14 @@
 # Goal: a Rust app and a Rattle app to compare with the TypeScript one
 
-The owner uses Slop Factory with its TypeScript server (`apps/server`). They want to know which of three versions is the best **as an app they can really use**: TypeScript, Rust or Rattle. This file is the goal for the other two. It lives only on trial branches and never goes to `main`.
+**The owner's words:** "It should be a rewrite to those languages, so it should behave the same, look the same, everything the same, just different language. I just want to see the resources use difference."
 
-A version is the **existing web app** (`apps/web`, unchanged) on a different server. The TypeScript server stays exactly as it is. Change nothing outside your own folder (`rust/` or `rattle/`), this folder and nothing in `packages/contracts`. Speak the protocol that the web app already speaks.
+So each version is a rewrite of the server (`apps/server`) in another language, and the main result is a fair comparison of **memory, CPU, start-up time and disk use** between TypeScript, Rust and Rattle. A difference in behaviour is a bug, not a choice: same screens, same words, same order, same defaults, same errors, same stored data. This file is the goal for the other two. It lives only on trial branches and never goes to `main`.
+
+The screens run in the browser and stay the **existing web app** (`apps/web`, unchanged), so they look the same by definition. What is rewritten is everything behind them. The TypeScript server stays exactly as it is. Change nothing outside your own folder (`rust/` or `rattle/`), this folder and nothing in `packages/contracts`. Speak the protocol that the web app already speaks.
 
 ## The list
 
-In order of use. A version is judged by how many of these a person can do in the real web app, in a browser, and then by speed and memory. Do them in this order unless your job says otherwise. One item that truly works beats three that nearly do.
+In order of use. An item is done when a person cannot tell in the real web app which server is running. Compare with the TypeScript server side by side: the same steps on the same data, then the screenshots, the WebSocket frames and the database rows. Numbers count only for items that both servers do in full. Do them in this order unless your job says otherwise. One item that truly works beats three that nearly do.
 
 1. **Start and sign in.** One command starts it and prints a pairing link, as the TypeScript server does. The session survives a restart.
 2. **Projects and threads.** See them in their groups, live. Add and remove a project. Open the scratch project ("My laptop").
@@ -24,7 +26,7 @@ In order of use. A version is judged by how many of these a person can do in the
 14. **Activity log and idea box** (`apps/server/src/activity`).
 15. **In-app browser** (`apps/server/src/preview`): only when everything above works.
 
-Not needed: the phone app, T3 Connect, remote access, pull requests, speech, workflows, scheduled tasks, MCP tools, other providers, checkpoints that roll files back, telemetry. Leave them out, and answer their requests with an empty or clear result so that the web app shows no error.
+After the list, go on with the rest of what `apps/server` does, in the order the owner would miss it: checkpoints that roll files back, pull requests, the MCP tools agents use, speech, scheduled tasks and workflows, other providers, the phone app and remote access. The whole server is about 399,000 lines, so nobody expects all of it in one run. Until something is there, the web app must say so plainly. Keep a list in the README of **everything** that is still missing, because missing parts make a server look lighter than it is.
 
 ## Rules for both
 
@@ -37,3 +39,10 @@ Not needed: the phone app, T3 Connect, remote access, pull requests, speech, wor
 ## What to leave behind
 
 `README.md` in your folder, in plain language for someone who is not a programmer: how to start it, the 15 items above with **works / partly / missing** and how each was tested, what is not as safe as the original, and the numbers. `trial/bench.mjs` measures any of the three servers the same way: start to first list, listing threads, opening a long thread, sending a message to a stand-in agent until its last word shows, memory while idle and with one running reply, and CPU while a reply streams. The Rust core job writes it; the others use it. Five runs each, middle result.
+
+Measure resources fairly, because they are the point of the trial:
+
+- Release builds of all three, the same data, the same steps, the same stand-in agents, the same machine.
+- Count the server with all its helper processes, but report the agents (`claude`, `codex`), the terminal shells and the browser apart: they are the same in every version.
+- Memory (private and total) and CPU while idle for 5 minutes, with 1, 3 and 10 replies streaming, with a terminal printing a lot, and after an hour of use to show leaks. Start-up time, size on disk, and bytes written per message.
+- Next to each number, say which parts of the TypeScript server were running that the other one does not have. Also measure the TypeScript server with those parts turned off where a setting allows it.
