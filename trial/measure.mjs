@@ -67,6 +67,7 @@ export function parseArgs(args) {
     "--version": "versions",
     "--runs": "runs",
     "--data": "data",
+    "--save-data": "saveData",
     "--missing": "missing",
     "--config": "config",
     "--app-root": "appRoot",
@@ -244,6 +245,74 @@ export async function copyDatabase(source, target) {
   }
 }
 
+// "My laptop" is the project in the data folder's own "scratch" folder. In a copy at another place the
+// app would take it for an ordinary project, so the paths inside the database move with the copy.
+export function moveHome(data, home) {
+  const db = new DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+  try {
+    const laptop = db
+      .prepare("SELECT workspace_root AS folder FROM projection_projects WHERE deleted_at IS NULL")
+      .all()
+      .find((row) => NodePath.basename(row.folder) === "scratch");
+    if (!laptop) return;
+    const old = NodePath.dirname(laptop.folder);
+    const inJson = (text) => JSON.stringify(text).slice(1, -1);
+    const pairs = [
+      [inJson(old), inJson(home)],
+      [old, home],
+      [old.replaceAll("\\", "/"), home.replaceAll("\\", "/")],
+    ];
+    db.exec("BEGIN");
+    replaceText(db, pairs);
+    db.exec("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)");
+    NodeFS.mkdirSync(NodePath.join(home, "scratch"), { recursive: true });
+  } finally {
+    db.close();
+  }
+}
+
+// make-data.mjs dates everything on 1 October. A server archives threads after a quiet week, and doing
+// that for all of them at once would be measured as part of the start. So the threads were last used a
+// day ago, and all but the long one and twenty others are in the Archive already.
+export function makeEveryday(data, now = Date.now()) {
+  const db = new DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+  try {
+    const day = new Date(now - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    db.exec("BEGIN");
+    replaceText(db, [["2026-10-01T", day + "T"]]);
+    db.prepare(
+      `UPDATE orchestration_v2_projection_threads
+       SET payload_json = json_set(payload_json, '$.settledOverride', 'settled', '$.settledAt', ?)
+       WHERE thread_id LIKE 'bench-%' AND thread_id <> 'bench-long'
+         AND CAST(substr(thread_id, 7) AS INTEGER) >= 20`,
+    ).run(day + "T12:00:00.000Z");
+    db.exec("COMMIT; PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    db.close();
+  }
+}
+
+function replaceText(db, pairs) {
+  const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
+  const tables = db
+    .prepare(
+      "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .all();
+  for (const { name: table } of tables) {
+    for (const { name } of db.prepare(`PRAGMA table_info(${quote(table)})`).all()) {
+      const column = quote(name);
+      for (const [from, to] of pairs) {
+        if (from === to) continue;
+        db.prepare(
+          `UPDATE ${quote(table)} SET ${column} = replace(${column}, ?, ?)
+           WHERE typeof(${column}) = 'text' AND instr(${column}, ?) > 0`,
+        ).run(from, to, from);
+      }
+    }
+  }
+}
+
 function childEnvironment(run, variables, settings = {}) {
   const system = process.env.SystemRoot ?? "C:\\Windows";
   const env = {};
@@ -311,7 +380,9 @@ function childEnvironment(run, variables, settings = {}) {
     T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_DEV_SEED: "0",
     T3CODE_TERMINAL_SHELL: NodePath.join(system, "System32", "cmd.exe"),
-    NODE_ENV: "development", // Kept between runs, as in daily use. The unmeasured seed run fills it.
+    NODE_ENV: "development",
+    // Kept between runs, as in daily use. The unmeasured first run fills it.
+    NODE_COMPILE_CACHE: NodePath.join(NodePath.dirname(run), "node-cache"),
     STANDIN_LOG: standinLog,
   });
   NodeFS.writeFileSync(
@@ -725,7 +796,9 @@ async function openUi(version, pairing, times, started, longMessages) {
       cdp.eval(visible(ui.listSelector)).catch(() => false),
     );
     times.listMs = performance.now() - started;
-    const identity = await fetchJson(version.serverReady);
+    const identity = await waitFor("environment id", () =>
+      fetchJson(version.serverReady).catch(() => null),
+    );
     const environment = identity.environmentId ?? identity.id;
     const begin = performance.now();
     await navigateThread(cdp, environment, "bench-long", ui.longSelector);
@@ -1215,7 +1288,9 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
     await timedPhase("idle", async () => {
       await waitHealthy(options.quick ? 12000 : 300000);
     });
-    const identity = await fetchJson(version.serverReady);
+    const identity = await waitFor("environment id", () =>
+      fetchJson(version.serverReady).catch(() => null),
+    );
     const stream = async (count) => {
       if (!client) throw new Error("No authenticated workload connection.");
       const { projectId } = await client.call("projects.ensureScratch", {});
@@ -1590,14 +1665,14 @@ function removeOwned(root, folder) {
   const relative = NodePath.relative(root, resolved);
   if (!relative || relative.startsWith("..") || NodePath.isAbsolute(relative))
     throw new Error("Cleanup target is outside the trial folder.");
-  NodeFS.rmSync(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  NodeFS.rmSync(resolved, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "node trial/measure.mjs [--version typescript|rust|electron|rust-only] [--quick] [--runs N] [--self-check] [--matched] [--data synthetic-folder] [--missing file] [--app-root checkout] [--chrome exe] [--config JSON] [--out new-folder] [--headless]",
+      "node trial/measure.mjs [--version typescript|rust|electron|rust-only] [--quick] [--runs N] [--self-check] [--matched] [--data synthetic-folder] [--save-data new-folder] [--missing file] [--app-root checkout] [--chrome exe] [--config JSON] [--out new-folder] [--headless]",
     );
     return;
   }
@@ -1710,10 +1785,16 @@ async function main() {
     let source = explicitData;
     if (source && !NodeFS.existsSync(NodePath.join(source, "statev2.sqlite")))
       source = safePath(NodePath.join(source, "userdata"));
+    // Without data this run makes the first thread. It also fills Node's compile cache, which goes
+    // by the path of the source copy, so today's app needs it with data that was kept as well.
+    const warm = report.versions.some((v) => v.id.startsWith("typescript") && v.status === "ready");
+    const seed = NodePath.join(root, "seed");
+    const first =
+      !source || warm
+        ? await startRun(seed, config.typescript, common, { samples: [], phases: {} }, opts, true)
+        : null;
     if (!source) {
-      const seed = NodePath.join(root, "seed");
-      const seedResult = { samples: [], phases: {} };
-      const data = await startRun(seed, config.typescript, common, seedResult, opts, true);
+      const data = first;
       const stage = NodePath.join(root, "fixture-input");
       await copyDatabase(data, stage);
       NodeFS.mkdirSync(NodePath.join(stage, "secrets"));
@@ -1724,6 +1805,12 @@ async function main() {
         { cwd: root, stdio: "ignore" },
       );
       source = NodePath.join(generated, "userdata");
+      makeEveryday(source);
+      if (opts.saveData) {
+        const kept = safePath(opts.saveData);
+        await copyDatabase(source, NodePath.join(kept, "userdata"));
+        moveHome(NodePath.join(kept, "userdata"), kept);
+      }
     }
     const reference = NodePath.join(root, "reference");
     await copyDatabase(source, reference);
@@ -1790,6 +1877,7 @@ async function main() {
         const version = config[id];
         const vars = variablesFor(run, version, common);
         await copyDatabase(reference, vars.data);
+        moveHome(vars.data, vars.home);
         const entry = {
           version: id,
           round: round + 1,

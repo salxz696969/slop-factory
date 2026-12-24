@@ -9,7 +9,9 @@ import {
   assertMemory,
   classifySamples,
   copyDatabase,
+  makeEveryday,
   markdown,
+  moveHome,
   parseArgs,
   quoteWindows,
   roundOrder,
@@ -223,6 +225,66 @@ test("SQLite fixture is copied consistently and the source is untouched", async 
     await assert.rejects(copyDatabase(source, target), /fresh/);
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a copied database is moved to its new home, also inside JSON", () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "slop-move-test-"));
+  try {
+    const old = NodePath.join(folder, "old");
+    const home = NodePath.join(folder, "new");
+    const file = NodePath.join(folder, "statev2.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE projection_projects (workspace_root TEXT, deleted_at TEXT)");
+    db.exec("CREATE TABLE events (payload_json TEXT, size INTEGER)");
+    db.prepare("INSERT INTO projection_projects VALUES (?, NULL)").run(
+      NodePath.join(old, "scratch"),
+    );
+    db.prepare("INSERT INTO events VALUES (?, 7)").run(
+      JSON.stringify({ cwd: NodePath.join(old, "scratch", "a"), other: "kept" }),
+    );
+    db.close();
+    moveHome(folder, home);
+    const moved = new DatabaseSync(file, { readOnly: true });
+    const project = moved.prepare("SELECT workspace_root FROM projection_projects").get();
+    const event = moved.prepare("SELECT payload_json, size FROM events").get();
+    moved.close();
+    assert.equal(project.workspace_root, NodePath.join(home, "scratch"));
+    assert.deepEqual(JSON.parse(event.payload_json), {
+      cwd: NodePath.join(home, "scratch", "a"),
+      other: "kept",
+    });
+    assert.equal(event.size, 7);
+  } finally {
+    NodeFS.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("made-up threads look like a day-old everyday database", () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "slop-everyday-test-"));
+  try {
+    const file = NodePath.join(folder, "statev2.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(
+      "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT, at TEXT)",
+    );
+    const insert = db.prepare(
+      "INSERT INTO orchestration_v2_projection_threads VALUES (?, '{}', ?)",
+    );
+    for (const id of ["bench-long", "bench-19", "bench-20", "other"])
+      insert.run(id, "2026-10-01T06:40:51.309Z");
+    db.close();
+    makeEveryday(folder, Date.parse("2026-12-25T10:00:00.000Z"));
+    const made = new DatabaseSync(file, { readOnly: true });
+    const rows = made.prepare("SELECT * FROM orchestration_v2_projection_threads").all();
+    made.close();
+    assert.ok(rows.every((row) => row.at === "2026-12-24T06:40:51.309Z"));
+    assert.deepEqual(
+      rows.filter((row) => row.payload_json !== "{}").map((row) => row.thread_id),
+      ["bench-20"],
+    );
+  } finally {
+    NodeFS.rmSync(folder, { recursive: true, force: true });
   }
 });
 
