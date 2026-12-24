@@ -40,9 +40,11 @@ try {
       );
     }
   };
-  const together = scripts.filter(([, script]) => !script.options?.alone);
+  // Steps that only ask the servers would compare the same server twice.
+  const useful = scripts.filter(([, script]) => second !== "el" || !script.options?.servers);
+  const together = useful.filter(([, script]) => !script.options?.alone);
   await Promise.all(second === "el" ? [work(together)] : [1, 2, 3].map(() => work(together)));
-  await work(scripts.filter(([, script]) => script.options?.alone));
+  await work(useful.filter(([, script]) => script.options?.alone));
 } finally {
   await stage.close();
 }

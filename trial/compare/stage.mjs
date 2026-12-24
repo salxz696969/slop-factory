@@ -473,7 +473,8 @@ export async function openStage({ sides = ["ts", second], fresh = false } = {}) 
   );
   const seed = await makeSeed();
   for (const side of sides) copySeed(seed, side);
-  const browser = await playwright().chromium.launch();
+  // A real window shows its scrollbars.
+  const browser = await playwright().chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
   const stage = { browser, vite, sides: {} };
   await Promise.all([
     until("the web app", () => answers(VITE, "/")),

@@ -23,11 +23,14 @@ const currentPage = (main) =>
 async function emptyProfile(main) {
   for (const window of main.app.windows())
     if (window !== main.page && window.url().startsWith(main.start)) await window.close();
-  await main.page.evaluate(async () => {
-    localStorage.clear();
-    sessionStorage.clear();
-    for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name);
-  });
+  await main.page.evaluate(() => sessionStorage.clear());
+  // From outside, because the page writes its layout once more when it goes away.
+  await main.page.goto("about:blank");
+  await main.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.session.clearStorageData({
+      storages: ["localstorage", "indexdb"],
+    }),
+  );
 }
 
 export async function runSteps(

@@ -25,7 +25,9 @@ const KNOWN = [
   /button "Start voice input"/,
   /(Codex|Claude): (No limits reported|This account has no subscription limits)/,
 ];
-const known = second === "rs" ? KNOWN : [];
+// The mark of a server that runs from its source, and the paper clip that also offers a folder.
+const ELECTRON = [/text: Dev$/, /button "Attach( files or a secret)?"/];
+const known = second === "rs" ? KNOWN : ELECTRON;
 const NAME = SIDES[second].name;
 /** What threads of other steps, which run at the same time, put on the screen. */
 const NOISE = [
@@ -85,7 +87,7 @@ export function tools(it, page = it.page) {
     },
     /** Remembers the open thread, to compare its stored events with the other side. */
     store(name) {
-      const id = /[0-9a-f-]{36}$/.exec(new URL(page.url()).pathname)?.[0];
+      const id = /[0-9a-f-]{36}$/.exec(page.url().replace(/\?.*$/, ""))?.[0];
       (it.stored ??= new Map()).set(name, id);
     },
     /** Waits until no reply is running in the open thread. */
@@ -163,7 +165,9 @@ export async function report(stage) {
     // The bar at the bottom and the button for voice input, which are named once.
     const boxes = (seen.boxes ?? []).filter(
       ([x1, y1, x2, y2]) =>
-        y1 < 866 && !(x1 > 860 && x2 < 1370 && y2 - y1 < 45 && lines.length === 0),
+        y1 < 866 &&
+        !(second === "el" && x1 > 1390 && y2 < 40) &&
+        !(x1 > 860 && x2 < 1370 && y2 - y1 < 45 && lines.length === 0),
     );
     out.push(
       `## ${look.name}: ${lines.length ? `${lines.length} lines differ` : "same text"}, ${boxes.length ? `picture differs in ${boxes.map((box) => box.join(",")).join(" and ")}` : "same picture"}`,
