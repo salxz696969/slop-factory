@@ -39,6 +39,7 @@ export function turnOffRemovedFeatures(): void {
     "projectFolders",
     "pullRequests",
     "reviewGuides",
+    "settingsPages",
     "subagents",
     "terminal",
     "workflows",

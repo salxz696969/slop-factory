@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 
+import { isFeatureHidden } from "~/hiddenFeatures";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -196,6 +197,7 @@ export function SidebarProjectScopeMenu({
   ) => {
     event.preventDefault();
     event.stopPropagation();
+    if (isFeatureHidden("settingsPages")) return;
     suppressNextScopeChangeRef.current = true;
     combobox.clearHighlight();
     dispatchMenu({ type: "project-settings-opened" });
@@ -456,19 +458,21 @@ export function SidebarProjectScopeMenu({
                       ) : null
                     }
                     settings={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          handleProjectSettings(event, project);
-                        }}
-                      >
-                        <SettingsIcon className="size-3.5" />
-                      </Button>
+                      isFeatureHidden("settingsPages") ? null : (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          tabIndex={-1}
+                          aria-hidden="true"
+                          title={gt`Project settings for ${{ project: project.displayName }}`}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            handleProjectSettings(event, project);
+                          }}
+                        >
+                          <SettingsIcon className="size-3.5" />
+                        </Button>
+                      )
                     }
                   />
                 ) : (

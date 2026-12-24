@@ -11,6 +11,7 @@ import {
 import { Button } from "./ui/button";
 import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
+import { isFeatureHidden } from "../hiddenFeatures";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -243,22 +244,24 @@ export function CustomSnoozeDialog() {
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button
-              type="button"
-              size="multiline"
-              variant="ghost-muted"
-              className="sm:mr-auto"
-              onClick={() => {
-                finishCustomSnooze(null);
-                void navigate({
-                  to: "/settings/threads",
-                  hash: "snooze-options",
-                });
-              }}
-            >
-              <Settings2Icon />
-              <T>Edit snooze options</T>
-            </Button>
+            {isFeatureHidden("settingsPages") ? null : (
+              <Button
+                type="button"
+                size="multiline"
+                variant="ghost-muted"
+                className="sm:mr-auto"
+                onClick={() => {
+                  finishCustomSnooze(null);
+                  void navigate({
+                    to: "/settings/threads",
+                    hash: "snooze-options",
+                  });
+                }}
+              >
+                <Settings2Icon />
+                <T>Edit snooze options</T>
+              </Button>
+            )}
             <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>

@@ -1452,7 +1452,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
-            {isPrimaryAccess && accessEnvironment ? (
+            {isPrimaryAccess && accessEnvironment && !isSettingHidden("mcp-url") ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting &&

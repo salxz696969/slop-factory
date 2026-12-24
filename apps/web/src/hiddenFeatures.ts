@@ -11,6 +11,7 @@ export type HideableFeature =
   | "projectFolders"
   | "pullRequests"
   | "reviewGuides"
+  | "settingsPages"
   | "subagents"
   | "terminal"
   | "workflows";
@@ -31,12 +32,16 @@ const SETTING_FEATURES: Readonly<Record<string, HideableFeature>> = {
   diagnostics: "diagnostics",
   "diagnostics-section": "diagnostics",
   "agent-feedback": "diagnostics",
+  "compact-idle-threads": "settingsPages",
   "file-links": "files",
   "file-link-open-target": "files",
   "follow-change-request-templates": "pullRequests",
   "host-request-notifications": "otherComputers",
   "issue-trackers": "issues",
+  "mcp-url": "settingsPages",
   "preview-tunnel": "browser",
+  "provider-auto-update": "settingsPages",
+  "provider-health-check-interval": "settingsPages",
   "pull-request-merge-method": "pullRequests",
   "remove-agent-credits-on-merge": "pullRequests",
   "review-guides": "reviewGuides",
@@ -44,6 +49,8 @@ const SETTING_FEATURES: Readonly<Record<string, HideableFeature>> = {
   "review-guide-instructions": "reviewGuides",
   "terminal-close-confirmation": "terminal",
   "terminal-font": "terminal",
+  "text-generators": "settingsPages",
+  "usage-providers": "settingsPages",
 };
 
 /** Whether the settings row, section or search result with this id belongs to a hidden feature. */

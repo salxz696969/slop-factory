@@ -51,6 +51,7 @@ import { useThreadTitle } from "../../state/threadTitles";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import { isFeatureHidden } from "~/hiddenFeatures";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -734,7 +735,7 @@ function QueuedMessage(props: {
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-            {scheduledTaskId ? (
+            {scheduledTaskId && !isFeatureHidden("settingsPages") ? (
               <InlineButton
                 tone="muted"
                 render={

@@ -3,6 +3,7 @@ import type { VoiceInputErrorCode } from "@t3tools/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, XIcon } from "lucide-react";
 
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { Button } from "../ui/button";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -86,7 +87,7 @@ export function VoiceInputErrorPill(props: {
         <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate">{errorLabel ? m(errorLabel) : gt`Voice input failed`}</span>
       </SharedTooltipTrigger>
-      {props.errorAction ? (
+      {props.errorAction && !(openSettings && isFeatureHidden("settingsPages")) ? (
         <Button
           type="button"
           size={compact ? "xs-pill" : "sm-pill"}

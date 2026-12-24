@@ -1819,6 +1819,12 @@ export function filterAvailableSettingsSearchItems(
   );
 }
 
+const isOnRemainingSettingsPage = (item: SettingsSearchItem) =>
+  item.to === "/settings/providers" ||
+  item.to === "/settings/access" ||
+  item.id === "account-priority" ||
+  item.id === "open-source-licenses";
+
 /** The settings that exist on this platform and app channel. */
 export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
@@ -1827,6 +1833,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       !isFeatureHidden(PATH_FEATURES[item.to]) &&
+      (!isFeatureHidden("settingsPages") || isOnRemainingSettingsPage(item)) &&
       !isSettingHidden(item.id) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&

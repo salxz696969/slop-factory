@@ -752,6 +752,9 @@ export function SettingsLoadingNotice() {
   );
 }
 
+/** Set inside a page, so a panel placed on another page adds no second scroll area. */
+const InsideSettingsPageContext = createContext(false);
+
 export function SettingsPageContainer({
   banner,
   children,
@@ -771,6 +774,7 @@ export function SettingsPageContainer({
   const highlightTarget = useLocation({
     select: (location) => location.state.settingsTargetHighlight !== false,
   });
+  const nested = useContext(InsideSettingsPageContext);
   const targetId = hash.replace(/^#/, "") || null;
   const clearTargetHash = () => {
     void navigate({
@@ -781,6 +785,15 @@ export function SettingsPageContainer({
       state: { settingsTargetHighlight: true },
     });
   };
+
+  if (nested) {
+    return (
+      <div className={cn("flex min-w-0 flex-col gap-8", className)}>
+        {banner}
+        {children}
+      </div>
+    );
+  }
 
   return (
     <SettingsSearchTargetProvider
@@ -795,7 +808,7 @@ export function SettingsPageContainer({
         <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
           {banner}
           <SettingsScopeSentence />
-          {children}
+          <InsideSettingsPageContext value={true}>{children}</InsideSettingsPageContext>
         </WorkspacePageContainer>
       </div>
     </SettingsSearchTargetProvider>

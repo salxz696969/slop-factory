@@ -308,6 +308,7 @@ const PALETTE_ACTION_FEATURES: Readonly<Record<string, HideableFeature>> = {
   "action:issues": "issues",
   "action:workflows": "workflows",
   "action:toggle-boring-sidebar": "projectFolders",
+  "action:project-settings": "settingsPages",
   "action:port-forwards": "browser",
 };
 /** F6 and Shift+F6 still move between the areas. */
@@ -1378,6 +1379,8 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Clone from a remote URL`
           : gt`Clone ${{ source: label }} ${{ hint: addProjectRemoteSourcePathHint(source, messages) }}`;
       const readiness = readinessBySource(source);
+      // Setting one up needs a settings page.
+      if (!readiness.ready && isFeatureHidden("settingsPages")) continue;
       const disabledHint = readiness.hint;
 
       const titleTrailingContent = readiness.ready ? undefined : (

@@ -4,12 +4,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
+import { AccountsAndDevicesSettings } from "../components/settings/AccountsAndDevicesSettings";
 import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
 import {
   SettingsLoadingNotice,
   SettingsPageContainer,
 } from "../components/settings/settingsLayout";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
+import { isFeatureHidden } from "../hiddenFeatures";
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
@@ -34,7 +36,7 @@ function SettingsProvidersRoute() {
       </p>
     );
   }
-  return (
+  const providers = (
     <ProviderSettingsPanel
       environmentId={environment.environmentId}
       {...(target.instanceId ? { instanceId: target.instanceId } : {})}
@@ -47,6 +49,11 @@ function SettingsProvidersRoute() {
       }
       scoped
     />
+  );
+  return isFeatureHidden("settingsPages") ? (
+    <AccountsAndDevicesSettings>{providers}</AccountsAndDevicesSettings>
+  ) : (
+    providers
   );
 }
 

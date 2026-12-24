@@ -32,6 +32,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { isFeatureHidden } from "~/hiddenFeatures";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
 
@@ -635,15 +636,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!destinationSession) return;
     if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
-      toastManager.add({
-        type: "info",
-        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
-        timeout: 8000,
-        actionProps: {
-          children: m(msg("Voice settings")),
-          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
-        },
-      });
+      if (!isFeatureHidden("settingsPages")) {
+        toastManager.add({
+          type: "info",
+          title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+          timeout: 8000,
+          actionProps: {
+            children: m(msg("Voice settings")),
+            onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
+          },
+        });
+      }
     }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;

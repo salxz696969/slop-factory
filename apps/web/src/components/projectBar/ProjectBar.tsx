@@ -16,6 +16,7 @@ import {
   ImageIcon,
   PlusIcon,
   SettingsIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -31,9 +32,11 @@ import {
 } from "../../appWindow";
 import { closeProjectTab, resolveProjectTabShortcut } from "../../appWindow.logic";
 import { openCommandPalette } from "../../commandPaletteBus";
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
+import { useRemoveProject } from "../../hooks/useRemoveProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { cn } from "../../lib/utils";
@@ -311,6 +314,11 @@ function ProjectTab({
   const projects = useProjects();
   const settings = useClientSettings(selectProjectGroupingSettings);
   const { updateProjectGroup } = useProjectGroupUpdate();
+  const removeProject = useRemoveProject({
+    group,
+    allMembers: group.memberProjects,
+    hasOtherMembers: false,
+  });
   const [pickingIcon, setPickingIcon] = useState(false);
   const icon = group.projectIcon ?? null;
   const saveIcon = (projectIcon: NonNullable<typeof icon>, faviconPath?: null) =>
@@ -399,17 +407,31 @@ function ProjectTab({
             <AppWindowIcon />
             {gt`Open in a new window`}
           </MenuItem>
-          <MenuItem
-            onClick={() =>
-              void navigate({
-                to: "/projects/$projectKey",
-                params: { projectKey: getSidebarProjectSettingsKey(group, settings, projects) },
-              })
-            }
-          >
-            <SettingsIcon />
-            {gt`Project settings`}
-          </MenuItem>
+          {isFeatureHidden("settingsPages") ? (
+            <MenuItem
+              variant="destructive"
+              onClick={() =>
+                void removeProject().then((removed) => {
+                  if (removed) onClose();
+                })
+              }
+            >
+              <Trash2Icon />
+              {gt`Remove project`}
+            </MenuItem>
+          ) : (
+            <MenuItem
+              onClick={() =>
+                void navigate({
+                  to: "/projects/$projectKey",
+                  params: { projectKey: getSidebarProjectSettingsKey(group, settings, projects) },
+                })
+              }
+            >
+              <SettingsIcon />
+              {gt`Project settings`}
+            </MenuItem>
+          )}
           {closable ? (
             <>
               <MenuSeparator />

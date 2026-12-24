@@ -1,5 +1,6 @@
 import { redirect, type ParsedLocation, type SearchMiddleware } from "@tanstack/react-router";
 
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { movedSettingsPath } from "./settingsSearch";
 
@@ -32,8 +33,22 @@ export const retainSettingsScope: SearchMiddleware<SettingsScopeSearch> = ({ sea
   return { ...previousScope, ...result };
 };
 
+/** With the other pages hidden, every settings link opens the one page that is left. */
+const REMAINING_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/providers",
+  "/settings/open-source-licenses",
+]);
+
 export function redirectSettingsEntry({ location }: { location: ParsedLocation }) {
   const pathname = location.pathname.replace(/\/+$/, "");
+  if (isFeatureHidden("settingsPages")) {
+    if (REMAINING_SETTINGS_PATHS.has(pathname)) return;
+    throw redirect({
+      to: "/settings/providers",
+      hash: location.hash || (pathname === "/settings/access" ? "connections-environment" : ""),
+      replace: true,
+    });
+  }
   if (pathname === "/settings") {
     throw redirect({ to: "/settings/general", hash: true, replace: true });
   }

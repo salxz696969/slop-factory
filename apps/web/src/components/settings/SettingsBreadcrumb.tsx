@@ -5,6 +5,7 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
@@ -17,6 +18,7 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
 
 function settingsBreadcrumbLabel(pathname: string): string | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
+  if (normalizedPathname === "/settings/providers" && isFeatureHidden("settingsPages")) return null;
   return SETTINGS_BREADCRUMB_LABELS[normalizedPathname] ?? null;
 }
 

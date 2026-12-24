@@ -16,6 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
+import { isFeatureHidden } from "../../hiddenFeatures";
 import { useClientSettings } from "../../hooks/useSettings";
 import {
   isSystemDefaultDeviceId,
@@ -245,9 +246,11 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
         {props.step === 0 ? (
           <WizardFooter
             leading={
-              <Button variant="ghost" onClick={() => openSettings("speech-models")}>
-                {model ? gt`Other models` : gt`Choose a model`}
-              </Button>
+              isFeatureHidden("settingsPages") ? null : (
+                <Button variant="ghost" onClick={() => openSettings("speech-models")}>
+                  {model ? gt`Other models` : gt`Choose a model`}
+                </Button>
+              )
             }
           >
             {props.onRetryCatalog ? (
@@ -278,9 +281,11 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
         ) : (
           <WizardFooter
             leading={
-              <Button variant="ghost" onClick={() => openSettings("")}>
-                <T>Voice settings</T>
-              </Button>
+              isFeatureHidden("settingsPages") ? null : (
+                <Button variant="ghost" onClick={() => openSettings("")}>
+                  <T>Voice settings</T>
+                </Button>
+              )
             }
           >
             <Button onClick={props.onStartRecording}>

@@ -2,6 +2,7 @@ import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/c
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
+import { isFeatureHidden } from "../hiddenFeatures";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -81,7 +82,7 @@ export function buildDraftActionMenuItems(
           : []),
       ],
     },
-    ...(options.hasProject
+    ...(options.hasProject && !isFeatureHidden("settingsPages")
       ? [
           {
             id: "project-settings" as const,
@@ -506,11 +507,16 @@ export function buildSidebarThreadMenuItems(
       },
     ],
     [
-      {
-        id: "archive",
-        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
-        disabled: state.isRunning,
-      },
+      // Archived threads are listed only on a settings page.
+      ...(isFeatureHidden("settingsPages")
+        ? []
+        : [
+            {
+              id: "archive" as const,
+              label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
+              disabled: state.isRunning,
+            },
+          ]),
       {
         id: "delete",
         label: state.confirmsDelete
@@ -680,16 +686,25 @@ export function buildThreadActionMenuItems(
       icon: "copy",
       children: copyChildren(state.branch, resolve),
     },
-    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
-      separatorBefore: true,
-    },
+    ...(isFeatureHidden("settingsPages")
+      ? []
+      : [
+          {
+            id: "project-settings" as const,
+            label: resolve(msg("Project settings")),
+            icon: "settings",
+          },
+          {
+            id: "archive" as const,
+            label: resolve(msg("Archive thread")),
+            icon: "archive",
+            disabled: state.isRunning,
+            separatorBefore: true,
+          },
+        ]),
     {
       id: "delete",
+      ...(isFeatureHidden("settingsPages") ? { separatorBefore: true } : {}),
       label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
       destructive: true,
       icon: "trash",
