@@ -21,6 +21,7 @@ mod questions;
 mod recovery;
 mod runs;
 mod streaming;
+mod titles;
 mod turn;
 
 use crate::App;
@@ -63,6 +64,13 @@ impl Agent {
         match self {
             Agent::Claude(session) => session.answer(request, answer).await,
             Agent::Codex(conversation) => conversation.answer(request, answer).await,
+        }
+    }
+
+    async fn rename(&self, title: &str) {
+        match self {
+            Agent::Claude(session) => session.rename(title),
+            Agent::Codex(conversation) => conversation.rename(title).await,
         }
     }
 

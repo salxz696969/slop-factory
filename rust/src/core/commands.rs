@@ -5,7 +5,7 @@ use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
-use super::{Core, ids, prompt};
+use super::{Core, ids, prompt, titles};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
@@ -31,6 +31,10 @@ pub enum Then {
     /// Ends the agent of the thread. Its records say so afterwards.
     Close,
     Next,
+    /// Makes the title that the command with this id asked for.
+    Title(String),
+    /// Tells the agent that the thread has another name.
+    Renamed(String),
     CloseTerminals,
     Purge,
 }
@@ -187,6 +191,11 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                     eprintln!("the next message could not start: {error}");
                 }
             }
+            Then::Title(command) => titles::make(app, thread, &command),
+            Then::Renamed(title) => {
+                let (app, thread) = (app.clone(), thread.to_owned());
+                tokio::spawn(async move { tell_title(&app, &thread, &title).await });
+            }
             Then::Close => {
                 let (app, thread) = (app.clone(), thread.to_owned());
                 tokio::spawn(async move { close_agent(&app, &thread).await });
@@ -230,6 +239,15 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 });
             }
         }
+    }
+}
+
+/// The agent's own list of conversations shows the same name.
+pub async fn tell_title(app: &App, thread: &str, title: &str) {
+    let slot = app.shared::<Core>().slot(thread);
+    let agent = slot.lock().await.clone();
+    if let Some(agent) = agent {
+        agent.rename(title).await;
     }
 }
 
@@ -898,6 +916,7 @@ impl Deciding<'_> {
 
     fn metadata(&mut self) -> Result<Decision, Failure> {
         let mut fields = json!({});
+        let mut then = Vec::new();
         if let Some(title) = self.command.get("title") {
             let title = title.as_str().unwrap_or_default().trim();
             if title.is_empty() {
@@ -910,6 +929,7 @@ impl Deciding<'_> {
             if self.is("titleRegeneration") {
                 fields["titleRegeneration"] = Value::Null;
             }
+            then.push(Then::Renamed(title.to_owned()));
         }
         for name in ["branch", "worktreePath", "limitRecovery"] {
             if let Some(value) = self.command.get(name) {
@@ -917,9 +937,15 @@ impl Deciding<'_> {
             }
         }
         if *self.asked("regenerateTitle") == true {
-            return Ok(Err(
-                "The Rust server cannot make a new title yet.".to_owned()
-            ));
+            fields["titleRegeneration"] = titles::wanted(self.id, &self.now);
+            let kind = json!({ "type": "regenerate" });
+            titles::ask(
+                self.tx,
+                self.command["threadId"].as_str().unwrap_or_default(),
+                self.id,
+                &kind,
+            )?;
+            then.push(Then::Title(self.id.to_owned()));
         }
         if self.command.get("linkedPullRequest").is_some() {
             return Ok(Err(
@@ -929,7 +955,7 @@ impl Deciding<'_> {
         if fields.as_object().is_some_and(|fields| !fields.is_empty()) {
             self.change("thread.metadata-updated", &fields, true);
         }
-        Ok(Ok(Vec::new()))
+        Ok(Ok(then))
     }
 
     fn message(&mut self) -> Result<Decision, Failure> {

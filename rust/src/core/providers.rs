@@ -38,6 +38,22 @@ impl Providers {
     }
 }
 
+/// The model to ask Codex for: the chosen one, or the usual one when this account does not have it.
+pub fn codex_model_for(app: &App, account: &Account, wanted: &str) -> String {
+    let seen = app.shared::<super::Core>().providers.list();
+    let models = seen
+        .iter()
+        .find(|provider| provider["instanceId"] == account.id.as_str())
+        .and_then(|provider| provider["models"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    if models.is_empty() || models.iter().any(|model| model["slug"] == wanted) {
+        return wanted.to_owned();
+    }
+    let usual = models.iter().find(|model| model["isDefault"] == true);
+    text(usual.unwrap_or(&models[0]), "slug").to_owned()
+}
+
 pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     config.add(|app, _, config| {
         config["providers"] = json!(app.shared::<super::Core>().providers.list());
