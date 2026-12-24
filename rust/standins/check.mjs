@@ -408,6 +408,26 @@ const checks = {
     await used.finished(1);
     used.model = { instanceId: "off", model: MODELS.codex };
     await refused(used.say("again"), /is disabled for project/);
+    // Turned off while a message waits for it.
+    const account = (operation, enabled) =>
+      client.call("server.updateSettings", {
+        patch: {},
+        providerInstanceMutation: {
+          operation,
+          instanceId: "late",
+          instance: { driver: "codex", enabled, config: accounts.codex.config },
+        },
+      });
+    await account("create", true);
+    const late = new Thread("late");
+    late.model.model = MODELS.codex;
+    await late.launch("stream 40 60");
+    await late.queue("tools");
+    await account("update", false);
+    const [first, second] = await late.finished(2);
+    NodeAssert.equal(first.status, "completed");
+    NodeAssert.equal(second.status, "failed");
+    NodeAssert.match(late.items("error")[0].failure.message, /is disabled for project/);
   },
   async waitingMessagesKeepAThreadOpen() {
     const thread = new Thread("codex");

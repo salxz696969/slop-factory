@@ -61,7 +61,7 @@ Stop the server with Ctrl+C. It uses your real Claude and Codex, with your accou
 
 The program for Windows was started in Wine (a layer that runs Windows programs on Linux) with stand-ins that were installed as npm does it, as `.cmd` files in a folder with a space in its name. Import, a conversation with both agents, special characters and stop worked in the newest version, and "My laptop" is recognised, also after an import. Approve, an agent that dies and a killed server worked in an earlier one. It is still not the same as a real Windows.
 
-Another agent reviewed this server and found 62 mistakes. `trial/REVIEW.md` says for each what came of it: all but one are fixed, two of them mostly. `standins/check.mjs` tries the important ones on a running server.
+Another agent reviewed this server and found 73 mistakes. `trial/REVIEW.md` says for each what came of it: all but one are fixed, two of them mostly. `standins/check.mjs` tries the important ones on a running server.
 
 ## The numbers
 
@@ -99,7 +99,7 @@ node trial/bench.mjs --data <folder made by rust/bench/make-data.mjs> --runs 5 -
 
 ## What is not as safe as the original
 
-- **It is new.** The original has thousands of tests and many users. This has about 140 tests, 27 checks on a running server, and a few days.
+- **It is new.** The original has thousands of tests and many users. This has about 145 tests, 29 checks on a running server, and a few days.
 - **Never tried with the real Claude and Codex.** A detail of their language that the stand-ins do not know can go wrong. Start with a project that you can lose, or with Git.
 - **Updates of the database.** It knows one version of the database (179) and refuses any other. It cannot bring an older or newer one to that version, so after an update of Slop Factory you need a new program and a new copy.
 - **A server that an agent started,** such as `npm run dev`, ends when that agent has been idle for two minutes, unless the agent told that it is still running. The original looks for open ports first.
