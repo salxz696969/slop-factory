@@ -6,8 +6,8 @@ export default async ({ look, page, openThread, sleep, store }) => {
     await page.getByRole("menuitem", { name: item }).first().click();
     await sleep(500);
   };
-  await openThread("About hello there");
-  await menu("About hello there", "Rename thread");
+  await openThread("hello there");
+  await menu("hello there", "Rename thread");
   await page.keyboard.press("Control+a");
   await page.keyboard.type("A new name");
   await page.keyboard.press("Enter");
