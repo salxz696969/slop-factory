@@ -33,6 +33,40 @@ const OLDER: Limits = Limits {
     raw_turns: 300,
     bytes: 2 * 1_048_576,
 };
+/// On the way to one entry only the size counts: the app shows nothing until the entry is there.
+const JUMP: Limits = Limits {
+    user_turns: usize::MAX,
+    items: 4_000,
+    turn_items: 4_000,
+    raw_turns: usize::MAX,
+    bytes: 8 * 1_048_576,
+};
+/// A page around one entry that is far back.
+const DETACHED: Limits = Limits {
+    user_turns: 20,
+    items: 500,
+    turn_items: 500,
+    raw_turns: 150,
+    bytes: 1_048_576,
+};
+/// An entry closer than this many rows loads with everything before it.
+const DETACH_FROM: i64 = 1_000;
+/// How far past the entry its page goes, in rows and in turns, and how far when that is too much.
+const LEAD: i64 = 350;
+const LEAD_TURNS: usize = 17;
+const SHORT_LEAD: i64 = 30;
+
+/// Work steps, which the view with only the conversation leaves out.
+const WORK: [&str; 4] = [
+    "command_execution",
+    "reasoning",
+    "file_change",
+    "dynamic_tool",
+];
+
+/// What an app may have missed. More than this and it gets a new snapshot instead.
+const REPLAY_LIMIT: usize = 128;
+const REPLAY_BYTES: usize = 1_048_576;
 
 #[derive(Serialize, Deserialize)]
 struct Cursor {
@@ -52,6 +86,7 @@ struct Row {
     visibility: &'static str,
     run_id: Option<String>,
     message_id: Option<String>,
+    is_work: bool,
     json: String,
 }
 
@@ -133,6 +168,7 @@ fn segments(connection: &Connection, thread_id: &str) -> Result<Vec<Segment>, Fa
                 },
                 run_id: None,
                 message_id: None,
+                is_work: false,
                 json,
             }),
             thread_id: source.clone(),
@@ -164,12 +200,14 @@ const VISIBLE: &str = "
       )
     )";
 
-/// Walks the history from its end, or from a cursor, until a limit is reached.
+/// Walks the history from its end, or from a cursor, until a limit is reached. With `through`, an
+/// entry that is there, it goes on to the start of the turn that holds the entry.
 fn read_window(
     connection: &Connection,
     thread_id: &str,
     cursor: Option<&Cursor>,
     limits: Option<Limits>,
+    through: Option<&str>,
 ) -> Result<Window, Failure> {
     let segments = segments(connection, thread_id)?;
     let has_user_turn: bool = connection
@@ -199,6 +237,7 @@ fn read_window(
     let mut bytes = 0;
     let (mut user_turns, mut raw_turns) = (0, 0);
     let mut reached = cursor.is_none();
+    let (mut found_entry, mut whole_turn) = (false, false);
 
     'segments: for segment in segments {
         let from_cursor = cursor.filter(|cursor| !reached && cursor.st == segment.thread_id);
@@ -224,6 +263,7 @@ fn read_window(
             if let Some(limits) = limits
                 && !rows.is_empty()
                 && (rows.len() >= max_items
+                    || whole_turn
                     || (has_user_turn
                         && (user_turns >= limits.user_turns || raw_turns >= limits.raw_turns)))
             {
@@ -232,13 +272,15 @@ fn read_window(
             let kind = row.get_ref(2)?.as_str()?;
             let json = wire::turn_item(kind, row.get(3)?)?;
             let local = segment.fork_id.is_none();
-            // A local row is sent twice: in the timeline and in the thread's own records.
-            let cost = json.len() * if local { 2 } else { 1 } + 300;
+            // The opening sends a local row twice: in the timeline and in the thread's own records.
+            let twice = local && cursor.is_none();
+            let cost = json.len() * if twice { 2 } else { 1 } + 300;
             if limits.is_some_and(|limits| !rows.is_empty() && bytes + cost > limits.bytes) {
                 return Ok(finish(rows, true));
             }
             bytes += cost;
             let mut message_id = None;
+            let mut starts_turn = false;
             if matches!(kind, "user_message" | "assistant_message") {
                 let fields = wire::Fields::parse(&json)?;
                 message_id = fields.text("messageId").map(str::to_owned);
@@ -248,15 +290,21 @@ fn read_window(
                         Some("turn_start" | "queued_turn")
                     );
                 raw_turns += usize::from(starts);
-                user_turns += usize::from(starts && fields.text("createdBy") == Some("user"));
+                starts_turn = starts && fields.text("createdBy") == Some("user");
+                user_turns += usize::from(starts_turn);
             }
+            let id: String = row.get(0)?;
+            let entry = message_id.as_ref().unwrap_or(&id);
+            found_entry |= through == Some(entry.as_str());
+            whole_turn |= found_entry && starts_turn;
             rows.push(Row {
                 source_thread_id: segment.thread_id.clone(),
-                id: row.get(0)?,
+                id,
                 ordinal: row.get(1)?,
                 visibility: if local { "local" } else { "inherited" },
                 run_id: row.get(4)?,
                 message_id,
+                is_work: WORK.contains(&kind),
                 json,
             });
         }
@@ -276,6 +324,167 @@ fn read_window(
 fn finish(mut rows: Vec<Row>, has_more: bool) -> Window {
     rows.reverse();
     Window { rows, has_more }
+}
+
+/// The entry with this id, or the message with it, if it is older than a cursor.
+fn is_older(
+    connection: &Connection,
+    thread_id: &str,
+    cursor: &Cursor,
+    entry: &str,
+) -> Result<bool, Failure> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items item
+         WHERE item.thread_id = ?1 AND (item.ordinal, item.turn_item_id) < (?2, ?3)
+           AND iif(item.type IN ('user_message', 'assistant_message'),
+             json_extract(item.payload_json, '$.messageId'), item.turn_item_id) = ?5 {VISIBLE})"
+    ))?;
+    let mut reached = false;
+    for segment in segments(connection, thread_id)? {
+        let here = !reached && cursor.st == segment.thread_id;
+        reached |= here;
+        if !reached {
+            continue;
+        }
+        let whole = !here || cursor.si.starts_with("turn-item:fork:");
+        let (ordinal, id) = if whole {
+            (i64::MAX, "")
+        } else {
+            (cursor.o.unwrap_or(i64::MAX), cursor.si.as_str())
+        };
+        let found: bool = statement.query_row(
+            params![segment.thread_id, ordinal, id, segment.fork_id, entry],
+            |row| row.get(0),
+        )?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The oldest entry of the history, or of the conversation in it.
+fn first_entry(
+    connection: &Connection,
+    thread_id: &str,
+    conversation: bool,
+) -> Result<Option<String>, Failure> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT item.turn_item_id FROM orchestration_v2_projection_turn_items item
+         WHERE item.thread_id = ?1
+           AND (?2 = 0 OR item.type IN ('user_message', 'assistant_message', 'proposed_plan'))
+           {VISIBLE}
+         ORDER BY item.ordinal, item.turn_item_id LIMIT ?3"
+    ))?;
+    for segment in segments(connection, thread_id)?.into_iter().rev() {
+        let found = statement
+            .query_row(
+                params![segment.thread_id, conversation, 1, segment.fork_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let marker = segment.marker.filter(|_| !conversation);
+        if let Some(id) = found.or(marker.map(|marker| marker.id)) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// The page around an entry far before a cursor, for an app that can show a gap in the history.
+/// Nothing when the entry is near, absent, or in a thread that shows rows of another one.
+fn page_around(
+    connection: &Connection,
+    thread_id: &str,
+    cursor: &Cursor,
+    entry: &str,
+) -> Result<Option<Window>, Failure> {
+    if cursor.st != thread_id || segments(connection, thread_id)?.len() > 1 {
+        return Ok(None);
+    }
+    let one = |sql: &str, wanted: &str| -> Result<Option<i64>, Failure> {
+        let mut statement = connection.prepare_cached(sql)?;
+        let found = statement.query_row([thread_id, wanted], |row| row.get(0));
+        Ok(found.optional()?)
+    };
+    const ITEM: &str = "SELECT ordinal FROM orchestration_v2_projection_turn_items
+         WHERE thread_id = ?1 AND turn_item_id = ?2";
+    const MESSAGE: &str = "SELECT ordinal FROM orchestration_v2_projection_turn_items
+           INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+         WHERE thread_id = ?1 AND json_extract(payload_json, '$.messageId') = ?2
+           AND type IN ('user_message', 'assistant_message') AND json_valid(payload_json)
+         ORDER BY ordinal LIMIT 1";
+    let from = one(ITEM, &cursor.si)?.or(cursor.o);
+    let target = match one(MESSAGE, entry)? {
+        Some(found) => Some(found),
+        None => one(ITEM, entry)?,
+    };
+    let (Some(from), Some(target)) = (from, target) else {
+        return Ok(None);
+    };
+    let row_past = |rows: i64| -> Result<Option<(String, i64)>, Failure> {
+        let mut statement = connection.prepare_cached(
+            "SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items
+             WHERE thread_id = ?1 AND ordinal > ?2 AND ordinal < ?3
+             ORDER BY ordinal LIMIT 1 OFFSET ?4",
+        )?;
+        let found = statement.query_row(params![thread_id, target, from, rows], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        });
+        Ok(found.optional()?)
+    };
+    if row_past(DETACH_FROM)?.is_none() {
+        return Ok(None);
+    }
+    let (Some(lead), near) = (row_past(LEAD)?, row_past(SHORT_LEAD)?) else {
+        return Ok(None);
+    };
+    // Ending where a turn starts keeps the gap between turns.
+    let turns: Vec<(String, i64)> = connection
+        .prepare_cached(
+            "SELECT turn_item_id, ordinal FROM orchestration_v2_projection_turn_items
+             WHERE thread_id = ?1 AND type = 'user_message' AND ordinal > ?2 AND ordinal <= ?3
+               AND json_extract(payload_json, '$.createdBy') = 'user'
+               AND json_extract(payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+             ORDER BY ordinal LIMIT ?4",
+        )?
+        .query_map(
+            params![thread_id, target, lead.1, LEAD_TURNS as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<Result<_, _>>()?;
+    let many = turns.len() == LEAD_TURNS;
+    let far_enough = |ordinal: i64| -> Result<bool, Failure> {
+        let rows: i64 = connection
+            .prepare_cached(
+                "SELECT count(*) FROM orchestration_v2_projection_turn_items
+                 WHERE thread_id = ?1 AND ordinal > ?2 AND ordinal < ?3",
+            )?
+            .query_row(params![thread_id, target, ordinal], |row| row.get(0))?;
+        Ok(rows * 2 >= LEAD)
+    };
+    let first = match turns.into_iter().next_back() {
+        Some(turn) if many || far_enough(turn.1)? => turn,
+        _ => lead,
+    };
+    // A page can be full before it reaches the entry, and then one that ends closer to it is tried.
+    let near = near.filter(|near| near.0 != first.0);
+    for (id, ordinal) in std::iter::once(first).chain(near) {
+        let end = Cursor {
+            v: 1,
+            seq: 0,
+            st: thread_id.to_owned(),
+            si: id,
+            p: 0,
+            o: Some(ordinal),
+        };
+        let window = read_window(connection, thread_id, Some(&end), Some(DETACHED), None)?;
+        let holds = |row: &Row| row.id == entry || row.message_id.as_deref() == Some(entry);
+        if window.rows.iter().any(holds) {
+            return Ok(Some(window));
+        }
+    }
+    Ok(None)
 }
 
 impl Window {
@@ -592,7 +801,8 @@ pub fn parts(
     Ok(Some(out.to_string()))
 }
 
-/// The first message of a thread subscription. `None` when there is no such thread.
+/// The first message of a thread subscription. `None` when there is no such thread, or when it was
+/// deleted: its records stay for the threads that were forked from it.
 pub fn snapshot(
     connection: &Connection,
     thread_id: &str,
@@ -600,7 +810,8 @@ pub fn snapshot(
 ) -> Result<Option<(i64, String)>, Failure> {
     let thread: Option<String> = connection
         .prepare_cached(
-            "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+            "SELECT payload_json FROM orchestration_v2_projection_threads
+             WHERE thread_id = ?1 AND deleted_at IS NULL",
         )?
         .query_row([thread_id], |row| row.get(0))
         .optional()?;
@@ -608,7 +819,13 @@ pub fn snapshot(
         return Ok(None);
     };
     let sequence = snapshot_sequence(connection)?;
-    let window = read_window(connection, thread_id, None, bounded.then_some(OPENING))?;
+    let window = read_window(
+        connection,
+        thread_id,
+        None,
+        bounded.then_some(OPENING),
+        None,
+    )?;
     let scope = bounded.then_some(&window);
 
     let mut out = String::with_capacity(256 * 1024);
@@ -668,21 +885,76 @@ pub fn snapshot(
     Ok(Some((sequence, out)))
 }
 
-/// An older page. `None` when the cursor is not one of ours.
+/// What the app asks of the older part of a history.
+#[derive(Default)]
+pub struct Asked {
+    pub cursor: String,
+    /// An entry or a message that the page should go back to.
+    pub through: Option<String>,
+    /// Go back to the first entry of all.
+    pub to_start: bool,
+    /// The app can show a gap, so a page around the entry is enough.
+    pub detach: bool,
+    /// Only what was said, without the work steps.
+    pub conversation: bool,
+}
+
+pub enum History {
+    Page(String),
+    NoThread,
+    WrongCursor,
+}
+
+/// An older page.
 pub fn history_page(
     connection: &Connection,
     thread_id: &str,
-    cursor: &str,
-) -> Result<Option<String>, Failure> {
+    asked: &Asked,
+) -> Result<History, Failure> {
+    let there: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+             WHERE thread_id = ?1 AND deleted_at IS NULL)",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
     let cursor: Option<Cursor> = URL_SAFE_NO_PAD
-        .decode(cursor)
+        .decode(&asked.cursor)
         .ok()
         .and_then(|json| serde_json::from_slice(&json).ok());
-    let Some(cursor) = cursor else {
-        return Ok(None);
+    let Some(cursor) = cursor.filter(|cursor| cursor.v == 1) else {
+        return Ok(History::WrongCursor);
     };
+    if !there {
+        return Ok(History::NoThread);
+    }
     let sequence = snapshot_sequence(connection)?;
-    let window = read_window(connection, thread_id, Some(&cursor), Some(OLDER))?;
+    let first = if asked.to_start {
+        first_entry(connection, thread_id, asked.conversation)?
+    } else {
+        None
+    };
+    let through = first.as_deref().or(asked.through.as_deref());
+    let around = match through {
+        Some(entry) if asked.detach => page_around(connection, thread_id, &cursor, entry)?,
+        _ => None,
+    };
+    let detached = around.is_some();
+    let mut window = match (around, through) {
+        (Some(window), _) => window,
+        (None, Some(entry)) if is_older(connection, thread_id, &cursor, entry)? => read_window(
+            connection,
+            thread_id,
+            Some(&cursor),
+            Some(JUMP),
+            Some(entry),
+        )?,
+        _ => read_window(connection, thread_id, Some(&cursor), Some(OLDER), None)?,
+    };
+    // Made before rows are left out, so that the next page goes on where this one ended.
+    let next = window.cursor(sequence);
+    if asked.conversation {
+        window.rows.retain(|row| !row.is_work);
+    }
     let ids: Vec<_> = window
         .rows
         .iter()
@@ -692,9 +964,9 @@ pub fn history_page(
     window.write_visible(&mut out);
     let _ = write!(
         out,
-        r#","nextCursor":{},"hasMoreHistory":{},"messages":"#,
-        window.cursor(sequence),
-        window.has_more
+        r#","nextCursor":{next},"hasMoreHistory":{}{},"messages":"#,
+        window.has_more,
+        if detached { r#","detached":true"# } else { "" }
     );
     let mut statement = connection.prepare_cached(
         "SELECT payload_json FROM orchestration_v2_projection_messages
@@ -703,7 +975,7 @@ pub fn history_page(
     let rows = statement.query_map([serde_json::json!(ids).to_string()], |row| row.get(0))?;
     write_list(&mut out, rows.collect::<Result<Vec<String>, _>>()?);
     out.push('}');
-    Ok(Some(out))
+    Ok(History::Page(out))
 }
 
 /// One whole item, which the client asks for when a person opens it.
@@ -733,15 +1005,49 @@ pub fn worktree(connection: &Connection, thread_id: &str) -> Result<Option<Strin
     Ok(path.flatten())
 }
 
-/// The thread's events after a sequence, as the client's stream items, with the last sequence.
-/// Consecutive updates of one record inside a batch collapse into the newest, as the original's
-/// 50 ms coalescing does.
+/// Which updates of one record a newer one replaces, as `ThreadLiveEventCoalescer.ts` decides it:
+/// only those that come again and again while something runs. All others stay, in their order.
+fn update_key(kind: &str, payload: &wire::Fields, run: Option<&str>) -> Option<String> {
+    let streaming = payload.raw("streaming") == Some("true");
+    let id = payload.text("id")?;
+    let run = run.unwrap_or_default();
+    match kind {
+        "message.updated" => (payload.text("role") == Some("assistant") && streaming)
+            .then(|| format!("{run} {kind} {id}")),
+        "turn-item.updated" if payload.text("status") == Some("running") => {
+            let item = payload.text("type")?;
+            let repeats = match item {
+                "assistant_message" | "reasoning" => streaming,
+                "command_execution" | "file_change" | "file_search" | "web_search"
+                | "dynamic_tool" => true,
+                _ => false,
+            };
+            repeats.then(|| format!("{run} {kind} {item} {id}"))
+        }
+        _ => None,
+    }
+}
+
+/// Some events of a thread, as the client's stream items.
+#[derive(Default)]
+pub struct Events {
+    /// The sequence of the last one that was read, or the one they were asked after.
+    pub last: i64,
+    pub items: Vec<String>,
+    read: usize,
+    payload_bytes: usize,
+    has_created: bool,
+    /// The place of the last deletion in `items`.
+    deleted_at: Option<usize>,
+}
+
+/// The thread's events after a sequence.
 pub fn events_after(
     connection: &Connection,
     thread_id: &str,
     after: i64,
     limit: usize,
-) -> Result<(i64, Vec<String>), Failure> {
+) -> Result<Events, Failure> {
     let mut statement = connection.prepare_cached(
         "SELECT sequence, event_id, event_type, occurred_at, payload_json, metadata_json
          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
@@ -750,29 +1056,52 @@ pub fn events_after(
          ORDER BY sequence LIMIT ?3",
     )?;
     let mut rows = statement.query(params![thread_id, after, limit as i64])?;
-    let mut last = after;
+    let mut found = Events {
+        last: after,
+        ..Events::default()
+    };
     let mut items: Vec<Option<String>> = Vec::new();
     let mut newest: HashMap<String, usize> = HashMap::new();
+    let mut last_keys: HashMap<String, String> = HashMap::new();
     while let Some(row) = rows.next()? {
-        last = row.get(0)?;
+        let sequence: i64 = row.get(0)?;
+        found.last = sequence;
         let kind = row.get_ref(2)?.as_str()?;
         let mut payload: String = row.get(4)?;
-        if kind.ends_with(".updated") && kind != "thread.metadata-updated" {
+        found.read += 1;
+        found.payload_bytes += payload.len();
+        found.has_created |= kind == "thread.created";
+        let metadata = wire::Fields::parse(row.get_ref(5)?.as_str()?)?;
+        let key = match kind {
+            "message.updated" | "turn-item.updated" => {
+                let fields = wire::Fields::parse(&payload)?;
+                update_key(kind, &fields, metadata.text("runId"))
+            }
+            _ => None,
+        };
+        match key {
+            Some(key) => {
+                let before = last_keys.insert(kind.to_owned(), key.clone());
+                if before.is_some_and(|before| before != key) {
+                    newest.clear();
+                }
+                if let Some(older) = newest.insert(key, items.len()) {
+                    items[older] = None;
+                }
+            }
+            None => {
+                newest.clear();
+                last_keys.clear();
+            }
+        }
+        if kind == "turn-item.updated" {
             let fields = wire::Fields::parse(&payload)?;
-            if let Some(id) = fields.text("id")
-                && let Some(older) = newest.insert(format!("{kind} {id}"), items.len())
-            {
-                items[older] = None;
-            }
-            if kind == "turn-item.updated" {
-                let item_type = fields.text("type").unwrap_or_default().to_owned();
-                payload = wire::turn_item(&item_type, payload)?;
-            }
+            let item_type = fields.text("type").unwrap_or_default().to_owned();
+            payload = wire::turn_item(&item_type, payload)?;
         }
         if kind == "context-handoff.updated" {
             payload = wire::context_handoff(&payload)?;
         }
-        let metadata = wire::Fields::parse(row.get_ref(5)?.as_str()?)?;
         let known = [
             "runId",
             "nodeId",
@@ -782,7 +1111,7 @@ pub fn events_after(
             "cleanup",
         ];
         let mut event = format!(
-            r#"{{"kind":"event","sequence":{last},"event":{{"id":{},"threadId":{},"type":"{kind}","occurredAt":"{}""#,
+            r#"{{"kind":"event","sequence":{sequence},"event":{{"id":{},"threadId":{},"type":"{kind}","occurredAt":"{}""#,
             quote(row.get_ref(1)?.as_str()?),
             quote(thread_id),
             row.get_ref(3)?.as_str()?,
@@ -793,9 +1122,51 @@ pub fn events_after(
             }
         }
         let _ = write!(event, r#","payload":{payload}}}}}"#);
+        if kind == "thread.deleted" {
+            // No later event takes one of these away, because a deletion is never joined.
+            found.deleted_at = Some(items.iter().flatten().count());
+        }
         items.push(Some(event));
     }
-    Ok((last, items.into_iter().flatten().collect()))
+    found.items = items.into_iter().flatten().collect();
+    Ok(found)
+}
+
+/// Everything that an app missed after a sequence, or nothing when it needs a new snapshot: when
+/// the log no longer holds it, when it is too much, or when the thread was made in it.
+pub fn missed(
+    connection: &Connection,
+    thread_id: &str,
+    after: i64,
+) -> Result<Option<Events>, Failure> {
+    // Counted before updates are joined, so that the end of the log is surely reached.
+    let mut events = events_after(connection, thread_id, after, REPLAY_LIMIT + 1)?;
+    if events.read == 0 {
+        return Ok(Some(events));
+    }
+    if events.read > REPLAY_LIMIT
+        || events.payload_bytes > REPLAY_BYTES
+        || !holds(connection, after)?
+    {
+        return Ok(None);
+    }
+    if events.has_created {
+        let there: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+                 WHERE thread_id = ?1 AND deleted_at IS NULL)",
+            )?
+            .query_row([thread_id], |row| row.get(0))?;
+        if there {
+            return Ok(None);
+        }
+    }
+    if let Some(at) = events.deleted_at {
+        // The thread is gone, and nothing from before matters.
+        events.items.drain(..at);
+    }
+    let size: usize = events.items.iter().map(String::len).sum();
+    Ok((size <= REPLAY_BYTES).then_some(events))
 }
 
 /// Whether the log still has every event after a sequence: the original removes old ones.
@@ -803,7 +1174,7 @@ pub fn holds(connection: &Connection, after: i64) -> Result<bool, Failure> {
     let removed: Option<i64> = connection
         .prepare_cached(
             "SELECT last_sequence FROM orchestration_v2_projection_metadata
-             WHERE projection_name = 'event-log-prune-mark'",
+             WHERE projection_name = 'event-log-pruned-through'",
         )?
         .query_row([], |row| row.get(0))
         .optional()?;
@@ -813,6 +1184,8 @@ pub fn holds(connection: &Connection, after: i64) -> Result<bool, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::tests::{database, event, thread};
+    use serde_json::{Value, json};
 
     fn history(turns: i64) -> Connection {
         let connection = Connection::open_in_memory().unwrap();
@@ -853,7 +1226,7 @@ mod tests {
     #[test]
     fn pages_join_into_the_whole_history() {
         let connection = history(65);
-        let mut window = read_window(&connection, "t", None, Some(OPENING)).unwrap();
+        let mut window = read_window(&connection, "t", None, Some(OPENING), None).unwrap();
         assert_eq!(window.rows.len(), 20);
         assert_eq!(window.rows[0].ordinal, 110);
         let mut seen: Vec<i64> = window.rows.iter().map(|row| row.ordinal).rev().collect();
@@ -861,10 +1234,193 @@ mod tests {
             let text = window.cursor(1);
             let json = URL_SAFE_NO_PAD.decode(text.trim_matches('"')).unwrap();
             let cursor: Cursor = serde_json::from_slice(&json).unwrap();
-            window = read_window(&connection, "t", Some(&cursor), Some(OLDER)).unwrap();
+            window = read_window(&connection, "t", Some(&cursor), Some(OLDER), None).unwrap();
             seen.extend(window.rows.iter().map(|row| row.ordinal).rev());
         }
         assert_eq!(seen, (0..130).rev().collect::<Vec<_>>());
         assert_eq!(window.cursor(1), "null");
+    }
+
+    #[test]
+    fn a_page_goes_back_to_the_entry_that_was_asked_for() {
+        let (folder, connection) = database();
+        thread(&connection, "t", None);
+        for ordinal in 0..3_000_i64 {
+            let (kind, json) = match ordinal % 30 {
+                0 => (
+                    "user_message",
+                    json!({ "createdBy": "user", "inputIntent": "turn_start" }),
+                ),
+                29 => ("assistant_message", json!({})),
+                _ => ("command_execution", json!({})),
+            };
+            let mut json = json;
+            let id = format!("i{ordinal}");
+            json["id"] = id.as_str().into();
+            json["messageId"] = format!("m{ordinal}").into();
+            connection
+                .execute(
+                    "INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id,
+                       ordinal, type, status, updated_at, payload_json)
+                     VALUES (?1, 't', ?2, ?3, 'completed', 'a', ?4)",
+                    params![id, ordinal, kind, json.to_string()],
+                )
+                .unwrap();
+        }
+        let window = read_window(&connection, "t", None, Some(OPENING), None).unwrap();
+        let cursor = window.cursor(1).trim_matches('"').to_owned();
+        let page = |asked: Asked| -> Value {
+            match history_page(&connection, "t", &asked).unwrap() {
+                History::Page(page) => serde_json::from_str(&page).unwrap(),
+                _ => panic!("no page"),
+            }
+        };
+        let ids = |page: &Value| -> Vec<String> {
+            let items = page["items"].as_array().unwrap().iter();
+            items
+                .map(|item| item["sourceItemId"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let asked = |through: Option<&str>| Asked {
+            cursor: cursor.clone(),
+            through: through.map(str::to_owned),
+            ..Asked::default()
+        };
+        let usual = ids(&page(asked(None)));
+        assert_eq!((usual.len(), usual[999].as_str()), (1_000, "i2699"));
+        // Everything on the way, back to the message that began the turn.
+        let far = page(asked(Some("m569")));
+        assert_eq!(ids(&far)[0], "i540");
+        assert_eq!(ids(&far).len(), 2_160);
+        assert_eq!(ids(&page(asked(Some("i571"))))[0], "i570");
+        // One that is not there changes nothing.
+        assert_eq!(ids(&page(asked(Some("gone")))), usual);
+        let around = page(Asked {
+            detach: true,
+            ..asked(Some("m569"))
+        });
+        assert_eq!(around["detached"], true);
+        let near = ids(&around);
+        assert!(near.contains(&"i569".to_owned()) && near.len() <= DETACHED.turn_items);
+        let start = page(Asked {
+            detach: true,
+            to_start: true,
+            ..asked(None)
+        });
+        assert_eq!(
+            (ids(&start)[0].as_str(), &start["detached"]),
+            ("i0", &json!(true))
+        );
+        let said = page(Asked {
+            conversation: true,
+            ..asked(None)
+        });
+        assert_eq!(said["nextCursor"], page(asked(None))["nextCursor"]);
+        assert!(said["items"].as_array().unwrap().len() < 100);
+
+        let wrong = Asked {
+            cursor: "x".into(),
+            ..Asked::default()
+        };
+        let answer = history_page(&connection, "t", &wrong).unwrap();
+        assert!(matches!(answer, History::WrongCursor));
+        // The records of a deleted thread stay, but it cannot be opened any more.
+        assert!(snapshot(&connection, "t", true).unwrap().is_some());
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_threads SET deleted_at = 'b'",
+                [],
+            )
+            .unwrap();
+        assert!(snapshot(&connection, "t", true).unwrap().is_none());
+        let answer = history_page(&connection, "t", &asked(None)).unwrap();
+        assert!(matches!(answer, History::NoThread));
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn joins_only_updates_that_repeat() {
+        let (folder, connection) = database();
+        let text = |id: &str, streaming: bool| {
+            let kind = "message.updated";
+            let payload = json!({ "id": id, "role": "assistant", "streaming": streaming });
+            event(&connection, "t", kind, &payload)
+        };
+        let tool = |id: &str, status: &str| {
+            let payload = json!({ "id": id, "type": "command_execution", "status": status });
+            event(&connection, "t", "turn-item.updated", &payload)
+        };
+        let run = |status: &str| {
+            let payload = json!({ "id": "r", "status": status });
+            event(&connection, "t", "run.updated", &payload)
+        };
+        let left = |after: i64| -> Vec<i64> {
+            let events = events_after(&connection, "t", after, 500).unwrap();
+            let sequence = |item: &String| {
+                let item: Value = serde_json::from_str(item).unwrap();
+                item["sequence"].as_i64().unwrap()
+            };
+            events.items.iter().map(sequence).collect()
+        };
+        // A message and a tool that both go on are joined each by itself.
+        text("a", true);
+        tool("x", "running");
+        let (a, x) = (text("a", true), tool("x", "running"));
+        assert_eq!(left(0), [a, x]);
+        // Every state of a run counts, and what came before one is not joined with what follows.
+        let more = [
+            run("running"),
+            run("waiting"),
+            run("running"),
+            text("a", true),
+        ];
+        assert_eq!(left(x), more);
+        // The end of a tool stays when it starts again.
+        let ends = [tool("y", "completed"), tool("y", "running")];
+        assert_eq!(left(more[3]), ends);
+        // Another message in between keeps the order.
+        let mixed = [text("a", true), text("b", true), text("a", true)];
+        assert_eq!(left(ends[1]), mixed);
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_app_catches_up_completely_or_starts_again() {
+        let (folder, connection) = database();
+        thread(&connection, "t", None);
+        let start = snapshot_sequence(&connection).unwrap();
+        let write = || {
+            let payload = json!({ "id": "a", "role": "assistant", "streaming": true });
+            event(&connection, "t", "message.updated", &payload)
+        };
+        let end = (1..REPLAY_LIMIT).fold(write(), |_, _| write());
+        let events = missed(&connection, "t", start).unwrap().unwrap();
+        assert_eq!((events.last, events.items.len()), (end, 1));
+        // One event too many counts, also when all of them join into one.
+        let end = write();
+        assert!(missed(&connection, "t", start).unwrap().is_none());
+        assert_eq!(missed(&connection, "t", end).unwrap().unwrap().last, end);
+        // The thread was made in what was missed.
+        assert!(missed(&connection, "t", end - 1).unwrap().is_some());
+        let made = thread_again(&connection);
+        assert!(missed(&connection, "t", made - 1).unwrap().is_none());
+        event(&connection, "t", "run.updated", &json!({ "id": "r" }));
+        let gone = event(&connection, "t", "thread.deleted", &json!({}));
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_threads SET deleted_at = 'b'",
+                [],
+            )
+            .unwrap();
+        let events = missed(&connection, "t", made - 1).unwrap().unwrap();
+        assert_eq!((events.last, events.items.len()), (gone, 1));
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn thread_again(connection: &Connection) -> i64 {
+        event(connection, "t", "thread.created", &json!({ "id": "t" }))
     }
 }

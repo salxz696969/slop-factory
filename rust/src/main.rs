@@ -43,6 +43,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use thread::History;
 
 /// Everything a module can reach. Cloning it is cheap.
 #[derive(Clone)]
@@ -287,16 +288,40 @@ async fn history(
     if !session.allows("orchestration:read") {
         return scope_missing("orchestration:read");
     }
-    let cursor = query.get("cursor").cloned().unwrap_or_default();
+    let given = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
+    let view = given("view");
+    if view == "work" {
+        // Only the original folds work away, so nobody can ask this server for the rest of it.
+        return broken("folded work can only be read by the server that folded it".into());
+    }
+    let asked = thread::Asked {
+        cursor: given("cursor").trim().to_owned(),
+        through: Some(given("throughEntryId").trim().to_owned()).filter(|id| !id.is_empty()),
+        to_start: given("throughStart") == "1",
+        detach: given("detach") == "1",
+        conversation: view == "conversation",
+    };
     let page = app
         .db
-        .read(move |connection| thread::history_page(connection, &thread_id, &cursor))
+        .read(move |connection| thread::history_page(connection, &thread_id, &asked))
         .await;
+    let refused = |status, tag: &str, code: &str, reason: &str| {
+        let error = json!({ "_tag": tag, "code": code, "reason": reason, "traceId": time::uuid() });
+        json_response(status, error.to_string())
+    };
     match page {
-        Ok(Some(page)) => json_response(StatusCode::OK, page),
-        Ok(None) => json_response(
+        Ok(History::Page(page)) => json_response(StatusCode::OK, page),
+        Ok(History::NoThread) => refused(
+            StatusCode::NOT_FOUND,
+            "EnvironmentResourceNotFoundError",
+            "not_found",
+            "thread_not_found",
+        ),
+        Ok(History::WrongCursor) => refused(
             StatusCode::BAD_REQUEST,
-            json!({ "code": "invalid_request" }).to_string(),
+            "EnvironmentRequestInvalidError",
+            "invalid_request",
+            "invalid_history_cursor",
         ),
         Err(error) => broken(error),
     }
