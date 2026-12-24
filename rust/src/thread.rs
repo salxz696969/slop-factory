@@ -699,6 +699,18 @@ pub fn turn_item(
         .optional()?)
 }
 
+/// The worktree a thread works in, when it has one of its own.
+pub fn worktree(connection: &Connection, thread_id: &str) -> Result<Option<String>, Failure> {
+    let path: Option<Option<String>> = connection
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.worktreePath')
+             FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))
+        .optional()?;
+    Ok(path.flatten())
+}
+
 /// The thread's events after a sequence, as the client's stream items, with the last sequence.
 /// Consecutive updates of one record inside a batch collapse into the newest, as the original's
 /// 50 ms coalescing does.

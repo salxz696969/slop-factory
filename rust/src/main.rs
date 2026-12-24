@@ -1,18 +1,27 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
+mod assets;
+mod attachments;
 mod auth;
+mod branches;
+mod checkpoints;
 mod config;
 mod db;
 mod files;
 mod home;
+mod media;
+mod paths;
 mod registry;
 mod review;
 mod rpc;
+mod search;
 mod settings;
 mod shell;
+mod terminal;
 mod thread;
 mod time;
 mod wire;
+mod workspaces;
 
 use auth::{Auth, Session};
 use axum::body::Body;
@@ -27,7 +36,7 @@ use serde_json::{Value, json};
 use settings::Settings;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Everything a module can reach. Cloning it is cheap.
@@ -49,13 +58,24 @@ impl App {
 }
 
 /// Every module adds its methods, routes and state here, in one line each.
-fn modules(registry: &mut Registry, config: &mut ConfigParts) {
+fn modules(
+    registry: &mut Registry,
+    config: &mut ConfigParts,
+    data_dir: &Path,
+) -> Result<(), Failure> {
     rpc::register(registry);
     config::register(registry);
     files::register(registry);
+    search::register(registry);
     review::register(registry);
+    checkpoints::register(registry);
+    branches::register(registry);
     register(registry);
+    terminal::register(registry, data_dir)?;
+    assets::register(registry, data_dir)?;
+    attachments::register(registry);
     let _ = config;
+    Ok(())
 }
 
 fn register(registry: &mut Registry) {
@@ -314,6 +334,18 @@ async fn missing(request: Request) -> Response {
     )
 }
 
+async fn stop_asked() {
+    #[cfg(unix)]
+    if let Ok(mut end) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = end.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn serve(options: Options) -> Result<(), Failure> {
     std::fs::create_dir_all(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
@@ -326,7 +358,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
         .map_err(|error| format!("Port {} cannot be used: {error}", options.port))?;
 
     let (mut registry, mut parts) = (Registry::default(), ConfigParts::default());
-    modules(&mut registry, &mut parts);
+    modules(&mut registry, &mut parts, &options.data_dir)?;
     let (modules, routes) = registry.finish();
     let db = Db::open(&options.data_dir)?;
     let app = App {
@@ -338,6 +370,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
         db,
     };
     print_pairing_link(&app.db, &options).await?;
+    let terminals = app.shared::<terminal::Terminals>();
     let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
@@ -348,10 +381,9 @@ async fn serve(options: Options) -> Result<(), Failure> {
         .with_state(app);
     println!("Listening on http://{address}");
     axum::serve(listener, routes)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_asked())
         .await?;
+    tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
 }
 
