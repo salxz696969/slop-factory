@@ -278,15 +278,6 @@ pub fn register(registry: &mut Registry) {
             .await?;
         Ok(Ok(item.unwrap_or_else(|| "null".to_owned())))
     });
-    registry.method(
-        "orchestration.getOlderSettledThreads",
-        read,
-        |call| async move {
-            let sequence = call.app.db.read(thread::snapshot_sequence).await?;
-            let nothing = json!({ "snapshotSequence": sequence, "threads": [], "counts": [] });
-            Ok(Ok(nothing.to_string()))
-        },
-    );
     registry.method("subscribeServerLifecycle", read, |call| async move {
         let events = call.app.identity.lifecycle(crate::time::now());
         let events: Vec<_> = events

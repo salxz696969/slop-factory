@@ -16,7 +16,7 @@
 | `attachments.rs` | Uploads, and copying them to a thread                                         |
 | `files.rs`       | Folders and files of a project; `workspaces.rs` knows which folders are known |
 | `search.rs`      | Finding files by name and by what is in them                                  |
-| `review.rs`      | What changed; `checkpoints.rs` per turn; `branches.rs` choosing a branch      |
+| `review.rs`      | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch   |
 | `terminal/`      | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions           |
 | `time.rs`        | Times, random bytes and ids                                                   |
 | `schema.sql`     | The empty database of migration 179. Made from the TypeScript server          |
@@ -94,12 +94,7 @@ person. If storing then fails, call `attachments::release(&claimed.files)`. For 
 
 ## Checkpoints, for the changes of a turn
 
-`checkpoints::capture(cwd, scope_id, ordinal)` stores the project folder in a hidden Git ref and
-gives back `reference`, `status` and `files` for a `checkpoint.captured` event. Call it with ordinal 0
-before the first run of a thread (unless `checkpoints::has` finds it), and with the run's ordinal
-after each run, also a stopped one. The scope is the one of kind `root_run`, with the id
-`checkpoint-scope:thread:<thread id>:name:root` as the original makes it. It runs Git, so keep it out of
-`write`. After a run or anything else that changes a project's files, call
+See `EXTRA-NOTES.md`. After a run or anything else that changes a project's files, call
 `app.shared::<branches::Changed>().tell()` so that open windows look at once.
 
 `workspaces::knows(app, folder)` says whether a folder is in a project or a worktree of a thread.
