@@ -110,6 +110,8 @@ pub struct Thread {
 pub struct Lineage {
     pub parent_thread_id: Option<String>,
     pub relationship_to_parent: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    pub side_chat: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +245,7 @@ impl Thread {
         self.deleted_at.is_none()
             && self.archived_at.is_none()
             && self.lineage.relationship_to_parent.as_deref() != Some("subagent")
+            && !self.lineage.side_chat
             && self.latest_run_id.is_some()
     }
 }

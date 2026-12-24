@@ -21,37 +21,44 @@ selection, input fields, menus and scrolling would all have to be written first)
 
 ## Where things are
 
-| File           | What                                                                        |
-| -------------- | --------------------------------------------------------------------------- |
-| `client.rs`    | The WebSocket protocol on a thread of its own, signing in, connecting again |
-| `model.rs`     | Projects, threads and the open conversation; which group a thread is in     |
-| `app.rs`       | State of the window, what is asked for and what happens with the answers    |
-| `bar.rs`       | Project tabs, heading, bottom strip, menu lines                             |
-| `sidebar.rs`   | The four groups                                                             |
-| `timeline.rs`  | The lines of a conversation: folding, tool calls, what opens; draws them    |
-| `markdown.rs`  | Markdown laid out in blocks that are kept while a reply grows; selection    |
-| `highlight.rs` | Colors for code, without grammars                                           |
-| `composer.rs`  | Message box, models, access, approvals, questions, queue, new thread page   |
-| `branches.rs`  | Worktree of a new thread, branches and commits to compare with              |
-| `menu.rs`      | Lists after `@`, `$` and `/`, and commands run with `!`                     |
-| `attach.rs`    | Files and pictures of the message box, uploads, one picture over the window |
-| `pictures.rs`  | Pictures from the server                                                    |
-| `viewers.rs`   | Views beside the chat: files, code, Markdown, changes                       |
-| `diff.rs`      | Reads patches                                                               |
-| `pdf.rs`       | PDF files, drawn by `hayro` on a thread of their own                        |
-| `terminal.rs`  | Terminals                                                                   |
-| `actions.rs`   | Thread menu, rename, questions, all keys                                    |
-| `palette.rs`   | Ctrl+K and the idea box                                                     |
-| `dialogs.rs`   | Find in a thread, add a project                                             |
-| `pages.rs`     | The pages over the window; settings and ideas                               |
-| `activity.rs`  | The activity page                                                           |
-| `limits.rs`    | Rings and the usage page                                                    |
-| `log.rs`       | What goes into the activity log                                             |
-| `inside.rs`    | The server in the same program                                              |
-| `theme.rs`     | Colors, fonts, icons, text styles                                           |
-| `status.rs`    | What a measuring program may ask                                            |
-| `text_size.rs` | The text size of Windows                                                    |
-| `stored.rs`    | What the window remembers: tabs, drafts, sign-in                            |
+| File            | What                                                                        |
+| --------------- | --------------------------------------------------------------------------- |
+| `client.rs`     | The WebSocket protocol on a thread of its own, signing in, connecting again |
+| `model.rs`      | Projects, threads and the open conversation; which group a thread is in     |
+| `app.rs`        | State of the window, what is asked for and what happens with the answers    |
+| `bar.rs`        | Project tabs, heading, bottom strip, menu lines                             |
+| `sidebar.rs`    | The four groups                                                             |
+| `timeline.rs`   | The lines of a conversation: folding, tool calls, what opens; draws them    |
+| `markdown.rs`   | Markdown laid out in blocks that are kept while a reply grows; selection    |
+| `highlight.rs`  | Colors for code, without grammars                                           |
+| `composer.rs`   | Message box, models, access, approvals, questions, queue, new thread page   |
+| `branches.rs`   | Worktree of a new thread, branches and commits to compare with              |
+| `menu.rs`       | Lists after `@`, `$` and `/`, and commands run with `!`                     |
+| `attach.rs`     | Files and pictures of the message box, uploads, one picture over the window |
+| `pictures.rs`   | Pictures from the server                                                    |
+| `viewers.rs`    | Views beside the chat: files, code, Markdown, changes                       |
+| `diff.rs`       | Reads patches                                                               |
+| `pdf.rs`        | PDF files, drawn by `hayro` on a thread of their own                        |
+| `terminal.rs`   | Terminals                                                                   |
+| `actions.rs`    | Thread menu, rename, questions, all keys                                    |
+| `palette.rs`    | Ctrl+K and the idea box                                                     |
+| `dialogs.rs`    | Find in a thread, add a project                                             |
+| `pages.rs`      | The pages over the window; settings and ideas                               |
+| `activity.rs`   | The activity page                                                           |
+| `limits.rs`     | Rings and the usage page                                                    |
+| `log.rs`        | What goes into the activity log                                             |
+| `inside.rs`     | The server in the same program                                              |
+| `theme.rs`      | Colors, fonts, icons, text styles                                           |
+| `status.rs`     | What a measuring program may ask                                            |
+| `text_size.rs`  | The text size of Windows                                                    |
+| `minimap.rs`    | The map of the turns at the left edge                                       |
+| `replies.rs`    | Answering one reply, going back to an earlier message                       |
+| `chips.rs`      | Files and threads in the message box as chips                               |
+| `search.rs`     | Search in the thread list, and messages in Ctrl+K                           |
+| `title_menu.rs` | Menus of the title and of a project tab                                     |
+| `windows.rs`    | Several windows                                                             |
+| `side.rs`       | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`             |
+| `stored.rs`     | What the window remembers: tabs, drafts, sign-in                            |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -98,13 +105,14 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 - Files cannot be edited. Changes have no two columns and no comments.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
-- No moving light over the words of a running step, no small map of the turns at the left edge,
-  no going back to an earlier message, no side chats.
-- Speak is drawn and does nothing.
+- No moving light over the words of a running step.
+- Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
+  so far, and the window says so.
+- No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show name, program, home folder and arguments of each account. No signing in or out, no new
   accounts, no list of models, no shortcuts.
 - The usage page has limits, no costs and tokens.
-- A file named with `@` stands in the message box as a link in Markdown, not as a chip.
+- Extra windows do not come back at the next start; the last one that was closed does. The web app keeps all.
 - No in-app browser: its tab says so.
 
 ## Speed
@@ -128,6 +136,8 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
 
 - 25 December: everything is drawn as much larger as the text size of Windows says (`text_size.rs`,
   tried in Wine with the registry value 120), and messages of other days are dated as in the web app.
+- 25 December: turn map; answer a reply; edit from an earlier message; search in the list and over all
+  messages; menus of title and tab with the color of a project; several windows (Ctrl+Shift+N); side chats.
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 
@@ -145,7 +155,13 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
 A question with another host name than `127.0.0.1:<number>` is refused, so that no web page can ask.
 
+## Several windows and side chats
+
+An `App` is the whole state of one window, with a connection of its own. `Windows` holds the first one and
+the others, which are deferred viewports of egui. egui ends the program with the first window, so when that
+one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
+draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
+
 ## Next
 
-The list of the job is done in a first form. What is left is under "Known differences", the most useful
-first: side chats, going back to an earlier message.
+Side by side changes, comments on changes, editing files, costs and tokens on the usage page.

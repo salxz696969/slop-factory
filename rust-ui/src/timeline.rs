@@ -952,6 +952,17 @@ impl App {
         }
     }
 
+    /// A new thread that begins as a copy of this one up to that turn.
+    pub fn fork_from(&mut self, run: &str) {
+        let new = crate::app::new_id();
+        let command = json!({
+            "type": "thread.fork", "commandId": crate::app::new_id(), "createdBy": "user",
+            "creationSource": "web", "sourceThreadId": self.open, "targetThreadId": new,
+            "sourcePoint": { "type": "run", "runId": run },
+        });
+        self.ask("orchestration.dispatchCommand", command, Topic::Forked(new));
+    }
+
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
         if self.timeline.near != Some(item) {
             return;
@@ -974,13 +985,7 @@ impl App {
         if let Some(run) = run.filter(ended) {
             let fork = icon_button(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
             if fork.on_hover_text("Fork from this response").clicked() {
-                let new = crate::app::new_id();
-                let command = json!({
-                    "type": "thread.fork", "commandId": crate::app::new_id(), "createdBy": "user",
-                    "creationSource": "web", "sourceThreadId": self.open, "targetThreadId": new,
-                    "sourcePoint": { "type": "run", "runId": run },
-                });
-                self.ask("orchestration.dispatchCommand", command, Topic::Forked(new));
+                self.fork_from(&run);
             }
             x += 32.0;
         }

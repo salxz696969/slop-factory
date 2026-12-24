@@ -163,7 +163,9 @@ impl App {
     /// The last events, sent while the window closes.
     pub fn close_log(&mut self) {
         self.log.close_stretch(clock::now());
-        self.log(json!({ "type": "app", "state": "closed" }));
+        if !self.is_guest {
+            self.log(json!({ "type": "app", "state": "closed" }));
+        }
         let events: Vec<Value> = std::mem::take(&mut self.log.queue);
         if let Some(cookie) = self.stored.sessions.get(&self.address) {
             let _ = client::post(&self.address, cookie, "/api/activity", &json!({ "op": "log", "events": events }));

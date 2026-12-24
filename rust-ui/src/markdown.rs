@@ -426,6 +426,10 @@ impl<'a> Builder<'a> {
         while let Some(event) = events.next_if(|event| !ends_block(event)) {
             let look = looks[looks.len() - 1];
             match event {
+                // Around a tag that is not shown there can be a space on both sides.
+                Event::Text(text) if !self.keep_tags && words.job.text.ends_with(' ') => {
+                    words.push(text.trim_start_matches(' '), look);
+                }
                 Event::Text(text) => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) if self.keep_tags => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
