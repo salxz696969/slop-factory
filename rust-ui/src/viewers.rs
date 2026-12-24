@@ -5,6 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::edit::Edit;
+use crate::file_icons;
 use crate::highlight;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
@@ -367,6 +368,8 @@ impl App {
             let color = if on { TEXT } else { MUTED };
             if response.hovered() {
                 icons::X.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, TEXT);
+            } else if let View::File(path) = &view {
+                file_icons::draw(&painter, tab.min + vec2(8.0, 6.0), 12.0, path);
             } else {
                 icon.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, color);
             }
@@ -474,13 +477,13 @@ impl App {
                     theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
                 }
                 let left = row.left() + 16.0 + *depth as f32 * 16.0;
-                let icon = match (folder, self.viewers.open_folders.contains(path)) {
-                    (true, true) => icons::CHEVRON_DOWN,
-                    (true, false) => icons::CHEVRON_RIGHT,
-                    _ if is_picture(path) => icons::IMAGE,
-                    _ => icons::FILE_TEXT,
-                };
-                icon.at(ui.painter(), pos2(left, row.top() + 5.0), 14.0, MUTED);
+                if *folder {
+                    let open = self.viewers.open_folders.contains(path);
+                    let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+                    icon.at(ui.painter(), pos2(left, row.top() + 5.0), 14.0, MUTED);
+                } else {
+                    file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 4.0), 16.0, path);
+                }
                 sm(TEXT).size(13.0, 20.0).within(
                     ui.painter(),
                     pos2(left + 20.0, row.top() + 2.0),
@@ -752,7 +755,7 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
         Change::Changed => ("", rgb(0x3b82f6)),
         Change::New => ("+", SUCCESS),
         Change::Deleted => ("−", ERROR_TEXT),
-        Change::Renamed => ("→", theme::WARNING),
+        Change::Renamed => ("→", rgb(0x3b82f6)),
     };
     let tile = Rect::from_center_size(pos2(head.left() + 42.0, head.center().y), vec2(14.0, 14.0));
     painter.rect_stroke(tile, CornerRadius::same(4), egui::Stroke::new(1.3, color), egui::StrokeKind::Inside);
@@ -762,11 +765,14 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
         let sign = xs(color).weight(700.0).lay(painter, sign, 20.0);
         painter.galley(tile.center() - sign.size() / 2.0, sign, color);
     }
-    let name = match &file.before {
-        Some(before) => format!("{before} → {}", file.path),
-        None => file.path.clone(),
-    };
-    sm(TEXT).size(13.0, 20.0).within(painter, head.min + vec2(58.0, 6.0), &name, head.width() - 190.0);
+    let (look, room) = (|color| sm(color).size(13.0, 20.0), head.width() - 190.0);
+    let mut at = head.min + vec2(58.0, 6.0);
+    if let Some(before) = &file.before {
+        at.x += look(MUTED).within(painter, at, before, room / 2.0) + 6.0;
+        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 12.0, MUTED);
+        at.x += 18.0;
+    }
+    look(TEXT).within(painter, at, &file.path, room - (at.x - head.left() - 58.0));
     let look = |color| xs(color).size(12.0, 16.0).mono();
     look(ADDED).at(painter, pos2(head.right() - 70.0, head.top() + 8.0), &format!("+{}", file.added));
     look(ERROR_TEXT).at(painter, pos2(head.right() - 32.0, head.top() + 8.0), &format!("-{}", file.removed));

@@ -742,7 +742,7 @@ impl App {
             if file["type"] != "image" {
                 let painter = ui.painter();
                 theme::fill(painter, place, 12.0, theme::MESSAGE);
-                icons::FILE.at(painter, place.min + vec2(12.0, 12.0), 16.0, TEXT);
+                crate::file_icons::draw(painter, place.min + vec2(12.0, 12.0), 16.0, name);
                 let size = file["fullSizeBytes"].as_u64().or(file["sizeBytes"].as_u64()).unwrap_or(0);
                 let size = xs(rgb(0xb3cae0)).lay(painter, &crate::attach::size_name(size), 90.0);
                 let room = place.width() - 60.0 - size.size().x;

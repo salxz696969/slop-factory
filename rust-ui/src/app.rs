@@ -57,6 +57,8 @@ pub enum Topic {
     Commits,
     /// The branches of a folder.
     Branches(String),
+    /// The folder that was to get another branch.
+    SwitchedBranch(String),
     /// The folders inside a path, for a new project.
     Folders(String),
     NewProject(String),
@@ -593,6 +595,7 @@ impl App {
             }
             (Some(Topic::Commits), outcome) => self.hear_commits(outcome),
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
+            (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
             (Some(Topic::NewProject(id)), outcome) => match outcome {
                 Ok(_) => self.show_project(Some(id)),

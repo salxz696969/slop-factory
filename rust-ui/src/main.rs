@@ -15,6 +15,7 @@ mod composer;
 mod dialogs;
 mod diff;
 mod edit;
+mod file_icons;
 mod highlight;
 mod inside;
 mod light;

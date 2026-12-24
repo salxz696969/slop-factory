@@ -32,7 +32,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection    |
 | `highlight.rs`     | Colors for code, without grammars                                           |
 | `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page   |
-| `branches.rs`      | Worktree of a new thread, branches and commits to compare with              |
+| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with     |
 | `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                     |
 | `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window |
 | `pictures.rs`      | Pictures from the server                                                    |
@@ -59,6 +59,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `text_size.rs`     | The text size of Windows                                                    |
 | `minimap.rs`       | The map of the turns at the left edge                                       |
 | `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them         |
+| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table            |
 | `replies.rs`       | Answering one reply, going back to an earlier message                       |
 | `chips.rs`         | Files and threads in the message box as chips                               |
 | `search.rs`        | Search in the thread list, and messages in Ctrl+K                           |
@@ -179,7 +180,8 @@ Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page 
 the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
 windows that come back at the next start, the "Thinking" line and the moving light
 (`light.rs`), the icons of projects with their chooser (`project_icons.rs`; the
-color of a project was not saved by the TypeScript server before), Find on a found message, "Scroll to end", and no loading of older
+color of a project was not saved by the TypeScript server before), colored icons of files (`file_icons.rs`), the
+branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
 messages each time a thread is opened.
 
 ## Next

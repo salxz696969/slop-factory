@@ -118,25 +118,62 @@ fn place_name(name: &str) -> String {
 }
 
 fn command_name(name: &str) -> String {
-    let name = match name {
+    let known = match name {
         "layout.chat" => "Show or hide the chat",
         "layout.browser" => "Browser",
         "layout.files" => "Files",
         "layout.diff" => "Changes",
         "layout.fullScreen" => "Full screen",
+        "layout.chatWider" => "Make the chat wider",
+        "layout.chatNarrower" => "Make the chat narrower",
+        "layout.terminalTaller" => "Make the terminal taller",
+        "layout.terminalShorter" => "Make the terminal shorter",
         "idea.write" | "idea" => "Write down an idea",
         "side-chat" => "Start a side chat",
         "shell-command" => "Run a command with !",
-        "sidebar.toggle" => "Toggle sidebar",
-        "terminal.toggle" => "Toggle terminal",
-        "commandPalette.toggle" => "Command palette",
-        "chat.find" => "Find in thread",
-        "chat.new" => "New thread",
-        "thread.settle" => "Move to Archive",
-        "thread.pin" => "Pin thread",
+        "workspace.focusNext" => "Focus Next Workspace Area",
+        "workspace.focusPrevious" => "Focus Previous Workspace Area",
+        "composer.sendAlternate" => "Composer: Opposite Queue or Steer Action",
+        "composer.sendBackground" => "Composer: Start in Background",
+        "composer.sendAndNewThread" => "Composer: Send and Start New Thread",
+        "composer.sendAndNextThread" => "Composer: Send and Go to Next Thread",
+        "composer.dictation" => "Composer: Start or Finish Dictation",
+        "thread.steerQueuedMessage" => "Queue: Send First Queued Message",
+        "thread.editQueuedMessage" => "Queue: Edit Last Queued Message",
+        "thread.copyReference" => "Copy Link: Right Panel or Thread",
+        "thread.toggleRead" => "Thread: Toggle Read/Unread",
+        "thread.settle" => "Thread: Move to Archive",
+        "usage.open" => "Usage: Toggle",
+        "usage.period.day" => "Usage: Period: Past 24h",
+        "usage.period.week" => "Usage: Period: 7 days",
+        "usage.period.month" => "Usage: Period: 30 days",
+        "usage.period.quarter" => "Usage: Period: 90 days",
+        "view.reopenClosed" => "Reopen Closed Tab",
+        "preview.focusUrl" => "Preview: Focus URL",
+        "preview.find" => "Preview: Find on Page",
+        _ if name.contains('.') => return name.split('.').map(titled).collect::<Vec<_>>().join(": "),
         _ => return plain(name),
     };
-    name.into()
+    known.into()
+}
+
+/// "toggleMaximized" as "Toggle Maximized".
+fn titled(part: &str) -> String {
+    let mut words = String::new();
+    let mut before = ' ';
+    for letter in part.chars() {
+        let letter = if matches!(letter, '-' | '_') { ' ' } else { letter };
+        if letter.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()) {
+            words.push(' ');
+        }
+        if before == ' ' {
+            words.extend(letter.to_uppercase())
+        } else {
+            words.push(letter)
+        }
+        before = letter;
+    }
+    words
 }
 
 /// How long, as in "2h 5m".
@@ -320,6 +357,14 @@ impl App {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn commands_have_the_names_of_the_web_app() {
+        assert_eq!(command_name("commandPalette.toggle"), "Command Palette: Toggle");
+        assert_eq!(command_name("rightPanel.toggleMaximized"), "Right Panel: Toggle Maximized");
+        assert_eq!(command_name("thread.settle"), "Thread: Move to Archive");
+        assert_eq!(command_name("my-command"), "My command");
+    }
 
     #[test]
     fn times_close_together_are_one() {

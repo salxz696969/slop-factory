@@ -1,6 +1,7 @@
 //! Markdown as the web app shows it in a conversation. Links are only shown: nothing opens or loads
 //! by itself, because the text comes from agents and files.
 
+use crate::file_icons;
 use crate::highlight;
 use crate::theme::{self, BORDER, Icon, MUTED, SURFACE, TEXT, Type, body, icons, rgb, sm, tint};
 use eframe::egui::{
@@ -34,6 +35,11 @@ enum Part {
         icon: Icon,
         size: f32,
         color: Color32,
+    },
+    /// The icon of the file with this name.
+    File {
+        at: Vec2,
+        name: String,
     },
     /// Copies this text to the clipboard.
     Copy {
@@ -127,6 +133,7 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             ui.painter().circle_filled(corner + *at, 2.6, TEXT);
         }
         Part::Icon { at, icon, size, color } => icon.at(ui.painter(), corner + *at, *size, *color),
+        Part::File { at, name } => file_icons::draw(ui.painter(), corner + *at, 14.0, name),
         Part::Copy { at, text } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let response = ui.interact(rect, id, egui::Sense::click());
@@ -384,11 +391,12 @@ impl<'a> Builder<'a> {
                     });
                 }
                 Some(Event::Start(Tag::CodeBlock(kind))) => {
-                    let name = match &kind {
-                        CodeBlockKind::Fenced(name) => {
-                            name.split([' ', ',', '{']).next().unwrap_or_default().to_owned()
+                    let (name, title) = match &kind {
+                        CodeBlockKind::Fenced(words) => {
+                            let name = words.split([' ', ',', '{']).next().unwrap_or_default();
+                            (name.to_owned(), title_of(&words[name.len()..]))
                         }
-                        CodeBlockKind::Indented => String::new(),
+                        CodeBlockKind::Indented => Default::default(),
                     };
                     let mut code = String::new();
                     for event in events.by_ref() {
@@ -398,7 +406,7 @@ impl<'a> Builder<'a> {
                             _ => {}
                         }
                     }
-                    self.code(&name, code.trim_end_matches('\n'), left);
+                    self.code(&name, title, code.trim_end_matches('\n'), left);
                 }
                 Some(Event::Start(Tag::List(start))) => {
                     self.list(events, start, left);
@@ -499,7 +507,7 @@ impl<'a> Builder<'a> {
         words
     }
 
-    fn code(&mut self, name: &str, code: &str, left: f32) {
+    fn code(&mut self, name: &str, title: Option<String>, code: &str, left: f32) {
         let width = self.width - left;
         let base = sm(TEXT).size(13.0, 17.875).mono();
         let mut job = LayoutJob::default();
@@ -513,9 +521,22 @@ impl<'a> Builder<'a> {
         let height = 43.36 + galley.rows.len().max(1) as f32 * base.line + 14.24;
         let rect = Rect::from_min_size(pos2(left, self.top), vec2(width, height));
         self.parts.push(Part::Box { rect, radius: 8.0, fill: SURFACE, line: BORDER });
-        let label = if name.is_empty() { "text" } else { name };
-        let label = sm(MUTED).size(11.0, 14.0).lay(self.painter, label, 200.0);
-        self.parts.push(Part::Text { at: vec2(left + 14.0, self.top + 12.0), galley: label, links: Vec::new() });
+        let words = if name.is_empty() { "text" } else { name };
+        let of_language = file_icons::file_of_language(words);
+        let mut label = title.as_deref().unwrap_or(words);
+        let mut label_left = left + 14.0;
+        if title.is_some() || file_icons::is_known(&of_language) {
+            let name = title.clone().unwrap_or(of_language);
+            self.parts.push(Part::File { at: vec2(left + 13.0, self.top + 12.0), name });
+            label_left += 19.0;
+            label = title.as_deref().unwrap_or_default();
+        }
+        if !label.is_empty() {
+            let look = sm(MUTED).size(11.0, 14.0);
+            let look = if title.is_some() { look.mono() } else { look };
+            let galley = look.lay(self.painter, label, (width - 90.0).max(20.0));
+            self.parts.push(Part::Text { at: vec2(label_left, self.top + 12.0), galley, links: Vec::new() });
+        }
         self.parts.push(Part::Text { at: vec2(left + 15.39, self.top + 43.36), galley, links: Vec::new() });
         self.parts.push(Part::Copy { at: vec2(left + width - 31.0, self.top + 7.0), text: code.to_owned() });
         self.top += height;
@@ -632,6 +653,34 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The file a block of code says it is from, as in "ts title=src/a.ts" or "ts src/a.ts".
+fn title_of(words: &str) -> Option<String> {
+    for name in ["title=", "file=", "filename="] {
+        let Some(place) = words.find(name) else { continue };
+        if !words[..place].is_empty() && !words[..place].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let value = &words[place + name.len()..];
+        let value = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or_default().trim(),
+            _ => value.split_whitespace().next().unwrap_or_default(),
+        };
+        if !value.is_empty() {
+            return Some(value.to_owned());
+        }
+    }
+    let is_file = |word: &&str| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let Some((stem, end)) = name.rsplit_once('.') else { return false };
+        !stem.is_empty()
+            && !end.is_empty()
+            && end.chars().all(|sign| sign.is_ascii_alphanumeric())
+            && !stem.starts_with(|sign: char| sign == '.' || sign.is_ascii_digit())
+            && word.chars().all(|sign| sign.is_alphanumeric() || "_@./+$-[]()".contains(sign))
+    };
+    words.split_whitespace().find(is_file).map(str::to_owned)
+}
+
 fn starts_block(event: &Event) -> bool {
     matches!(event, Event::Rule)
         || matches!(event, Event::Start(tag) if !matches!(
@@ -650,6 +699,20 @@ fn ends_block(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_of_code_names_its_file() {
+        for (words, title) in [
+            (" title=\"My file\"", Some("My file")),
+            (" title=' ' file=src/main.ts", Some("src/main.ts")),
+            (" ./src/index.ts {1,3}", Some("./src/index.ts")),
+            (" (auth)/[slug]/page.tsx", Some("(auth)/[slug]/page.tsx")),
+            (" ... metadata 1.5", None),
+            ("", None),
+        ] {
+            assert_eq!(title_of(words).as_deref(), title, "{words}");
+        }
+    }
 
     fn laid_out(text: &str) -> Document {
         let ctx = egui::Context::default();

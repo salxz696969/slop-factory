@@ -896,17 +896,21 @@ impl App {
         let painter = ui.painter().clone();
         let big = if area.width() < 560.0 { sm(TEXT).size(22.0, 28.0) } else { sm(TEXT).size(30.0, 36.0) };
         let center = area.center().x;
+        let tight = |look: Type| egui::TextFormat { extra_letter_spacing: look.size * -0.025, ..look.format() };
         if self.is_laptop(&project) {
-            let words = big.lay(&painter, "What should we work on?", area.width() - 40.0);
+            let look = tight(big);
+            let mut job = egui::text::LayoutJob::single_section("What should we work on?".into(), look);
+            job.wrap.max_width = area.width() - 40.0;
+            let words = painter.layout_job(job);
             let line = frame.top() - 85.0;
             painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
             let below = sm(TEXT).weight(500.0).lay(&painter, "My laptop", 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, TEXT);
         } else {
             let mut job = egui::text::LayoutJob::default();
-            job.append("What should we build in ", 0.0, big.format());
-            job.append(&self.project_name(&project), 0.0, big.weight(500.0).format());
-            job.append("?", 0.0, big.format());
+            job.append("What should we build in ", 0.0, tight(big));
+            job.append(&self.project_name(&project), 0.0, tight(big.weight(500.0)));
+            job.append("?", 0.0, tight(big));
             job.wrap.max_width = area.width() - 40.0;
             job.halign = egui::Align::Center;
             let words = painter.layout_job(job);
@@ -922,9 +926,9 @@ impl App {
                 self.show_project(None);
             }
         }
-        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 7.0, xs(MUTED), 14.0);
+        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0);
         if !self.is_laptop(&project) {
-            self.workspace_choice(ui, frame.left() + 7.0, frame.bottom() + 9.0, right);
+            self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }
     }
 

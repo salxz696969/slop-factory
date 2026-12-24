@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::menu_item;
-use crate::theme::{self, MUTED, TEXT, Type, icons, sm};
+use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ pub struct Branches {
     /// The folder the list belongs to.
     folder: String,
     all: Vec<Branch>,
+    asked: Option<std::time::Instant>,
     search: String,
 }
 
@@ -47,6 +48,20 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
 }
 
+/// A button below the box: an icon and words that light up under the pointer. Gives its right end too.
+fn quiet_button(ui: &Ui, left: f32, top: f32, icon: Icon, name: &str, id: &str, most: f32) -> (Response, f32) {
+    let painter = ui.painter();
+    let words = xs(MUTED).lay(painter, name, most);
+    let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 34.0, 24.0));
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    if response.hovered() {
+        theme::fill(painter, rect, 8.0, theme::HOVER);
+    }
+    icon.draw(painter, pos2(rect.left() + 14.0, rect.center().y), 12.0, MUTED);
+    painter.galley(rect.min + vec2(26.0, 12.0 - words.size().y / 2.0), words, MUTED);
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
+}
+
 impl App {
     /// The branches of the open folder. Asks for them if they are not here yet.
     pub fn branches(&mut self) -> &[Branch] {
@@ -60,6 +75,7 @@ impl App {
 
     pub fn look_for_branches(&mut self) {
         let folder = self.branches.folder.clone();
+        self.branches.asked = Some(std::time::Instant::now());
         self.ask("vcs.listRefs", json!({ "cwd": folder, "limit": 200 }), Topic::Branches(folder.clone()));
     }
 
@@ -120,20 +136,21 @@ impl App {
         clicked
     }
 
-    /// Where a new thread works: in the folder of the project or in a copy of its own.
+    /// Where a new thread works: in the folder of the project or in a copy of its own. At the end of
+    /// the line stands the branch of the folder, or the one the copy starts from.
     pub fn workspace_choice(&mut self, ui: &mut Ui, left: f32, top: f32, end: f32) {
-        use crate::theme::xs;
         let key = self.draft_key();
         let has_branches = !self.branches().is_empty();
+        // An agent can have changed the branch since the last look.
+        if has_branches && self.branches.asked.is_none_or(|asked| asked.elapsed().as_secs() >= 10) {
+            self.look_for_branches();
+        }
         let chosen = self.composer.worktrees.get(&key).cloned();
-        let painter = ui.painter().clone();
-        icons::FOLDER.at(&painter, pos2(left + 8.0, top + 5.0), 14.0, MUTED);
+        let name = if chosen.is_some() { "New worktree" } else { "Current checkout" };
+        let (response, right) = quiet_button(ui, left, top, icons::FOLDER, name, "workspace", 180.0);
         if !has_branches {
-            xs(MUTED).at(&painter, pos2(left + 26.0, top + 4.0), "Current checkout");
             return;
         }
-        let name = if chosen.is_some() { "New worktree" } else { "Current checkout" };
-        let (response, right) = chooser(ui, left + 18.0, top, xs(MUTED), name, "workspace", 180.0);
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
             ui.set_width(210.0);
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
@@ -148,18 +165,38 @@ impl App {
                 self.composer.focus = true;
             }
         });
-        let room = end - right - 40.0;
-        if let Some(branch) = chosen.filter(|_| room > 20.0) {
-            let (response, _) = chooser(ui, right + 4.0, top, xs(MUTED), &format!("From {branch}"), "base", room);
-            egui::Popup::menu(&response)
-                .align(egui::RectAlign::TOP_START)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    if let Some(other) = self.branch_list(ui, Some(&branch)) {
-                        self.composer.worktrees.insert(key.clone(), other);
-                        self.composer.focus = true;
-                    }
-                });
+        let current = self.branches.all.iter().find(|branch| branch.current).map(|branch| branch.name.clone());
+        let Some(branch) = chosen.clone().or(current) else { return };
+        let words = if chosen.is_some() { format!("From {branch}") } else { branch.clone() };
+        let room = (end - right - 40.0).min(240.0);
+        if room < 20.0 {
+            return;
+        }
+        let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
+        let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::TOP_END)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let Some(other) = self.branch_list(ui, Some(&branch)) else { return };
+                self.composer.focus = true;
+                if chosen.is_some() {
+                    self.composer.worktrees.insert(key.clone(), other);
+                } else if other != branch {
+                    let folder = self.branches.folder.clone();
+                    let payload = json!({ "cwd": folder, "refName": other });
+                    self.ask("vcs.switchRef", payload, Topic::SwitchedBranch(folder));
+                }
+            });
+    }
+
+    /// The folder has another branch now, or Git refused, for example because changes would be lost.
+    pub fn hear_switched_branch(&mut self, folder: &str, outcome: Result<Value, String>) {
+        if let Err(problem) = outcome {
+            self.say(format!("The branch was not changed. {problem}"));
+        }
+        if self.branches.folder == folder {
+            self.look_for_branches();
         }
     }
 
@@ -176,7 +213,6 @@ impl App {
 
     /// Which changes are shown, and with which branch they are compared.
     pub fn compare_choice(&mut self, ui: &mut Ui, left: f32, top: f32) {
-        use crate::theme::xs;
         let compare = self.viewers.compare.clone();
         let name = match &compare {
             Compare::Branch => "Changes".to_owned(),

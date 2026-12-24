@@ -370,13 +370,13 @@ impl App {
             if place == self.menu.place {
                 theme::fill(&painter, row, 8.0, tint(TEXT, 0.09));
             }
-            let icon = match word.kind {
-                Kind::Path if choice.folder => icons::FOLDER,
-                Kind::Path => icons::FILE,
-                Kind::Skill => icons::PUZZLE,
-                Kind::Command => icons::SQUARE_TERMINAL,
-            };
-            icon.at(&painter, row.min + vec2(10.0, 8.0), 16.0, MUTED);
+            let at = row.min + vec2(10.0, 8.0);
+            match word.kind {
+                Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, MUTED),
+                Kind::Path => crate::file_icons::draw(&painter, at, 16.0, &choice.name),
+                Kind::Skill => icons::PUZZLE.at(&painter, at, 16.0, MUTED),
+                Kind::Command => icons::SQUARE_TERMINAL.at(&painter, at, 16.0, MUTED),
+            }
             let name =
                 xs(TEXT).weight(500.0).within(&painter, row.min + vec2(34.0, 8.0), &choice.name, row.width() * 0.45);
             xs(MUTED).within(&painter, row.min + vec2(42.0 + name, 8.0), &choice.about, row.width() - 54.0 - name);

@@ -410,7 +410,7 @@ impl App {
             y += TILE + 12.0;
         }
         for file in files.iter().filter(|file| !file.picture) {
-            icons::FILE.at(&painter, pos2(at.x, y + 6.0), 16.0, MUTED);
+            crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &file.name);
             let (about, color) = match &file.state {
                 State::Sending => ("Sending…".to_owned(), MUTED),
                 State::Ready(_) => (size_name(file.size), MUTED),
