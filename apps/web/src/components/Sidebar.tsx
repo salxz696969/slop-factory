@@ -497,9 +497,10 @@ function resolveDraggedSettledOrder(
   ]).map(threadShellKey);
 }
 
-const COLLAPSED_STATUS_GROUPS_KEY = "slop-factory:collapsed-status-groups:v1";
+const COLLAPSED_STATUS_GROUPS_KEY = "slop-factory:collapsed-status-groups:v2";
 const CollapsedStatusGroupIds = Schema.Array(Schema.String);
-const NO_COLLAPSED_STATUS_GROUPS: readonly string[] = [];
+// Archive stays closed until it is opened.
+const DEFAULT_COLLAPSED_STATUS_GROUPS: readonly string[] = ["archive"];
 const NO_OUTLINE_SECTIONS: Parameters<typeof useSidebarOutlines>[0]["sections"] = [];
 // A thread's status decides its place, so rows only drag out to the composer.
 const SECTION_DRAG_ENABLED: boolean = false;
@@ -538,10 +539,10 @@ function useSidebarThreads(input: {
   const snoozeWakeClock = useSnoozeWakeClock(threads);
   const [collapsedStatusGroupIds, setCollapsedStatusGroupIds] = useLocalStorage(
     COLLAPSED_STATUS_GROUPS_KEY,
-    NO_COLLAPSED_STATUS_GROUPS,
+    DEFAULT_COLLAPSED_STATUS_GROUPS,
     CollapsedStatusGroupIds,
   );
-  const settledShelfExpanded = !collapsedStatusGroupIds.includes("done");
+  const settledShelfExpanded = !collapsedStatusGroupIds.includes("archive");
   const localLastVisitedAtByKey = useUiStateStore((store) => store.threadLastVisitedAtById);
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
@@ -1608,6 +1609,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const selectStatusGroup = useStableCallback((id: SidebarStatusGroupId) => {
     const group = statusGroups.find((candidate) => candidate.id === id);
     if (!group) return;
+    // Looking in Archive must not leave the open thread.
+    if (id === "archive") return toggleStatusGroup(id);
     setStatusGroupSelection({
       id,
       routeKey: routeRowThreadKey,
@@ -3823,7 +3826,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     if (sidebarListItems.length === 0) return items;
                     for (const group of statusGroups) {
                       const selected = group.id === selectedStatusGroupId;
-                      const moreRowFollows = group.id === "done" && showMoreSettledRow;
+                      const moreRowFollows = group.id === "archive" && showMoreSettledRow;
                       items.push(
                         <SidebarStatusGroupHeader
                           key={`status-group:${group.id}`}
@@ -3855,14 +3858,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <li
                       className={cn(
                         "list-none",
-                        selectedStatusGroupId === "done" &&
-                          sidebarStatusGroupBackdropClassName("done", true),
+                        selectedStatusGroupId === "archive" &&
+                          sidebarStatusGroupBackdropClassName("archive", true),
                       )}
                     >
                       <button
                         type="button"
                         data-sidebar-row="settled:more"
-                        data-sidebar-parent={sidebarStatusGroupRowId("done")}
+                        data-sidebar-parent={sidebarStatusGroupRowId("archive")}
                         aria-disabled={olderSettledShelf.loading}
                         onClick={() => {
                           if (olderSettledShelf.loading) return;

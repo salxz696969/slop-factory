@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 
-const SIDEBAR_STATUS_GROUP_IDS = ["input", "working", "done"] as const;
+const SIDEBAR_STATUS_GROUP_IDS = ["done", "input", "working", "archive"] as const;
 export type SidebarStatusGroupId = (typeof SIDEBAR_STATUS_GROUP_IDS)[number];
 
 export interface SidebarStatusGroup {
@@ -36,9 +36,13 @@ export function resolveSidebarStatusGroupId(
   return thread.interactionMode === "plan" && thread.hasActionableProposedPlan ? "input" : "done";
 }
 
+const finishedAt = (thread: EnvironmentThreadShell) =>
+  Date.parse(thread.latestRun?.completedAt ?? thread.createdAt);
+
 /**
- * Splits threads by status, keeping their order, with pinned threads first in each group.
- * Threads the server has settled come last in Done.
+ * Splits threads by status, with pinned threads first in each group. Recently done lists the last
+ * finished first; the other groups keep the given order. Archive holds the threads that are
+ * settled, by the user or by the server after a week without activity.
  */
 export function groupSidebarThreadsByStatus(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -53,22 +57,23 @@ export function groupSidebarThreadsByStatus(input: {
     input: [],
     working: [],
     done: [],
+    archive: [...input.settledThreads],
   };
   for (const thread of input.threads) {
     threadsById[resolveSidebarStatusGroupId(thread, input.lastVisitedAtOf(thread))].push(thread);
   }
+  threadsById.done.sort((a, b) => finishedAt(b) - finishedAt(a));
   return SIDEBAR_STATUS_GROUP_IDS.map((id) => {
     const all = threadsById[id];
     const threads = [
       ...all.filter((thread) => thread.pinnedAt != null),
       ...all.filter((thread) => thread.pinnedAt == null),
-      ...(id === "done" ? input.settledThreads : []),
     ];
     const collapsed = input.collapsedIds.includes(id);
     return {
       id,
       collapsed,
-      count: all.length + (id === "done" ? input.settledCount : 0),
+      count: id === "archive" ? input.settledCount : all.length,
       threads,
       visibleThreads: collapsed
         ? threads.filter((thread) => input.keyOf(thread) === input.openThreadKey)
@@ -81,7 +86,7 @@ export type SidebarGroupShortcut =
   | { readonly kind: "select"; readonly id: SidebarStatusGroupId }
   | { readonly kind: "cycle"; readonly direction: "previous" | "next" };
 
-/** Alt+1/2/3 select a group; Ctrl+Tab and Ctrl+Shift+Tab move through the selected one. */
+/** Alt+1 to Alt+4 select a group; Ctrl+Tab and Ctrl+Shift+Tab move through the selected one. */
 export function resolveSidebarGroupShortcut(
   event: Pick<KeyboardEvent, "code" | "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
 ): SidebarGroupShortcut | null {
@@ -91,6 +96,6 @@ export function resolveSidebarGroupShortcut(
   }
   if (!event.altKey || event.ctrlKey || event.shiftKey) return null;
   // Matched by position, since Alt changes the typed character on some layouts.
-  const id = SIDEBAR_STATUS_GROUP_IDS[["Digit1", "Digit2", "Digit3"].indexOf(event.code)];
+  const id = SIDEBAR_STATUS_GROUP_IDS[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(event.code)];
   return id === undefined ? null : { kind: "select", id };
 }

@@ -1071,12 +1071,12 @@ export function useThreadActions() {
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: msg("Failed to undo mark as done"),
+      failureTitle: msg("Failed to take the thread out of Archive"),
     });
     return result;
   };
 
-  /** Moves a thread to Done, or takes that mark off again. Shows its own failure. */
+  /** Moves a thread to Archive, or takes it out again. Shows its own failure. */
   const setThreadDone = async (target: ScopedThreadRef, done: boolean) => {
     const report = (result: AtomCommandResult<unknown, unknown>) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -1084,8 +1084,8 @@ export function useThreadActions() {
         stackedThreadToast({
           type: "error",
           title: done
-            ? m(msg("Could not mark the thread as done"))
-            : m(msg("Could not remove the done mark")),
+            ? m(msg("Could not move the thread to Archive"))
+            : m(msg("Could not take the thread out of Archive")),
           description:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
         }),
@@ -1102,7 +1102,7 @@ export function useThreadActions() {
           stackedThreadToast({
             type: "info",
             title: m(msg("This thread is still working")),
-            description: m(msg("Stop it first, then mark it as done.")),
+            description: m(msg("Stop it first, then move it to Archive.")),
           }),
         );
         return;

@@ -1,4 +1,10 @@
-import { CheckIcon, ChevronDownIcon, LoaderIcon, MessageCircleQuestionIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  LoaderIcon,
+  MessageCircleQuestionIcon,
+} from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 
@@ -16,7 +22,7 @@ const GROUPS = {
     litClassName: "bg-warning/15 ring-warning/35 hover:bg-warning/22",
     selectedClassName: "bg-warning/30 ring-warning/70",
     backdropClassName: "bg-warning/10 shadow-warning/10",
-    shortcut: "Alt+1",
+    shortcut: "Alt+2",
   },
   working: {
     label: msg({ context: "sidebar section" })`Working`,
@@ -25,16 +31,25 @@ const GROUPS = {
     litClassName: "bg-info/15 ring-info/35 hover:bg-info/22",
     selectedClassName: "bg-info/30 ring-info/70",
     backdropClassName: "bg-info/10 shadow-info/10",
-    shortcut: "Alt+2",
+    shortcut: "Alt+3",
   },
   done: {
-    label: msg({ context: "sidebar section" })`Done`,
+    label: msg({ context: "sidebar section" })`Recently done`,
     Icon: CheckIcon,
     iconClassName: "text-success",
     litClassName: "bg-success/15 ring-success/35 hover:bg-success/22",
     selectedClassName: "bg-success/30 ring-success/70",
     backdropClassName: "bg-success/10 shadow-success/10",
-    shortcut: "Alt+3",
+    shortcut: "Alt+1",
+  },
+  archive: {
+    label: msg({ context: "sidebar section" })`Archive`,
+    Icon: ArchiveIcon,
+    iconClassName: "text-muted-foreground",
+    litClassName: "bg-foreground/5 ring-foreground/15 hover:bg-foreground/10",
+    selectedClassName: "bg-foreground/15 ring-foreground/35",
+    backdropClassName: "bg-foreground/5 shadow-foreground/5",
+    shortcut: "Alt+4",
   },
 } as const;
 
@@ -100,7 +115,11 @@ export const SidebarStatusGroupHeader = memo(function SidebarStatusGroupHeader(p
             )}
           />
         }
-        label={gt`Select with ${{ shortcut }}, then Ctrl+Tab moves through its threads`}
+        label={
+          props.id === "archive"
+            ? gt`Open or close with ${{ shortcut }}`
+            : gt`Select with ${{ shortcut }}, then Ctrl+Tab moves through its threads`
+        }
         align="start"
       >
         <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />

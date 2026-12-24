@@ -401,11 +401,11 @@ export function buildSidebarThreadMenuItems(
           state.isSettled
             ? {
                 id: "unsettle" as const,
-                label: resolve(msg("Remove done mark")),
+                label: resolve(msg("Take out of Archive")),
               }
             : {
                 id: "settle" as const,
-                label: resolve(msg("Mark as done")),
+                label: resolve(msg("Move to Archive")),
               },
         ]
       : []),
@@ -578,10 +578,10 @@ export function buildThreadActionMenuItems(
           state.isSettled
             ? {
                 id: "unsettle" as const,
-                label: resolve(msg("Remove done mark")),
-                icon: "circle-check",
+                label: resolve(msg("Take out of Archive")),
+                icon: "archive",
               }
-            : { id: "settle" as const, label: resolve(msg("Mark as done")), icon: "circle-check" },
+            : { id: "settle" as const, label: resolve(msg("Move to Archive")), icon: "archive" },
         ]
       : []),
     ...(state.supports.snooze
