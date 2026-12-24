@@ -1,8 +1,8 @@
-# Goal: a Rust app and a Rattle app to compare with the TypeScript one
+# Goal: a Rust app to compare with the TypeScript one
 
 **The owner's words:** "It should be a rewrite to those languages, so it should behave the same, look the same, everything the same, just different language. I just want to see the resources use difference."
 
-So each version is a rewrite of the server (`apps/server`) in another language, and the main result is a fair comparison of **memory, CPU, start-up time and disk use** between TypeScript, Rust and Rattle. A difference in behaviour is a bug, not a choice: same screens, same words, same order, same defaults, same errors, same stored data. This file is the goal for the other two. It lives only on trial branches and never goes to `main`.
+So each version is a rewrite of the server (`apps/server`) in another language, and the main result is a fair comparison of **memory, CPU, start-up time and disk use** between TypeScript and Rust. A difference in behaviour is a bug, not a choice: same screens, same words, same order, same defaults, same errors, same stored data. The owner dropped the Rattle version on the evening of 2026-12-24, so skip anything below that mentions it. This file is the goal for the Rust version. It lives only on trial branches and never goes to `main`.
 
 The screens run in the browser and stay the **existing web app** (`apps/web`, unchanged), so they look the same by definition. What is rewritten is everything behind them. The TypeScript server stays exactly as it is. Change nothing outside your own folder (`rust/` or `rattle/`), this folder and nothing in `packages/contracts`. Speak the protocol that the web app already speaks.
 
