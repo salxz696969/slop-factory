@@ -140,6 +140,9 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
   tried in Wine with the registry value 120), and messages of other days are dated as in the web app.
 - 25 December: turn map; answer a reply; edit from an earlier message; search in the list and over all
   messages; menus of title and tab with the color of a project; several windows (Ctrl+Shift+N); side chats.
+- 25 December: comments on changed lines, side by side view, saving files, variables and models in the settings; keys
+  Ctrl+W, Ctrl+Shift+T, Ctrl+D, Ctrl+P, Ctrl+U, Ctrl+Shift+M, Ctrl+Alt+E, Ctrl+[ and Ctrl+]. The keys are fixed: the
+  person's own ones from `keybindings.json` are not read.
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 

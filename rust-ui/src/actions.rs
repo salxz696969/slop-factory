@@ -2,7 +2,9 @@
 
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
+use crate::log::Area;
 use crate::model::{Group, Status};
+use crate::pages::Sheet;
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -289,6 +291,46 @@ impl App {
         if pressed(alt, Key::Num1) && self.conversation.open_request().is_none() {
             self.viewers.full = false;
             self.composer.focus = true;
+        }
+        // In a terminal these keys belong to the shell.
+        let in_terminal = self.terminals.shown && self.area == Area::Terminal;
+        if !in_terminal {
+            if pressed(ctrl, Key::W) && self.viewers.shown() {
+                self.close_view(self.viewers.active);
+            }
+            if pressed(ctrl, Key::D) {
+                self.toggle_view(View::Changes);
+            }
+            if pressed(ctrl, Key::P) {
+                self.open_view(View::Files);
+                self.viewers.find_file = true;
+            }
+            if pressed(ctrl, Key::U) {
+                self.open_sheet(Sheet::Usage);
+            }
+            if pressed(ctrl | shift, Key::M) {
+                self.composer.show_models = true;
+            }
+            for (key, back) in [(Key::OpenBracket, true), (Key::CloseBracket, false)] {
+                if pressed(ctrl, key) {
+                    let threads = &self.shell.threads;
+                    let there = |id: &str| threads.contains_key(id);
+                    if let Some(thread) = self.visited.step(back, there) {
+                        self.go_to_thread(&thread);
+                    }
+                }
+            }
+        }
+        if pressed(ctrl | shift, Key::T)
+            && let Some(view) = self.viewers.closed.pop()
+        {
+            self.open_view(view);
+        }
+        if pressed(ctrl | shift, Key::J) {
+            self.toggle_view(View::Browser);
+        }
+        if pressed(ctrl | alt, Key::E) && self.viewers.shown() {
+            self.viewers.full = !self.viewers.full;
         }
         if pressed(ctrl | alt, Key::B) && self.viewers.shown() {
             self.viewers.tabs.clear();

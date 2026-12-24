@@ -63,6 +63,10 @@ enum Content {
 pub struct Viewers {
     pub tabs: Vec<View>,
     pub active: usize,
+    /// The views that were closed, the last one at the end.
+    pub closed: Vec<View>,
+    /// The field for looking for files gets the keyboard in the next picture.
+    pub find_file: bool,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
     folders: BTreeMap<String, Option<Vec<Entry>>>,
@@ -193,7 +197,11 @@ impl App {
         if place >= self.viewers.tabs.len() {
             return;
         }
-        match self.viewers.tabs.remove(place) {
+        let view = self.viewers.tabs.remove(place);
+        if !matches!(view, View::Side(_)) {
+            self.viewers.closed.push(view.clone());
+        }
+        match view {
             View::File(path) => drop(self.viewers.pdfs.remove(&path)),
             View::Side(thread) => drop(self.sides.remove(&thread)),
             _ => {}
@@ -433,6 +441,9 @@ impl App {
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).size(13.0, 20.0).format().font_id);
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
+        if std::mem::take(&mut self.viewers.find_file) {
+            edit.request_focus();
+        }
         theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
         if self.viewers.search.is_empty() {
             sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
