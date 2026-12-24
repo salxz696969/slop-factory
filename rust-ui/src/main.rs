@@ -1,5 +1,4 @@
 //! Slop Factory with its screens written in Rust. It speaks to the same servers as the web app.
-#![allow(dead_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
@@ -7,6 +6,7 @@ mod activity;
 mod app;
 mod attach;
 mod bar;
+mod branches;
 mod client;
 mod clock;
 mod composer;

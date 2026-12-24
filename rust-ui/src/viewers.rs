@@ -2,6 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
+use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::highlight;
 use crate::markdown::Document;
@@ -68,10 +69,15 @@ pub struct Viewers {
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
     as_source: BTreeSet<String>,
-    changes: Option<Result<Vec<diff::File>, String>>,
+    pub changes: Option<Result<Vec<diff::File>, String>>,
     open_changes: BTreeSet<String>,
-    uncommitted: bool,
-    asked_changes: bool,
+    pub compare: Compare,
+    /// The branch to compare with, if it is not the usual one.
+    pub base: Option<String>,
+    /// The branch the server compared with.
+    pub compared_with: Option<String>,
+    pub commits: Vec<(String, String)>,
+    pub asked_changes: u64,
 }
 
 impl Viewers {
@@ -224,12 +230,6 @@ impl App {
         }
     }
 
-    pub fn load_changes(&mut self) {
-        self.viewers.asked_changes = true;
-        let payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": true });
-        self.ask("review.getDiffPreview", payload, Topic::Changes);
-    }
-
     /// Files may be different after a turn, so what is on screen is read again.
     pub fn refresh_views(&mut self) {
         if self.viewers.tabs.contains(&View::Changes) {
@@ -321,16 +321,6 @@ impl App {
                 self.viewers.files.insert(path, Content::Problem(problem));
             }
         }
-    }
-
-    pub fn hear_changes(&mut self, outcome: Result<Value, String>) {
-        let kind = if self.viewers.uncommitted { "working-tree" } else { "branch-range" };
-        let changes = outcome.map(|answer| {
-            let sources = answer["sources"].as_array().cloned().unwrap_or_default();
-            let source = sources.iter().find(|source| source["kind"] == kind).or(sources.first());
-            diff::read(source.and_then(|source| source["diff"].as_str()).unwrap_or_default())
-        });
-        self.viewers.changes = Some(changes);
     }
 
     /// The views in `area`, with their tabs on top.
@@ -560,22 +550,7 @@ impl App {
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        let name = if self.viewers.uncommitted { "Uncommitted" } else { "Changes" };
-        let words = xs(TEXT).weight(500.0).lay(&painter, name, 120.0);
-        let choice = Rect::from_min_size(area.min + vec2(8.0, 1.5), vec2(words.size().x + 32.0, 24.0));
-        let response = ui.interact(choice, ui.scope_id().with("which changes"), Sense::click());
-        theme::fill(&painter, choice, 8.0, theme::HOVER);
-        painter.galley(choice.min + vec2(8.0, 4.0), words, TEXT);
-        icons::CHEVRON_DOWN.at(&painter, pos2(choice.right() - 20.0, choice.top() + 5.0), 14.0, tint(TEXT, 0.7));
-        egui::Popup::menu(&response).show(|ui| {
-            ui.set_width(180.0);
-            for (uncommitted, name) in [(false, "Changes"), (true, "Uncommitted")] {
-                if crate::bar::menu_item(ui, None, name).clicked() {
-                    self.viewers.uncommitted = uncommitted;
-                    self.load_changes();
-                }
-            }
-        });
+        self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
         if icon_button(
             ui,
             square(area.right() - 36.0, area.top() - 0.5, 28.0),

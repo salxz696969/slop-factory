@@ -1,0 +1,287 @@
+//! Choosing a branch: for the folder of a new thread, and to compare changes with.
+
+use crate::app::{App, Topic};
+use crate::bar::menu_item;
+use crate::theme::{self, MUTED, TEXT, Type, icons, sm};
+use crate::viewers::View;
+use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    pub current: bool,
+    pub usual: bool,
+}
+
+#[derive(Default)]
+pub struct Branches {
+    /// The folder the list belongs to.
+    folder: String,
+    all: Vec<Branch>,
+    search: String,
+}
+
+/// Which changes are on screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Compare {
+    /// With the branch of this name, or the usual one.
+    #[default]
+    Branch,
+    Uncommitted,
+    /// What one commit did: its id and its first line.
+    Commit(String, String),
+}
+
+/// A button that names what is chosen and opens a menu, at most `most` wide without its arrow. Gives its right end too.
+pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, most: f32) -> (Response, f32) {
+    let painter = ui.painter();
+    let words = look.lay(painter, name, most.min(180.0));
+    let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 32.0, 24.0));
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    if look.color == TEXT || response.hovered() {
+        theme::fill(painter, rect, 8.0, theme::HOVER);
+    }
+    painter.galley(rect.min + vec2(8.0, 12.0 - words.size().y / 2.0), words, look.color);
+    icons::CHEVRON_DOWN.at(painter, pos2(rect.right() - 20.0, rect.top() + 5.0), 14.0, theme::tint(look.color, 0.7));
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
+}
+
+impl App {
+    /// The branches of the open folder. Asks for them if they are not here yet.
+    pub fn branches(&mut self) -> &[Branch] {
+        let folder = self.view_folder();
+        if self.branches.folder != folder && !folder.is_empty() && self.connected {
+            self.branches = Branches { folder: folder.clone(), ..Branches::default() };
+            self.look_for_branches();
+        }
+        &self.branches.all
+    }
+
+    pub fn look_for_branches(&mut self) {
+        let folder = self.branches.folder.clone();
+        self.ask("vcs.listRefs", json!({ "cwd": folder, "limit": 200 }), Topic::Branches(folder.clone()));
+    }
+
+    pub fn hear_branches(&mut self, folder: &str, outcome: Result<Value, String>) {
+        if self.branches.folder != folder {
+            return;
+        }
+        // A folder without Git has no branches, which is no mistake.
+        let answer = outcome.unwrap_or_default();
+        let refs = answer["refs"].as_array().into_iter().flatten();
+        self.branches.all = refs
+            .filter_map(|one| {
+                let name = one["name"].as_str()?.to_owned();
+                Some(Branch { name, current: one["current"] == true, usual: one["isDefault"] == true })
+            })
+            .collect();
+    }
+
+    /// The branch that is taken when the person did not choose one.
+    pub fn usual_branch(&mut self) -> Option<String> {
+        let all = self.branches();
+        let usual = all.iter().find(|branch| branch.usual).or_else(|| all.iter().find(|branch| branch.current));
+        usual.map(|branch| branch.name.clone())
+    }
+
+    /// The list of branches with a field to search in. Gives the one that was clicked.
+    pub fn branch_list(&mut self, ui: &mut Ui, chosen: Option<&str>) -> Option<String> {
+        ui.set_width(260.0);
+        let (line, _) = ui.allocate_exact_size(vec2(260.0, 32.0), Sense::hover());
+        icons::SEARCH.at(ui.painter(), line.min + vec2(8.0, 9.0), 14.0, MUTED);
+        let field = Rect::from_min_size(line.min + vec2(30.0, 6.0), vec2(220.0, 20.0));
+        let edit = egui::TextEdit::singleline(&mut self.branches.search).frame(egui::Frame::NONE);
+        let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
+        if self.branches.search.is_empty() {
+            sm(MUTED).at(ui.painter(), field.min, "Search branches");
+        }
+        edit.request_focus();
+        let search = self.branches.search.trim().to_lowercase();
+        let fits = |branch: &&Branch| branch.name.to_lowercase().contains(&search);
+        let shown: Vec<Branch> = self.branches.all.iter().filter(fits).cloned().collect();
+        let mut clicked = None;
+        if shown.is_empty() {
+            let (line, _) = ui.allocate_exact_size(vec2(260.0, 30.0), Sense::hover());
+            sm(MUTED).at(ui.painter(), line.min + vec2(8.0, 5.0), "No branches");
+        }
+        egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 30.0, shown.len(), |ui, range| {
+            for branch in &shown[range] {
+                let on = chosen == Some(branch.name.as_str());
+                if menu_item(ui, Some(if on { icons::CHECK } else { icons::GIT_BRANCH }), &branch.name).clicked() {
+                    clicked = Some(branch.name.clone());
+                }
+            }
+        });
+        if clicked.is_some() {
+            self.branches.search.clear();
+            ui.close();
+        }
+        clicked
+    }
+
+    /// Where a new thread works: in the folder of the project or in a copy of its own.
+    pub fn workspace_choice(&mut self, ui: &mut Ui, left: f32, top: f32, end: f32) {
+        use crate::theme::xs;
+        let key = self.draft_key();
+        let has_branches = !self.branches().is_empty();
+        let chosen = self.composer.worktrees.get(&key).cloned();
+        let painter = ui.painter().clone();
+        icons::FOLDER.at(&painter, pos2(left + 8.0, top + 5.0), 14.0, MUTED);
+        if !has_branches {
+            xs(MUTED).at(&painter, pos2(left + 26.0, top + 4.0), "Current checkout");
+            return;
+        }
+        let name = if chosen.is_some() { "New worktree" } else { "Current checkout" };
+        let (response, right) = chooser(ui, left + 18.0, top, xs(MUTED), name, "workspace", 180.0);
+        egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
+            ui.set_width(210.0);
+            let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
+            if menu_item(ui, icon(chosen.is_none()), "Current checkout").clicked() {
+                self.composer.worktrees.remove(&key);
+                self.composer.focus = true;
+            }
+            if menu_item(ui, icon(chosen.is_some()), "New worktree").clicked()
+                && let Some(branch) = self.usual_branch()
+            {
+                self.composer.worktrees.insert(key.clone(), branch);
+                self.composer.focus = true;
+            }
+        });
+        let room = end - right - 40.0;
+        if let Some(branch) = chosen.filter(|_| room > 20.0) {
+            let (response, _) = chooser(ui, right + 4.0, top, xs(MUTED), &format!("From {branch}"), "base", room);
+            egui::Popup::menu(&response)
+                .align(egui::RectAlign::TOP_START)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if let Some(other) = self.branch_list(ui, Some(&branch)) {
+                        self.composer.worktrees.insert(key.clone(), other);
+                        self.composer.focus = true;
+                    }
+                });
+        }
+    }
+
+    /// How the server makes the folder of a new thread.
+    pub fn workspace_strategy(&mut self) -> Value {
+        match self.composer.worktrees.remove(&self.draft_key()) {
+            Some(branch) => {
+                let fresh = self.config.settings["newWorktreesStartFromOrigin"] == true;
+                json!({ "type": "worktree", "baseRef": branch, "startFromOrigin": fresh })
+            }
+            None => json!({ "type": "root" }),
+        }
+    }
+
+    /// Which changes are shown, and with which branch they are compared.
+    pub fn compare_choice(&mut self, ui: &mut Ui, left: f32, top: f32) {
+        use crate::theme::xs;
+        let compare = self.viewers.compare.clone();
+        let name = match &compare {
+            Compare::Branch => "Changes".to_owned(),
+            Compare::Uncommitted => "Uncommitted".to_owned(),
+            Compare::Commit(_, subject) => subject.clone(),
+        };
+        let look = xs(TEXT).weight(500.0);
+        let (response, right) = chooser(ui, left, top, look, &name, "which changes", 180.0);
+        if response.clicked() {
+            self.load_commits();
+        }
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_width(300.0);
+            let mut chosen = None;
+            for (one, name) in [(Compare::Branch, "Changes"), (Compare::Uncommitted, "Uncommitted")] {
+                if menu_item(ui, (one == compare).then_some(icons::CHECK), name).clicked() {
+                    chosen = Some(one);
+                }
+            }
+            let commits = self.viewers.commits.clone();
+            if !commits.is_empty() {
+                crate::bar::menu_label(ui, "Commits");
+            }
+            egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 30.0, commits.len(), |ui, range| {
+                for (id, subject) in &commits[range] {
+                    let on = matches!(&compare, Compare::Commit(known, _) if known == id);
+                    if menu_item(ui, on.then_some(icons::CHECK), subject).clicked() {
+                        chosen = Some(Compare::Commit(id.clone(), subject.clone()));
+                    }
+                }
+            });
+            if let Some(chosen) = chosen {
+                self.viewers.compare = chosen;
+                self.viewers.changes = None;
+                self.load_changes();
+            }
+        });
+        self.branches();
+        if compare == Compare::Branch
+            && let Some(base) = self.viewers.base.clone().or_else(|| self.viewers.compared_with.clone())
+        {
+            let (response, _) = chooser(ui, right + 4.0, top, xs(MUTED), &format!("with {base}"), "with", 180.0);
+            egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                if let Some(other) = self.branch_list(ui, Some(&base)) {
+                    self.viewers.base = Some(other);
+                    self.viewers.changes = None;
+                    self.load_changes();
+                }
+            });
+        }
+    }
+
+    fn load_commits(&mut self) {
+        let mut payload = json!({ "cwd": self.view_folder() });
+        if let Some(base) = &self.viewers.base {
+            payload["baseRef"] = base.clone().into();
+        }
+        self.ask("review.getBranchCommits", payload, Topic::Commits);
+    }
+
+    pub fn hear_commits(&mut self, outcome: Result<Value, String>) {
+        let answer = outcome.unwrap_or_default();
+        let commits = answer["commits"].as_array().into_iter().flatten();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        self.viewers.commits = commits.map(|commit| (text(&commit["sha"]), text(&commit["subject"]))).collect();
+    }
+
+    pub fn load_changes(&mut self) {
+        if !self.viewers.tabs.contains(&View::Changes) {
+            return;
+        }
+        let mut payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": true });
+        match &self.viewers.compare {
+            Compare::Branch => {
+                if let Some(base) = &self.viewers.base {
+                    payload["baseRef"] = base.clone().into();
+                }
+            }
+            Compare::Uncommitted => {}
+            Compare::Commit(id, _) => payload["commitSha"] = id.clone().into(),
+        }
+        self.viewers.asked_changes += 1;
+        self.ask("review.getDiffPreview", payload, Topic::Changes(self.viewers.asked_changes));
+    }
+
+    pub fn hear_changes(&mut self, asked: u64, outcome: Result<Value, String>) {
+        // The person chose something else meanwhile.
+        if asked != self.viewers.asked_changes {
+            return;
+        }
+        let kind = match self.viewers.compare {
+            Compare::Branch => "branch-range",
+            Compare::Uncommitted => "working-tree",
+            Compare::Commit(..) => "commit",
+        };
+        let mut with = None;
+        let changes = outcome.map(|answer| {
+            let sources = answer["sources"].as_array().cloned().unwrap_or_default();
+            let source = sources.iter().find(|source| source["kind"] == kind).or(sources.first());
+            with = source.and_then(|source| source["baseRef"].as_str()).map(str::to_owned);
+            crate::diff::read(source.and_then(|source| source["diff"].as_str()).unwrap_or_default())
+        });
+        if kind == "branch-range" {
+            self.viewers.compared_with = with;
+        }
+        self.viewers.changes = Some(changes);
+    }
+}

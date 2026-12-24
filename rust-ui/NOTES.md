@@ -32,6 +32,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `markdown.rs`  | Markdown laid out in blocks that are kept while a reply grows; selection    |
 | `highlight.rs` | Colors for code, without grammars                                           |
 | `composer.rs`  | Message box, models, access, approvals, questions, queue, new thread page   |
+| `branches.rs`  | Worktree of a new thread, branches and commits to compare with              |
 | `menu.rs`      | Lists after `@`, `$` and `/`, and commands run with `!`                     |
 | `attach.rs`    | Files and pictures of the message box, uploads, one picture over the window |
 | `pictures.rs`  | Pictures from the server                                                    |
@@ -93,8 +94,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Files cannot be edited. Changes have no choice of another branch, no two columns, no words marked
-  inside a line, no comments and no commits.
+- Files cannot be edited. Changes have no two columns, no words marked
+  inside a line and no comments.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
   at the end of a shortened message, no going back to an earlier message, no side chats.
@@ -127,4 +128,4 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
 ## Next
 
 The list of the job is done in a first form. What is left is under "Known differences", the most useful
-first: changes against another branch, choosing a worktree for a new thread, snooze, side chats.
+first: words marked inside changed lines, side chats, going back to an earlier message.

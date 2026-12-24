@@ -44,6 +44,7 @@ pub struct Attached {
 
 /// What the threads beside the window tell it.
 enum News {
+    #[cfg_attr(not(windows), allow(dead_code))]
     Chosen(String, Vec<PathBuf>),
     /// The file with this key is on the server under this id, or not.
     Sent(String, String, Result<(), String>),

@@ -2,6 +2,7 @@
 
 use crate::actions::{Question, Renaming};
 use crate::attach::{Attached, Attachments};
+use crate::branches::Branches;
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
@@ -46,7 +47,11 @@ pub enum Topic {
     File(String),
     Picture(String),
     Pdf(String),
-    Changes,
+    /// Changes, with the number of the question.
+    Changes(u64),
+    Commits,
+    /// The branches of a folder.
+    Branches(String),
     /// The folders inside a path, for a new project.
     Folders(String),
     NewProject(String),
@@ -148,6 +153,7 @@ pub struct App {
     pub pictures: Pictures,
     pub attachments: Attachments,
     pub menu: Menu,
+    pub branches: Branches,
     pub runs: Runs,
     /// The picture shown over the window, and whether it is one of the message box.
     pub enlarged: Option<(String, bool)>,
@@ -212,6 +218,7 @@ impl App {
             pictures: Pictures::default(),
             attachments: Attachments::default(),
             menu: Menu::default(),
+            branches: Branches::default(),
             runs: Runs::default(),
             enlarged: None,
             sheet: None,
@@ -456,7 +463,9 @@ impl App {
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
-            (Some(Topic::Changes), outcome) => self.hear_changes(outcome),
+            (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
+            (Some(Topic::Commits), outcome) => self.hear_commits(outcome),
+            (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
             (Some(Topic::NewProject(id)), outcome) => match outcome {
                 Ok(_) => self.show_project(Some(id)),

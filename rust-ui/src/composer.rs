@@ -26,6 +26,8 @@ pub struct Composer {
     /// Choices for the next message, by thread or by project for a new thread.
     models: BTreeMap<String, ModelSelection>,
     modes: BTreeMap<String, String>,
+    /// The branch a new thread starts a worktree from, by project.
+    pub worktrees: BTreeMap<String, String>,
     /// The option picked for each open question.
     picked: BTreeMap<String, BTreeSet<String>>,
     question: usize,
@@ -132,6 +134,10 @@ impl App {
             None => (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
         };
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
+        // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
+        if ui.interact(frame, ui.scope_id().with("box"), Sense::click()).clicked() {
+            self.composer.focus = true;
+        }
         let mut taken = area.bottom() - frame.top();
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
@@ -379,7 +385,7 @@ impl App {
         let payload = json!({
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
-            "interactionMode": "default", "workspaceStrategy": { "type": "root" },
+            "interactionMode": "default", "workspaceStrategy": self.workspace_strategy(),
             "initialMessage": { "messageId": new_id(), "text": text, "attachments": files },
         });
         self.composer.models.remove(&self.draft_key());
@@ -828,11 +834,11 @@ impl App {
     fn draft_page(&mut self, ui: &mut Ui, area: Rect, frame: Rect) {
         let Some(project) = self.project_id() else { return };
         let painter = ui.painter().clone();
-        let big = sm(TEXT).size(30.0, 36.0);
+        let big = if area.width() < 560.0 { sm(TEXT).size(22.0, 28.0) } else { sm(TEXT).size(30.0, 36.0) };
         let center = area.center().x;
-        let line = frame.top() - 85.0;
         if self.is_laptop(&project) {
             let words = big.lay(&painter, "What should we work on?", area.width() - 40.0);
+            let line = frame.top() - 85.0;
             painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
             let below = sm(TEXT).weight(500.0).lay(&painter, "My laptop", 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, TEXT);
@@ -841,20 +847,25 @@ impl App {
             job.append("What should we build in ", 0.0, big.format());
             job.append(&self.project_name(&project), 0.0, big.weight(500.0).format());
             job.append("?", 0.0, big.format());
+            job.wrap.max_width = area.width() - 40.0;
+            job.halign = egui::Align::Center;
             let words = painter.layout_job(job);
-            painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
+            let line = frame.top() - 49.0 - words.size().y;
+            let height = words.size().y;
+            painter.galley(pos2(center, line), words, TEXT);
             let below = sm(MUTED).weight(500.0).lay(&painter, "or use My laptop", 200.0);
-            let at = pos2(center - below.size().x / 2.0, line + 46.0);
+            let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
             let response =
                 ui.interact(Rect::from_min_size(at, below.size()), ui.scope_id().with("laptop"), Sense::click());
             painter.galley(at, below, MUTED);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.show_project(None);
             }
-            icons::FOLDER.at(&painter, frame.left_bottom() + vec2(15.0, 14.0), 14.0, MUTED);
-            xs(MUTED).at(&painter, frame.left_bottom() + vec2(33.0, 13.0), "Current checkout");
         }
-        self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 7.0, xs(MUTED), 14.0);
+        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 7.0, xs(MUTED), 14.0);
+        if !self.is_laptop(&project) {
+            self.workspace_choice(ui, frame.left() + 7.0, frame.bottom() + 9.0, right);
+        }
     }
 
     /// The messages that wait for their turn, at the end of the conversation.
