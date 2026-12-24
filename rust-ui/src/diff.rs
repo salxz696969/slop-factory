@@ -1,5 +1,7 @@
 //! Reads the changes that git writes down.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +39,28 @@ pub struct File {
     pub lines: Vec<Line>,
     /// How many letters the longest line has.
     pub widest: usize,
+    /// How many letters each line has. Signs that are wider than a letter count twice.
+    pub widths: Vec<u32>,
+    /// How many rows the long lines took, and with how many letters in a row.
+    pub measured: RefCell<(usize, HashMap<usize, usize>)>,
+}
+
+impl File {
+    /// How many rows a line takes when `most` letters stand in one. Only a line that is longer is
+    /// measured, and only once.
+    pub fn rows(&self, line: usize, most: Option<usize>, measure: impl FnOnce() -> usize) -> usize {
+        let width = self.widths.get(line).map_or(0, |width| *width as usize);
+        let Some(most) = most.filter(|most| width > *most) else { return 1 };
+        let mut measured = self.measured.borrow_mut();
+        if measured.0 != most {
+            *measured = (most, HashMap::new());
+        }
+        *measured.1.entry(line).or_insert_with(measure)
+    }
+}
+
+fn letters(text: &str) -> u32 {
+    text.chars().map(|letter| if letter < '\u{1100}' { 1 } else { 2 }).sum()
 }
 
 /// A path as git writes it: in quotes with escapes when it has unusual letters.
@@ -128,6 +152,7 @@ pub fn read(diff: &str) -> Vec<File> {
                         _ => format!("{hidden} unmodified lines"),
                     };
                     file.lines.push(Line::Gap(words));
+                    file.widths.push(0);
                 }
                 ((old, old_left), (new, new_left)) = (start, start_new);
             }
@@ -142,7 +167,9 @@ pub fn read(diff: &str) -> Vec<File> {
             None => (Kind::Same, ""),
         };
         let text = text.trim_end_matches('\r').replace('\t', "    ");
-        file.widest = file.widest.max(text.chars().count());
+        let width = letters(&text);
+        file.widest = file.widest.max(width as usize);
+        file.widths.push(width);
         file.lines.push(Line::Text { kind, old, new, text, marks: Vec::new() });
         if kind != Kind::Added {
             old += 1;
@@ -269,6 +296,15 @@ fn mark_words(lines: &mut [Line]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_take_several_rows() {
+        let file = File { widths: vec![0, 10, 11, letters("日本語")], ..File::default() };
+        assert_eq!([0, 1, 2].map(|line| file.rows(line, Some(10), || 7)), [1, 1, 7]);
+        assert_eq!(file.rows(2, Some(10), || panic!("it is known")), 7);
+        assert_eq!(file.rows(2, None, || 7), 1);
+        assert_eq!(file.rows(3, Some(5), || 2), 2);
+    }
 
     const SAMPLE: &str = "diff --git a/src/add.ts b/src/add.ts\nindex 1..2 100644\n--- a/src/add.ts\n+++ b/src/add.ts\n@@ -3,3 +3,4 @@ fn\n one\n-two\n+2\n+--- not a header\n three\n\\ No newline at end of file\ndiff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+hi\ndiff --git a/a.png b/a.png\nindex 1..2\nBinary files a/a.png and b/a.png differ\n";
 

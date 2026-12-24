@@ -269,6 +269,16 @@ pub fn layout_buttons(ui: &Ui, right: f32, top: f32, split: bool) -> bool {
     chosen
 }
 
+/// A button that stays pressed while something is on.
+pub fn toggle(ui: &Ui, place: Rect, name: &str, icon: theme::Icon, on: bool) -> bool {
+    let response = ui.interact(place, ui.scope_id().with(icon.0), Sense::click());
+    if on || response.hovered() {
+        theme::fill(ui.painter(), place, 8.0, if on { rgb(0x202330) } else { theme::HOVER });
+    }
+    icon.draw(ui.painter(), place.center(), 14.0, if on { TEXT } else { MUTED });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

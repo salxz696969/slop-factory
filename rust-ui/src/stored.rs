@@ -30,6 +30,8 @@ pub struct Stored {
     pub usage_days: u16,
     /// Changes stand side by side.
     pub split_changes: bool,
+    /// Long lines of changes go on beyond the edge instead of in the next row.
+    pub long_lines: bool,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
     /// The reply that the next message of a thread answers.
@@ -64,6 +66,7 @@ impl Stored {
             collapsed: self.collapsed.clone(),
             chat_width: self.chat_width,
             split_changes: self.split_changes,
+            long_lines: self.long_lines,
             bar_colors: self.bar_colors.clone(),
             ..Stored::default()
         }

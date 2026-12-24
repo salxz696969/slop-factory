@@ -90,6 +90,8 @@ pub struct Viewers {
     pub base: Option<String>,
     /// The branch the server compared with.
     pub compared_with: Option<String>,
+    /// Lines count as changed where only the space in them is different.
+    pub whitespace: bool,
     pub commits: Vec<(String, String)>,
     pub asked_changes: u64,
 }
@@ -588,16 +590,22 @@ impl App {
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
+        // Two buttons stand behind those that are drawn from here to the left.
+        let right = area.right() - 58.0;
         self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
-        if icon_button(
-            ui,
-            square(area.right() - 144.0, area.top() - 0.5, 28.0),
-            "Look again",
-            icons::REFRESH_CW,
-            14.0,
-            MUTED,
-        )
-        .clicked()
+        let wraps = !self.stored.long_lines;
+        let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
+        if review::toggle(ui, square(right - 4.0, area.top() - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
+            self.stored.long_lines = wraps;
+        }
+        let hides = !self.viewers.whitespace;
+        let name = if hides { "Show whitespace changes" } else { "Hide whitespace changes" };
+        if review::toggle(ui, square(right + 28.0, area.top() - 0.5, 28.0), name, icons::PILCROW, hides) {
+            self.viewers.whitespace = hides;
+            self.load_changes();
+        }
+        if icon_button(ui, square(right - 144.0, area.top() - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
+            .clicked()
         {
             self.load_changes();
         }
@@ -609,13 +617,13 @@ impl App {
             None => return middle_words(ui, body, "Loading…"),
         };
         let split = self.stored.split_changes && area.width() > 420.0;
-        let chosen = review::layout_buttons(ui, area.right() - 8.0, area.top() - 0.5, split);
+        let chosen = review::layout_buttons(ui, right - 8.0, area.top() - 0.5, split);
         let mut writing = self.viewers.comment.take();
         let records: Vec<Value> = self.open_comments().cloned().collect();
         let (mut written, mut unwanted) = (None, None);
         let mut toggled = None;
         let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
-        let fold = square(area.right() - 112.0, area.top() - 0.5, 28.0);
+        let fold = square(right - 112.0, area.top() - 0.5, 28.0);
         let name = if all_open { "Close all files" } else { "Open all files" };
         let fold = icon_button(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED).clicked();
         let added: usize = files.iter().map(|file| file.added).sum();
@@ -623,7 +631,7 @@ impl App {
         let small = |color| xs(color).size(11.0, 16.0).mono();
         let minus = small(ERROR_TEXT).lay(&painter, &format!("-{removed}"), 80.0);
         let plus = small(ADDED).lay(&painter, &format!("+{added}"), 80.0);
-        let mut x = area.right() - 152.0 - minus.size().x;
+        let mut x = right - 152.0 - minus.size().x;
         painter.galley(pos2(x, area.top() + 5.5), minus, ERROR_TEXT);
         x -= 4.0 + plus.size().x;
         painter.galley(pos2(x, area.top() + 5.5), plus, ADDED);
@@ -634,6 +642,11 @@ impl App {
         let letter =
             painter.layout_job(egui::text::LayoutJob::single_section("m".repeat(20), base.format())).size().x / 20.0;
         let widest = shown.map(|file| file.widest).max().unwrap_or(0) as f32 * letter + 60.0;
+        let half = (area.width() / 2.0).floor();
+        // So many letters stand in a row, or nothing when long lines go on.
+        let most = wraps.then(|| (((if split { half } else { area.width() }) - 57.0) / letter).max(8.0) as usize);
+        let room = most.map(|most| most as f32 * letter + 0.5);
+        let widest = if wraps { 0.0 } else { widest };
         egui::ScrollArea::both().id_salt("changes").auto_shrink(false).show_viewport(&mut inside, |ui, _| {
             let corner = ui.max_rect().min;
             // The names and numbers stay when the text is scrolled sideways.
@@ -660,9 +673,22 @@ impl App {
                 }
                 let kind = file.path.rsplit(['.', '/']).next().unwrap_or_default();
                 let comments = review::comments(records.iter(), file);
-                let half = (width / 2.0).floor();
+                let rows_of = |line: usize| {
+                    file.rows(line, most, || match &file.lines[line] {
+                        Line::Text { text, .. } => painter.layout_job(change_job(text, kind, base, room)).rows.len(),
+                        Line::Gap(_) => 1,
+                    })
+                };
                 for row in review::rows(file, split) {
-                    let place = Rect::from_min_size(pos2(side, y), vec2(width, CODE_LINE));
+                    let high = match row {
+                        review::Row::One(line) => rows_of(line),
+                        review::Row::Pair(before, after) => {
+                            let rows = |line: Option<usize>| line.map_or(1, &rows_of);
+                            rows(before).max(rows(after))
+                        }
+                    };
+                    let high = high as f32 * CODE_LINE;
+                    let place = Rect::from_min_size(pos2(side, y), vec2(width, high));
                     if ui.is_rect_visible(place) {
                         let scope = ui.scope_id();
                         let id = |line: usize| scope.with((&file.path, line));
@@ -676,7 +702,7 @@ impl App {
                         };
                         for (line, place, left, before) in lines.into_iter().flatten() {
                             let ids = [id(line).with(before), id(line).with((before, "plus"))];
-                            change_line(ui, place, left, &file.lines[line], kind, base, ids[0], before);
+                            change_line(ui, place, left, &file.lines[line], kind, base, ids[0], before, room);
                             let is_text = matches!(file.lines[line], Line::Text { .. });
                             if is_text && review::plus(ui, place, ids[1]) {
                                 writing = Some(review::Draft::new(&file.path, line));
@@ -688,7 +714,7 @@ impl App {
                             }
                         }
                     }
-                    y += CODE_LINE;
+                    y += high;
                     let draft = writing.as_mut().filter(|draft| draft.path == file.path);
                     let below = review::below(row, &comments, draft.as_ref().map(|draft| draft.line));
                     let mut top = y;
@@ -755,33 +781,52 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
         Change::Changed => ("", rgb(0x3b82f6)),
         Change::New => ("+", SUCCESS),
         Change::Deleted => ("−", ERROR_TEXT),
-        Change::Renamed => ("→", rgb(0x3b82f6)),
+        Change::Renamed => ("»", rgb(0x3b82f6)),
     };
-    let tile = Rect::from_center_size(pos2(head.left() + 42.0, head.center().y), vec2(14.0, 14.0));
+    let tile = Rect::from_center_size(pos2(head.left() + 42.0, head.center().y), vec2(16.0, 16.0));
     painter.rect_stroke(tile, CornerRadius::same(4), egui::Stroke::new(1.3, color), egui::StrokeKind::Inside);
     if sign.is_empty() {
-        painter.circle_filled(tile.center(), 2.6, color);
+        painter.circle_filled(tile.center(), 3.0, color);
+    } else if file.change == Change::Renamed {
+        icons::CHEVRONS_RIGHT.draw(painter, tile.center(), 11.0, color);
     } else {
         let sign = xs(color).weight(700.0).lay(painter, sign, 20.0);
         painter.galley(tile.center() - sign.size() / 2.0, sign, color);
     }
-    let (look, room) = (|color| sm(color).size(13.0, 20.0), head.width() - 190.0);
+    let (look, room) = (|color| sm(color).size(12.0, 20.0), head.width() - 190.0);
     let mut at = head.min + vec2(58.0, 6.0);
     if let Some(before) = &file.before {
-        at.x += look(MUTED).within(painter, at, before, room / 2.0) + 6.0;
-        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 12.0, MUTED);
-        at.x += 18.0;
+        at.x += look(MUTED).within(painter, at, before, room / 2.0) + 10.0;
+        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 13.0, TEXT);
+        at.x += 22.0;
     }
     look(TEXT).within(painter, at, &file.path, room - (at.x - head.left() - 58.0));
     let look = |color| xs(color).size(12.0, 16.0).mono();
-    look(ADDED).at(painter, pos2(head.right() - 70.0, head.top() + 8.0), &format!("+{}", file.added));
-    look(ERROR_TEXT).at(painter, pos2(head.right() - 32.0, head.top() + 8.0), &format!("-{}", file.removed));
+    look(ADDED).at(painter, pos2(head.right() - 64.0, head.top() + 8.0), &format!("+{}", file.added));
+    look(ERROR_TEXT).at(painter, pos2(head.right() - 26.0, head.top() + 8.0), &format!("-{}", file.removed));
+}
+
+/// The text of a changed line, in several rows when it is wider than `room`.
+fn change_job(text: &str, kind: &str, base: Type, room: Option<f32>) -> LayoutJob {
+    let mut job = code_line(text, &(0..text.len()), &highlight::colors(text, kind), base);
+    job.wrap.max_width = room.unwrap_or(f32::INFINITY);
+    job
 }
 
 /// One line of a change. `left` is where its text begins, which moves when it is scrolled sideways.
 /// `before` names it by its place before the change.
 #[allow(clippy::too_many_arguments)]
-fn change_line(ui: &mut Ui, row: Rect, left: f32, line: &Line, kind: &str, base: Type, id: egui::Id, before: bool) {
+fn change_line(
+    ui: &mut Ui,
+    row: Rect,
+    left: f32,
+    line: &Line,
+    kind: &str,
+    base: Type,
+    id: egui::Id,
+    before: bool,
+    room: Option<f32>,
+) {
     let painter = ui.painter().clone();
     let (what, old, new, text, marks) = match line {
         Line::Text { kind, old, new, text, marks } => (*kind, *old, *new, text, marks),
@@ -802,15 +847,25 @@ fn change_line(ui: &mut Ui, row: Rect, left: f32, line: &Line, kind: &str, base:
     }
     let label = Type { color: mark.unwrap_or(tint(MUTED, 0.9)), ..base }.lay(&painter, &number.to_string(), 80.0);
     painter.galley(pos2(row.left() + 23.0 - label.size().x.min(20.0), row.top()), label, MUTED);
-    let galley = painter.layout_job(code_line(text, &(0..text.len()), &highlight::colors(text, kind), base));
+    let galley = painter.layout_job(change_job(text, kind, base, room));
     let clip = ui.clip_rect();
     let clip_text = clip.intersect(row.with_min_x(row.left() + 32.0));
     ui.set_clip_rect(clip_text);
     let start = pos2(left + 41.0, row.top());
-    for marked in marks {
-        let x = |letter: usize| start.x + galley.pos_from_cursor(egui::text::CCursor::new(letter)).min.x;
-        let place = Rect::from_min_max(pos2(x(marked.start), row.top() + 1.0), pos2(x(marked.end), row.bottom() - 1.0));
-        theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(TEXT), 0.25));
+    let mut first = 0;
+    for line in &galley.rows {
+        let letters = line.glyphs.len();
+        for marked in marks {
+            let part = marked.start.max(first)..marked.end.min(first + letters);
+            if part.is_empty() {
+                continue;
+            }
+            let x = |letter: usize| start.x + line.pos.x + line.x_offset((letter - first).into());
+            let top = start.y + line.pos.y;
+            let place = Rect::from_min_max(pos2(x(part.start), top + 1.0), pos2(x(part.end), top + CODE_LINE - 1.0));
+            theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(TEXT), 0.25));
+        }
+        first += letters;
     }
     crate::markdown::text(ui, start, &galley, &[], id);
     ui.set_clip_rect(clip);

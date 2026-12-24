@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::menu_item;
-use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, xs};
+use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -251,13 +251,28 @@ impl App {
             }
         });
         self.branches();
+        let current = self.branches.all.iter().find(|branch| branch.current).map(|branch| branch.name.clone());
         if compare == Compare::Branch
-            && let Some(base) = self.viewers.base.clone().or_else(|| self.viewers.compared_with.clone())
+            && let Some(current) = current
         {
-            let (response, _) = chooser(ui, right + 4.0, top, xs(MUTED), &format!("with {base}"), "with", 180.0);
+            let line = top + 4.0;
+            let from = right + 12.0 + xs(MUTED).within(ui.painter(), pos2(right + 12.0, line), &current, 120.0);
+            icons::ARROW_RIGHT.at(ui.painter(), pos2(from + 9.0, top + 5.0), 14.0, tint(MUTED, 0.7));
+            let base = self.viewers.base.clone();
+            let name = base.as_deref().unwrap_or("Automatic");
+            let (response, _) = chooser(ui, from + 30.0, top, xs(MUTED), name, "with", 120.0);
+            let response = match self.viewers.compared_with.as_ref().filter(|_| base.is_none()) {
+                Some(usual) => response.on_hover_text(format!("Compared with {usual}")),
+                None => response,
+            };
             egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                if let Some(other) = self.branch_list(ui, Some(&base)) {
-                    self.viewers.base = Some(other);
+                let automatic = menu_item(ui, base.is_none().then_some(icons::CHECK), "Automatic").clicked();
+                let other = self.branch_list(ui, base.as_deref());
+                if automatic {
+                    ui.close();
+                }
+                if automatic || other.is_some() {
+                    self.viewers.base = other;
                     self.viewers.changes = None;
                     self.load_changes();
                 }
@@ -284,7 +299,7 @@ impl App {
         if !self.viewers.tabs.contains(&View::Changes) {
             return;
         }
-        let mut payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": true });
+        let mut payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": !self.viewers.whitespace });
         match &self.viewers.compare {
             Compare::Branch => {
                 if let Some(base) = &self.viewers.base {
