@@ -162,7 +162,8 @@ function processes() {
         memory: () => {
           const rollup = read("smaps_rollup");
           entry.total = number(rollup, "Pss") * 1024;
-          entry.own = (number(rollup, "Private_Clean") + number(rollup, "Private_Dirty")) * 1024;
+          // As on Windows: without files that are mapped, which the system can drop at any time.
+          entry.own = (number(rollup, "Private_Dirty") + number(rollup, "SwapPss")) * 1024;
           entry.written = number(read("io"), "wchar");
         },
       };
