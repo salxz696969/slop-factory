@@ -13,8 +13,12 @@ pub struct Find {
     text: String,
     place: usize,
     fresh: bool,
-    /// The entry to bring into view in the next picture.
-    pub wanted: Option<usize>,
+    /// The entry to bring into view in the next picture, by its id: older ones may come before it.
+    pub wanted: Option<String>,
+    /// The entry that was shown last.
+    shown: Option<String>,
+    /// The message to show first, which may still have to be loaded.
+    message: Option<String>,
 }
 
 #[derive(Default)]
@@ -27,11 +31,46 @@ pub struct NewProject {
     problem: Option<String>,
 }
 
+impl Find {
+    fn show(&mut self, place: usize, item: String) {
+        self.place = place;
+        self.shown = Some(item.clone());
+        self.wanted = Some(item);
+    }
+}
+
 impl App {
     pub fn open_find(&mut self) {
         if self.open.is_some() {
             let find = self.find.get_or_insert_default();
             find.fresh = true;
+        }
+    }
+
+    /// Looks for words in the open thread, beginning at one message.
+    pub fn find_message(&mut self, text: String, message: Option<String>) {
+        self.find = Some(Find { text, message, fresh: true, ..Find::default() });
+    }
+
+    /// Goes to the message that was asked for as soon as it is here.
+    fn show_found(&mut self, matches: &[usize]) {
+        let items = &self.conversation.items;
+        let Some(find) = &mut self.find else { return };
+        let known = |shown: &String| matches.iter().position(|item| items[*item].id == *shown);
+        if let Some(place) = find.shown.as_ref().and_then(known) {
+            find.place = place;
+        }
+        let Some(message) = &find.message else { return };
+        let is_it = |item: &usize| items[*item].message_id.as_ref() == Some(message);
+        if let Some(place) = matches.iter().position(is_it) {
+            find.message = None;
+            find.show(place, items[matches[place]].id.clone());
+        } else if self.conversation.loaded && self.conversation.history.is_none() {
+            // The message is not part of the conversation any more, so the newest one is shown.
+            find.message = None;
+            if let Some(last) = matches.last() {
+                find.show(matches.len() - 1, items[*last].id.clone());
+            }
         }
     }
 
@@ -58,6 +97,7 @@ impl App {
             return;
         }
         let matches = self.matches();
+        self.show_found(&matches);
         let close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let bar = Rect::from_min_size(pos2(area.right() - 336.0, area.top() + 8.0), vec2(320.0, 38.0));
         let layer = egui::UiBuilder::new().layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("find")));
@@ -74,6 +114,7 @@ impl App {
         }
         let mut step = 0;
         if edit.changed() {
+            (find.message, find.shown) = (None, None);
             find.place = matches.len().saturating_sub(1);
             step = 1;
         }
@@ -104,8 +145,8 @@ impl App {
         }
         if step != 0 && !matches.is_empty() {
             let count = matches.len() as isize;
-            find.place = (find.place.min(matches.len() - 1) as isize + step).rem_euclid(count) as usize;
-            find.wanted = Some(matches[find.place]);
+            let place = (find.place.min(matches.len() - 1) as isize + step).rem_euclid(count) as usize;
+            find.show(place, self.conversation.items[matches[place]].id.clone());
         }
         if shut {
             self.find = None;

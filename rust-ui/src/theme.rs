@@ -304,6 +304,8 @@ pub mod icons {
         GLOBE '\u{e0e8}'
         BOT '\u{e1bb}'
         EYE '\u{e0ba}'
+        REPLY '\u{e22a}'
+        APP_WINDOW '\u{e426}'
         REFRESH_CW '\u{e145}'
         LIGHTBULB '\u{e1c2}'
         SHIELD_CHECK '\u{e1ff}'

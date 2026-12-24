@@ -13,6 +13,8 @@ use crate::model::{Conversation, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
+use crate::search::MessageSearch;
+use crate::side_search::SideSearch;
 use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
@@ -67,9 +69,13 @@ pub enum Topic {
         text: String,
         files: Vec<Attached>,
         launch: bool,
+        /// What the message replies to.
+        reply: Option<Value>,
     },
     /// Files whose name fits what follows the `@`.
     Mention(String),
+    /// Messages of all threads that hold some words.
+    Search(String),
     /// Where a file of the message box goes.
     Upload(String),
     /// Something the person did. A failure must be said.
@@ -83,6 +89,8 @@ pub struct Config {
     pub settings: Value,
     /// The home folder of the computer the server runs on.
     pub home: String,
+    /// The id by which the apps know this server.
+    pub environment: String,
 }
 
 impl Config {
@@ -161,6 +169,8 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
+    pub messages: MessageSearch,
+    pub side_search: SideSearch,
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
@@ -229,6 +239,8 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
+            messages: MessageSearch::default(),
+            side_search: SideSearch::default(),
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
@@ -434,6 +446,8 @@ impl App {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
+                self.config.environment =
+                    config["environment"]["environmentId"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
                 }
@@ -478,9 +492,10 @@ impl App {
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
-            (Some(Topic::Sent { draft, text, files, launch }), outcome) => {
-                self.message_sent(&draft, text, files, launch, outcome);
+            (Some(Topic::Sent { draft, text, files, launch, reply }), outcome) => {
+                self.message_sent(&draft, text, files, launch, reply, outcome);
             }
+            (Some(Topic::Search(query)), outcome) => self.hear_messages(&query, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
                 Ok(_) => self.show_thread(&id),
@@ -832,7 +847,7 @@ impl eframe::App for App {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
             if self.open.is_some() {
-                self.timeline(ui, content.with_max_y(box_top));
+                self.timeline(ui, content.with_max_y(box_top), chat);
             }
             self.room = self.composer(ui, content);
             if self.viewers.shown() {

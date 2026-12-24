@@ -36,6 +36,8 @@ pub struct Composer {
     all_models: bool,
     pub focus: bool,
     pub height: f32,
+    /// The response that the next message replies to, by thread.
+    pub replies: BTreeMap<String, Value>,
     /// The queued message that is being changed in the box.
     editing: Option<(String, String)>,
 }
@@ -141,6 +143,8 @@ impl App {
         let mut taken = area.bottom() - frame.top();
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
+        } else {
+            taken += self.reply_strip(ui, frame);
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -333,15 +337,29 @@ impl App {
             return;
         }
         let queues = (self.config.settings["followUpBehavior"] == "queue") != other;
-        self.dispatch(key, text, files, &model, self.ui_busy() && queues);
+        let reply = self.composer.replies.remove(&key);
+        self.dispatch(key, text, files, &model, self.ui_busy() && queues, reply);
     }
 
-    fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
+    fn dispatch(
+        &mut self,
+        thread: String,
+        text: String,
+        files: Vec<Value>,
+        model: &ModelSelection,
+        queued: bool,
+        reply: Option<Value>,
+    ) {
+        let whole = reply.as_ref().map(|record| crate::reply::with_reply(&text, record));
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
             "commandId": new_id(),
         });
+        if let Some((text, context)) = whole {
+            command["text"] = text.into();
+            command["context"] = context;
+        }
         if queued {
             command["dispatchMode"] = json!({ "type": "queue_after_active" });
             command["explicitQueue"] = true.into();
@@ -351,7 +369,11 @@ impl App {
         }
         self.log_message(model);
         let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
-        self.ask("orchestration.dispatchCommand", command, Topic::Sent { draft: thread, text, files, launch: false });
+        self.ask(
+            "orchestration.dispatchCommand",
+            command,
+            Topic::Sent { draft: thread, text, files, launch: false, reply },
+        );
     }
 
     /// Sends the output of a command to the page it was started on.
@@ -371,7 +393,7 @@ impl App {
         };
         let queued = self.config.settings["followUpBehavior"] == "queue"
             && self.shell.threads.get(draft).is_some_and(Thread::is_running);
-        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued);
+        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued, None);
     }
 
     fn log_message(&mut self, model: &ModelSelection) {
@@ -394,7 +416,7 @@ impl App {
         self.log_message(model);
         let draft = self.draft_key();
         let files = if files_sent { self.take_attached() } else { Vec::new() };
-        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true };
+        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true, reply: None };
         self.ask("orchestration.launchThread", payload, topic);
     }
 
@@ -405,6 +427,7 @@ impl App {
         text: String,
         files: Vec<Attached>,
         launch: bool,
+        reply: Option<Value>,
         outcome: Result<Value, String>,
     ) {
         match outcome {
@@ -416,6 +439,9 @@ impl App {
             }
             Err(problem) => {
                 self.stored.drafts.entry(draft.to_owned()).or_insert(text);
+                if let Some(reply) = reply {
+                    self.composer.replies.entry(draft.to_owned()).or_insert(reply);
+                }
                 self.put_back(draft, files);
                 let what = if launch { "The thread did not start" } else { "The message was not sent" };
                 self.say(format!("{what}. {problem}"));
@@ -889,7 +915,7 @@ impl App {
             let text = message.as_ref().and_then(|id| self.conversation.messages.get(id)).cloned().unwrap_or_default();
             let top = corner.y + place as f32 * 78.0;
             let right = corner.x + width;
-            let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
+            let words = sm(MUTED).lay(&painter, &crate::reply::split(&text).1, width * 0.8 - 26.0);
             let size = vec2(words.size().x + 26.0, 38.0);
             let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
             theme::outline(&painter, bubble, 16.0, tint(MUTED, 0.4));

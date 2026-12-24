@@ -53,14 +53,7 @@ impl App {
         let Some(project) = self.project_id() else { return };
 
         let top = area.top();
-        let search = Rect::from_min_size(pos2(8.0, top + 10.0), vec2(180.0, 28.0));
-        let search = ui.interact(search, ui.scope_id().with("search"), Sense::click());
-        let color = if search.hovered() { TEXT } else { MUTED };
-        icons::SEARCH.at(ui.painter(), pos2(16.0, top + 16.0), 16.0, ICON);
-        sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 14.5), "Search");
-        if search.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.open_palette();
-        }
+        self.search_field(ui, top);
         self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
         if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
             self.show_draft();
@@ -81,7 +74,11 @@ impl App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(6.0);
-            self.groups(ui, &project);
+            if self.is_side_searching() {
+                self.search_results(ui, &project);
+            } else {
+                self.groups(ui, &project);
+            }
             ui.add_space(8.0);
         });
     }

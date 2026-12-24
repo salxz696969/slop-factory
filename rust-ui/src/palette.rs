@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::composer::take_shortcut;
 use crate::log::Answer;
 use crate::pages::Sheet;
+use crate::search::Hit;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -28,6 +29,7 @@ enum Run {
     Stop,
     Project(String),
     Thread(String),
+    Message(Hit),
     AddProject,
 }
 
@@ -58,7 +60,7 @@ pub struct IdeaBox {
 }
 
 /// How well the words fit, or nothing when one of them is missing. Lower is better.
-fn rank(text: &str, words: &str) -> Option<usize> {
+pub fn rank(text: &str, words: &str) -> Option<usize> {
     let text = text.to_lowercase();
     let mut sum = 0;
     for word in words.split_whitespace() {
@@ -108,7 +110,7 @@ impl App {
         all
     }
 
-    fn found(&self) -> Vec<(&'static str, Vec<Command>)> {
+    fn found(&mut self) -> Vec<(&'static str, Vec<Command>)> {
         let words = self.palette.text.trim().to_lowercase();
         let mut commands: Vec<(usize, Command)> =
             self.commands().into_iter().filter_map(|it| Some((rank(&it.text, &words)?, it))).collect();
@@ -138,7 +140,30 @@ impl App {
             keys: "",
             run: Run::Thread(it.id.clone()),
         });
-        vec![("Actions", commands), ("Projects", projects.collect()), ("Threads", threads.collect())]
+        let (projects, threads): (Vec<_>, Vec<_>) = (projects.collect(), threads.collect());
+        let typed = self.palette.text.clone();
+        let hits = self.message_hits(&typed);
+        let listed = |thread: &str| threads.iter().any(|it| it.run == Run::Thread(thread.to_owned()));
+        let (phrases, others) = self.shown_hits(hits, listed);
+        let lines = |hits: Vec<Hit>| {
+            let line = |hit: Hit| Command {
+                icon: icons::MESSAGE_SQUARE,
+                text: String::new(),
+                detail: String::new(),
+                keys: "",
+                run: Run::Message(hit),
+            };
+            hits.into_iter().map(line).collect()
+        };
+        let threads =
+            threads.into_iter().filter(|it| !phrases.iter().any(|hit| it.run == Run::Thread(hit.thread.clone())));
+        vec![
+            ("In messages", lines(phrases.clone())),
+            ("Actions", commands),
+            ("Projects", projects),
+            ("Threads", threads.collect()),
+            ("In messages", lines(others)),
+        ]
     }
 
     pub fn palette_window(&mut self, ui: &mut Ui) {
@@ -196,7 +221,8 @@ impl App {
                     let (head, _) = ui.allocate_exact_size(vec2(558.0, 28.0), Sense::hover());
                     xs(MUTED).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 6.0), name);
                     for command in commands {
-                        let (row, response) = ui.allocate_exact_size(vec2(556.0, 32.0), Sense::click());
+                        let height = if matches!(command.run, Run::Message(_)) { 48.0 } else { 32.0 };
+                        let (row, response) = ui.allocate_exact_size(vec2(556.0, height), Sense::click());
                         let chosen = number == self.palette.place;
                         if chosen {
                             theme::fill(ui.painter(), row, 8.0, tint(TEXT, 0.08));
@@ -207,7 +233,10 @@ impl App {
                         if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                             self.palette.place = number;
                         }
-                        command_line(ui, row, command);
+                        match &command.run {
+                            Run::Message(hit) => self.hit_line(ui, row, hit),
+                            _ => command_line(ui, row, command),
+                        }
                         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (chosen && enter) {
                             run = Some(command.run.clone());
                         }
@@ -216,7 +245,11 @@ impl App {
                 }
                 if number == 0 {
                     let (row, _) = ui.allocate_exact_size(vec2(556.0, 60.0), Sense::hover());
-                    sm(MUTED).at(ui.painter(), row.min + vec2(8.0, 20.0), "Nothing found.");
+                    sm(MUTED).at(
+                        ui.painter(),
+                        row.min + vec2(8.0, 20.0),
+                        if self.searching() { "Searching…" } else { "Nothing found." },
+                    );
                 }
             });
         });
@@ -256,6 +289,7 @@ impl App {
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
             Run::Thread(id) => self.go_to_thread(&id),
+            Run::Message(hit) => self.open_hit(&hit),
         }
     }
 
