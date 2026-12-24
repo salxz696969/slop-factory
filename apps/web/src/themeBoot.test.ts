@@ -97,32 +97,13 @@ function runBootScript(options: {
   };
 }
 
-function runtimeResolvedAppearance(
-  storage: Record<string, string>,
-  prefersDark: boolean,
-): "light" | "dark" {
-  vi.stubGlobal("window", {
-    localStorage: { getItem: (key: string) => storage[key] ?? null },
-    matchMedia: () => ({ matches: prefersDark }),
-  });
+function runtimeResolvedAppearance(storage: Record<string, string>): "light" | "dark" {
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => storage[key] ?? null } });
   invalidateCustomThemes();
   try {
     const raw = storage[THEME_STORAGE_KEY] ?? null;
     const theme = raw !== null && isKnownThemePreference(raw) ? raw : "system";
-    const followRaw = storage[THEME_FOLLOW_SYSTEM_STORAGE_KEY] ?? null;
-    const appearanceRaw = storage[THEME_APPEARANCE_MODE_STORAGE_KEY] ?? null;
-    const appearanceMode =
-      appearanceRaw === "light" || appearanceRaw === "dark" || appearanceRaw === "system"
-        ? appearanceRaw
-        : followRaw === "true"
-          ? "system"
-          : followRaw === "false"
-            ? null
-            : theme === "system"
-              ? "system"
-              : null;
-    const followSystem = appearanceMode === "system";
-    return resolveThemeAppearance(theme, prefersDark, followSystem, appearanceMode ?? undefined);
+    return resolveThemeAppearance(theme, true, false, "dark");
   } finally {
     vi.unstubAllGlobals();
     invalidateCustomThemes();
@@ -183,9 +164,9 @@ describe("index.html boot script", () => {
       prefersDark: false,
     },
     {
-      name: "follow-system off keeps an explicit light preference on a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "light", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "false" },
-      prefersDark: true,
+      name: "a saved light choice is ignored on a light OS",
+      storage: { [THEME_STORAGE_KEY]: "light", [THEME_APPEARANCE_MODE_STORAGE_KEY]: "light" },
+      prefersDark: false,
     },
     {
       name: "a bare dark preference stays dark on a light OS",
@@ -196,30 +177,26 @@ describe("index.html boot script", () => {
 
   it.each(parityCases)("matches the runtime appearance: $name", ({ storage, prefersDark }) => {
     const boot = runBootScript({ storage, prefersDark });
-    expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
+    expect(boot.isDark).toBe(true);
+    expect(runtimeResolvedAppearance(storage)).toBe("dark");
   });
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {
     for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
       expect(theme.appearance).toBe("light");
-      for (const mode of ["light", "dark"] as const) {
-        const colors = getThemeColorsForMode(theme, mode);
-        expect(colors).not.toBeNull();
-        const boot = runBootScript({
-          storage: {
-            [THEME_STORAGE_KEY]: theme.id,
-            [THEME_APPEARANCE_MODE_STORAGE_KEY]: mode,
-          },
-          prefersDark: mode === "dark",
-        });
-        expect(boot.themeId).toBe(theme.id);
-        expect(boot.isDark).toBe(mode === "dark");
-        expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
-        expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
-        expect(boot.bootVariables["--boot-accent"]).toBe(colors!.accent);
-        expect(boot.backgroundColor).toBe(colors!.chrome);
-        expect(boot.metaContent).toBe(colors!.chrome);
-      }
+      const colors = getThemeColorsForMode(theme, "dark");
+      expect(colors).not.toBeNull();
+      const boot = runBootScript({
+        storage: { [THEME_STORAGE_KEY]: theme.id },
+        prefersDark: false,
+      });
+      expect(boot.themeId).toBe(theme.id);
+      expect(boot.isDark).toBe(true);
+      expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
+      expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
+      expect(boot.bootVariables["--boot-accent"]).toBe(colors!.accent);
+      expect(boot.backgroundColor).toBe(colors!.chrome);
+      expect(boot.metaContent).toBe(colors!.chrome);
     }
   });
 });

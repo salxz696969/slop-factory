@@ -26,7 +26,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
   useEffect(() => {
     const stop = [
       installChatRouteCommands(router, m),
-      installCommandPaletteCommands(router, { messages: m }),
+      installCommandPaletteCommands(router),
       startBackgroundThreadAnnouncements(appAtomRegistry, router, m),
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),

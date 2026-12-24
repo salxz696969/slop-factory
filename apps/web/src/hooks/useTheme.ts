@@ -18,7 +18,6 @@ import {
   subscribeToThemePreview,
   THEME_PREVIEW_ID,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
-  THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   THEME_HALVES_STORAGE_KEY,
   ThemePreference,
   type ThemeAppearance,
@@ -30,7 +29,6 @@ type Theme = ThemePreference;
 type ThemeSnapshot = {
   theme: Theme;
   resolvedTheme: ThemeAppearance;
-  systemDark: boolean;
   followSystem: boolean;
   appearanceMode: ThemePreferenceMode;
   themeHalves: ThemeHalves | null;
@@ -39,13 +37,11 @@ type ThemeSnapshot = {
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "t3code:theme";
-const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
-  resolvedTheme: "light",
-  systemDark: false,
-  followSystem: true,
-  appearanceMode: "system",
+  resolvedTheme: "dark",
+  followSystem: false,
+  appearanceMode: "dark",
   themeHalves: null,
 };
 
@@ -134,47 +130,9 @@ function emitChange() {
   for (const listener of listeners) listener();
 }
 
-function getSystemDark() {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(MEDIA_QUERY).matches
-  );
-}
-
-function readStoredFollowSystem(theme: Theme, onReadFailure?: () => void): boolean {
-  if (typeof window === "undefined") return theme === "system";
-
-  try {
-    const raw = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-  } catch {
-    onReadFailure?.();
-  }
-
-  return theme === "system";
-}
-
-function isThemePreferenceMode(value: string | null): value is ThemePreferenceMode {
-  return value === "light" || value === "dark" || value === "system";
-}
-
-export function readAppearanceModePreference(
-  theme: Theme,
-  onReadFailure?: () => void,
-): ThemePreferenceMode {
-  if (typeof window !== "undefined") {
-    try {
-      const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
-      if (isThemePreferenceMode(raw)) return raw;
-    } catch {
-      onReadFailure?.();
-    }
-  }
-
-  if (readStoredFollowSystem(theme, onReadFailure)) return "system";
-  return getThemePreferenceMode(theme) ?? "light";
+/** Slop Factory is dark only, so a saved light or system choice is ignored. */
+export function readAppearanceModePreference(_theme: Theme): ThemePreferenceMode {
+  return "dark";
 }
 
 function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): void {
@@ -414,14 +372,13 @@ function readSnapshot({
   onReadFailure,
   theme = getStored(onReadFailure),
 }: { onReadFailure?: () => void; theme?: Theme } = {}): ThemeSnapshot {
-  const appearanceMode = readAppearanceModePreference(theme, onReadFailure);
+  const appearanceMode = readAppearanceModePreference(theme);
   const followSystem = appearanceMode === "system";
-  const systemDark = followSystem ? getSystemDark() : false;
   const themeHalves = readStoredThemeHalves(onReadFailure);
 
   const resolvedTheme = resolveThemeAppearance(
     theme,
-    systemDark,
+    true,
     followSystem,
     appearanceMode,
     themeHalves,
@@ -430,7 +387,6 @@ function readSnapshot({
     lastSnapshot &&
     lastSnapshot.theme === theme &&
     lastSnapshot.resolvedTheme === resolvedTheme &&
-    lastSnapshot.systemDark === systemDark &&
     lastSnapshot.followSystem === followSystem &&
     lastSnapshot.appearanceMode === appearanceMode &&
     themeHalvesSignature(lastSnapshot.themeHalves) === themeHalvesSignature(themeHalves)
@@ -438,7 +394,7 @@ function readSnapshot({
     return lastSnapshot;
   }
 
-  lastSnapshot = { theme, resolvedTheme, systemDark, followSystem, appearanceMode, themeHalves };
+  lastSnapshot = { theme, resolvedTheme, followSystem, appearanceMode, themeHalves };
   return lastSnapshot;
 }
 
@@ -446,18 +402,8 @@ function getServerSnapshot() {
   return DEFAULT_THEME_SNAPSHOT;
 }
 
-function handleSystemAppearanceChange() {
-  applyTheme(readSnapshot(), { suppressTransitions: true });
-  emitChange();
-}
-
 function handleStorageChange(e: StorageEvent) {
-  if (
-    e.key === STORAGE_KEY ||
-    e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY ||
-    e.key === THEME_APPEARANCE_MODE_STORAGE_KEY ||
-    e.key === THEME_HALVES_STORAGE_KEY
-  ) {
+  if (e.key === STORAGE_KEY || e.key === THEME_HALVES_STORAGE_KEY) {
     applyTheme(readSnapshot(), { suppressTransitions: true });
     emitChange();
   } else if (e.key === CUSTOM_THEMES_STORAGE_KEY || e.key === null) {
@@ -475,11 +421,8 @@ function subscribe(listener: () => void): () => void {
   listeners.push(listener);
 
   if (!removeWindowListeners) {
-    const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
-    mq?.addEventListener("change", handleSystemAppearanceChange);
     window.addEventListener("storage", handleStorageChange);
     removeWindowListeners = () => {
-      mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
     };
     // Changes made while nothing listened (e.g. since first paint) fired no event.

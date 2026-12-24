@@ -1,5 +1,4 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg, mSource, select, type M } from "gt-react";
 
 import {
   dispatchCommandPalette,
@@ -7,9 +6,6 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
-import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
-import { toastManager } from "../components/ui/toast";
-import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -39,14 +35,13 @@ const toggleOverlay =
   };
 
 /**
- * Palette, appearance and usage shortcuts. They read the route, panels and theme
- * when the key is pressed, and are live only while the palette is mounted.
+ * Palette and usage shortcuts. They read the route and panels when the key is
+ * pressed, and are live only while the palette is mounted.
  */
 export function installCommandPaletteCommands(
   router: AnyRouter,
-  options: Pick<CommandScopeOptions, "keybindings"> & { messages?: M } = {},
+  options: Pick<CommandScopeOptions, "keybindings"> = {},
 ): () => void {
-  const m = options.messages ?? mSource;
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
 
   // A child search (files, contents) goes back to the palette on Escape before
@@ -69,31 +64,6 @@ export function installCommandPaletteCommands(
 
   const disposeCommands = registerCommands(
     {
-      "appearance.cycle": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        const { appearanceMode } = getThemeSnapshot();
-        const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
-        const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
-        if (!setAppearanceMode(nextMode)) {
-          notifyThemeSaveFailure(m);
-          return;
-        }
-        toastManager.add({
-          id: "appearance-cycle",
-          title: m(
-            msg`${select(
-              { mode: nextMode },
-              {
-                system: "Appearance: System",
-                light: "Appearance: Light",
-                other: "Appearance: Dark",
-              },
-            )}`,
-          ),
-          timeout: 1500,
-        });
-      },
       "usage.open": (event) => {
         consume(event);
         if (event.repeat) return;
