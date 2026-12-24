@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::bar::menu_item;
 use crate::composer::take_shortcut;
+use crate::stored::Stored;
 use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,26 +15,36 @@ struct Extra {
     app: Arc<Mutex<App>>,
 }
 
+/// Windows that were closed in so short a time were closed as one, so they come back together.
+const TOGETHER: i64 = 120_000;
+
 /// All windows. The first one is that of the program; it lives as long as any of them.
 pub struct Windows {
     main: App,
     extras: Vec<Extra>,
     /// How many were opened, so that no name is used again.
     count: u64,
+    /// What closed windows showed, and when they were closed.
+    closed: Vec<(i64, Stored)>,
+    /// The windows of the last time are open again.
+    restored: bool,
+    noted: i64,
 }
 
 impl Windows {
     pub fn new(main: App) -> Self {
-        Windows { main, extras: Vec::new(), count: 0 }
+        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0 }
     }
 
     fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
         self.count += 1;
         let id = ViewportId::from_hash_of(("window", self.count));
-        let size = near.map_or(vec2(1200.0, 800.0), |near| near.size());
+        let last = app.stored.window;
+        let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
         let mut builder = ViewportBuilder::default()
             .with_title("Slop Factory")
             .with_inner_size(size)
+            .with_maximized(last.is_some_and(|(_, full)| full))
             .with_min_inner_size([480.0, 320.0]);
         if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
@@ -49,6 +60,7 @@ impl Windows {
         let place = ctx.input_for(extra.id, |input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
         let mut other = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
         self.main.change_places(&mut other);
+        self.closed.push((self.main.now, other.stored.as_other()));
         other.leave();
         if let Some((outer, inner)) = place {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min));
@@ -58,8 +70,40 @@ impl Windows {
     }
 }
 
+impl Windows {
+    /// Opens the windows of the last time, once the first one is signed in.
+    fn restore(&mut self, ctx: &egui::Context) {
+        if self.restored || !self.main.connected {
+            return;
+        }
+        self.restored = true;
+        let mut near = ctx.input(|input| input.viewport().outer_rect);
+        for mut stored in std::mem::take(&mut self.main.stored.others) {
+            stored.sessions.clone_from(&self.main.stored.sessions);
+            stored.started = true;
+            let app = App::with(ctx, stored, self.main.address.clone());
+            self.open(ctx, app, near);
+            near = near.map(|near| near.translate(vec2(32.0, 32.0)));
+        }
+    }
+
+    /// Notes which windows are open, for the next start.
+    fn note(&mut self) {
+        if !self.restored {
+            return;
+        }
+        let now = self.main.now;
+        self.closed.retain(|(at, _)| now - at < TOGETHER);
+        let open =
+            self.extras.iter().map(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).stored.as_other());
+        self.main.stored.others = open.chain(self.closed.iter().map(|(_, stored)| stored.clone())).collect();
+        self.noted = now;
+    }
+}
+
 impl eframe::App for Windows {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.note();
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
         }
@@ -70,6 +114,10 @@ impl eframe::App for Windows {
         let ctx = ui.ctx().clone();
         if !self.extras.is_empty() && ctx.input(|input| input.viewport().close_requested()) {
             self.close_main(&ctx);
+        }
+        self.restore(&ctx);
+        if self.main.now - self.noted > 1_000 {
+            self.note();
         }
         self.main.window(ui);
         let new = std::mem::take(&mut self.main.wanted_windows);
@@ -85,14 +133,17 @@ impl eframe::App for Windows {
             }
             if app.closed {
                 app.leave();
-                closed.push(std::mem::take(&mut app.stored.drafts));
+                closed.push(app.stored.as_other());
                 return false;
             }
             true
         });
         // What was typed in a closed window and not sent is still there in the first one.
-        for (thread, text) in closed.into_iter().flatten() {
-            self.main.stored.drafts.entry(thread).or_insert(text);
+        for mut stored in closed {
+            for (thread, text) in std::mem::take(&mut stored.drafts) {
+                self.main.stored.drafts.entry(thread).or_insert(text);
+            }
+            self.closed.push((self.main.now, stored));
         }
         for app in wanted {
             self.open(&ctx, app, near);

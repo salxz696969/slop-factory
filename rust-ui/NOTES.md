@@ -105,7 +105,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Terminals are tabs, not split side by side. Programs do not get the mouse.
+- Programs in a terminal do not get the mouse.
 - No moving light over the words of a running step.
 - Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
   so far, and the window says so.
@@ -114,7 +114,6 @@ deleted. The tool above was written after that; it refuses to start when it find
   accounts, no list of models, no shortcuts.
 - The usage page has limits, no costs and tokens.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
-- Extra windows do not come back at the next start; the last one that was closed does. The web app keeps all.
 - No in-app browser: its tab says so.
 
 ## Speed

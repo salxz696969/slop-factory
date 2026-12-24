@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stored {
     /// The session with each server, by its address. Whoever reads this can use the server.
@@ -37,6 +37,9 @@ pub struct Stored {
     pub terminals: BTreeMap<String, Vec<crate::panes::Group>>,
     /// The size of the window, and whether it filled the screen.
     pub window: Option<([f32; 2], bool)>,
+    /// The other windows that were open, to open them again. They have no sessions of their own here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Stored>,
     #[serde(skip)]
     pub file: PathBuf,
     #[serde(skip)]
@@ -57,6 +60,18 @@ impl Stored {
             chat_width: self.chat_width,
             split_changes: self.split_changes,
             ..Stored::default()
+        }
+    }
+
+    /// This window as the file of the first one remembers it.
+    pub fn as_other(&self) -> Stored {
+        Stored {
+            sessions: BTreeMap::new(),
+            others: Vec::new(),
+            file: PathBuf::new(),
+            written: String::new(),
+            saved_at: 0,
+            ..self.clone()
         }
     }
 
