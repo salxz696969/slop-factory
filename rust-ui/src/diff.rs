@@ -1,5 +1,7 @@
 //! Reads the changes that git writes down.
 
+use std::ops::Range;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Same,
@@ -9,8 +11,8 @@ pub enum Kind {
 
 #[derive(Debug, PartialEq)]
 pub enum Line {
-    /// Its number before and after the change, and where its text is in the source.
-    Text { kind: Kind, old: u32, new: u32, text: String },
+    /// Its number before and after the change, its text, and which of its letters are different.
+    Text { kind: Kind, old: u32, new: u32, text: String, marks: Vec<Range<usize>> },
     /// Lines left out between two places.
     Gap(String),
 }
@@ -33,6 +35,8 @@ pub struct File {
     pub removed: usize,
     pub binary: bool,
     pub lines: Vec<Line>,
+    /// How many letters the longest line has.
+    pub widest: usize,
 }
 
 /// A path as git writes it: in quotes with escapes when it has unusual letters.
@@ -137,7 +141,9 @@ pub fn read(diff: &str) -> Vec<File> {
             Some(_) => (Kind::Same, line.get(1..).unwrap_or_default()),
             None => (Kind::Same, ""),
         };
-        file.lines.push(Line::Text { kind, old, new, text: text.trim_end_matches('\r').to_owned() });
+        let text = text.trim_end_matches('\r').replace('\t', "    ");
+        file.widest = file.widest.max(text.chars().count());
+        file.lines.push(Line::Text { kind, old, new, text, marks: Vec::new() });
         if kind != Kind::Added {
             old += 1;
             old_left = old_left.saturating_sub(1);
@@ -152,7 +158,112 @@ pub fn read(diff: &str) -> Vec<File> {
             Kind::Same => {}
         }
     }
+    for file in &mut files {
+        mark_words(&mut file.lines);
+    }
     files
+}
+
+/// Words, spaces and single signs.
+fn words(text: &str) -> Vec<&str> {
+    let sort = |letter: char| if letter.is_alphanumeric() || letter == '_' { 1 } else { u8::from(letter == ' ') * 2 };
+    let mut words = Vec::new();
+    let mut start = 0;
+    let mut before = None;
+    for (place, letter) in text.char_indices() {
+        let now = sort(letter);
+        if place > start && (before != Some(now) || now == 0) {
+            words.push(&text[start..place]);
+            start = place;
+        }
+        before = Some(now);
+    }
+    if start < text.len() {
+        words.push(&text[start..]);
+    }
+    words
+}
+
+/// Which letters of two lines are different. Nothing if the lines have little in common, because
+/// then every word would be marked.
+fn compare(old: &str, new: &str) -> Option<[Vec<Range<usize>>; 2]> {
+    let (old, new) = (words(old), words(new));
+    if old.len() > 300 || new.len() > 300 {
+        return None;
+    }
+    // The longest row of words that both lines have, from each place to the end.
+    let wide = new.len() + 1;
+    let mut longest = vec![0u16; (old.len() + 1) * wide];
+    for a in (0..old.len()).rev() {
+        for b in (0..new.len()).rev() {
+            longest[a * wide + b] = if old[a] == new[b] {
+                longest[(a + 1) * wide + b + 1] + 1
+            } else {
+                longest[(a + 1) * wide + b].max(longest[a * wide + b + 1])
+            };
+        }
+    }
+    let (mut a, mut b) = (0, 0);
+    let mut kept = [vec![false; old.len()], vec![false; new.len()]];
+    let mut same = 0;
+    while a < old.len() && b < new.len() {
+        if old[a] == new[b] {
+            (kept[0][a], kept[1][b]) = (true, true);
+            same += if old[a].trim().is_empty() { 0 } else { old[a].chars().count() };
+            (a, b) = (a + 1, b + 1);
+        } else if longest[(a + 1) * wide + b] >= longest[a * wide + b + 1] {
+            a += 1;
+        } else {
+            b += 1;
+        }
+    }
+    let letters = |words: &[&str]| {
+        words.iter().filter(|word| !word.trim().is_empty()).map(|word| word.chars().count()).sum::<usize>()
+    };
+    if same * 3 < letters(&old).max(letters(&new)) {
+        return None;
+    }
+    let ranges = |words: &[&str], kept: &[bool]| {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut at = 0;
+        for (word, kept) in words.iter().zip(kept) {
+            let end = at + word.chars().count();
+            match ranges.last_mut() {
+                _ if *kept => {}
+                Some(last) if last.end == at => last.end = end,
+                _ => ranges.push(at..end),
+            }
+            at = end;
+        }
+        ranges
+    };
+    Some([ranges(&old, &kept[0]), ranges(&new, &kept[1])])
+}
+
+/// Removed lines with as many added lines after them are the same lines, changed.
+fn mark_words(lines: &mut [Line]) {
+    let kind = |line: Option<&Line>| match line {
+        Some(Line::Text { kind, .. }) => Some(*kind),
+        _ => None,
+    };
+    let mut at = 0;
+    while at < lines.len() {
+        let removed = lines[at..].iter().take_while(|line| kind(Some(line)) == Some(Kind::Removed)).count();
+        let after = at + removed;
+        let added = lines[after..].iter().take_while(|line| kind(Some(line)) == Some(Kind::Added)).count();
+        if removed > 0 && removed == added {
+            let (before, now) = lines[at..after + added].split_at_mut(removed);
+            for (before, now) in before.iter_mut().zip(now) {
+                if let (Line::Text { text: old, marks: gone, .. }, Line::Text { text: new, marks: come, .. }) =
+                    (before, now)
+                    && let Some(marks) = compare(old, new)
+                {
+                    [*gone, *come] = marks;
+                }
+            }
+        }
+        at = after + added.max(usize::from(removed + added == 0));
+    }
 }
 
 #[cfg(test)]
@@ -167,10 +278,19 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert_eq!((files[0].path.as_str(), files[0].added, files[0].removed), ("src/add.ts", 2, 1));
         assert_eq!(files[0].lines[0], Line::Gap("2 unmodified lines".into()));
-        let added = Line::Text { kind: Kind::Added, old: 5, new: 5, text: "--- not a header".into() };
+        let added =
+            Line::Text { kind: Kind::Added, old: 5, new: 5, text: "--- not a header".into(), marks: Vec::new() };
         assert_eq!(files[0].lines[4], added);
         assert_eq!((files[1].change, files[1].added), (Change::New, 1));
         assert!(files[2].binary && files[2].path == "a.png");
+    }
+
+    #[test]
+    fn changed_words_are_marked() {
+        let marks = compare("let count = 5;", "let total = 5;").unwrap();
+        assert_eq!(marks, [vec![4..9], vec![4..9]]);
+        assert_eq!(compare("é = a", "é = a + b").unwrap()[1], [5..9]);
+        assert!(compare("return x", "while other { }").is_none());
     }
 
     #[test]

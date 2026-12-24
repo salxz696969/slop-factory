@@ -94,8 +94,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Files cannot be edited. Changes have no two columns, no words marked
-  inside a line and no comments.
+- Files cannot be edited. Changes have no two columns and no comments.
 - Terminals are tabs, not split side by side. Programs do not get the mouse.
 - No moving light over the words of a running step, no small map of the turns at the left edge, no fade
   at the end of a shortened message, no going back to an earlier message, no side chats.
@@ -128,4 +127,4 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
 ## Next
 
 The list of the job is done in a first form. What is left is under "Known differences", the most useful
-first: words marked inside changed lines, side chats, going back to an earlier message.
+first: side chats, going back to an earlier message.

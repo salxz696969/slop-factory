@@ -587,12 +587,18 @@ impl App {
 
         let base = sm(TEXT).size(13.0, CODE_LINE).mono();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        egui::ScrollArea::vertical().id_salt("changes").auto_shrink(false).show_viewport(&mut inside, |ui, _| {
+        let shown = files.iter().filter(|file| self.viewers.open_changes.contains(&file.path));
+        let letter =
+            painter.layout_job(egui::text::LayoutJob::single_section("m".repeat(20), base.format())).size().x / 20.0;
+        let widest = shown.map(|file| file.widest).max().unwrap_or(0) as f32 * letter + 60.0;
+        egui::ScrollArea::both().id_salt("changes").auto_shrink(false).show_viewport(&mut inside, |ui, _| {
             let corner = ui.max_rect().min;
+            // The names and numbers stay when the text is scrolled sideways.
+            let side = ui.clip_rect().left().max(corner.x);
             let width = area.width();
             let mut y = corner.y;
             for file in files {
-                let head = Rect::from_min_size(pos2(corner.x, y), vec2(width, 32.0));
+                let head = Rect::from_min_size(pos2(side, y), vec2(width, 32.0));
                 let open = self.viewers.open_changes.contains(&file.path);
                 if ui.is_rect_visible(head) {
                     let response = ui.interact(head, ui.scope_id().with(("change", &file.path)), Sense::click());
@@ -611,15 +617,18 @@ impl App {
                 }
                 let kind = file.path.rsplit(['.', '/']).next().unwrap_or_default();
                 for (number, line) in file.lines.iter().enumerate() {
-                    let row = Rect::from_min_size(pos2(corner.x, y), vec2(width, CODE_LINE));
+                    let row = Rect::from_min_size(pos2(side, y), vec2(width, CODE_LINE));
                     if ui.is_rect_visible(row) {
-                        change_line(ui, row, line, kind, base, ui.scope_id().with((&file.path, number)));
+                        change_line(ui, row, corner.x, line, kind, base, ui.scope_id().with((&file.path, number)));
                     }
                     y += CODE_LINE;
                 }
                 y += 8.0;
             }
-            ui.allocate_rect(Rect::from_min_max(corner, pos2(corner.x + width - 12.0, y + 16.0)), Sense::hover());
+            ui.allocate_rect(
+                Rect::from_min_max(corner, pos2(corner.x + (width - 12.0).max(widest), y + 16.0)),
+                Sense::hover(),
+            );
         });
         if fold {
             let all: BTreeSet<String> = files.iter().map(|file| file.path.clone()).collect();
@@ -665,10 +674,11 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
     look(ERROR_TEXT).at(painter, pos2(head.right() - 32.0, head.top() + 8.0), &format!("-{}", file.removed));
 }
 
-fn change_line(ui: &mut Ui, row: Rect, line: &Line, kind: &str, base: Type, id: egui::Id) {
+/// One line of a change. `left` is where its text begins, which moves when it is scrolled sideways.
+fn change_line(ui: &mut Ui, row: Rect, left: f32, line: &Line, kind: &str, base: Type, id: egui::Id) {
     let painter = ui.painter().clone();
-    let (what, old, new, text) = match line {
-        Line::Text { kind, old, new, text } => (*kind, *old, *new, text),
+    let (what, old, new, text, marks) = match line {
+        Line::Text { kind, old, new, text, marks } => (*kind, *old, *new, text, marks),
         Line::Gap(words) => {
             theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::CONTROL);
             xs(MUTED).size(11.0, 16.0).at(&painter, row.min + vec2(48.0, 2.0), words);
@@ -686,11 +696,16 @@ fn change_line(ui: &mut Ui, row: Rect, line: &Line, kind: &str, base: Type, id: 
     }
     let label = Type { color: mark.unwrap_or(tint(MUTED, 0.9)), ..base }.lay(&painter, &number.to_string(), 80.0);
     painter.galley(pos2(row.left() + 23.0 - label.size().x.min(20.0), row.top()), label, MUTED);
-    let text = text.replace('\t', "    ");
-    let galley = painter.layout_job(code_line(&text, &(0..text.len()), &highlight::colors(&text, kind), base));
+    let galley = painter.layout_job(code_line(text, &(0..text.len()), &highlight::colors(text, kind), base));
     let clip = ui.clip_rect();
     ui.set_clip_rect(clip.intersect(row.with_min_x(row.left() + 32.0)));
-    crate::markdown::text(ui, row.min + vec2(41.0, 0.0), &galley, &[], id);
+    let start = pos2(left + 41.0, row.top());
+    for marked in marks {
+        let x = |letter: usize| start.x + galley.pos_from_cursor(egui::text::CCursor::new(letter)).min.x;
+        let place = Rect::from_min_max(pos2(x(marked.start), row.top() + 1.0), pos2(x(marked.end), row.bottom() - 1.0));
+        theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(TEXT), 0.25));
+    }
+    crate::markdown::text(ui, start, &galley, &[], id);
     ui.set_clip_rect(clip);
 }
 
