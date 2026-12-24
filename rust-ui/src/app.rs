@@ -1,8 +1,10 @@
 //! The state of the window, and what connects its parts to the server.
 
 use crate::client::{self, Client, Event};
-use crate::model::{Conversation, ModelSelection, Shell, Thread};
+use crate::composer::Composer;
+use crate::model::{Conversation, Shell, Thread};
 use crate::stored::Stored;
+use crate::timeline::Timeline;
 use crate::{Options, clock, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
@@ -21,6 +23,10 @@ pub enum Topic {
     Laptop,
     Host,
     Thread(String),
+    /// One entry of the open thread with all that it holds.
+    Item(String),
+    /// A new thread, with the text of its first message.
+    Launch(String),
     /// Something the person did. A failure must be said.
     Action(&'static str),
 }
@@ -78,7 +84,11 @@ pub struct App {
     pub open: Option<String>,
     stream: Option<u64>,
     pub conversation: Conversation,
+    pub timeline: Timeline,
+    pub composer: Composer,
     pub all_done: bool,
+    /// What the message box took of the height in the last picture.
+    room: f32,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
     pub now: i64,
@@ -107,11 +117,15 @@ impl App {
             open: None,
             stream: None,
             conversation: Conversation::default(),
+            timeline: Timeline::default(),
+            composer: Composer::default(),
             all_done: false,
+            room: 136.0,
             notice: None,
             stored,
             now: clock::now(),
         };
+        app.composer.focus = true;
         if client::read_link(&options.server).is_some() {
             app.sign_in();
         } else if let Some(cookie) = app.stored.sessions.get(&app.address).cloned() {
@@ -248,6 +262,10 @@ impl App {
                     cpu: answer["cpuUtilization"].as_f64(),
                 };
             }
+            (Some(Topic::Item(item)), outcome) => {
+                self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
+            }
+            (Some(Topic::Launch(text)), outcome) => self.launched(text, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
                 self.stream = None;
@@ -304,6 +322,8 @@ impl App {
         }
         self.open = Some(id.to_owned());
         self.conversation = Conversation::default();
+        self.timeline = Timeline::default();
+        self.composer.focus = true;
         if let Some(thread) = self.shell.threads.get(id) {
             self.stored.open.insert(thread.project_id.clone(), id.to_owned());
         }
@@ -315,6 +335,8 @@ impl App {
     pub fn show_draft(&mut self) {
         self.open = None;
         self.conversation = Conversation::default();
+        self.timeline = Timeline::default();
+        self.composer.focus = true;
         if let Some(project) = self.project_id() {
             self.stored.open.remove(&project);
         }
@@ -333,6 +355,13 @@ impl App {
         }
         let visit = json!({ "type": "thread.visit", "threadId": id, "visitedAt": seen, "opened": true });
         self.command("The thread was not marked as read", visit);
+    }
+
+    /// Asks for the output of a tool, which the server leaves out of the conversation.
+    pub fn ask_for_item(&mut self, item: &str) {
+        let Some(thread) = self.open.clone() else { return };
+        let payload = json!({ "threadId": thread, "itemId": item });
+        self.ask("orchestration.getTurnItem", payload, Topic::Item(item.to_owned()));
     }
 
     pub fn open_thread(&self) -> Option<&Thread> {
@@ -356,6 +385,22 @@ impl App {
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
         }
+    }
+
+    /// What went wrong, in the lower middle for some seconds.
+    fn show_notice(&mut self, ui: &mut Ui, area: Rect) {
+        let words = match &self.notice {
+            Some((words, _)) => words.clone(),
+            None if !self.connected => "Connecting to the server…".into(),
+            None => return,
+        };
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
+        let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420.0);
+        let size = text.size() + egui::vec2(32.0, 20.0);
+        let rect = Rect::from_min_size(pos2(area.right() - size.x - 16.0, area.top() + 8.0), size);
+        theme::fill(&painter, rect, 12.0, theme::CONTROL);
+        theme::outline(&painter, rect, 12.0, theme::INPUT);
+        painter.galley(rect.min + egui::vec2(16.0, 10.0), text, theme::TEXT);
     }
 
     fn sign_in_page(&mut self, ui: &mut Ui) {
@@ -417,12 +462,18 @@ impl eframe::App for App {
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
-        let (header, _content) = middle.split_top_bottom_at_y(middle.top() + HEADER);
+        let (header, content) = middle.split_top_bottom_at_y(middle.top() + HEADER);
         self.project_bar(ui, top);
         if side > 0.0 {
             self.sidebar(ui, left);
         }
         self.header(ui, header);
+        let box_top = content.bottom() - self.room;
+        if self.open.is_some() {
+            self.timeline(ui, content.with_max_y(box_top));
+        }
+        self.room = self.composer(ui, content);
+        self.show_notice(ui, content);
         self.footer(ui, bottom);
         self.stored.save();
     }
@@ -437,15 +488,4 @@ pub fn new_id() -> String {
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
-}
-
-/// The model a thread or a new thread uses, in the words of the message box.
-pub fn model_name(config: &Config, choice: &ModelSelection) -> String {
-    let models = config.provider(&choice.instance_id).map(|provider| &provider["models"]);
-    let name = models
-        .and_then(Value::as_array)
-        .and_then(|models| models.iter().find(|model| model["slug"] == choice.model.as_str()))
-        .and_then(|model| model["name"].as_str())
-        .unwrap_or(&choice.model);
-    name.trim_start_matches("Claude ").trim_start_matches("GPT-").to_owned()
 }

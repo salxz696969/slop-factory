@@ -1,0 +1,830 @@
+//! The conversation: messages, the work between them and what asks for the person.
+
+use crate::app::App;
+use crate::bar::{icon_button, square};
+use crate::clock;
+use crate::markdown::{self, Document};
+use crate::model::{Conversation, Item, Run};
+use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
+use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+/// The widest a conversation gets.
+pub const COLUMN: f32 = 736.0;
+/// A message of the person that is longer than this starts shortened.
+const LONG: f32 = 206.0;
+
+/// One line or block of the conversation. The numbers are places in the list of entries.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Person(usize),
+    /// Work that is over, folded behind how long it took.
+    Fold {
+        run: String,
+        label: String,
+        open: bool,
+        at: Option<i64>,
+    },
+    /// The run is still going on.
+    Live {
+        since: Option<i64>,
+    },
+    /// Several tool calls in one line.
+    Group {
+        key: String,
+        items: Vec<usize>,
+        open: bool,
+    },
+    /// One tool call, thought or note.
+    Entry {
+        item: usize,
+        inset: bool,
+    },
+    /// What a tool call did, below its line.
+    Detail(usize),
+    Text(usize),
+    /// Copy, fork and reply, with the time. Shows when the pointer is near.
+    Foot {
+        item: usize,
+        stopped: bool,
+    },
+    Failure(usize),
+    /// An agent asks whether it may go on.
+    Approval,
+    /// Messages that wait for their turn.
+    Queue,
+}
+
+/// What the person opened, and what was laid out for the screen.
+#[derive(Default)]
+pub struct Timeline {
+    pub opened: HashSet<String>,
+    documents: HashMap<String, (u64, Document)>,
+    /// Output of tools, by entry, once the server sent it.
+    pub outputs: HashMap<String, Option<Value>>,
+    heights: HashMap<String, f32>,
+    /// Where the pointer was in the last picture, to show the buttons of that message.
+    near: Option<usize>,
+}
+
+fn is_tool(item: &Item) -> bool {
+    matches!(
+        item.kind.as_str(),
+        "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" | "approval_request"
+    ) || (item.kind == "user_input_request" && item.is_running())
+}
+
+/// Records that only the program needs.
+fn is_shown(item: &Item) -> bool {
+    match item.kind.as_str() {
+        "checkpoint" | "run_interrupt_request" | "handoff" => false,
+        // The card of the request says it, with the buttons.
+        "approval_request" => !item.is_running(),
+        "assistant_message" | "reasoning" => !item.text.trim().is_empty(),
+        "command_execution" => !(item.field("input") == "Preparing workspace" && item.status == "completed"),
+        _ => true,
+    }
+}
+
+/// The lines of a conversation, from its entries and what the person opened.
+pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let shown: Vec<usize> = (0..open.items.len()).filter(|place| is_shown(&open.items[*place])).collect();
+    let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);
+    let mut at = 0;
+    while at < shown.len() {
+        let run = open.items[shown[at]].run_id.clone();
+        let mut end = at + 1;
+        while end < shown.len() && open.items[shown[end]].run_id == run {
+            end += 1;
+        }
+        let entries = &shown[at..end];
+        let run = run.and_then(|id| open.runs.get(&id));
+        turn(open, run, newest, entries, opened, &mut rows);
+        at = end;
+    }
+    if open.open_request().is_some_and(|request| request.kind != "user_input") {
+        rows.push(Row::Approval);
+    }
+    if !open.queued().is_empty() {
+        rows.push(Row::Queue);
+    }
+    rows
+}
+
+fn turn(
+    open: &Conversation,
+    run: Option<&Run>,
+    newest: Option<&Run>,
+    entries: &[usize],
+    opened: &HashSet<String>,
+    rows: &mut Vec<Row>,
+) {
+    let item = |place: &usize| &open.items[*place];
+    // A message that still waits for its turn is shown above the message box instead.
+    if run.is_some_and(|run| run.status == "queued") {
+        return;
+    }
+    let start = entries.iter().take_while(|place| item(place).kind == "user_message").count();
+    rows.extend(entries[..start].iter().map(|place| Row::Person(*place)));
+    let rest = &entries[start..];
+    let answer = rest.iter().rposition(|place| item(place).kind == "assistant_message");
+    let Some(run) = run else {
+        work(open, rest, opened, false, rows);
+        rows.extend(answer.map(|place| Row::Foot { item: rest[place], stopped: false }));
+        return;
+    };
+    if run.is_live() {
+        rows.push(Row::Live { since: run.started_at.or(run.requested_at) });
+        work(open, rest, opened, false, rows);
+        return;
+    }
+    let stopped = rest.iter().any(|place| item(place).kind == "run_interrupt_result");
+    let is_newest = newest.is_some_and(|newest| newest.id == run.id);
+    // A stopped run stays open until a newer one starts.
+    let folds = !(stopped && is_newest);
+    let split = answer.unwrap_or(rest.len());
+    let stays = |place: &usize| matches!(item(place).kind.as_str(), "error" | "system_notice" | "run_interrupt_result");
+    let hidden: Vec<usize> = rest[..split].iter().filter(|place| !stays(place)).copied().collect();
+    if folds && !hidden.is_empty() {
+        let took = match (run.started_at.or(run.requested_at), run.completed_at) {
+            (Some(start), Some(end)) => clock::took(end - start),
+            _ => String::new(),
+        };
+        let label = match (stopped || matches!(run.status.as_str(), "interrupted" | "cancelled"), took.is_empty()) {
+            (true, false) => format!("You stopped after {took}"),
+            (true, true) => "You stopped this response".into(),
+            (false, false) => format!("Worked for {took}"),
+            (false, true) => "Worked".into(),
+        };
+        let is_open = opened.contains(&run.id);
+        rows.push(Row::Fold { run: run.id.clone(), label, open: is_open, at: run.requested_at });
+        if is_open {
+            work(open, &hidden, opened, false, rows);
+        }
+        let kept: Vec<usize> = rest[..split].iter().filter(|place| stays(place)).copied().collect();
+        work(open, &kept, opened, false, rows);
+        work(open, &rest[split..], opened, false, rows);
+    } else {
+        work(open, rest, opened, false, rows);
+    }
+    if let Some(place) = answer {
+        rows.push(Row::Foot { item: rest[place], stopped });
+    }
+}
+
+fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset: bool, rows: &mut Vec<Row>) {
+    let mut at = 0;
+    while at < entries.len() {
+        let place = entries[at];
+        let item = &open.items[place];
+        if is_tool(item) {
+            let mut end = at + 1;
+            while end < entries.len() && is_tool(&open.items[entries[end]]) {
+                end += 1;
+            }
+            let calls = &entries[at..end];
+            at = end;
+            // The last call of a running reply stands alone, so that it can be followed.
+            let running = calls.iter().rposition(|place| open.items[*place].is_running());
+            if calls.len() > 1 && running.is_none() {
+                let key = format!("group:{}", item.id);
+                let is_open = opened.contains(&key);
+                rows.push(Row::Group { key, items: calls.to_vec(), open: is_open });
+                if is_open {
+                    calls.iter().for_each(|place| entry(open, *place, opened, true, rows));
+                }
+            } else {
+                let shown = running.map_or(calls[0], |running| calls[running]);
+                entry(open, shown, opened, inset, rows);
+            }
+            continue;
+        }
+        at += 1;
+        match item.kind.as_str() {
+            "assistant_message" => rows.push(Row::Text(place)),
+            "user_message" => rows.push(Row::Person(place)),
+            "error" => rows.push(Row::Failure(place)),
+            _ => entry(open, place, opened, inset, rows),
+        }
+    }
+}
+
+fn entry(open: &Conversation, item: usize, opened: &HashSet<String>, inset: bool, rows: &mut Vec<Row>) {
+    rows.push(Row::Entry { item, inset });
+    if opened.contains(&open.items[item].id) {
+        rows.push(Row::Detail(item));
+    }
+}
+
+/// The path as the person knows it: from the folder of the project on.
+fn short_path(path: &str, root: &str) -> String {
+    let (path, root) = (path.replace('\\', "/"), root.replace('\\', "/"));
+    let root = root.trim_end_matches('/');
+    match path.strip_prefix(root).filter(|rest| !root.is_empty() && rest.starts_with('/')) {
+        Some(rest) => format!("{}{rest}", root.rsplit('/').next().unwrap_or_default()),
+        None => path,
+    }
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    line.replace("**", "").trim_start_matches(['#', ' ']).to_owned()
+}
+
+/// The words and the picture of one entry.
+fn describe(item: &Item, root: &str) -> (Icon, String) {
+    let status = |done: &str| match item.status.as_str() {
+        "failed" => format!("Failed · {done}"),
+        "declined" => format!("Declined · {done}"),
+        "interrupted" | "cancelled" | "stopped" => format!("Stopped · {done}"),
+        _ if item.is_running() => format!("Running · {done}"),
+        _ => done.to_owned(),
+    };
+    let title = item.title.clone().unwrap_or_default();
+    match item.kind.as_str() {
+        "command_execution" => {
+            let named = item.field("description");
+            let text = if named.is_empty() { first_line(item.field("input")) } else { named.to_owned() };
+            (icons::TERMINAL, status(if text.is_empty() { "Command" } else { &text }))
+        }
+        "file_change" => {
+            let path = short_path(item.field("fileName"), root);
+            let create = item.field("operation") == "create";
+            let words = match (item.status.as_str(), create) {
+                ("failed", true) => "Failed to create",
+                ("failed", false) => "Failed to edit",
+                ("declined", _) => "Declined ·",
+                _ if item.is_running() => {
+                    if create {
+                        "Creating"
+                    } else {
+                        "Editing"
+                    }
+                }
+                (_, true) => "Created",
+                (_, false) => "Edited",
+            };
+            (icons::SQUARE_PEN, format!("{words} {path}"))
+        }
+        "file_search" => (icons::SEARCH, if title.is_empty() { "Searched files".into() } else { title }),
+        "web_search" => (icons::GLOBE, if title.is_empty() { "Searched the web".into() } else { title }),
+        "dynamic_tool" => {
+            let name = item.field("toolName");
+            let text = if !title.is_empty() {
+                &title
+            } else if name.is_empty() {
+                "Tool call"
+            } else {
+                name
+            };
+            let icon = match name {
+                "Read" => icons::EYE,
+                "Grep" | "Glob" => icons::SEARCH,
+                _ => icons::WRENCH,
+            };
+            (icon, status(text))
+        }
+        "subagent" => (icons::BOT, if title.is_empty() { "Subagent".into() } else { title }),
+        "reasoning" => (icons::CLOCK, first_line(&item.text)),
+        "todo_list" => {
+            let steps = item.more.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+            let done = steps.iter().filter(|step| step["status"] == "completed").count();
+            let current = steps.iter().find(|step| step["status"] != "completed");
+            let current = current.and_then(|step| step["text"].as_str().or(step["step"].as_str()));
+            let current = current.map(|text| format!(" · {text}")).unwrap_or_default();
+            (icons::LIST_TODO, format!("Tasks {done}/{}{current}", steps.len()))
+        }
+        "approval_request" => (icons::MESSAGE_CIRCLE, "Approval requested".into()),
+        "user_input_request" => {
+            let question = item.more.get("questions").and_then(|questions| questions[0]["question"].as_str());
+            let text = question.filter(|_| !item.is_running()).unwrap_or("Input requested");
+            (icons::MESSAGE_CIRCLE, text.to_owned())
+        }
+        "run_interrupt_result" => (icons::CIRCLE_STOP, "Run interrupted".into()),
+        "compaction" => (icons::ZAP, if item.is_running() { "Compacting context" } else { "Context compacted" }.into()),
+        "system_notice" => (icons::CIRCLE_ALERT, first_line(item.field("message"))),
+        "proposed_plan" => (icons::CHECK, "Proposed plan".into()),
+        "fork" => (icons::GIT_FORK, "Thread forked".into()),
+        "thread_created" => (icons::ZAP, "Thread created".into()),
+        kind => (icons::ZAP, if title.is_empty() { kind.replace('_', " ") } else { title }),
+    }
+}
+
+/// What the person answered, shown behind the question.
+fn answer_of(item: &Item) -> Option<String> {
+    let answers = item.more.get("questionAnswer")?.get("answers")?.as_object()?;
+    let words = answers.values().map(|answer| match answer {
+        Value::Array(many) => many.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        one => one.as_str().unwrap_or_default().to_owned(),
+    });
+    Some(words.collect::<Vec<_>>().join(" · "))
+}
+
+/// Several tool calls in words, such as `Ran 2 commands and changed 1 file`.
+fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
+    let mut counts: Vec<(&str, HashSet<String>)> = Vec::new();
+    for place in items {
+        let item = &open.items[*place];
+        let mut one = item.id.clone();
+        let action = match item.kind.as_str() {
+            "approval_request" => continue,
+            "command_execution" => "command",
+            "file_change" => {
+                one = item.field("fileName").to_owned();
+                "edit"
+            }
+            "file_search" => "search",
+            "web_search" => "web",
+            _ => match item.field("toolName") {
+                "Read" => "read",
+                "Grep" | "Glob" => "search",
+                _ => "tool",
+            },
+        };
+        match counts.iter_mut().find(|(known, _)| *known == action) {
+            Some((_, found)) => {
+                found.insert(one);
+            }
+            None => counts.push((action, HashSet::from([one]))),
+        }
+    }
+    let icon = match counts.as_slice() {
+        [("command", _)] => icons::TERMINAL,
+        [("edit", _)] => icons::SQUARE_PEN,
+        [("search", _)] => icons::SEARCH,
+        [("web", _)] => icons::GLOBE,
+        [("read", _)] => icons::EYE,
+        _ => icons::HAMMER,
+    };
+    // The two kinds that matter most are named, in the order they came.
+    let rank = |action: &str| ["edit", "command", "web", "search", "read", "tool"].iter().position(|it| *it == action);
+    let mut ranks: Vec<_> = counts.iter().map(|(action, _)| rank(action)).collect();
+    ranks.sort();
+    let limit = ranks.get(1).copied().flatten().unwrap_or(9);
+    let (named, others): (Vec<_>, Vec<_>) = counts.iter().partition(|(action, _)| rank(action).unwrap_or(9) <= limit);
+    let mut parts: Vec<String> = named
+        .iter()
+        .map(|(action, found)| {
+            let count = found.len();
+            let s = if count == 1 { "" } else { "s" };
+            match *action {
+                "command" => format!("Ran {count} command{s}"),
+                "edit" => format!("Changed {count} file{s}"),
+                "read" => format!("Read {count} file{s}"),
+                "search" => format!("Searched code {count} time{s}"),
+                "web" => format!("Searched the web {count} time{s}"),
+                _ => format!("Used {count} tool{s}"),
+            }
+        })
+        .collect();
+    let rest: usize = others.iter().map(|(_, found)| found.len()).sum();
+    if rest > 0 {
+        parts.push(format!("Performed {rest} other action{}", if rest == 1 { "" } else { "s" }));
+    }
+    for part in parts.iter_mut().skip(1) {
+        *part = part[..1].to_lowercase() + &part[1..];
+    }
+    let text = match parts.as_slice() {
+        [] => "Used tools".into(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [first, middle @ .., last] => format!("{first}, {}, and {last}", middle.join(", ")),
+    };
+    (icon, text)
+}
+
+/// The space above a row, by what is before it.
+fn space(before: Option<&Row>, row: &Row) -> f32 {
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(_));
+    let Some(before) = before else { return 24.0 };
+    match (before, row) {
+        (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
+        (Row::Person(_), _) | (_, Row::Person(_)) => 18.25,
+        (Row::Fold { .. } | Row::Live { .. }, row) if is_work(row) => 6.72,
+        (Row::Fold { .. } | Row::Live { .. }, _) => 8.25,
+        (Row::Group { .. }, Row::Entry { inset: true, .. }) => -2.0,
+        (before, row) if is_work(before) && is_work(row) => 0.0,
+        (before, Row::Approval) if is_work(before) => 5.5,
+        (Row::Entry { inset: true, .. }, _) => 7.5,
+        (before, _) if is_work(before) => 9.5,
+        (_, Row::Foot { .. }) => 6.0,
+        (Row::Text(_), Row::Text(_)) => 16.0,
+        _ => 10.7,
+    }
+}
+
+impl App {
+    /// The folder the open thread works in.
+    pub fn root(&self) -> String {
+        let thread = &self.conversation.thread;
+        let project = self.shell.project(&thread.project_id).map(|project| project.workspace_root.clone());
+        thread.worktree_path.clone().or(project).unwrap_or_default()
+    }
+
+    /// The conversation in `area`. Only what is visible is drawn.
+    pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
+        let rows = rows(&self.conversation, &self.timeline.opened);
+        let width = (area.width() - 32.0).min(COLUMN);
+        let left = area.center().x - width / 2.0;
+        let id = self.open.clone().unwrap_or_default();
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let scroll =
+            egui::ScrollArea::vertical().id_salt(("conversation", &id)).auto_shrink(false).stick_to_bottom(true);
+        scroll.show_viewport(&mut inside, |ui, _| {
+            let top = ui.max_rect().top();
+            let mut y = top;
+            let mut near = None;
+            let mut message = None;
+            for (place, row) in rows.iter().enumerate() {
+                let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
+                y += gap;
+                let height = self.height(ui, row, width);
+                let rect = Rect::from_min_size(pos2(left, y), vec2(width, height));
+                match row {
+                    Row::Person(item) => message = Some(*item),
+                    Row::Text(item) => message = Some(*item),
+                    _ => {}
+                }
+                if ui.rect_contains_pointer(rect.expand2(vec2(0.0, gap.max(0.0)))) {
+                    near = match row {
+                        Row::Foot { item, .. } | Row::Person(item) | Row::Text(item) => Some(*item),
+                        _ => message,
+                    };
+                }
+                if ui.is_rect_visible(rect) {
+                    self.draw(ui, row, rect);
+                }
+                y += height;
+            }
+            self.timeline.near = near;
+            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 34.0)), Sense::hover());
+        });
+        if !self.conversation.loaded && self.open.is_some() {
+            let text = sm(MUTED).lay(ui.painter(), "Loading…", 200.0);
+            ui.painter().galley(area.center() - text.size() / 2.0, text, MUTED);
+        }
+    }
+
+    /// Lays a text out if it changed since the last time, and gives its height.
+    fn document(&mut self, ui: &Ui, item: usize, width: f32) -> f32 {
+        let entry = &self.conversation.items[item];
+        let (version, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
+        if *version != entry.version || self.timeline.heights.get(&entry.id) != Some(&width) {
+            document.update(ui.painter(), &entry.text, width);
+            *version = entry.version;
+            self.timeline.heights.insert(entry.id.clone(), width);
+        }
+        document.height
+    }
+
+    fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
+        match row {
+            Row::Person(item) => {
+                let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
+                let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
+                let shown = if text > LONG && !opened { LONG } else { text };
+                shown + 24.0 + 28.0 + self.pictures_height(*item)
+            }
+            Row::Fold { .. } => 35.75,
+            Row::Live { .. } => 37.0,
+            Row::Group { .. } | Row::Entry { .. } => 28.0,
+            Row::Detail(item) => self.detail_text(ui, *item, width).size().y + 24.0,
+            Row::Text(item) => self.document(ui, *item, width - 8.0),
+            Row::Foot { .. } => 24.0,
+            Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
+            Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
+            Row::Failure(item) => 28.0 + self.failure_text(ui, *item, width).size().y,
+        }
+    }
+
+    fn pictures_height(&self, item: usize) -> f32 {
+        let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
+        files.map_or(0.0, |files| files.len() as f32 * 28.0)
+    }
+
+    fn failure_text(&self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
+        let failure = self.conversation.items[item].more.get("failure");
+        let text = failure.and_then(|failure| failure["message"].as_str()).unwrap_or("The agent gave no reason.");
+        body(TEXT).wrap(ui.painter(), text, width - 48.0)
+    }
+
+    /// What is known about a tool call: its command or input, and what came out.
+    fn detail_text(&mut self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
+        let entry = &self.conversation.items[item];
+        let mut text = match entry.kind.as_str() {
+            "command_execution" => format!("$ {}", entry.field("input")),
+            "reasoning" => entry.text.clone(),
+            "todo_list" => {
+                let steps = entry.more.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+                let lines = steps.iter().map(|step| {
+                    let sign = match step["status"].as_str() {
+                        Some("completed") => "✓",
+                        Some("in_progress") => "→",
+                        _ => "·",
+                    };
+                    format!("{sign} {}", step["text"].as_str().or(step["step"].as_str()).unwrap_or_default())
+                });
+                lines.collect::<Vec<_>>().join("\n")
+            }
+            _ => String::new(),
+        };
+        let id = entry.id.clone();
+        let has_more = is_tool(entry);
+        if has_more && !self.timeline.outputs.contains_key(&id) {
+            self.timeline.outputs.insert(id.clone(), None);
+            self.ask_for_item(&id);
+        }
+        match self.timeline.outputs.get(&id) {
+            Some(Some(full)) => {
+                let output = ["output", "aggregatedOutput", "diff", "patch", "result", "input"].iter().find_map(
+                    |name| match full.get(*name)? {
+                        Value::String(text) if *name != "input" || text != entry_input(full) => Some(text.clone()),
+                        Value::Null | Value::String(_) => None,
+                        other => serde_json::to_string_pretty(other).ok(),
+                    },
+                );
+                let output = output.unwrap_or_else(|| "No output".into());
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                // More than this is read in a file or a terminal, not here.
+                text.push_str(output.char_indices().nth(20_000).map_or(output.as_str(), |(end, _)| &output[..end]));
+            }
+            Some(None) if has_more => text.push_str("\n\nLoading…"),
+            _ => {}
+        }
+        sm(TEXT).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
+        let painter = ui.painter().clone();
+        match row {
+            Row::Person(item) => self.person(ui, *item, rect),
+            Row::Fold { run, label, open, at } => {
+                let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
+                let color = if response.hovered() { TEXT } else { MUTED };
+                let end = body(color).at(&painter, rect.min + vec2(4.0, 4.0), label);
+                let arrow = if *open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+                arrow.at(&painter, rect.min + vec2(8.0 + end, 8.4), 14.0, color);
+                if response.hovered() {
+                    self.time_at_end(&painter, rect, *at, 7.4);
+                }
+                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, tint(rgb(0x1c1c2a), 0.6));
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.toggle(run);
+                }
+            }
+            Row::Live { since } => {
+                let took = since.map_or("0s".into(), |since| clock::took((self.now - since).max(0) / 1000 * 1000));
+                let took = if took == "1ms" { "0s".into() } else { took };
+                body(MUTED).at(&painter, rect.min + vec2(4.0, 4.0), &format!("Working for {took}"));
+                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, tint(rgb(0x1c1c2a), 0.6));
+            }
+            Row::Group { key, items, .. } => {
+                let (icon, text) = summary(&self.conversation, items);
+                let at = self.conversation.items[items[0]].started_at;
+                if self.work_line(ui, rect, key, icon, &text, None, at, false) {
+                    self.toggle(key);
+                }
+            }
+            Row::Entry { item, inset } => {
+                let entry = &self.conversation.items[*item];
+                let (icon, text) = describe(entry, &self.root());
+                let answer = match entry.kind.as_str() {
+                    "user_input_request" => answer_of(entry),
+                    "run_interrupt_result" => Some(entry.field("message").to_owned()),
+                    _ => None,
+                };
+                let (id, at) = (entry.id.clone(), entry.started_at);
+                let rect = if *inset { rect.with_min_x(rect.left() + 16.0) } else { rect };
+                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true) {
+                    self.toggle(&id);
+                }
+            }
+            Row::Detail(item) => {
+                let galley = self.detail_text(ui, *item, rect.width());
+                let place = Rect::from_min_max(rect.min + vec2(28.0, 0.0), rect.max - vec2(6.0, 6.0));
+                theme::fill(&painter, place, 8.0, theme::SURFACE);
+                theme::outline(&painter, place, 8.0, theme::BORDER);
+                let id = ui.scope_id().with(("detail", *item));
+                markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
+            }
+            Row::Text(item) => {
+                let entry = &self.conversation.items[*item];
+                if let Some((_, document)) = self.timeline.documents.get(&entry.id) {
+                    document.show(ui, rect.min + vec2(4.0, 0.0), ui.scope_id().with(&entry.id));
+                }
+            }
+            Row::Approval => {
+                self.approval_card(ui, rect.min, rect.width(), true);
+            }
+            Row::Queue => {
+                self.queue(ui, rect.min, rect.width(), true);
+            }
+            Row::Foot { item, stopped } => self.foot(ui, *item, *stopped, rect),
+            Row::Failure(item) => {
+                icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, theme::ERROR_TEXT);
+                body(theme::ERROR_TEXT).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), "Provider error");
+                self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0);
+                let text = self.failure_text(ui, *item, rect.width());
+                let id = ui.scope_id().with(("failure", *item));
+                markdown::text(ui, rect.min + vec2(32.0, 27.0), &text, &[], id);
+            }
+        }
+    }
+
+    pub fn toggle(&mut self, key: &str) {
+        if !self.timeline.opened.remove(key) {
+            self.timeline.opened.insert(key.to_owned());
+        }
+    }
+
+    fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32) {
+        let Some(at) = at else { return };
+        let text = xs(MUTED).lay(painter, &clock::stamp(at, self.now), 200.0);
+        painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, MUTED);
+    }
+
+    /// One line of work. Gives whether the person clicked it.
+    #[allow(clippy::too_many_arguments)]
+    fn work_line(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        key: &str,
+        icon: Icon,
+        text: &str,
+        answer: Option<&str>,
+        at: Option<i64>,
+        arrow: bool,
+    ) -> bool {
+        let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
+        let painter = ui.painter();
+        let color = if response.hovered() { TEXT } else { MUTED };
+        icon.at(painter, rect.min + vec2(6.0, 5.6), 16.0, tint(color, 0.7));
+        let line = rect.min + vec2(32.0, 2.6);
+        let end = body(color).within(painter, line, text, rect.width() - 130.0);
+        if let Some(answer) = answer {
+            let room = rect.width() - 140.0 - end;
+            body(if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT }).within(
+                painter,
+                line + vec2(end + 6.0, 0.0),
+                answer,
+                room.max(20.0),
+            );
+        }
+        if response.hovered() {
+            let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
+            self.time_at_end(painter, end, at, 5.6);
+            if arrow {
+                icons::CHEVRON_RIGHT.at(painter, pos2(rect.right() - 16.0, rect.top() + 7.6), 12.0, tint(MUTED, 0.7));
+            }
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
+        let entry = &self.conversation.items[item];
+        let (id, at) = (entry.id.clone(), entry.started_at);
+        let most = (rect.width() * 0.8 - 24.0).floor();
+        let painter = ui.painter().clone();
+        let Some((_, document)) = self.timeline.documents.get(&id) else { return };
+        let opened = self.timeline.opened.contains(&id);
+        let long = document.height > LONG;
+        let height = if long && !opened { LONG } else { document.height };
+        let extra = self.pictures_height(item);
+        let width = document.natural_width().min(most) + 24.0;
+        let width = if long || extra > 0.0 { most + 24.0 } else { width };
+        let bubble = Rect::from_min_size(pos2(rect.right() - width, rect.top()), vec2(width, height + 24.0 + extra));
+        theme::fill(&painter, bubble, 16.0, theme::MESSAGE);
+        let corner = bubble.min + vec2(12.0, 12.0);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bubble));
+        let text = if long && !opened { height - 20.0 } else { height };
+        inside.shrink_clip_rect(Rect::from_min_size(bubble.min, vec2(width, text + 14.0)));
+        document.show(&mut inside, corner, ui.scope_id().with(&id));
+        if long {
+            let words = if opened { "Show less" } else { "Show full message" };
+            let words = xs(rgb(0xb3cae0)).weight(500.0).lay(&painter, words, 200.0);
+            let place = pos2(bubble.right() - 20.0 - words.size().x, bubble.top() + height - 2.0);
+            let hit = Rect::from_min_size(place, words.size()).expand(4.0);
+            painter.galley(place, words, TEXT);
+            let response = ui.interact(hit, ui.scope_id().with(("long", &id)), Sense::click());
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.toggle(&id);
+            }
+        }
+        let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
+        for (place, file) in files.into_iter().flatten().enumerate() {
+            let line = corner + vec2(0.0, height + 4.0 + place as f32 * 28.0);
+            icons::IMAGE.at(&painter, line + vec2(0.0, 3.0), 16.0, TEXT);
+            let name = file["name"].as_str().unwrap_or("Attachment");
+            sm(TEXT).within(&painter, line + vec2(24.0, 1.0), name, width - 50.0);
+        }
+        if self.timeline.near == Some(item) {
+            let top = bubble.bottom() + 4.0;
+            let copy = square(rect.right() - 28.0, top, 24.0);
+            if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
+                ui.copy_text(self.conversation.items[item].text.clone());
+            }
+            let text = xs(MUTED).lay(&painter, &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
+            painter.galley(pos2(rect.right() - 36.0 - text.size().x, top + 4.0), text, MUTED);
+        }
+    }
+
+    fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
+        if self.timeline.near != Some(item) {
+            return;
+        }
+        let painter = ui.painter().clone();
+        let mut x = rect.left() + 4.0;
+        if stopped {
+            let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
+            let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
+            theme::outline(&painter, pill, 10.0, theme::BORDER);
+            painter.galley(pill.center() - text.size() / 2.0, text, MUTED);
+            x += pill.width() + 8.0;
+        }
+        if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
+            ui.copy_text(self.conversation.items[item].text.clone());
+        }
+        x += 32.0;
+        let at = self.conversation.items[item].completed_at;
+        xs(MUTED).at(&painter, pos2(x, rect.top() + 4.0), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default());
+    }
+}
+
+fn entry_input(full: &Value) -> &str {
+    full["input"].as_str().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn conversation(status: &str, kinds: &[(&str, Value)]) -> Conversation {
+        let items: Vec<_> = kinds
+            .iter()
+            .enumerate()
+            .map(|(place, (kind, more))| {
+                let mut item = json!({ "id": format!("i{place}"), "runId": "r", "ordinal": place, "type": kind, "status": "completed" });
+                for (key, value) in more.as_object().unwrap() {
+                    item[key] = value.clone();
+                }
+                item
+            })
+            .collect();
+        let run = json!({ "id": "r", "ordinal": 1, "status": status, "startedAt": "2026-01-01T00:00:00.000Z", "completedAt": "2026-01-01T00:00:01.500Z" });
+        let mut open = Conversation::default();
+        let projection =
+            json!({ "thread": { "id": "t", "projectId": "p", "lineage": {} }, "runs": [run], "turnItems": items });
+        let _ = open.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        open
+    }
+
+    fn tools(status: &str) -> Conversation {
+        conversation(
+            status,
+            &[
+                ("user_message", json!({ "text": "go" })),
+                ("command_execution", json!({ "input": "Preparing workspace" })),
+                ("reasoning", json!({ "text": "Think" })),
+                ("command_execution", json!({ "input": "ls", "description": "Run a command" })),
+                ("file_change", json!({ "fileName": "/w/app/a.txt", "operation": "create" })),
+                ("assistant_message", json!({ "text": "Done" })),
+                ("checkpoint", json!({})),
+            ],
+        )
+    }
+
+    #[test]
+    fn finished_work_folds_behind_its_time() {
+        let open = tools("completed");
+        let mut opened = HashSet::new();
+        let closed = rows(&open, &opened);
+        assert!(matches!(&closed[1], Row::Fold { label, open: false, .. } if label == "Worked for 1.5s"));
+        assert_eq!(closed[2..], [Row::Text(5), Row::Foot { item: 5, stopped: false }]);
+        opened.insert("r".into());
+        let all = rows(&open, &opened);
+        assert_eq!(all[2], Row::Entry { item: 2, inset: false });
+        assert!(matches!(&all[3], Row::Group { items, .. } if items == &[3, 4]));
+    }
+
+    #[test]
+    fn running_work_stays_open() {
+        let all = rows(&tools("running"), &HashSet::new());
+        assert!(matches!(all[1], Row::Live { .. }));
+        assert_eq!(all.len(), 5);
+    }
+
+    #[test]
+    fn work_is_told_in_the_words_of_the_web_app() {
+        let open = tools("completed");
+        assert_eq!(summary(&open, &[3, 4]).1, "Ran 1 command and changed 1 file");
+        assert_eq!(describe(&open.items[4], "/w/app").1, "Created app/a.txt");
+        assert_eq!(describe(&open.items[3], "").1, "Run a command");
+        assert_eq!(short_path("C:\\w\\app\\src\\x.rs", "C:\\w\\app\\"), "app/src/x.rs");
+    }
+}

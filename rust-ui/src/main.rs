@@ -6,10 +6,14 @@ mod app;
 mod bar;
 mod client;
 mod clock;
+mod composer;
+mod highlight;
+mod markdown;
 mod model;
 mod sidebar;
 mod stored;
 mod theme;
+mod timeline;
 
 use eframe::egui;
 use std::path::PathBuf;

@@ -1,0 +1,651 @@
+//! Markdown as the web app shows it in a conversation. Links are only shown: nothing opens or loads
+//! by itself, because the text comes from agents and files.
+
+use crate::highlight;
+use crate::theme::{self, BORDER, Icon, MUTED, SURFACE, TEXT, Type, body, icons, rgb, sm, tint};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
+    text::{LayoutJob, TextFormat},
+    vec2,
+};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::sync::Arc;
+
+/// The space between two blocks.
+const GAP: f32 = 10.39;
+const LINK_TEXT: Color32 = rgb(0x50a2ff);
+const RULE: Color32 = rgb(0x1c1c2a);
+
+enum Part {
+    Text {
+        at: Vec2,
+        galley: Arc<Galley>,
+        links: Vec<(std::ops::Range<usize>, String)>,
+    },
+    Box {
+        rect: Rect,
+        radius: f32,
+        fill: Color32,
+        line: Color32,
+    },
+    Dot(Vec2),
+    Icon {
+        at: Vec2,
+        icon: Icon,
+        size: f32,
+        color: Color32,
+    },
+    /// Copies this text to the clipboard.
+    Copy {
+        at: Vec2,
+        text: String,
+    },
+}
+
+struct Block {
+    source: String,
+    heading: bool,
+    height: f32,
+    parts: Vec<Part>,
+}
+
+/// A text that is laid out for one width.
+#[derive(Default)]
+pub struct Document {
+    width: f32,
+    blocks: Vec<Block>,
+    pub height: f32,
+}
+
+impl Document {
+    /// Lays the text out again. Blocks that did not change are kept, so that a growing reply costs
+    /// only its last block.
+    pub fn update(&mut self, painter: &Painter, text: &str, width: f32) {
+        let mut old = std::mem::take(&mut self.blocks);
+        if self.width != width {
+            old.clear();
+        }
+        self.width = width;
+        self.height = 0.0;
+        for (place, source) in blocks(text).into_iter().enumerate() {
+            let kept = old.get_mut(place).filter(|block| block.source == source);
+            let block = match kept {
+                Some(block) => {
+                    let empty = Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new() };
+                    std::mem::replace(block, empty)
+                }
+                None => Builder::new(painter, width).block(source),
+            };
+            if place > 0 {
+                self.height += if block.heading { 20.0 } else { GAP };
+            }
+            self.height += block.height;
+            self.blocks.push(block);
+        }
+    }
+
+    /// How wide the text is when its lines are short.
+    pub fn natural_width(&self) -> f32 {
+        let parts = self.blocks.iter().flat_map(|block| &block.parts);
+        let ends = parts.map(|part| match part {
+            Part::Text { at, galley, .. } => at.x + galley.size().x,
+            Part::Box { rect, .. } => rect.right(),
+            _ => 0.0,
+        });
+        ends.fold(0.0, f32::max).ceil()
+    }
+
+    pub fn show(&self, ui: &mut Ui, at: Pos2, id: egui::Id) {
+        let mut top = at.y;
+        for (place, block) in self.blocks.iter().enumerate() {
+            if place > 0 {
+                top += if block.heading { 20.0 } else { GAP };
+            }
+            for (number, part) in block.parts.iter().enumerate() {
+                show_part(ui, part, pos2(at.x, top), id.with((place, number)));
+            }
+            top += block.height;
+        }
+    }
+}
+
+fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
+    match part {
+        // Rows of 22.75 are drawn 23 high, which puts their letters lower than in the web app.
+        Part::Text { at, galley, links } => text(ui, corner + *at - vec2(0.0, 0.6), galley, links, id),
+        Part::Box { rect, radius, fill, line } => {
+            let rect = rect.translate(corner.to_vec2());
+            theme::fill(ui.painter(), rect, *radius, *fill);
+            if *line != Color32::TRANSPARENT {
+                theme::outline(ui.painter(), rect, *radius, *line);
+            }
+        }
+        Part::Dot(at) => {
+            ui.painter().circle_filled(corner + *at, 2.6, TEXT);
+        }
+        Part::Icon { at, icon, size, color } => icon.at(ui.painter(), corner + *at, *size, *color),
+        Part::Copy { at, text } => {
+            let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
+            let response = ui.interact(rect, id, egui::Sense::click());
+            if response.hovered() {
+                theme::fill(ui.painter(), rect, 8.0, theme::HOVER);
+            }
+            icons::COPY.draw(ui.painter(), rect.center(), 12.0, if response.hovered() { TEXT } else { MUTED });
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ui.copy_text(text.clone());
+            }
+        }
+    }
+}
+
+/// Text that can be selected together with the text around it.
+pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Range<usize>, String)], id: egui::Id) {
+    let rect = Rect::from_min_size(at, galley.size());
+    if !ui.is_rect_visible(rect.expand(400.0)) {
+        return;
+    }
+    let mut response = ui.interact(rect, id, egui::Sense::click_and_drag());
+    if response.hovered() {
+        ui.set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if !links.is_empty()
+        && let Some(pointer) = response.hover_pos()
+    {
+        let letter = usize::from(galley.cursor_from_pos(pointer - at).index);
+        if let Some((_, address)) = links.iter().find(|(range, _)| range.contains(&letter)) {
+            ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+            // The address is shown first, because the words of a link can say anything.
+            response = response.on_hover_text(address);
+            if response.clicked() && is_web(address) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(address));
+            }
+        }
+    }
+    egui::text_selection::LabelSelectionState::label_text_selection(
+        ui,
+        &response,
+        at,
+        galley.clone(),
+        TEXT,
+        Stroke::NONE,
+    );
+}
+
+/// Only pages on the web open, and only after a click. A file or another program never does.
+fn is_web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
+}
+
+fn options() -> Options {
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
+
+/// The source of each block at the top level.
+fn blocks(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut depth = 0;
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    found.push(&text[range]);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ if depth == 0 => found.push(&text[range]),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The look of a stretch of text inside a paragraph.
+#[derive(Clone, Copy, Default)]
+struct Inline {
+    bold: bool,
+    slanted: bool,
+    struck: bool,
+    link: bool,
+}
+
+struct Builder<'a> {
+    painter: &'a Painter,
+    width: f32,
+    parts: Vec<Part>,
+    top: f32,
+}
+
+type Events<'e, 's> = &'e mut std::iter::Peekable<std::vec::IntoIter<Event<'s>>>;
+
+struct Words {
+    job: LayoutJob,
+    base: Type,
+    letters: usize,
+    links: Vec<(std::ops::Range<usize>, String)>,
+}
+
+impl Words {
+    fn new(base: Type, width: f32) -> Self {
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = width;
+        Words { job, base, letters: 0, links: Vec::new() }
+    }
+
+    fn add(&mut self, text: &str, format: TextFormat) {
+        self.job.append(text, 0.0, format);
+        self.letters += text.chars().count();
+    }
+
+    fn push(&mut self, text: &str, look: Inline) {
+        let mut base = self.base;
+        if look.bold {
+            base = base.weight(700.0);
+        }
+        if look.link {
+            base.color = LINK_TEXT;
+        }
+        let mut format = base.format();
+        if look.slanted {
+            format.font_id.family = FontFamily::Name("italic".into());
+        }
+        if look.struck {
+            format.strikethrough = Stroke::new(1.0, base.color);
+        }
+        self.add(text, format);
+    }
+
+    fn code(&mut self, text: &str, look: Inline) {
+        let mut format = Type { size: 11.9, ..self.base }.mono().format();
+        if look.link {
+            format.color = LINK_TEXT;
+        }
+        format.background = tint(TEXT, 0.1);
+        format.expand_bg = 0.0;
+        format.background_margin = Margin { left: 5, right: 5, top: 1, bottom: 3 };
+        format.background_corner_radius = CornerRadius::same(4);
+        format.valign = egui::Align::Center;
+        self.add(text, format);
+    }
+
+    fn icon(&mut self, icon: Icon) {
+        let mut format = self.base.format();
+        format.color = LINK_TEXT;
+        format.valign = egui::Align::Center;
+        self.add("\u{2009}", format.clone());
+        self.add(
+            &icon.0.to_string(),
+            TextFormat { font_id: FontId::new(14.0, FontFamily::Name("icons".into())), ..format.clone() },
+        );
+        self.add("\u{2009}", format);
+    }
+}
+
+impl<'a> Builder<'a> {
+    fn new(painter: &'a Painter, width: f32) -> Self {
+        Builder { painter, width, parts: Vec::new(), top: 0.0 }
+    }
+
+    fn block(mut self, source: &str) -> Block {
+        let events: Vec<_> = Parser::new_ext(source, options()).collect();
+        let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
+        let mut events = events.into_iter().peekable();
+        self.flow(&mut events, 0.0, true);
+        Block { source: source.to_owned(), heading, height: self.top, parts: self.parts }
+    }
+
+    fn place(&mut self, words: Words, left: f32) {
+        let line = words.base.line;
+        let galley = self.painter.layout_job(words.job);
+        // Rows are drawn on whole pixels, but the next block follows at the exact height.
+        let height = galley.rows.len().max(1) as f32 * line;
+        self.parts.push(Part::Text { at: vec2(left, self.top), galley, links: words.links });
+        self.top += height;
+    }
+
+    /// Blocks below each other until the end of what holds them.
+    fn flow(&mut self, events: Events, left: f32, spaced: bool) {
+        let mut first = true;
+        while let Some(event) = events.peek() {
+            if matches!(event, Event::End(_)) {
+                return;
+            }
+            if !first && spaced {
+                self.top += if matches!(event, Event::Start(Tag::Heading { .. })) { 20.0 } else { GAP };
+            }
+            first = false;
+            match events.next() {
+                Some(Event::Start(Tag::Heading { level, .. })) => {
+                    let (size, line) = match level {
+                        HeadingLevel::H1 => (20.0, 26.0),
+                        HeadingLevel::H2 => (18.0, 23.4),
+                        HeadingLevel::H3 => (16.0, 20.8),
+                        _ => (14.0, 18.2),
+                    };
+                    let base = body(TEXT).size(size, line).weight(600.0);
+                    let words = self.words(events, base, self.width - left);
+                    events.next();
+                    self.place(words, left);
+                }
+                Some(Event::Start(Tag::Paragraph)) => {
+                    let words = self.words(events, body(TEXT), self.width - left);
+                    events.next();
+                    self.place(words, left);
+                }
+                Some(Event::Start(Tag::BlockQuote(_))) => {
+                    let start = self.top;
+                    self.flow(events, left + 14.8, true);
+                    events.next();
+                    let bar = Rect::from_min_max(pos2(left, start), pos2(left + 2.0, self.top));
+                    self.parts.push(Part::Box {
+                        rect: bar,
+                        radius: 0.0,
+                        fill: tint(TEXT, 0.35),
+                        line: Color32::TRANSPARENT,
+                    });
+                }
+                Some(Event::Start(Tag::CodeBlock(kind))) => {
+                    let name = match &kind {
+                        CodeBlockKind::Fenced(name) => {
+                            name.split([' ', ',', '{']).next().unwrap_or_default().to_owned()
+                        }
+                        CodeBlockKind::Indented => String::new(),
+                    };
+                    let mut code = String::new();
+                    for event in events.by_ref() {
+                        match event {
+                            Event::Text(text) => code.push_str(&text),
+                            Event::End(TagEnd::CodeBlock) => break,
+                            _ => {}
+                        }
+                    }
+                    self.code(&name, code.trim_end_matches('\n'), left);
+                }
+                Some(Event::Start(Tag::List(start))) => {
+                    self.list(events, start, left);
+                    events.next();
+                }
+                Some(Event::Start(Tag::Table(columns))) => self.table(events, &columns, left),
+                Some(Event::Rule) => {
+                    let line = Rect::from_min_size(pos2(left, self.top), vec2(self.width - left, 1.0));
+                    self.parts.push(Part::Box { rect: line, radius: 0.0, fill: TEXT, line: Color32::TRANSPARENT });
+                    self.top += 1.0;
+                }
+                // HTML is shown as it was written and never run.
+                Some(Event::Start(Tag::HtmlBlock)) => {
+                    let words = self.words(events, body(TEXT), self.width - left);
+                    events.next();
+                    self.place(words, left);
+                }
+                Some(Event::Start(_)) => {
+                    self.flow(events, left, spaced);
+                    events.next();
+                }
+                Some(other) => {
+                    // The text of a list entry can stand without a paragraph around it.
+                    let mut rest = vec![other];
+                    while let Some(next) = events.next_if(|next| !starts_block(next) && !ends_block(next)) {
+                        rest.push(next);
+                    }
+                    let mut rest = rest.into_iter().peekable();
+                    let words = self.words(&mut rest, body(TEXT), self.width - left);
+                    self.place(words, left);
+                }
+                None => return,
+            }
+        }
+    }
+
+    fn words(&self, events: Events, base: Type, width: f32) -> Words {
+        let mut words = Words::new(base, width);
+        let mut looks = vec![Inline::default()];
+        let mut open: Vec<(usize, String)> = Vec::new();
+        while let Some(event) = events.next_if(|event| !ends_block(event)) {
+            let look = looks[looks.len() - 1];
+            match event {
+                Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => words.push(&text, look),
+                Event::Code(text) => words.code(&text, look),
+                Event::SoftBreak => words.push(" ", look),
+                Event::HardBreak => words.push("\n", look),
+                Event::Start(tag) => {
+                    let mut look = look;
+                    match tag {
+                        Tag::Strong => look.bold = true,
+                        Tag::Emphasis => look.slanted = true,
+                        Tag::Strikethrough => look.struck = true,
+                        Tag::Link { dest_url, .. } => {
+                            look.link = true;
+                            open.push((words.letters, dest_url.to_string()));
+                            if is_web(&dest_url) {
+                                words.icon(icons::GLOBE);
+                            }
+                        }
+                        // A picture from the web would tell its server that this was read.
+                        Tag::Image { dest_url, .. } => {
+                            look.link = true;
+                            open.push((words.letters, dest_url.to_string()));
+                            words.icon(icons::IMAGE);
+                        }
+                        _ => {}
+                    }
+                    looks.push(look);
+                }
+                Event::End(tag) => {
+                    looks.pop();
+                    if matches!(tag, TagEnd::Link | TagEnd::Image)
+                        && let Some((start, address)) = open.pop()
+                    {
+                        words.links.push((start..words.letters, address));
+                    }
+                }
+                _ => {}
+            }
+        }
+        words
+    }
+
+    fn code(&mut self, name: &str, code: &str, left: f32) {
+        let width = self.width - left;
+        let base = sm(TEXT).size(13.0, 17.875).mono();
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = width - 30.78;
+        for (range, color, slanted) in highlight::colors(code, name) {
+            let mut format = Type { color, ..base }.format();
+            format.italics = slanted;
+            job.append(&code[range], 0.0, format);
+        }
+        let galley = self.painter.layout_job(job);
+        let height = 43.36 + galley.rows.len().max(1) as f32 * base.line + 14.24;
+        let rect = Rect::from_min_size(pos2(left, self.top), vec2(width, height));
+        self.parts.push(Part::Box { rect, radius: 8.0, fill: SURFACE, line: BORDER });
+        let label = if name.is_empty() { "text" } else { name };
+        let label = sm(MUTED).size(11.0, 14.0).lay(self.painter, label, 200.0);
+        self.parts.push(Part::Text { at: vec2(left + 14.0, self.top + 12.0), galley: label, links: Vec::new() });
+        self.parts.push(Part::Text { at: vec2(left + 15.39, self.top + 43.36), galley, links: Vec::new() });
+        self.parts.push(Part::Copy { at: vec2(left + width - 31.0, self.top + 7.0), text: code.to_owned() });
+        self.top += height;
+    }
+
+    fn list(&mut self, events: Events, start: Option<u64>, left: f32) {
+        let mut number = start;
+        let mut first = true;
+        let mut nested_before = false;
+        while let Some(Event::Start(Tag::Item)) = events.peek() {
+            events.next();
+            if !first {
+                self.top += if nested_before { GAP } else { 4.0 };
+            }
+            first = false;
+            let top = self.top;
+            let mut text = left + 20.0;
+            if let Some(Event::TaskListMarker(done)) = events.peek() {
+                let square = Rect::from_min_size(pos2(left, top + 5.0), Vec2::splat(13.0));
+                let fill = if *done { rgb(0x7d7d7d) } else { rgb(0x3b3b3b) };
+                self.parts.push(Part::Box { rect: square, radius: 2.0, fill, line: rgb(0x858585) });
+                if *done {
+                    let at = vec2(left + 1.0, top + 6.0);
+                    self.parts.push(Part::Icon { at, icon: icons::CHECK, size: 11.0, color: rgb(0x101010) });
+                }
+                text = left + 21.6;
+                events.next();
+            } else if let Some(value) = &mut number {
+                let label = body(TEXT).lay(self.painter, &format!("{value}."), 80.0);
+                let at = vec2(left + 16.0 - label.size().x, top);
+                self.parts.push(Part::Text { at, galley: label, links: Vec::new() });
+                *value += 1;
+            } else {
+                self.parts.push(Part::Dot(vec2(left + 6.5, top + 11.8)));
+            }
+            let parts = self.parts.len();
+            self.flow(events, text, true);
+            if self.top == top {
+                self.top += 22.75;
+            }
+            nested_before = self.parts.len() > parts + 1;
+            events.next();
+        }
+    }
+
+    fn table(&mut self, events: Events, columns: &[Alignment], left: f32) {
+        let mut rows: Vec<Vec<Words>> = Vec::new();
+        let mut head = false;
+        while let Some(event) = events.next() {
+            match event {
+                Event::Start(Tag::TableHead) => {
+                    head = true;
+                    rows.push(Vec::new());
+                }
+                Event::Start(Tag::TableRow) => rows.push(Vec::new()),
+                Event::End(TagEnd::TableHead) => head = false,
+                Event::Start(Tag::TableCell) => {
+                    let base = if head { body(TEXT).weight(600.0) } else { body(TEXT) };
+                    let words = self.words(events, base, f32::INFINITY);
+                    events.next();
+                    if let Some(row) = rows.last_mut() {
+                        row.push(words);
+                    }
+                }
+                Event::End(TagEnd::Table) => break,
+                _ => {}
+            }
+        }
+        // Each column gets its share of the width by the widest text in it.
+        let last = columns.len().saturating_sub(1);
+        let pads = |column: usize| (if column == 0 { 0.0 } else { 12.0 }, 12.0);
+        let mut wide = vec![0.0f32; columns.len()];
+        for row in &rows {
+            for (column, words) in row.iter().enumerate().take(columns.len()) {
+                let text = self.painter.layout_job(words.job.clone()).size().x;
+                let (before, after) = pads(column);
+                wide[column] = wide[column].max(text + before + after);
+            }
+        }
+        let whole = self.width - left;
+        let total: f32 = wide.iter().sum::<f32>().max(1.0);
+        wide.iter_mut().for_each(|width| *width *= whole / total);
+        let copied = rows.iter().map(|row| {
+            let cells: Vec<_> = row.iter().map(|words| words.job.text.as_str()).collect();
+            cells.join("\t")
+        });
+        let copied: Vec<String> = copied.collect();
+        for (number, row) in rows.into_iter().enumerate() {
+            let (above, below) = if number == 0 { (8.4, 9.7) } else { (7.2, 8.2) };
+            let mut height = 22.75f32;
+            let mut x = left;
+            for (column, mut words) in row.into_iter().enumerate().take(columns.len()) {
+                let (before, after) = pads(column);
+                let after = if column == last { 0.0 } else { after };
+                let room = wide[column] - before - after;
+                words.job.wrap.max_width = room;
+                let galley = self.painter.layout_job(words.job);
+                height = height.max(galley.rows.len() as f32 * 22.75);
+                let shift = match columns[column] {
+                    Alignment::Right => room - galley.size().x,
+                    Alignment::Center => (room - galley.size().x) / 2.0,
+                    _ => 0.0,
+                };
+                let at = vec2(x + before + shift.max(0.0), self.top + above);
+                self.parts.push(Part::Text { at, galley, links: words.links });
+                x += wide[column];
+            }
+            self.top += above + height + below;
+            let line = Rect::from_min_size(pos2(left, self.top - 1.0), vec2(whole, 1.0));
+            self.parts.push(Part::Box { rect: line, radius: 0.0, fill: tint(RULE, 0.6), line: Color32::TRANSPARENT });
+        }
+        self.parts.push(Part::Copy { at: vec2(self.width - 20.0, self.top + 2.5), text: copied.join("\n") });
+        self.top += 26.5;
+    }
+}
+
+fn starts_block(event: &Event) -> bool {
+    matches!(event, Event::Rule)
+        || matches!(event, Event::Start(tag) if !matches!(
+            tag,
+            Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. }
+        ))
+}
+
+fn ends_block(event: &Event) -> bool {
+    matches!(event, Event::End(tag) if !matches!(
+        tag,
+        TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn laid_out(text: &str) -> Document {
+        let ctx = egui::Context::default();
+        let mut document = Document::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| theme::install(ui.ctx())).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| document.update(ui.painter(), text, 728.0));
+        out.textures_delta.clear();
+        document
+    }
+
+    #[test]
+    fn a_text_is_cut_into_its_blocks() {
+        assert_eq!(blocks("# A\n\ntext\n\n- a\n- b\n\n---\n").len(), 4);
+        assert_eq!(blocks("```\nunfinished").len(), 1);
+    }
+
+    #[test]
+    fn heights_are_those_of_the_web_app() {
+        let close = |text: &str, height: f32| {
+            let found = laid_out(text).height;
+            assert!((found - height).abs() < 0.6, "{text}: {found} and not {height}");
+        };
+        close("one", 22.75);
+        close("one\n\ntwo", 55.89);
+        close("## head\n\ntext", 23.4 + 10.39 + 22.75);
+        close("1. a\n2. b\n   - c\n   - d\n3. e", 142.53);
+        close("```ts\na\nb\nc\nd\ne\n```", 146.97);
+        close("| a | b |\n| - | - |\n| c | d |\n| e | f |", 143.6);
+    }
+
+    #[test]
+    fn odd_text_does_not_stop_the_window() {
+        for text in [
+            "",
+            "|a|\n|-|\n|",
+            "> > - 1. x",
+            "[a](",
+            "- [ ]",
+            "<script>alert(1)</script>",
+            "![x](y)",
+            "- a\n\n  b\n  ```\n  c",
+            "***",
+        ] {
+            laid_out(text);
+        }
+    }
+
+    #[test]
+    fn only_web_pages_can_open() {
+        assert!(is_web("https://example.com"));
+        assert!(!is_web("file:///etc/passwd"));
+        assert!(!is_web("C:\\Windows\\System32\\calc.exe"));
+    }
+}

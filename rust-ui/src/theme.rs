@@ -83,6 +83,8 @@ pub fn install(ctx: &egui::Context) {
     add("inter-vietnamese", FontData::from_static(include_bytes!("../assets/inter-vietnamese.ttf")));
     add("inter-greek", FontData::from_static(include_bytes!("../assets/inter-greek.ttf")));
     add("inter-cyrillic", FontData::from_static(include_bytes!("../assets/inter-cyrillic.ttf")));
+    add("inter-italic", FontData::from_static(include_bytes!("../assets/inter-italic.ttf")));
+    add("brands", FontData::from_static(include_bytes!("../assets/brands.ttf")));
     add("lucide", FontData::from_static(include_bytes!("../assets/lucide.ttf")));
     let mut mono = Vec::new();
     if let Some(data) = system_mono(false) {
@@ -101,6 +103,9 @@ pub fn install(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Proportional, sans.to_vec());
     fonts.families.insert(FontFamily::Monospace, mono);
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["lucide".into()]);
+    fonts.families.insert(FontFamily::Name("brands".into()), vec!["brands".into()]);
+    let italic = std::iter::once("inter-italic".to_owned()).chain(sans);
+    fonts.families.insert(FontFamily::Name("italic".into()), italic.collect());
     ctx.set_fonts(fonts);
 
     ctx.set_theme(egui::Theme::Dark);
@@ -118,6 +123,8 @@ pub fn install(ctx: &egui::Context) {
         visuals.selection.bg_fill = tint(PRIMARY, 0.45);
         visuals.selection.stroke = Stroke::new(1.0, TEXT);
         visuals.text_cursor.stroke = Stroke::new(1.0, TEXT);
+        // Close to how the browser draws light letters on dark.
+        visuals.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.8);
         style.spacing.item_spacing = Vec2::ZERO;
         style.interaction.selectable_labels = true;
         style.spacing.scroll = egui::style::ScrollStyle::thin();
@@ -238,6 +245,8 @@ macro_rules! icons {
 pub mod icons {
     use super::Icon;
     icons! {
+        CIRCLE_STOP '\u{e083}'
+        TEXT_WRAP '\u{e248}'
         CHECK '\u{e06c}'
         ARCHIVE '\u{e041}'
         LAPTOP '\u{e1cd}'
@@ -300,6 +309,7 @@ pub mod icons {
         SQUARE '\u{e167}'
         CORNER_DOWN_LEFT '\u{e0a1}'
         LIGHTBULB '\u{e1c2}'
+        SHIELD_CHECK '\u{e1ff}'
         SHIELD_OFF '\u{e15a}'
         LOADER_CIRCLE '\u{e10a}'
         ARROW_DOWN '\u{e042}'
@@ -342,6 +352,16 @@ impl Icon {
         let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
         let at = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
         painter.galley(at, galley, color);
+    }
+
+    /// The marks of companies are in a font of their own.
+    pub fn brand_or_icon(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == MUTED {
+            return self.draw(painter, center, size, color);
+        }
+        let font = FontId::new(size, FontFamily::Name("brands".into()));
+        let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
+        painter.galley(center - galley.size() / 2.0, galley, color);
     }
 
     /// With the corner of its box at `at`, as the web app places it.

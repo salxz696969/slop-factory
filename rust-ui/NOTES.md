@@ -21,15 +21,19 @@ selection, input fields, menus and scrolling would all have to be written first)
 
 ## Where things are
 
-| File         | What                                                                        |
-| ------------ | --------------------------------------------------------------------------- |
-| `client.rs`  | The WebSocket protocol on a thread of its own, signing in, connecting again |
-| `model.rs`   | Projects, threads and the open conversation; which group a thread is in     |
-| `app.rs`     | State of the window, what is asked for and what happens with the answers    |
-| `bar.rs`     | Project tabs, heading, bottom strip, menu lines                             |
-| `sidebar.rs` | The four groups                                                             |
-| `theme.rs`   | Colors, fonts, icons, text styles                                           |
-| `stored.rs`  | What the window remembers: tabs, drafts, sign-in                            |
+| File           | What                                                                        |
+| -------------- | --------------------------------------------------------------------------- |
+| `client.rs`    | The WebSocket protocol on a thread of its own, signing in, connecting again |
+| `model.rs`     | Projects, threads and the open conversation; which group a thread is in     |
+| `app.rs`       | State of the window, what is asked for and what happens with the answers    |
+| `bar.rs`       | Project tabs, heading, bottom strip, menu lines                             |
+| `sidebar.rs`   | The four groups                                                             |
+| `timeline.rs`  | The lines of a conversation: folding, tool calls, what opens; draws them    |
+| `markdown.rs`  | Markdown laid out in blocks that are kept while a reply grows; selection    |
+| `highlight.rs` | Colors for code, without grammars                                           |
+| `composer.rs`  | Message box, models, access, approvals, questions, queue, new thread page   |
+| `theme.rs`     | Colors, fonts, icons, text styles                                           |
+| `stored.rs`    | What the window remembers: tabs, drafts, sign-in                            |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -52,6 +56,22 @@ deleted. The tool above was written after that; it refuses to start when it find
 ## Done
 
 - 24 December: the window with tabs, groups, heading and bottom strip, live from the TypeScript server.
+
+- 24 December: conversation with live replies, folding, tool output, Markdown, code, tables, selection;
+  message box with model, effort and access, sending, steering, queueing, stopping; approvals and
+  questions; new threads. Tried with keyboard and mouse against the TypeScript server and the stand-ins.
+
+## Known differences in what is done
+
+- No moving light over the words of a running step, no small map of the turns at the left edge, no fade
+  at the end of a shortened message, no fork and reply buttons below a reply, no editing of sent messages.
+- Attach, Speak, Settings, Usage, Activity and Search are drawn and do nothing yet.
+- Usage limits of an account are words, not rings.
+
+## Trying the window here
+
+`Xvfb` with `xdotool` and `import` works. Without a window manager the window gets no focus, so call
+`xdotool search --name "Slop Factory" windowfocus` before typing.
 
 ## Next
 

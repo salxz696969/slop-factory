@@ -424,6 +424,8 @@ pub struct Conversation {
     /// In the order they are shown.
     pub items: Vec<Item>,
     pub requests: Vec<Request>,
+    /// Messages that have no entry yet, such as those that wait in the queue.
+    pub messages: HashMap<String, String>,
     pub usage: Option<(i64, i64)>,
     pub history: Option<String>,
     versions: u64,
@@ -474,8 +476,20 @@ impl Conversation {
             item.version = self.versions;
         }
         self.usage = None;
+        self.messages.clear();
+        if let Value::Array(messages) = projection["messages"].take() {
+            messages.iter().for_each(|message| self.hold(message));
+        }
         if let Value::Array(turns) = projection["providerTurns"].take() {
             turns.iter().for_each(|turn| self.count(turn));
+        }
+    }
+
+    fn hold(&mut self, message: &Value) {
+        if message["role"] == "user"
+            && let (Some(id), Some(text)) = (message["id"].as_str(), message["text"].as_str())
+        {
+            self.messages.insert(id.to_owned(), text.to_owned());
         }
     }
 
@@ -499,6 +513,7 @@ impl Conversation {
                 }
             }
             "provider-turn.updated" => self.count(&payload),
+            "message.updated" | "message.created" => self.hold(&payload),
             kind if kind.starts_with("runtime-request.") => {
                 if let Some(request) = known::<Request>(payload) {
                     match self.requests.iter_mut().find(|known| known.id == request.id) {
