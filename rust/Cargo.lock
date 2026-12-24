@@ -677,6 +677,7 @@ dependencies = [
  "base64",
  "futures-util",
  "gethostname",
+ "getrandom",
  "hmac",
  "rusqlite",
  "serde",

@@ -3,11 +3,14 @@
 
 use crate::db::{Db, Failure};
 use crate::files::git;
-use crate::rpc::failed;
+use crate::registry::{Outcome, Registry};
+use crate::rpc::{Reply, failed};
+use crate::{App, files};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
@@ -15,6 +18,7 @@ const MAX_PATCH_BYTES: usize = 120_000;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_UNTRACKED: usize = 5_000;
 const MAX_COMMITS: usize = 100;
+const STATUS_EVERY: Duration = Duration::from_secs(3);
 const TRUNCATED: &str = "\n\n[truncated]";
 const DIFF: [&str; 10] = [
     "-c",
@@ -33,6 +37,69 @@ const BINARY: &[&str] = &[
     "wav", "ogg", "flac", "m4a", "woff", "woff2", "ttf", "otf", "zip", "gz", "tar", "7z", "sqlite",
     "sqlite3", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
 ];
+
+pub fn register(registry: &mut Registry) {
+    let files_read = "filesystem:read";
+    registry.method("review.getBranchCommits", files_read, |call| async move {
+        Ok(commits(&call.app.db, &call.payload).await)
+    });
+    registry.method(
+        "review.getDiffFileContents",
+        files_read,
+        |call| async move {
+            let data_dir = call.app.identity.data_dir.clone();
+            Ok(contents(&call.app.db, &data_dir, &call.payload).await)
+        },
+    );
+    registry.method("review.getDiffPreview", files_read, |call| async move {
+        Ok(preview(&call.app.db, &call.payload, crate::time::now()).await)
+    });
+    registry.method(
+        "subscribeVcsBranch",
+        "orchestration:read",
+        |call| async move {
+            let branch = files::branch(&call.text("cwd")).await;
+            Ok(Ok(crate::rpc::stream(&call.reply, branch.to_string()).await))
+        },
+    );
+    registry.method(
+        "subscribeVcsStatus",
+        "orchestration:read",
+        |call| async move {
+            subscribe_status(&call.app, &call.text("cwd"), &call.payload, &call.reply).await
+        },
+    );
+}
+
+/// Looks again every few seconds, but only while someone watches this project.
+async fn subscribe_status(app: &App, cwd: &str, payload: &Value, reply: &Reply) -> Outcome {
+    let mut last = Value::Null;
+    let mut tag = "snapshot";
+    loop {
+        let mut state = match status(&app.db, cwd).await {
+            Ok(status) => status,
+            Err(cause) if tag == "snapshot" => return Ok(Err(cause)),
+            // Git can fail for a moment while something else changes the repository.
+            Err(_) => last.clone(),
+        };
+        if state != last {
+            last = state.clone();
+            if payload["omitWorkingTreeFiles"] == true {
+                state["workingTree"]["files"] = json!([]);
+                state["workingTree"]["filesOmitted"] = true.into();
+            }
+            let mut event = json!({ "_tag": tag, "local": state });
+            if tag == "snapshot" {
+                event["remote"] = Value::Null;
+            }
+            if !reply.chunk(&event.to_string()).await {
+                return Ok(Ok("null".into()));
+            }
+            tag = "localUpdated";
+        }
+        tokio::time::sleep(STATUS_EVERY).await;
+    }
+}
 
 struct Output {
     text: String,
