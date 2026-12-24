@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -27,6 +27,7 @@ import { useEnvironmentScope } from "~/state/session";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
+import { hostBrowserTab, isBrowserTabHosted, useBrowserTabHost } from "./browserTabHost";
 import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
@@ -100,7 +101,7 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
   ).find((session) => session.runtimeTabId === tabId);
-  if (!source) return;
+  if (!source || !isBrowserTabHosted(tabId)) return;
   void openUrlInPreview({
     threadRef: source.threadRef,
     url,
@@ -175,7 +176,13 @@ function AuthorizedBrowserWebview(props: ComponentProps<typeof HostedBrowserWebv
     AuthPreviewOperateScope,
   );
   const profileId = useTabProfileId(props.profileId);
-  return canOperatePreview ? <HostedBrowserWebview {...props} profileId={profileId} /> : null;
+  const { runtimeTabId } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds a cross-window lock while this window may draw the page
+  useEffect(() => hostBrowserTab(runtimeTabId), [runtimeTabId]);
+  const hosted = useBrowserTabHost(runtimeTabId) === "here";
+  return canOperatePreview && hosted ? (
+    <HostedBrowserWebview {...props} profileId={profileId} />
+  ) : null;
 }
 
 // Latch after hydration: Electron fixes the partition when the guest attaches.

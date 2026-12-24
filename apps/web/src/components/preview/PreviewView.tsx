@@ -75,6 +75,7 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { browserSurfaceElementId } from "~/browser/browserSurfaceStore";
 import {
   alternatePreviewRuntime,
   useDesktopLoadsLoopback,
@@ -602,7 +603,9 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
-        addressTakesFocus={showEmptyState || isUnreachable || pdfUrl !== null || !isServerTab}
+        addressTakesFocus={
+          showEmptyState || isUnreachable || (isServerTab ? pdfUrl !== null : !previewBridge)
+        }
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}
@@ -701,6 +704,21 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
               visible={visible && !isUnreachable}
               className="absolute inset-0 h-full w-full"
             >
+              {/* The page is a webview outside this panel, so the panel's focus is handed on to it. */}
+              <button
+                type="button"
+                className="sr-only"
+                tabIndex={-1}
+                aria-label={gt`Browser page`}
+                data-browser-focus
+                disabled={desktopOverlay === null || isUnreachable}
+                onFocus={() => {
+                  document
+                    .getElementById(browserSurfaceElementId(runtimeTabId))
+                    ?.querySelector<HTMLElement>("webview")
+                    ?.focus();
+                }}
+              />
               {pageOverlays}
             </BrowserSurfaceSlot>
           ) : (

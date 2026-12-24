@@ -13,6 +13,8 @@ export const COPY_FILE_CHANNEL = "desktop:copy-file";
 export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
 export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
 export const MENU_ACTION_CHANNEL = "desktop:menu-action";
+/** A key pressed inside a web page that belongs to the app. */
+export const APP_KEY_CHANNEL = "desktop:app-key";
 export const PASTE_AS_TEXT_CHANNEL = "desktop:paste-as-text";
 export const REVEAL_WINDOW_CHANNEL = "desktop:reveal-window";
 export const ALLOW_THREAD_POPOUT_CHANNEL = "desktop:allow-thread-popout";

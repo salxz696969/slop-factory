@@ -101,7 +101,9 @@ async function claim(): Promise<void> {
   });
   useUiStateStore.getState().setSidebarProjectScopeKeys([activeKey]);
   saveWindow({ projectKeys: tabs, activeKey });
-  if (["/", "/pair"].includes(window.location.pathname)) {
+  // Electron keeps the page after the #.
+  const { hash, pathname } = window.location;
+  if (isElectron ? hash === "" || hash === "#/" : ["/", "/pair"].includes(pathname)) {
     restoredPath = entry.paths[activeKey] ?? null;
   }
 }
@@ -116,7 +118,7 @@ function showOneTab(keys: readonly string[]): boolean {
 /** Finds out which window this page is, before the first route loads. */
 export async function startAppWindow(): Promise<void> {
   // The browser offers locks only on this computer or over HTTPS. Elsewhere there is one window.
-  if (!isElectron && navigator.locks) {
+  if (navigator.locks) {
     await navigator.locks
       .request(CLAIM_LOCK, { signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS) }, claim)
       .catch((error: unknown) => console.error("Could not tell the app windows apart.", error));

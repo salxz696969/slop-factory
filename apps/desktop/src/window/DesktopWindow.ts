@@ -54,7 +54,6 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
-import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
@@ -140,7 +139,12 @@ export type DesktopWindowError =
   | PreviewManager.PreviewManagerError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
-export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
+export type MainWindowContentsCommand =
+  | "reload"
+  | "forceReload"
+  | "toggleDevTools"
+  | "back"
+  | "forward";
 
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
@@ -304,6 +308,21 @@ function restoredOnAnotherDisplay(
     windowFitsWithinDisplay(previousBounds, previousDisplay) &&
     displayMatching(currentBounds, displays) !== previousDisplay
   );
+}
+
+const NEXT_WINDOW_OFFSET_PX = 32;
+
+function boundsBeside(source: Electron.BrowserWindow): DesktopAppSettings.DesktopWindowBounds {
+  const { workArea } = Electron.screen.getDisplayMatching(source.getBounds());
+  const { x, y, width, height } = source.getNormalBounds();
+  const fit = (start: number, size: number, areaStart: number, areaSize: number) =>
+    Math.max(areaStart, Math.min(start + NEXT_WINDOW_OFFSET_PX, areaStart + areaSize - size));
+  return {
+    x: fit(x, width, workArea.x, workArea.width),
+    y: fit(y, height, workArea.y, workArea.height),
+    width,
+    height,
+  };
 }
 
 // Remembers the last state seen while the window was not minimized.
@@ -527,7 +546,8 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
-  let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
+  const appWebContentsIds = new Set<number>();
+  let detachRemoteRequestHeaders = () => {};
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
@@ -571,10 +591,10 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
-    Option.Option<Electron.BrowserWindow>,
-    DesktopWindowError
-  > {
+  /** `source` is the window that asked for another one, which opens just beside it. */
+  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
+    source?: Electron.BrowserWindow,
+  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
@@ -582,7 +602,8 @@ export const make = Effect.gen(function* () {
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
-    const persistedBounds = persistedSettings.mainWindowBounds;
+    const persistedBounds =
+      source === undefined ? persistedSettings.mainWindowBounds : boundsBeside(source);
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
         return {
@@ -894,6 +915,16 @@ export const make = Effect.gen(function* () {
       return { action: "deny" } as const;
     };
     window.webContents.setWindowOpenHandler((details) => {
+      if (details.url === applicationUrl) {
+        runFork(
+          createWindow(window).pipe(
+            Effect.catch((error) =>
+              logWindowWarning("could not open another window", { message: error.message }),
+            ),
+          ),
+        );
+        return { action: "deny" };
+      }
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
         return openWebLink(details);
       }
@@ -944,35 +975,39 @@ export const make = Effect.gen(function* () {
       }
     });
 
-    const quitShortcutHandler = makeQuitShortcutHandler({
-      platform: environment.platform,
-      getMode: () =>
-        runPromise(
-          Effect.map(
-            clientSettings.get,
-            Option.match({
-              onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
-              onSome: (settings) => settings.confirmQuit,
-            }),
-          ),
-        ),
-      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
-      notify: (hint) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
-        }
-      },
-      // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => {
-        concealPendingQuitWindow(window);
-        for (const popout of threadPopouts.values()) {
-          concealPendingQuitWindow(popout);
-        }
-      },
-      quit: () => {
-        void runPromise(electronApp.quit);
-      },
-    });
+    // Ctrl+Q does nothing in the browser version, and here it would stop the server too.
+    const quitShortcutHandler: ReturnType<typeof makeQuitShortcutHandler> =
+      environment.platform !== "darwin"
+        ? () => {}
+        : makeQuitShortcutHandler({
+            platform: environment.platform,
+            getMode: () =>
+              runPromise(
+                Effect.map(
+                  clientSettings.get,
+                  Option.match({
+                    onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
+                    onSome: (settings) => settings.confirmQuit,
+                  }),
+                ),
+              ),
+            watchKeyHold: watchMacKeyHold,
+            notify: (hint) => {
+              if (!window.isDestroyed()) {
+                window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+              }
+            },
+            // Hold focus until shortcut release so remaining repeats cannot reach the next app.
+            concealWindow: () => {
+              concealPendingQuitWindow(window);
+              for (const popout of threadPopouts.values()) {
+                concealPendingQuitWindow(popout);
+              }
+            },
+            quit: () => {
+              void runPromise(electronApp.quit);
+            },
+          });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -1032,23 +1067,6 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
-    const altMenuTap =
-      environment.platform === "darwin"
-        ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
-            });
-          });
-    if (altMenuTap) {
-      window.on("blur", altMenuTap.reset);
-    }
     // A focused Browser page receives the keys instead of the app page.
     window.webContents.on("did-attach-webview", (_event, contents) => {
       contents.on("before-input-event", (inputEvent, input) => {
@@ -1057,19 +1075,11 @@ export const make = Effect.gen(function* () {
           return;
         }
         quitShortcutHandler(inputEvent, input);
-        if (window.isDestroyed()) return;
-        altMenuTap?.onKey(input);
       });
-      if (altMenuTap) {
-        contents.on("input-event", (_inputEvent, input) => {
-          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
-        });
-      }
     });
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
-      altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
         (environment.platform === "darwin" ? input.meta : input.control) &&
@@ -1086,7 +1096,6 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;
-      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
       if (input.type === "gestureScrollBegin") {
         window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
       } else if (input.type === "gestureScrollEnd") {
@@ -1129,6 +1138,12 @@ export const make = Effect.gen(function* () {
     window.on("hide", sendHiddenState);
     window.on("show", sendHiddenState);
 
+    if (environment.platform === "win32") {
+      window.on("app-command", (_event, command) => {
+        if (command === "browser-backward") window.webContents.navigationHistory.goBack();
+        else if (command === "browser-forward") window.webContents.navigationHistory.goForward();
+      });
+    }
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
@@ -1293,7 +1308,7 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
+      if (source === undefined && persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
@@ -1305,12 +1320,21 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
-    remoteRequestHeaderOwner = window;
-    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
+    // Menus, links and shortcuts act on the window used last.
+    window.on("focus", () => {
+      runFork(
+        electronWindow
+          .setMain(window)
+          .pipe(Effect.andThen(previewManager.setMainWindow(window)), Effect.ignore),
+      );
+    });
+    const webContentsId = window.webContents.id;
+    appWebContentsIds.add(webContentsId);
+    detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
-        mainWebContentsId: window.webContents.id,
+        isAppWebContents: (id) => appWebContentsIds.has(id),
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
@@ -1328,10 +1352,8 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
-      if (remoteRequestHeaderOwner === window) {
-        remoteRequestHeaderOwner = null;
-        detachRemoteRequestHeaders();
-      }
+      appWebContentsIds.delete(webContentsId);
+      if (appWebContentsIds.size === 0) detachRemoteRequestHeaders();
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
 
@@ -1567,6 +1589,8 @@ export const make = Effect.gen(function* () {
       const webContents = window.value.webContents;
       if (command === "reload") webContents.reload();
       else if (command === "forceReload") webContents.reloadIgnoringCache();
+      else if (command === "back") webContents.navigationHistory.goBack();
+      else if (command === "forward") webContents.navigationHistory.goForward();
       else webContents.toggleDevTools();
     }),
     syncAppearance: Effect.gen(function* () {

@@ -6,6 +6,8 @@ interface DesktopTabLease {
   references: number;
   closeTimer: number | null;
   ready: Promise<void>;
+  /** Settles once the desktop has closed the tab. */
+  readonly closed: PromiseWithResolvers<void>;
 }
 
 const leases = new Map<string, DesktopTabLease>();
@@ -35,6 +37,10 @@ export function withDesktopTab(tabId: string, operation: () => Promise<void>): v
   void enqueueDesktopTabOperation(tabId, operation).catch(() => undefined);
 }
 
+/** Settles at once when no tab with this id is open. */
+export const whenDesktopTabClosed = (tabId: string): Promise<void> =>
+  leases.get(tabId)?.closed.promise ?? Promise.resolve();
+
 export interface AcquiredDesktopTab {
   readonly ready: Promise<void>;
   readonly release: () => void;
@@ -49,6 +55,7 @@ export function acquireDesktopTab(
     ({
       references: 0,
       closeTimer: null,
+      closed: Promise.withResolvers<void>(),
       // Include defaults at creation to avoid painting a frame at 100%/system.
       ready: enqueueDesktopTabOperation(tabId, async () =>
         previewBridge?.createTab(tabId, {
@@ -73,9 +80,9 @@ export function acquireDesktopTab(
         const latest = leases.get(tabId);
         if (!latest || latest.references > 0) return;
         leases.delete(tabId);
-        void enqueueDesktopTabOperation(tabId, () => previewBridge?.closeTab(tabId)).catch(
-          () => undefined,
-        );
+        void enqueueDesktopTabOperation(tabId, () => previewBridge?.closeTab(tabId))
+          .catch(() => undefined)
+          .finally(latest.closed.resolve);
       }, 0);
     },
   };

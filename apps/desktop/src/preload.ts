@@ -12,6 +12,7 @@ import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
+import type { AppKeyPress } from "./preview/AppKeys.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
@@ -59,6 +60,13 @@ if (clientPlatform === "darwin") {
   window.addEventListener("DOMContentLoaded", syncWindowControlInset, { once: true });
   window.addEventListener("resize", syncWindowControlInset);
 }
+
+// The app listens for keys on its own page, so a key taken from a web page is pressed there again.
+ipcRenderer.on(IpcChannels.APP_KEY_CHANNEL, (_event, press: AppKeyPress) => {
+  (document.activeElement ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { ...press, bubbles: true, cancelable: true, composed: true }),
+  );
+});
 
 const syncHtmlFullscreen = () => {
   const element = document.fullscreenElement;

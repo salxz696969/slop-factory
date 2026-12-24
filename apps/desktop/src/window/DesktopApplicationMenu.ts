@@ -377,6 +377,19 @@ export const make = Effect.gen(function* () {
             accelerator: "CmdOrCtrl+R",
             click: mainContentsClick("reload"),
           },
+          // Keys a browser window has, which the page may still take for itself.
+          {
+            label: m(msg("Reload")),
+            accelerator: "F5",
+            visible: false,
+            click: mainContentsClick("reload"),
+          },
+          ...(["back", "forward"] as const).map((command) => ({
+            label: command === "back" ? m(msg("Back")) : m(msg("Forward")),
+            accelerator: command === "back" ? "Alt+Left" : "Alt+Right",
+            visible: false,
+            click: mainContentsClick(command),
+          })),
           {
             label: m(msg("Force Reload")),
             accelerator: "Shift+CmdOrCtrl+R",

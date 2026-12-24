@@ -3,7 +3,6 @@ import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
-import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { trackPenPresses } from "./lib/pressPointer";
 
@@ -46,7 +45,8 @@ export interface ThreadPopoutCitation {
   readonly activation: string;
 }
 
-export const threadPopoutsSupported = isElectron;
+/** Slop Factory has app windows instead, the same ones as in the browser. */
+export const threadPopoutsSupported: boolean = false;
 
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.

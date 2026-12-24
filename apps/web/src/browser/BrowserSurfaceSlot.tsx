@@ -1,17 +1,16 @@
 import { T } from "gt-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { useOwnerWindow } from "../lib/ownerWindow";
-import { useReturnToMainWindow } from "../threadPopoutActions";
 
 import {
   acquireBrowserSurface,
   browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { requestBrowserTab, useBrowserTabHost } from "./browserTabHost";
 import { observeResize } from "../lib/observeResize";
 
 interface BrowserSurfaceSlotProps {
@@ -27,37 +26,36 @@ interface BrowserSurfaceSlotProps {
 }
 
 /**
- * Where a desktop-hosted browser page shows. The page is a webview in the main window, and
- * Electron destroys a webview that moves to another document, so a thread pop-out offers the
- * way back to it instead. Only that explicit action moves the thread.
+ * Where a desktop-hosted browser page shows. The page is a webview in one window, and Electron
+ * destroys a webview that moves to another, so a second window that shows the same tab says where
+ * the page is and offers to bring it over.
  */
 export function BrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
-  return useOwnerWindow() === window ? (
-    <MainWindowBrowserSurfaceSlot {...props} />
-  ) : (
-    <BrowserInMainWindow className={props.className} />
-  );
-}
-
-function BrowserInMainWindow({ className }: { readonly className?: string | undefined }) {
-  const returnToMainWindow = useReturnToMainWindow();
+  const { tabId, visible } = props;
+  const host = useBrowserTabHost(tabId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the other windows for the page when this one starts to show it
+  useEffect(() => {
+    if (visible) requestBrowserTab(tabId);
+  }, [tabId, visible]);
+  if (host === "here") return <HostedBrowserSurfaceSlot {...props} />;
+  if (host === undefined) return <div className={props.className} />;
   return (
-    <Empty className={className}>
+    <Empty className={props.className}>
       <EmptyHeader>
         <EmptyTitle>
-          <T>This browser tab is in the main window</T>
+          <T>This browser tab is open in another window</T>
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button size="sm" variant="outline" onClick={() => returnToMainWindow?.()}>
-          <T>Return to main window to view browser</T>
+        <Button size="sm" variant="outline" onClick={() => requestBrowserTab(tabId)}>
+          <T>Show it here</T>
         </Button>
       </EmptyContent>
     </Empty>
   );
 }
 
-function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
+function HostedBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
     visible,

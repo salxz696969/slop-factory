@@ -115,7 +115,9 @@ export class ElectronWindow extends Context.Service<
       options: Electron.BrowserWindowConstructorOptions,
       behavior?: { readonly auxiliary?: boolean },
     ) => Effect.Effect<Electron.BrowserWindow, ElectronWindowCreateError>;
+    /** The app window used last. */
     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    readonly appWindows: Effect.Effect<readonly Electron.BrowserWindow[]>;
     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly focusedMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly setMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
@@ -147,6 +149,7 @@ export const make = Effect.gen(function* () {
   const captureRevealWindows = new Set<number>();
   yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+  const appWindows = new Set<Electron.BrowserWindow>();
   const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
@@ -254,12 +257,16 @@ export const make = Effect.gen(function* () {
       });
     }),
     main: liveMain,
+    appWindows: Effect.sync(() => [...appWindows].filter((window) => !window.isDestroyed())),
     currentMainOrFirst,
     focusedMainOrFirst,
     setMain: Effect.fn("ElectronWindow.setMain")(function (window) {
+      appWindows.delete(window);
+      appWindows.add(window);
       return Ref.set(mainWindowRef, Option.some(window));
     }),
     clearMain: Effect.fn("ElectronWindow.clearMain")(function (window) {
+      if (Option.isSome(window)) appWindows.delete(window.value);
       return Ref.update(mainWindowRef, (current) => {
         if (Option.isNone(current)) {
           return current;
@@ -267,7 +274,7 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(window) && current.value !== window.value) {
           return current;
         }
-        return Option.none();
+        return Option.fromUndefinedOr([...appWindows].at(-1));
       });
     }),
     prepareReveal: Effect.fn("ElectronWindow.prepareReveal")(function (window) {
