@@ -1,0 +1,502 @@
+#!/usr/bin/env node
+// Speaks `codex app-server`, as the recorded transcripts in apps/server/testkit show it.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import { choose, lines, log, sleep, words } from "./script.mjs";
+
+const args = process.argv.slice(2);
+log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
+if (args.includes("--version")) {
+  console.log("codex-cli 0.159.0");
+  process.exit(0);
+}
+
+if (!args.includes("app-server")) {
+  // Such as `codex mcp list --json`: nothing is set up here.
+  console.log("[]");
+  process.exit(0);
+}
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const seconds = () => Math.floor(Date.now() / 1000);
+const notify = (method, params) => send({ method, params, emittedAtMs: Date.now() });
+const waiting = new Map();
+let nextRequest = 0;
+const ask = (method, params) => {
+  const id = nextRequest++;
+  send({ method, id, params });
+  return new Promise((resolve) => waiting.set(id, resolve));
+};
+const model = (id, displayName, isDefault) => ({
+  id,
+  model: id,
+  displayName,
+  description: "",
+  hidden: false,
+  isDefault,
+  upgrade: null,
+  upgradeInfo: null,
+  availabilityNux: null,
+  supportedReasoningEfforts: ["low", "medium", "high"].map((reasoningEffort) => ({
+    reasoningEffort,
+    description: "",
+  })),
+  defaultReasoningEffort: "medium",
+  inputModalities: ["text", "image"],
+  supportsPersonality: false,
+  additionalSpeedTiers: [],
+  serviceTiers: [],
+});
+const threads = new Map();
+const thread = (id, params) => ({
+  id,
+  sessionId: id,
+  extra: null,
+  section: null,
+  sectionEnteredAt: null,
+  projectId: null,
+  originator: "standin",
+  daybreakEnabled: null,
+  environments: [
+    {
+      environmentId: "local",
+      cwd: params.cwd ?? process.cwd(),
+      runtimeWorkspaceRoots: [params.cwd ?? process.cwd()],
+    },
+  ],
+  forkedFromId: null,
+  parentThreadId: null,
+  preview: "",
+  ephemeral: false,
+  historyMode: "paginated",
+  modelProvider: "openai",
+  model: params.model ?? "gpt-6-luna",
+  reasoningEffort: null,
+  createdAt: seconds(),
+  updatedAt: seconds(),
+  recencyAt: seconds(),
+  status: { type: "idle" },
+  path: NodePath.join(process.cwd(), `${id}.jsonl`),
+  cwd: params.cwd ?? process.cwd(),
+  cliVersion: "0.159.0",
+  source: "vscode",
+  canAcceptDirectInput: true,
+  threadSource: null,
+  agentNickname: null,
+  agentRole: null,
+  gitInfo: null,
+  name: null,
+  turns: [],
+});
+const threadAnswer = (value, params) => ({
+  thread: value,
+  model: value.model,
+  modelProvider: "openai",
+  serviceTier: null,
+  disabledPluginIds: [],
+  cwd: value.cwd,
+  runtimeWorkspaceRoots: [value.cwd],
+  activePermissionProfile: null,
+  instructionSources: [],
+  approvalPolicy: params.approvalPolicy ?? "never",
+  approvalsReviewer: "user",
+  sandbox: { type: "dangerFullAccess" },
+  reasoningEffort: null,
+  multiAgentMode: "explicitRequestOnly",
+});
+
+class Turn {
+  constructor(threadId, params) {
+    Object.assign(this, {
+      threadId,
+      params,
+      id: NodeCrypto.randomUUID(),
+      stopped: false,
+      startedAt: Date.now(),
+      steers: [],
+    });
+  }
+  scope(more) {
+    return { threadId: this.threadId, turnId: this.id, ...more };
+  }
+  started(item) {
+    notify("item/started", this.scope({ item, startedAtMs: Date.now() }));
+  }
+  completed(item) {
+    notify("item/completed", this.scope({ item, completedAtMs: Date.now() }));
+  }
+  user(content, clientId = null) {
+    const item = {
+      type: "userMessage",
+      id: NodeCrypto.randomUUID(),
+      clientId,
+      content: content.map((part) =>
+        part.type === "text" ? { ...part, text_elements: [] } : part,
+      ),
+    };
+    this.started(item);
+    this.completed(item);
+  }
+  async say(pieces, wait = 15) {
+    const item = {
+      type: "agentMessage",
+      id: `msg_${NodeCrypto.randomUUID()}`,
+      text: "",
+      phase: "final_answer",
+      memoryCitation: null,
+      delivery: null,
+      questions: null,
+    };
+    this.started(item);
+    let text = "";
+    for (const delta of pieces) {
+      if (this.stopped) return;
+      text += delta;
+      notify("item/agentMessage/delta", this.scope({ itemId: item.id, delta }));
+      if (wait) await sleep(wait);
+    }
+    this.last = { ...item, text };
+    this.completed(this.last);
+  }
+  sayText(text) {
+    return this.say(text.match(/\S+\s*|\s+/g) ?? []);
+  }
+  async think(text) {
+    const item = {
+      type: "reasoning",
+      id: `rs_${NodeCrypto.randomUUID()}`,
+      summary: [],
+      content: [],
+    };
+    this.started(item);
+    notify("item/reasoning/summaryPartAdded", this.scope({ itemId: item.id, summaryIndex: 0 }));
+    for (const delta of text.match(/\S+\s*/g)) {
+      notify(
+        "item/reasoning/summaryTextDelta",
+        this.scope({ itemId: item.id, delta, summaryIndex: 0 }),
+      );
+      await sleep(10);
+    }
+    this.completed({ ...item, summary: [text] });
+  }
+  get asks() {
+    const policy = this.params.approvalPolicy ?? "never";
+    return policy === "never" ? false : policy.granular ? policy.granular.sandbox_approval : true;
+  }
+  async command(command, output) {
+    const item = {
+      type: "commandExecution",
+      id: `exec-${NodeCrypto.randomUUID()}`,
+      pluginId: null,
+      scriptPath: null,
+      command: `/bin/bash -lc "${command}"`,
+      cwd: this.params.cwd ?? process.cwd(),
+      processId: null,
+      source: "agent",
+      status: "inProgress",
+      commandActions: [{ type: "unknown", command }],
+      aggregatedOutput: null,
+      exitCode: null,
+      durationMs: null,
+    };
+    this.started(item);
+    if (this.asks) {
+      const answer = await ask(
+        "item/commandExecution/requestApproval",
+        this.scope({
+          kind: "command",
+          itemId: item.id,
+          startedAtMs: Date.now(),
+          environmentId: "local",
+          reason: "May I run this?",
+          command: item.command,
+          cwd: item.cwd,
+          commandActions: item.commandActions,
+          proposedExecpolicyAmendment: ["/bin/bash", "-lc", command],
+          availableDecisions: [
+            "accept",
+            {
+              acceptWithExecpolicyAmendment: {
+                execpolicy_amendment: ["/bin/bash", "-lc", command],
+              },
+            },
+            "cancel",
+          ],
+        }),
+      );
+      log("decision", answer);
+      if (this.stopped) return "stopped";
+      if (
+        !String(
+          answer?.decision?.acceptWithExecpolicyAmendment ? "accept" : answer?.decision,
+        ).startsWith("accept")
+      ) {
+        this.completed({ ...item, status: "declined" });
+        if (answer?.decision === "cancel") this.stopped = true;
+        return "denied";
+      }
+    }
+    for (const line of output.split(/(?<=\n)/)) {
+      notify("item/commandExecution/outputDelta", this.scope({ itemId: item.id, delta: line }));
+      await sleep(40);
+    }
+    if (this.stopped) return "stopped";
+    this.completed({
+      ...item,
+      status: "completed",
+      aggregatedOutput: output,
+      exitCode: 0,
+      durationMs: 80,
+    });
+    return output;
+  }
+  async write(name, content) {
+    const file = NodePath.join(this.params.cwd ?? process.cwd(), name);
+    const item = {
+      type: "fileChange",
+      id: `patch-${NodeCrypto.randomUUID()}`,
+      status: "inProgress",
+      changes: [{ path: file, kind: { type: "add" }, diff: content }],
+    };
+    this.started(item);
+    await sleep(60);
+    NodeFS.writeFileSync(file, content);
+    this.completed({ ...item, status: "completed" });
+  }
+  async run(text) {
+    const scenario = choose(text.split("\n").at(-1));
+    switch (scenario.name) {
+      case "tools":
+        await this.think(
+          "**Looking around**\n\nI look at the folder first and then change one file.",
+        );
+        await this.command("ls", "README.md\nnotes.txt\n");
+        await this.write("standin.txt", "one\ntwo\n");
+        return this.sayText(
+          "Done. I listed the folder and wrote **standin.txt**.\n\n- one\n- two\n",
+        );
+      case "approve": {
+        const result = await this.command("npm test", "all tests passed\n");
+        if (this.stopped) return;
+        return this.sayText(
+          result === "denied" ? "You said no, so I did not run it." : "The tests passed.",
+        );
+      }
+      case "question": {
+        const answer = await ask(
+          "item/tool/requestUserInput",
+          this.scope({
+            itemId: `call_${NodeCrypto.randomUUID()}`,
+            isBlocking: true,
+            autoResolutionMs: null,
+            questions: [
+              {
+                id: "color",
+                header: "Color",
+                question: "Which color do you want?",
+                isOther: true,
+                isSecret: false,
+                options: [
+                  { label: "Red", description: "Warm" },
+                  { label: "Blue", description: "Cool" },
+                ],
+              },
+            ],
+          }),
+        );
+        log("answers", answer);
+        if (this.stopped) return;
+        return this.sayText(
+          `You chose ${
+            Object.values(answer?.answers ?? {})
+              .flatMap((entry) => entry.answers)
+              .join(", ") || "nothing"
+          }.`,
+        );
+      }
+      case "todo":
+        for (const [a, b] of [
+          ["inProgress", "pending"],
+          ["completed", "inProgress"],
+          ["completed", "completed"],
+        ]) {
+          notify(
+            "turn/plan/updated",
+            this.scope({
+              explanation: null,
+              plan: [
+                { step: "Read the code", status: a },
+                { step: "Fix the bug", status: b },
+              ],
+            }),
+          );
+          await sleep(200);
+        }
+        return this.sayText("Both steps are done.");
+      case "slow":
+        return this.say(words(40), 250);
+      case "stream":
+        return this.say(words(scenario.count), scenario.wait);
+      case "error":
+      case "limit": {
+        const limit = scenario.name === "limit";
+        this.error = {
+          message: limit
+            ? "You've hit your usage limit. Try again later."
+            : "The stand-in fails, as asked.",
+          codexErrorInfo: limit ? "usageLimitExceeded" : "internalServerError",
+          additionalDetails: null,
+        };
+        notify("error", this.scope({ error: this.error, willRetry: false }));
+        return;
+      }
+      case "die":
+        await Promise.race([this.say(words(40), 100), sleep(600)]);
+        process.stderr.write("The stand-in ends here, as asked.\n");
+        process.exit(1);
+      default:
+        return this.sayText(`You said: ${text}`);
+    }
+  }
+  value(status, more) {
+    return {
+      id: this.id,
+      items: [],
+      itemsView: "notLoaded",
+      status,
+      error: null,
+      startedAt: Math.floor(this.startedAt / 1000),
+      completedAt: null,
+      durationMs: null,
+      ...more,
+    };
+  }
+  async start() {
+    const text = (input) => input.map((part) => part.text ?? `[${part.type}]`).join("\n");
+    notify("thread/status/changed", {
+      threadId: this.threadId,
+      status: { type: "active", activeFlags: [] },
+    });
+    notify("turn/started", { threadId: this.threadId, turn: this.value("inProgress") });
+    this.user(this.params.input, this.params.clientUserMessageId);
+    await this.run(text(this.params.input));
+    while (!this.stopped && this.steers.length) {
+      const steer = this.steers.shift();
+      this.user(steer.input, steer.clientUserMessageId);
+      await this.run(text(steer.input));
+    }
+    turns.delete(this.threadId);
+    const last = {
+      totalTokens: 9223,
+      inputTokens: 9203,
+      cachedInputTokens: 9000,
+      cacheWriteInputTokens: 0,
+      outputTokens: 20,
+      reasoningOutputTokens: 0,
+    };
+    notify(
+      "thread/tokenUsage/updated",
+      this.scope({ tokenUsage: { total: last, last, modelContextWindow: 258400 } }),
+    );
+    notify("thread/status/changed", { threadId: this.threadId, status: { type: "idle" } });
+    notify("turn/completed", {
+      threadId: this.threadId,
+      turn: this.value(this.stopped ? "interrupted" : this.error ? "failed" : "completed", {
+        error: this.error ?? null,
+        completedAt: seconds(),
+        durationMs: Date.now() - this.startedAt,
+        ...(this.last && !this.stopped ? { items: [this.last], itemsView: "summary" } : {}),
+      }),
+    });
+  }
+}
+const turns = new Map();
+
+const methods = {
+  initialize: () => ({
+    userAgent: "standin/0.159.0 (Linux; x86_64)",
+    codexHome: process.env.CODEX_HOME ?? NodePath.join(process.cwd(), ".codex"),
+    platformFamily: "unix",
+    platformOs: "linux",
+  }),
+  "config/read": () => ({ config: {}, origins: {} }),
+  "account/read": () => ({
+    account: { type: "chatgpt", email: "standin@example.com", planType: "pro" },
+    requiresOpenaiAuth: true,
+  }),
+  "account/rateLimits/read": () => ({
+    rateLimits: {
+      limitId: "codex",
+      limitName: null,
+      primary: null,
+      secondary: null,
+      credits: null,
+      planType: "pro",
+      rateLimitReachedType: null,
+    },
+    rateLimitsByLimitId: null,
+  }),
+  "model/list": () => ({
+    data: [model("gpt-6-luna", "GPT-6 Luna", true), model("gpt-6-sol", "GPT-6 Sol", false)],
+    nextCursor: null,
+  }),
+  "skills/list": () => ({ data: [] }),
+  "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+  "thread/start": (params) => {
+    const value = thread(NodeCrypto.randomUUID(), params);
+    threads.set(value.id, value);
+    setImmediate(() => notify("thread/started", { thread: value }));
+    return threadAnswer(value, params);
+  },
+  "thread/resume": (params) => {
+    const value = threads.get(params.threadId) ?? thread(params.threadId, params);
+    threads.set(value.id, value);
+    return threadAnswer(value, params);
+  },
+  "thread/inject_items": () => ({}),
+  "thread/name/set": (params) => {
+    setImmediate(() =>
+      notify("thread/name/updated", { threadId: params.threadId, threadName: params.name }),
+    );
+    return {};
+  },
+  "turn/start": (params) => {
+    const turn = new Turn(params.threadId, params);
+    turns.set(params.threadId, turn);
+    setImmediate(() => void turn.start());
+    return { turn: { ...turn.value("inProgress"), startedAt: null } };
+  },
+  "turn/steer": (params) => {
+    turns.get(params.threadId)?.steers.push(params);
+    return { turnId: params.expectedTurnId };
+  },
+  "turn/interrupt": (params) => {
+    const turn = turns.get(params.threadId);
+    if (turn) turn.stopped = true;
+    for (const resolve of waiting.values()) resolve(undefined);
+    waiting.clear();
+    return {};
+  },
+};
+
+lines(
+  process.stdin,
+  (message) => {
+    log("in", message);
+    if (message.method === undefined) {
+      waiting.get(message.id)?.(message.result ?? { error: message.error });
+      waiting.delete(message.id);
+      notify("serverRequest/resolved", { threadId: [...turns.keys()][0], requestId: message.id });
+    } else if (message.id !== undefined) {
+      const method = methods[message.method];
+      if (!method)
+        return send({
+          id: message.id,
+          error: { code: -32601, message: `The stand-in does not know ${message.method}` },
+        });
+      send({ id: message.id, result: method(message.params ?? {}) });
+    }
+  },
+  () => process.exit(0),
+);
