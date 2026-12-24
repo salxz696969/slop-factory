@@ -250,7 +250,7 @@ impl App {
 
     /// The text itself. Gives the keys that were held with Enter, if it was pressed to send.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> Option<Modifiers> {
-        let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
+        let area = Rect::from_min_size(frame.min + vec2(17.0, 16.0), vec2(frame.width() - 34.0, height + 1.0));
         let id = self.message_box();
         let mut sends = None;
         if ui.memory(|memory| memory.has_focus(id)) {

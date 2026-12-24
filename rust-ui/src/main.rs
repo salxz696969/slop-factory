@@ -152,8 +152,15 @@ fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
     let size = size.map(|side| side * scale);
     let least = [480.0, 320.0].map(|side| side * scale);
     let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
-    let viewport = viewport.with_maximized(full);
+    let viewport = viewport.with_maximized(full).with_icon(icon());
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
+}
+
+/// The logo, for the window and the taskbar.
+fn icon() -> egui::IconData {
+    let logo = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
+    let logo = image::load_from_memory(logo).expect("the logo is a picture").into_rgba8();
+    egui::IconData { width: logo.width(), height: logo.height(), rgba: logo.into_raw() }
 }
 
 fn show_problem(problem: String) -> std::process::ExitCode {

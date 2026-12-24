@@ -42,6 +42,7 @@ impl Windows {
         let last = app.stored.window;
         let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
         let mut builder = ViewportBuilder::default()
+            .with_icon(crate::icon())
             .with_title("Slop Factory")
             .with_inner_size(size)
             .with_maximized(last.is_some_and(|(_, full)| full))
