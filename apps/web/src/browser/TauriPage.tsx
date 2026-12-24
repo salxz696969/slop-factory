@@ -66,9 +66,10 @@ export function TauriPage(props: Props) {
     () =>
       onPageFocus((tabId) => {
         if (tabId !== runtimeTabId) return;
-        boxRef.current?.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
-        );
+        const press = { bubbles: true, cancelable: true, pointerType: "mouse" };
+        for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+          boxRef.current?.dispatchEvent(new PointerEvent(type, press));
+        }
       }),
     [runtimeTabId],
   );

@@ -171,7 +171,8 @@ export function setPageProfile(tabId: string, profile: string): void {
   if (page && !page.opened) page.profile = profile;
 }
 
-export const placePage = (tabId: string, place: PagePlace) => ask(tabId, { do: "place", place });
+export const placePage = (tabId: string, place: PagePlace) =>
+  askOpened({ do: "place", place })(tabId);
 export const focusPage = (tabId: string) => askOpened({ do: "focus" })(tabId);
 
 export function onPageFocus(listener: (tabId: string) => void): () => void {

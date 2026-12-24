@@ -50,6 +50,7 @@ struct Page {
     incognito: bool,
     /// Where to go once the page is there.
     waiting_url: Option<String>,
+    waiting_focus: bool,
     place: Place,
     state: State,
     /// The navigation that counts. An older one can still report its end.
@@ -137,7 +138,11 @@ pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
         other => match live(&key) {
             // SAFETY: the page is alive, and this is the thread it was made on.
             Some(live) => unsafe { act_on(&live, other) },
-            None => Ok(()),
+            None => {
+                let focus = matches!(other, Action::Focus);
+                with(&key, |page| page.waiting_focus |= focus);
+                Ok(())
+            }
         },
     };
     blame("a request of the app", result);
@@ -292,6 +297,7 @@ fn open(
             audible: false,
         },
         waiting_url: Some(url),
+        waiting_focus: false,
         place: Place::default(),
         navigation: 0,
     };
@@ -454,9 +460,13 @@ unsafe fn welcome(
             webview,
         };
         // Closed again in the meantime.
-        let Some((zoom, url)) = with(key, |page| {
+        let Some((zoom, url, focus)) = with(key, |page| {
             page.live = Some(live.clone());
-            (page.state.zoom_factor, page.waiting_url.take())
+            (
+                page.state.zoom_factor,
+                page.waiting_url.take(),
+                page.waiting_focus,
+            )
         }) else {
             return live.controller.Close();
         };
@@ -470,6 +480,10 @@ unsafe fn welcome(
         live.controller.SetZoomFactor(zoom)?;
         follow(app, key, &live)?;
         blame("the place of a new page", arrange(key));
+        if focus {
+            let reason = COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            blame("the focus of a new page", live.controller.MoveFocus(reason));
+        }
         live.webview
             .Navigate(&HSTRING::from(url.unwrap_or_else(|| "about:blank".into())))
     }
