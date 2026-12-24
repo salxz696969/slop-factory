@@ -153,7 +153,12 @@ impl App {
         match view {
             View::Files => self.list_folder(""),
             View::Changes => self.load_changes(),
-            View::File(path) => self.load_file(&path),
+            View::File(path) => {
+                if path.len() <= 400 {
+                    self.log(json!({ "type": "file", "path": path }));
+                }
+                self.load_file(&path);
+            }
             View::Browser => {}
         }
     }

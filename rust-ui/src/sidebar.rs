@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
+use crate::pages::Sheet;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 
@@ -52,20 +53,28 @@ impl App {
         let Some(project) = self.project_id() else { return };
 
         let top = area.top();
+        let search = Rect::from_min_size(pos2(8.0, top + 10.0), vec2(180.0, 28.0));
+        let search = ui.interact(search, ui.scope_id().with("search"), Sense::click());
+        let color = if search.hovered() { TEXT } else { MUTED };
         icons::SEARCH.at(ui.painter(), pos2(16.0, top + 16.0), 16.0, ICON);
-        sm(MUTED).weight(500.0).at(ui.painter(), pos2(40.0, top + 14.5), "Search");
+        sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 14.5), "Search");
+        if search.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.open_palette();
+        }
         self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
         if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
             self.show_draft();
         }
 
         let foot = area.bottom() - 48.0;
-        for (left, name, icon) in [
-            (10.0, "Settings", icons::SETTINGS),
-            (46.0, "Usage", icons::CHART_NO_AXES_COLUMN),
-            (82.0, "Activity", icons::ACTIVITY),
+        for (left, sheet, icon) in [
+            (10.0, Sheet::Settings, icons::SETTINGS),
+            (46.0, Sheet::Usage, icons::CHART_NO_AXES_COLUMN),
+            (82.0, Sheet::Activity, icons::ACTIVITY),
         ] {
-            icon_button(ui, square(left, foot + 10.0, 28.0), name, icon, 16.0, ICON);
+            if icon_button(ui, square(left, foot + 10.0, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
+                self.open_sheet(sheet);
+            }
         }
 
         let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));

@@ -273,6 +273,18 @@ pub fn sign_in(address: &str, code: &str) -> Result<String, String> {
     }
 }
 
+/// A plain request, for the few things that do not go through the socket.
+pub fn post(address: &str, cookie: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let sent = ureq::post(format!("{address}{path}"))
+        .header("content-type", "application/json")
+        .header("origin", address)
+        .header("cookie", cookie)
+        .send(body.to_string());
+    let text = sent.and_then(|mut answer| answer.body_mut().read_to_string());
+    let text = text.map_err(|error| format!("The server did not answer: {error}"))?;
+    serde_json::from_str(&text).map_err(|_| "The answer of the server could not be read.".into())
+}
+
 /// The address and the code in a pairing link.
 pub fn read_link(link: &str) -> Option<(String, String)> {
     let (address, rest) = link.trim().split_once("/pair")?;

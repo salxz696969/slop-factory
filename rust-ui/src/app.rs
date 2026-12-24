@@ -3,8 +3,12 @@
 use crate::actions::{Question, Renaming};
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
+use crate::dialogs::{Find, NewProject};
 use crate::inside::Inside;
+use crate::log::{Area, Log};
 use crate::model::{Conversation, Shell, Thread};
+use crate::pages::{Pages, Sheet};
+use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
@@ -40,6 +44,9 @@ pub enum Topic {
     File(String),
     Picture(String),
     Changes,
+    /// The folders inside a path, for a new project.
+    Folders(String),
+    NewProject(String),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -53,6 +60,8 @@ pub enum Topic {
 pub struct Config {
     pub providers: Vec<Value>,
     pub settings: Value,
+    /// The home folder of the computer the server runs on.
+    pub home: String,
 }
 
 impl Config {
@@ -96,6 +105,7 @@ pub struct App {
     /// The link of the server inside, for when the window has no session with it.
     own_link: Option<String>,
     pub connected: bool,
+    started: bool,
     topics: HashMap<u64, Topic>,
     pub shell: Shell,
     pub config: Config,
@@ -121,6 +131,14 @@ pub struct App {
     /// The views of threads that are not on screen.
     other_viewers: HashMap<String, Viewers>,
     pub pictures: Pictures,
+    pub sheet: Option<Sheet>,
+    pub pages: Pages,
+    pub palette: Palette,
+    pub idea: IdeaBox,
+    pub find: Option<Find>,
+    pub new_project: Option<NewProject>,
+    pub log: Log,
+    pub area: Area,
     pub renaming: Option<Renaming>,
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
@@ -152,6 +170,7 @@ impl App {
             inside,
             own_link: None,
             connected: false,
+            started: false,
             topics: HashMap::new(),
             shell: Shell::default(),
             config: Config::default(),
@@ -171,6 +190,14 @@ impl App {
             viewers: Viewers::default(),
             other_viewers: HashMap::new(),
             pictures: Pictures::default(),
+            sheet: None,
+            pages: Pages::default(),
+            palette: Palette::default(),
+            idea: IdeaBox::default(),
+            find: None,
+            new_project: None,
+            log: Log::default(),
+            area: Area::default(),
             renaming: None,
             question: None,
             notice: None,
@@ -280,6 +307,9 @@ impl App {
     /// A new connection knows nothing of the old one, so everything is asked for again.
     fn start(&mut self) {
         self.connected = true;
+        if !std::mem::replace(&mut self.started, true) {
+            self.log(json!({ "type": "app", "state": "opened" }));
+        }
         self.topics.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
@@ -365,6 +395,7 @@ impl App {
             Some("snapshot") => {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
+                self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
                 }
@@ -401,6 +432,11 @@ impl App {
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Changes), outcome) => self.hear_changes(outcome),
+            (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
+            (Some(Topic::NewProject(id)), outcome) => match outcome {
+                Ok(_) => self.show_project(Some(id)),
+                Err(problem) => self.say(format!("The project was not added. {problem}")),
+            },
             (Some(Topic::Launch(text)), outcome) => self.launched(text, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
@@ -460,6 +496,7 @@ impl App {
         self.open = Some(id.to_owned());
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
+        self.find = None;
         self.composer.focus = true;
         if let Some(thread) = self.shell.threads.get(id) {
             self.stored.open.insert(thread.project_id.clone(), id.to_owned());
@@ -485,6 +522,7 @@ impl App {
         self.open = None;
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
+        self.find = None;
         self.composer.focus = true;
         if let Some(project) = self.project_id() {
             self.stored.open.remove(&project);
@@ -608,10 +646,22 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.close_log();
+        self.stored.save();
+        self.client = None;
+        // The server inside ends its agents and terminals before the program does.
+        self.inside = None;
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.hear_inside();
         self.listen();
         self.keep_time();
+        self.hear_activity();
+        let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
+        let active = ui.input(|input| input.focused && input.events.iter().any(did));
+        self.keep_log(active);
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
         if let Page::Starting(problem) = &self.page {
@@ -667,10 +717,24 @@ impl eframe::App for App {
             }
         }
         self.footer(ui, bottom);
+        if let Some(at) = ui.input(|input| input.pointer.press_origin().filter(|_| input.pointer.any_pressed())) {
+            if self.terminals.shown && strip.contains(at) {
+                self.area = Area::Terminal;
+            } else if self.viewers.shown() && views.contains(at) {
+                self.area = Area::View;
+            } else if chat.contains(at) {
+                self.area = Area::Chat;
+            }
+        }
         if self.terminals.shown {
             self.terminal_strip(ui, strip);
         }
         self.show_notice(ui, content);
+        self.find_bar(ui, content);
+        self.sheet_window(ui);
+        self.palette_window(ui);
+        self.add_project_window(ui);
+        self.idea_window(ui);
         self.ask_question(ui);
         self.footer(ui, bottom);
         self.stored.save();

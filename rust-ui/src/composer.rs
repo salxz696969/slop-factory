@@ -303,7 +303,13 @@ impl App {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
+        self.log_message(&model);
         self.command("The message was not sent", command);
+    }
+
+    fn log_message(&mut self, model: &ModelSelection) {
+        let account = self.config.account_name(&model.instance_id);
+        self.log(json!({ "type": "message", "model": model.model, "account": account }));
     }
 
     fn launch(&mut self, text: &str, model: &ModelSelection, mode: &str) {
@@ -317,6 +323,7 @@ impl App {
             "initialMessage": { "messageId": new_id(), "text": text, "attachments": [] },
         });
         self.composer.models.remove(&self.draft_key());
+        self.log_message(model);
         self.ask("orchestration.launchThread", payload, Topic::Launch(text.to_owned()));
     }
 

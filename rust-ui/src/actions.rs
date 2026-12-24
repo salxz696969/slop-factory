@@ -19,6 +19,8 @@ pub struct Renaming {
 /// Something that cannot be undone and waits for a yes.
 pub enum Question {
     DeleteThread { id: String, title: String },
+    RemoveProject { id: String, title: String },
+    DeleteLog,
 }
 
 /// A line of a context menu, with words only.
@@ -118,6 +120,16 @@ impl App {
                 "This permanently clears conversation history for this thread.",
                 "Delete",
             ),
+            Question::RemoveProject { title, .. } => (
+                format!("Remove project \"{title}\"?"),
+                "All its threads are deleted from Slop Factory. The files in its folder stay. This cannot be undone.",
+                "Remove",
+            ),
+            Question::DeleteLog => (
+                "Delete the whole activity log?".to_owned(),
+                "This removes every month, not only what is shown here. Your ideas stay.",
+                "Delete",
+            ),
         };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
@@ -154,11 +166,12 @@ impl App {
             }
         });
         match answer {
-            Some(true) => {
-                if let Some(Question::DeleteThread { id, .. }) = self.question.take() {
-                    self.delete_thread(&id);
-                }
-            }
+            Some(true) => match self.question.take() {
+                Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
+                Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
+                Some(Question::DeleteLog) => self.delete_log(),
+                None => {}
+            },
             Some(false) => self.question = None,
             None => {}
         }
@@ -172,7 +185,7 @@ impl App {
     }
 
     /// Marks the open thread as done, or removes that mark, as Ctrl+Shift+S does.
-    fn settle_open(&mut self) {
+    pub fn settle_open(&mut self) {
         let Some(thread) = self.open_thread().cloned() else { return };
         if thread.settled_at.is_some() {
             self.set_settled(&thread.id, false);
@@ -191,6 +204,20 @@ impl App {
         self.set_settled(&thread.id, true);
         if let Some(next) = next.filter(|next| *next != thread.id) {
             self.show_thread(&next);
+        }
+    }
+
+    pub fn toggle_pin(&mut self) {
+        let Some(thread) = self.open_thread().cloned() else { return };
+        let kind = if thread.pinned_at.is_some() { "thread.unpin" } else { "thread.pin" };
+        self.command("The thread was not pinned", json!({ "type": kind, "threadId": thread.id }));
+    }
+
+    pub fn rename_open(&mut self) {
+        if let Some(thread) = self.open_thread() {
+            let (thread, text) = (thread.id.clone(), thread.title.clone());
+            self.stored.sidebar_hidden = false;
+            self.renaming = Some(Renaming { thread, text, started: false });
         }
     }
 
@@ -215,7 +242,8 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        if self.question.is_some() || self.renaming.is_some() {
+        let covered = self.palette.open || self.idea.open || self.new_project.is_some();
+        if self.question.is_some() || self.renaming.is_some() || covered {
             return;
         }
         let (ctrl, shift, alt) = (Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT);
@@ -232,10 +260,20 @@ impl App {
             });
             there && ui.input_mut(|input| take_shortcut(input, modifiers, key) || there)
         };
+        if pressed(alt, Key::N) {
+            self.log_command("idea.write", Some("Alt+N"));
+            self.open_idea_box();
+            return;
+        }
+        if self.sheet.is_some() {
+            return;
+        }
         if pressed(ctrl, Key::B) {
+            self.log_command("sidebar.toggle", Some("Ctrl+B"));
             self.stored.sidebar_hidden = !self.stored.sidebar_hidden;
         }
         if pressed(ctrl, Key::J) {
+            self.log_command("terminal.toggle", Some("Ctrl+J"));
             self.toggle_terminals();
         }
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
@@ -265,6 +303,7 @@ impl App {
             }
         }
         if pressed(ctrl | shift, Key::S) {
+            self.log_command("thread.settle", Some("Ctrl+Shift+S"));
             self.settle_open();
         }
         if pressed(ctrl, Key::N) || pressed(ctrl | shift, Key::O) {
@@ -274,11 +313,20 @@ impl App {
             self.show_project(None);
             self.show_draft();
         }
-        if pressed(ctrl | alt, Key::P)
-            && let Some(thread) = self.open_thread().cloned()
-        {
-            let kind = if thread.pinned_at.is_some() { "thread.unpin" } else { "thread.pin" };
-            self.command("The thread was not pinned", json!({ "type": kind, "threadId": thread.id }));
+        if pressed(ctrl | alt, Key::P) {
+            self.log_command("thread.pin", Some("Ctrl+Alt+P"));
+            self.toggle_pin();
+        }
+        if pressed(ctrl, Key::K) || pressed(ctrl | shift, Key::P) {
+            self.log_command("commandPalette.toggle", Some("Ctrl+K"));
+            self.open_palette();
+        }
+        if pressed(ctrl, Key::T) {
+            self.open_add_project();
+        }
+        if pressed(ctrl, Key::F) {
+            self.log_command("chat.find", Some("Ctrl+F"));
+            self.open_find();
         }
         for (step, modifiers) in [(1, ctrl), (-1, ctrl | shift)] {
             if pressed(modifiers, Key::Tab)

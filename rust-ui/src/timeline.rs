@@ -458,6 +458,16 @@ impl App {
                         _ => message,
                     };
                 }
+                if let Row::Person(item) | Row::Text(item) = row {
+                    if self.find.as_mut().is_some_and(|find| find.wanted.take_if(|it| it == item).is_some()) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                    }
+                    if self.is_match(*item) {
+                        let mark =
+                            Rect::from_min_max(rect.min - vec2(8.0, 0.0), pos2(rect.left() - 5.0, rect.bottom()));
+                        theme::fill(ui.painter(), mark, 1.0, theme::WARNING);
+                    }
+                }
                 if ui.is_rect_visible(rect) {
                     self.draw(ui, row, rect);
                 }

@@ -1,6 +1,7 @@
 //! The strip along the top with a tab for each project, the heading above a thread, and the
 //! strip along the bottom.
 
+use crate::actions::Question;
 use crate::app::App;
 use crate::model::Project;
 use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
@@ -181,10 +182,17 @@ impl App {
             self.stored.tabs = vec![project.to_owned()];
             self.show_project(Some(project.to_owned()));
         }
+        if menu_item(ui, Some(icons::TRASH_2), "Remove project").clicked() {
+            let title = self.project_name(project);
+            self.question = Some(Question::RemoveProject { id: project.to_owned(), title });
+        }
     }
 
     fn project_menu(&mut self, ui: &mut Ui) {
         ui.set_width(248.0);
+        if menu_item(ui, Some(icons::FOLDER_PLUS), "New project…").clicked() {
+            self.open_add_project();
+        }
         let shown = |id: &str| self.is_laptop(id) || self.stored.tabs.iter().any(|tab| tab == id);
         let others: Vec<_> = self
             .shell
@@ -194,7 +202,6 @@ impl App {
             .map(|project| (project.id.clone(), project.title.clone()))
             .collect();
         if others.is_empty() {
-            menu_label(ui, "All projects have a tab");
             return;
         }
         menu_label(ui, "Open a project in this window");

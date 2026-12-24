@@ -3,16 +3,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
+mod activity;
 mod app;
 mod bar;
 mod client;
 mod clock;
 mod composer;
+mod dialogs;
 mod diff;
 mod highlight;
 mod inside;
+mod log;
 mod markdown;
 mod model;
+mod pages;
+mod palette;
 mod pictures;
 mod sidebar;
 mod stored;
