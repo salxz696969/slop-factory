@@ -99,7 +99,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Steps:** open the model picker with a Codex that is too old for the newest model.
 - **Today:** "Update the Codex CLI to v0.177.3 or newer to use GPT-6.3 Astra.", with a button "Provider settings". GPT-6 Sol is behind "Show more".
 - **Rust:** no advice, and GPT-6 Sol is in the first list.
-- **Where:** `core/providers.rs` fills `updateRequiredModels` in one place, but the list for Codex still arrives empty in the app. The picker also shows the advice only with what the server says about the models (`ProviderModelPicker.tsx`).
+- **Where:** `core/providers.rs` works out `updateRequiredModels` for Claude, but gives an empty list for Codex.
 - **Check:** `20-modes`, `23-accounts`.
 
 ## Small
