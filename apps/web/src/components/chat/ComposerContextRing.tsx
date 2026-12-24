@@ -17,7 +17,7 @@ export function ComposerContextRing({ usage }: { readonly usage: ContextWindowSn
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span className="flex h-7 shrink-0 items-center px-2 text-muted-foreground" />}
+        render={<span className="flex h-7 shrink-0 items-center px-2 text-foreground" />}
       >
         <UsageRing usedPercent={usage.usedPercentage} label={label} size="control" />
       </TooltipTrigger>

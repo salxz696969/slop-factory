@@ -162,7 +162,13 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon className="text-foreground" />
+      ) : recording ? (
+        <StopGlyph />
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }
