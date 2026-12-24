@@ -362,6 +362,76 @@ fn a_thread_name_cannot_leave_the_history_folder() {
     assert!(long.starts_with("terminal_sha256.") && long.len() <= MAX_FILE_NAME);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_thread_takes_every_history_of_it() {
+    let lab = Lab::new("histories");
+    let folder = lab.terminals.0.folder.clone();
+    let key = |thread: &str, terminal: &str| (thread.to_owned(), terminal.to_owned());
+    let long = "x".repeat(128);
+    let names = |thread: &str| {
+        let mut names = vec![first_name(thread).unwrap()];
+        for terminal in ["term-1", "term-2", &long] {
+            names.push(file_name(&key(thread, terminal)));
+        }
+        names
+    };
+    assert!(names("t")[3].starts_with("terminal_sha256."));
+    for name in [names("t"), names("other")].concat() {
+        std::fs::write(folder.join(name), "text").unwrap();
+    }
+    // Text under the first name that a terminal had is found and gets the name of now.
+    std::fs::remove_file(folder.join(file_name(&key("t", "term-1")))).unwrap();
+    let read = lab.terminals.read_history(&key("t", "term-1"));
+    assert_eq!(read.unwrap(), "text");
+    assert!(folder.join(file_name(&key("t", "term-1"))).exists());
+    std::fs::write(folder.join(first_name("t").unwrap()), "text").unwrap();
+
+    let whole = json!({ "threadId": "t", "deleteHistory": true });
+    lab.terminals
+        .close(&Input::read(whole, "terminal.close").unwrap());
+    let there = |name: &String| folder.join(name).exists();
+    assert!(!names("t").iter().any(there));
+    assert!(names("other").iter().all(there));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_terminal_that_someone_opens_again_stays() {
+    let lab = Lab::new("oldest");
+    for at in 0..=MAX_INACTIVE {
+        let slot = lab.terminals.slot(&(format!("t{at:03}"), "term-1".into()));
+        lock(&slot.state).session = Some(Session {
+            cwd: String::new(),
+            worktree: None,
+            status: Status::Exited,
+            run: 1,
+            process: None,
+            history: History::new(""),
+            sanitizer: Sanitizer::default(),
+            generation: String::new(),
+            exit: (None, None),
+            updated: format!("{at:03}"),
+            sequence: 0,
+            typed: 0,
+            cols: 0,
+            rows: 0,
+            running: Running::default(),
+            environment: BTreeMap::new(),
+            unset: Vec::new(),
+            stop_on_settle: false,
+            error: None,
+        });
+    }
+    let oldest = ("t000".to_owned(), "term-1".to_owned());
+    let turn = lab.terminals.turn("t000");
+    let opening = lock(&turn);
+    lab.terminals.drop_oldest();
+    assert_eq!(lab.terminals.slots_of(None).len(), MAX_INACTIVE + 1);
+    drop(opening);
+    lab.terminals.drop_oldest();
+    assert_eq!(lab.terminals.slots_of(None).len(), MAX_INACTIVE);
+    assert!(lab.terminals.found(&oldest).is_none());
+}
+
 #[test]
 fn labels_are_the_ones_of_the_original() {
     assert_eq!(plain_label("term-2"), "Terminal 2");
