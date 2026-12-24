@@ -26,6 +26,7 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 pulldown-cmark = { version = "0.13", default-features = false }
 ureq = { version = "3", default-features = false }
 vt100 = "0.18"
+hayro = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }

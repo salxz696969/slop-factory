@@ -19,6 +19,7 @@ mod markdown;
 mod model;
 mod pages;
 mod palette;
+mod pdf;
 mod pictures;
 mod sidebar;
 mod stored;

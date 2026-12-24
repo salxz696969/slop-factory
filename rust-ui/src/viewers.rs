@@ -5,6 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::diff::{self, Change, Kind, Line};
 use crate::highlight;
 use crate::markdown::Document;
+use crate::pdf::Pdf;
 use crate::pictures::Picture;
 use crate::theme::{self, BORDER, ERROR_TEXT, Icon, MUTED, SUCCESS, TEXT, Type, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
@@ -65,6 +66,7 @@ pub struct Viewers {
     found: Vec<Entry>,
     files: HashMap<String, Content>,
     documents: HashMap<String, Document>,
+    pdfs: HashMap<String, Pdf>,
     as_source: BTreeSet<String>,
     changes: Option<Result<Vec<diff::File>, String>>,
     open_changes: BTreeSet<String>,
@@ -76,6 +78,10 @@ impl Viewers {
     pub fn shown(&self) -> bool {
         !self.tabs.is_empty()
     }
+}
+
+fn is_pdf(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".pdf")
 }
 
 /// Whether a file is shown as a picture.
@@ -167,7 +173,9 @@ impl App {
         if place >= self.viewers.tabs.len() {
             return;
         }
-        self.viewers.tabs.remove(place);
+        if let View::File(path) = self.viewers.tabs.remove(place) {
+            self.viewers.pdfs.remove(&path);
+        }
         if self.viewers.active >= place {
             self.viewers.active = self.viewers.active.saturating_sub(1);
         }
@@ -191,9 +199,11 @@ impl App {
             );
             return;
         }
-        if path.to_ascii_lowercase().ends_with(".pdf") {
-            let words = "PDF files are not shown in this version yet.";
-            self.viewers.files.insert(path.to_owned(), Content::Problem(words.into()));
+        if is_pdf(path) {
+            if !self.viewers.pdfs.contains_key(path) {
+                let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
+                self.ask("assets.createUrl", json!({ "resource": resource }), Topic::Pdf(path.to_owned()));
+            }
             return;
         }
         self.viewers.files.entry(path.to_owned()).or_insert(Content::Loading);
@@ -226,6 +236,7 @@ impl App {
         for view in self.viewers.tabs.clone() {
             if let View::File(path) = view
                 && !is_picture(&path)
+                && !is_pdf(&path)
             {
                 self.load_file(&path);
             }
@@ -288,6 +299,22 @@ impl App {
             }
             Ok(None) => self.pictures.fail(&key, "The picture is unavailable.".into()),
             Err(problem) => self.pictures.fail(&key, problem.clone()),
+        }
+    }
+
+    pub fn hear_pdf(&mut self, path: String, outcome: Result<Value, String>) {
+        let relative = outcome.map(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
+        match relative {
+            Ok(Some(relative)) => {
+                let address = format!("{}{relative}", self.address);
+                self.viewers.pdfs.insert(path, Pdf::load(&self.ctx, address));
+            }
+            Ok(None) => {
+                self.viewers.files.insert(path, Content::Problem("This file is unavailable.".into()));
+            }
+            Err(problem) => {
+                self.viewers.files.insert(path, Content::Problem(problem));
+            }
         }
     }
 
@@ -469,6 +496,10 @@ impl App {
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
             draw_picture(ui, body.shrink(16.0), self.pictures.get(path));
+            return;
+        }
+        if let Some(pdf) = self.viewers.pdfs.get_mut(path) {
+            pdf.show(ui, body);
             return;
         }
         let markdown = is_markdown(path);

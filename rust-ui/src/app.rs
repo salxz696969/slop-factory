@@ -44,6 +44,7 @@ pub enum Topic {
     Found(String),
     File(String),
     Picture(String),
+    Pdf(String),
     Changes,
     /// The folders inside a path, for a new project.
     Folders(String),
@@ -445,6 +446,7 @@ impl App {
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
+            (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
             (Some(Topic::Changes), outcome) => self.hear_changes(outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
             (Some(Topic::NewProject(id)), outcome) => match outcome {
