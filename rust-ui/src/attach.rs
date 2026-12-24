@@ -55,6 +55,8 @@ pub struct Attachments {
     all: HashMap<String, Vec<Attached>>,
     /// Pictures of files that are not on the server yet.
     previews: Pictures,
+    /// When Ctrl was held last.
+    held: f64,
     send: mpsc::Sender<News>,
     receive: mpsc::Receiver<News>,
 }
@@ -62,7 +64,7 @@ pub struct Attachments {
 impl Default for Attachments {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        Attachments { all: HashMap::new(), previews: Pictures::default(), send, receive }
+        Attachments { all: HashMap::new(), previews: Pictures::default(), held: 0.0, send, receive }
     }
 }
 
@@ -135,6 +137,29 @@ pub fn thumbnail(ui: &Ui, place: Rect, radius: f32, picture: Option<&Picture>) {
         Some(Picture::Broken(_)) => icons::CIRCLE_ALERT.draw(ui.painter(), place.center(), 16.0, theme::WARNING),
         _ => icons::IMAGE.draw(ui.painter(), place.center(), 16.0, MUTED),
     }
+}
+
+/// Files that were copied in Explorer. egui knows only text and pictures, and says nothing when
+/// Ctrl+V finds neither, so this looks when V is let go. Ctrl is often let go just before it.
+#[cfg(windows)]
+fn copied_files(ui: &Ui, held: &mut f64) -> Vec<PathBuf> {
+    let pasted = ui.input(|input| {
+        let command = |event: &egui::Event| matches!(event, egui::Event::ModifiersChanged(held) if held.command_only());
+        if input.modifiers.command_only() || input.events.iter().any(command) {
+            *held = input.time;
+        }
+        let up = |event: &egui::Event| matches!(event, egui::Event::Key { key: egui::Key::V, pressed: false, .. });
+        input.events.iter().any(up) && input.time - *held < 0.5
+    });
+    if !pasted {
+        return Vec::new();
+    }
+    arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn copied_files(_: &Ui, _: &mut f64) -> Vec<PathBuf> {
+    Vec::new()
 }
 
 impl App {
@@ -284,6 +309,9 @@ impl App {
         });
         for image in pasted {
             self.attach_picture(&image);
+        }
+        for path in copied_files(ui, &mut self.attachments.held) {
+            self.attach_path(&draft, path);
         }
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
             let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drop"));
