@@ -206,6 +206,7 @@ impl Checkpoints {
         record(turn, turn.ordinal, true, status, files, now)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "going back has no command yet"))]
     /// Puts the files of a thread's folder back. All of them, or on a failure none.
     pub async fn go_back(&self, thread_id: &str, cwd: &Path, ordinal: i64) -> Result<(), Failure> {
         let scope = scope_id(thread_id);
@@ -219,6 +220,7 @@ impl Checkpoints {
         work.await?
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "going back has no command yet"))]
     /// Forgets the snapshots of turns that were taken back, whose numbers new turns will use.
     pub async fn forget(&self, thread_id: &str, cwd: &Path, ordinals: &[i64]) {
         let scope = scope_id(thread_id);

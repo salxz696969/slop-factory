@@ -30,13 +30,11 @@ pub enum Table {
     Runs,
     Attempts,
     Nodes,
-    Sessions,
     ProviderThreads,
     ProviderTurns,
     Requests,
     Messages,
     Items,
-    Plans,
 }
 
 impl Table {
@@ -46,13 +44,11 @@ impl Table {
             Table::Runs => ("runs", "run_id"),
             Table::Attempts => ("run_attempts", "attempt_id"),
             Table::Nodes => ("nodes", "node_id"),
-            Table::Sessions => ("provider_sessions", "provider_session_id"),
             Table::ProviderThreads => ("provider_threads", "provider_thread_id"),
             Table::ProviderTurns => ("provider_turns", "provider_turn_id"),
             Table::Requests => ("runtime_requests", "runtime_request_id"),
             Table::Messages => ("messages", "message_id"),
             Table::Items => ("turn_items", "turn_item_id"),
-            Table::Plans => ("plans", "plan_id"),
         }
     }
 }
@@ -216,7 +212,7 @@ pub fn append(
         return Ok(0);
     }
     let now = time::now();
-    let mut version: i64 = tx
+    let version: i64 = tx
         .prepare_cached(
             "SELECT coalesce(max(stream_version) + 1, 0) FROM orchestration_events
              WHERE aggregate_kind = 'thread' AND stream_id = ?1",
@@ -224,7 +220,7 @@ pub fn append(
         .query_row([thread], |row| row.get(0))?;
     let mut last = 0;
     let mut touched = false;
-    for mut event in events {
+    for (version, mut event) in (version..).zip(events) {
         if event.kind == "turn-item.updated" {
             event.payload["ordinal"] = position(tx, thread, &event.payload)?.into();
         }
@@ -246,7 +242,6 @@ pub fn append(
             event.meta.to_string(),
         ])?;
         last = tx.last_insert_rowid();
-        version += 1;
         project(tx, thread, &event, payload)?;
         touched |= !event.kind.starts_with("thread.")
             && !event.kind.starts_with("provider-session.")

@@ -517,7 +517,7 @@ impl Conversation {
         } else {
             "interrupted"
         };
-        for (_, (writing, more)) in &active.writing {
+        for (writing, more) in active.writing.values() {
             if !writing.text.is_empty() {
                 events.extend(active.turn.reply(
                     &writing.native,

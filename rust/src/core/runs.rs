@@ -190,8 +190,14 @@ pub fn running(
         &mut conversation,
         &json!({ "status": "active", "nativeThreadRef": turn.reference(native_thread), "updatedAt": now }),
     );
-    if conversation.get("contextUsage").is_none() {
-        conversation["contextUsage"] = Value::Null;
+    for (name, value) in [
+        ("contextUsage", Value::Null),
+        ("goal", Value::Null),
+        ("pendingBackgroundTasks", json!([])),
+    ] {
+        if conversation.get(name).is_none() {
+            conversation[name] = value;
+        }
     }
     merge(&mut conversation, more);
     events.push(Event::new("provider-thread.updated", conversation, agent));

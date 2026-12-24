@@ -7,6 +7,10 @@ mod diff;
 mod git;
 mod order;
 mod query;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for going back, which has no command yet")
+)]
 mod restore;
 pub mod service;
 

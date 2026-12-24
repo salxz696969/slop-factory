@@ -321,14 +321,15 @@ fn store(
         events.push(Event::new("thread.created", thread.clone(), meta.clone()));
     }
     thread["lastVisitedAt"] = json!(now);
-    events.push(Event::new("thread.metadata-updated", thread, meta.clone()));
     let conversation = new_conversation(id, instance, place.driver, 1, &now);
     let conversation_id = text(&conversation, "id").to_owned();
+    thread["activeProviderThreadId"] = json!(conversation_id);
     events.push(Event::new(
         "provider-thread.updated",
         conversation,
         json!({ "driver": place.driver, "providerInstanceId": instance }),
     ));
+    events.push(Event::new("thread.metadata-updated", thread, meta));
     let first = &input["initialMessage"];
     let new = NewRun {
         thread: id,

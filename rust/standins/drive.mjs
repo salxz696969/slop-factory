@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Holds the same conversations with the stand-in agents on any of the servers, and writes down the
 // events each thread got, with ids and times replaced, so two servers can be compared with `diff`.
-//   node drive.mjs <port> <bearer token> <statev2.sqlite> <output folder> [scenario...]
+//   node drive.mjs <port> <bearer token or cookie> <statev2.sqlite> <output folder> [scenario...]
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -14,7 +14,10 @@ export async function connect(port, token) {
   const socket = new WebSocket(
     `ws://127.0.0.1:${port}/ws?orchestrationProtocol=2&frameParts=1&ackWindow=4`,
     {
-      headers: { authorization: `Bearer ${token}` },
+      // A whole cookie works too, such as the one a pairing link gives.
+      headers: token.startsWith("t3_session")
+        ? { cookie: token }
+        : { authorization: `Bearer ${token}` },
     },
   );
   const requests = new Map();

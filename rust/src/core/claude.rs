@@ -67,6 +67,7 @@ struct Active {
     /// Messages that came piece by piece, so the whole ones add nothing new.
     streamed: HashSet<String>,
     blocks: HashMap<i64, Block>,
+    counts: HashMap<String, usize>,
     tools: HashMap<String, Tool>,
     model: Option<String>,
     usage: Value,
@@ -1065,6 +1066,7 @@ impl Active {
             message: String::new(),
             streamed: HashSet::new(),
             blocks: HashMap::new(),
+            counts: HashMap::new(),
             tools: HashMap::new(),
             model: None,
             usage: Value::Null,
@@ -1085,14 +1087,19 @@ impl Active {
                 self.streamed.insert(self.message.clone());
                 self.model = message["model"].as_str().map(str::to_owned);
                 self.blocks.clear();
+                self.counts.clear();
                 self.counted(&message["usage"])
             }
             "content_block_start" => {
                 let block = &event["content_block"];
-                let native = |kind: &str| format!("{}:{kind}:{index}", self.message);
+                // Each kind has its own numbers, as in the original.
+                let kind = text(block, "type").to_owned();
+                let place = self.counts.entry(kind.clone()).or_default();
+                let native = format!("{}:{kind}:{place}", self.message);
+                *place += 1;
                 let (block, events) = match text(block, "type") {
-                    "text" => (Block::Text(Writing::new(native("text"))), Vec::new()),
-                    "thinking" => (Block::Thought(Writing::new(native("thinking"))), Vec::new()),
+                    "text" => (Block::Text(Writing::new(native)), Vec::new()),
+                    "thinking" => (Block::Thought(Writing::new(native)), Vec::new()),
                     "tool_use" => {
                         let (id, name) =
                             (text(block, "id").to_owned(), text(block, "name").to_owned());
