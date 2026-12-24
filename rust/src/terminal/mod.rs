@@ -904,6 +904,15 @@ impl Terminals {
         }
     }
 
+    /// For a thread that is deleted: its terminals end, also busy ones, and nothing of them stays.
+    pub fn close_for_good(&self, thread: &str) {
+        self.close(&Input {
+            thread_id: thread.to_owned(),
+            delete_history: true,
+            ..Input::default()
+        });
+    }
+
     fn look(&self, slot: &Slot, table: &Table) -> Option<Running> {
         let state = lock(&slot.state);
         let process = state.session.as_ref()?.process.as_ref()?;

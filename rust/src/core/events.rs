@@ -69,6 +69,24 @@ pub fn get(tx: &rusqlite::Connection, table: Table, id: &str) -> Result<Option<V
     Ok(text.as_deref().map(serde_json::from_str).transpose()?)
 }
 
+/// The same, but only when it belongs to this thread.
+pub fn get_of(
+    tx: &rusqlite::Connection,
+    table: Table,
+    thread: &str,
+    id: &str,
+) -> Result<Option<Value>, Failure> {
+    let (name, key) = table.names();
+    let text: Option<String> = tx
+        .prepare_cached(&format!(
+            "SELECT payload_json FROM orchestration_v2_projection_{name}
+             WHERE {key} = ?1 AND thread_id = ?2"
+        ))?
+        .query_row([id, thread], |row| row.get(0))
+        .optional()?;
+    Ok(text.as_deref().map(serde_json::from_str).transpose()?)
+}
+
 /// Reads records of a thread. `rest` is the end of the query, such as `AND status = 'queued'`.
 pub fn list(
     tx: &rusqlite::Connection,
@@ -614,7 +632,7 @@ pub enum Receipt {
     Rejected(String),
 }
 
-pub fn receipt(tx: &Transaction, command: &str) -> Result<Option<Receipt>, Failure> {
+pub fn receipt(tx: &rusqlite::Connection, command: &str) -> Result<Option<Receipt>, Failure> {
     Ok(tx
         .prepare_cached(
             "SELECT status, result_sequence, error FROM orchestration_command_receipts WHERE command_id = ?1",

@@ -1,0 +1,540 @@
+#!/usr/bin/env node
+// Starts a server on a new folder and checks what a review found: wrong stops, lost messages,
+// approvals that nobody gave, snapshots that hold too much. Each check is a thread of its own.
+//   node standins/check.mjs [check...]    SERVER=target/release/slop-factory-server for another one
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { connect } from "./client.mjs";
+
+const here = import.meta.dirname;
+const program = NodePath.resolve(
+  process.env.SERVER ?? NodePath.join(here, "../target/debug/slop-factory-server"),
+);
+const port = Number(process.env.PORT ?? 16791);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const uuid = () => NodeCrypto.randomUUID();
+const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "slop-check-"));
+const data = NodePath.join(work, "userdata");
+const log = NodePath.join(work, "agents.ndjson");
+const agent = (name) => {
+  const file = NodePath.join(work, name);
+  const script = NodePath.join(here, `${name}.mjs`);
+  NodeFS.writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
+    mode: 0o755,
+  });
+  return file;
+};
+NodeFS.mkdirSync(data, { recursive: true });
+const settings = NodePath.join(data, "settings.json");
+const accounts = {
+  codex: { driver: "codex", enabled: true, config: { binaryPath: agent("codex") } },
+  claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
+  second: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
+  off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
+};
+NodeFS.writeFileSync(settings, JSON.stringify({ providerInstances: accounts }));
+
+const server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
+  env: { ...process.env, STANDIN_LOG: log },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let said = "";
+for (const stream of [server.stdout, server.stderr])
+  stream.on("data", (chunk) => (said += String(chunk)));
+const ended = new Promise((resolve) => server.once("exit", resolve));
+
+async function until(what, test, limit = 20_000) {
+  for (const end = Date.now() + limit; Date.now() < end; await sleep(40)) {
+    const found = await test();
+    if (found) return found;
+  }
+  throw new Error(`waited too long for ${what}`);
+}
+
+async function signIn() {
+  const credential = await until(
+    "the pairing link",
+    () => /token=([A-Za-z0-9]{8,})/.exec(said)?.[1],
+  );
+  const origin = `http://127.0.0.1:${port}`;
+  const answer = await until("the sign-in", () =>
+    fetch(`${origin}/api/auth/browser-session`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ credential }),
+    }).catch(() => undefined),
+  );
+  return answer.headers.get("set-cookie").split(";")[0];
+}
+
+const MODELS = { claudeAgent: "claude-sonnet-5-6", codex: "gpt-6-luna" };
+const LIVE = ["preparing", "starting", "running", "waiting"];
+let client, db, scratch;
+
+class Thread {
+  constructor(driver, mode = "full-access", project = scratch) {
+    Object.assign(this, { mode, project, id: uuid() });
+    this.model = { instanceId: driver, model: MODELS[driver] ?? MODELS.claudeAgent };
+  }
+  command(command) {
+    return client.call("orchestration.dispatchCommand", {
+      commandId: uuid(),
+      threadId: this.id,
+      ...command,
+    });
+  }
+  async launch(text, more) {
+    const made = await client.call("orchestration.launchThread", {
+      commandId: uuid(),
+      creationSource: "web",
+      threadId: this.id,
+      projectId: this.project,
+      title: text,
+      generateTitle: false,
+      modelSelection: this.model,
+      runtimeMode: this.mode,
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: { messageId: uuid(), text, attachments: [] },
+      ...more,
+    });
+    this.id = made.threadId;
+    return made;
+  }
+  say(text, more) {
+    return this.command({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: uuid(),
+      text,
+      attachments: [],
+      modelSelection: this.model,
+      dispatchMode: { type: "start_immediately" },
+      deliveryIntent: "auto",
+      ...more,
+    });
+  }
+  queue(text, more) {
+    const dispatchMode = { type: "queue_after_active" };
+    return this.say(text, { deliveryIntent: undefined, dispatchMode, ...more });
+  }
+  rows(table) {
+    return db
+      .prepare(
+        `SELECT payload_json AS json FROM orchestration_v2_projection_${table} WHERE thread_id = ? ORDER BY rowid`,
+      )
+      .all(this.id)
+      .map((row) => JSON.parse(row.json));
+  }
+  runs() {
+    return this.rows("runs").toSorted((a, b) => a.ordinal - b.ordinal);
+  }
+  items(type) {
+    return this.rows("turn_items").filter((item) => item.type === type);
+  }
+  answers() {
+    return this.items("assistant_message").map((item) => item.text);
+  }
+  finished(count) {
+    return until(`${count} finished runs`, () => {
+      const runs = this.runs();
+      const open = runs.some((run) => LIVE.includes(run.status) || run.status === "queued");
+      return runs.length >= count && !open && runs;
+    });
+  }
+  busy(nth = 0) {
+    return until("a running reply", () => {
+      const run = this.runs()[nth];
+      return run?.status === "running" && this.rows("provider_turns").length > nth && run;
+    });
+  }
+  request() {
+    return until("a question", () =>
+      this.rows("runtime_requests").find((row) => row.status === "pending"),
+    );
+  }
+}
+const refused = async (promise, words) => {
+  const error = await promise.then(
+    () => undefined,
+    (error) => error,
+  );
+  NodeAssert.ok(error, "it was accepted");
+  NodeAssert.match(error.message, words);
+};
+const heard = (test) =>
+  NodeFS.readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter(test);
+const both = (check) => async () => {
+  await Promise.all([check("claudeAgent"), check("codex")]);
+};
+
+const checks = {
+  async removalIsHeldBack() {
+    const thread = new Thread("claudeAgent");
+    await thread.launch("removal");
+    await thread.finished(1);
+    NodeAssert.deepEqual(thread.answers(), ["It was held back."]);
+    NodeAssert.equal(thread.rows("runtime_requests").length, 0);
+  },
+  async rulesAskAlsoWithFullAccess() {
+    const thread = new Thread("claudeAgent");
+    await thread.launch("rule");
+    const request = await thread.request();
+    const [card] = thread.items("approval_request");
+    NodeAssert.equal(card.fullAccessOverride, "ask_rule");
+    NodeAssert.equal(card.options.length, 2);
+    await thread.command({
+      type: "runtime-request.respond",
+      requestId: request.id,
+      decision: "accept",
+    });
+    await thread.finished(1);
+    NodeAssert.deepEqual(thread.answers(), ["It ran."]);
+  },
+  async networkQuestionNamesTheHost() {
+    const thread = new Thread("codex");
+    await thread.launch("network");
+    const request = await thread.request();
+    NodeAssert.match(thread.items("approval_request")[0].prompt, /network https example\.com/);
+    await thread.command({
+      type: "runtime-request.respond",
+      requestId: request.id,
+      decision: "decline",
+    });
+    await thread.finished(1);
+    NodeAssert.deepEqual(thread.answers(), ["No network."]);
+  },
+  async standingApprovalEndsWithItsMode() {
+    const thread = new Thread("codex", "auto-accept-edits");
+    await thread.launch("approve this");
+    const first = await thread.request();
+    const answer = { type: "runtime-request.respond", decision: "acceptForSession" };
+    await thread.command({ ...answer, requestId: first.id });
+    await thread.finished(1);
+    await thread.say("approve this");
+    await thread.finished(2);
+    NodeAssert.equal(thread.rows("runtime_requests").length, 1);
+    await thread.command({ type: "thread.runtime-mode.set", runtimeMode: "approval-required" });
+    await thread.say("approve this");
+    const again = await thread.request();
+    await thread.command({ ...answer, requestId: again.id });
+    await thread.finished(3);
+  },
+  async unknownModesAreRefused() {
+    const thread = new Thread("codex", "full");
+    await refused(thread.launch("hello"), /Invalid input/);
+    thread.mode = "full-access";
+    await thread.launch("hello");
+    await refused(
+      thread.command({ type: "thread.runtime-mode.set", runtimeMode: "" }),
+      /unknown access mode/,
+    );
+  },
+  async resumeSaysWhatIsAllowed() {
+    const thread = new Thread("codex", "approval-required");
+    await thread.launch("hello");
+    await thread.finished(1);
+    await thread.command({ type: "provider-session.detach" });
+    await sleep(500);
+    await thread.say("again");
+    await thread.finished(2);
+    const native = thread.rows("provider_threads")[0].nativeThreadRef.nativeId;
+    const [resume] = heard(
+      ({ value }) => value?.method === "thread/resume" && value.params.threadId === native,
+    );
+    NodeAssert.equal(resume.value.params.sandbox, "read-only");
+    NodeAssert.equal(resume.value.params.approvalPolicy, "untrusted");
+  },
+  forceStopKnowsItsRun: both(async (driver) => {
+    const thread = new Thread(driver);
+    await thread.launch("hello");
+    const [old] = await thread.finished(1);
+    await thread.say("be slow");
+    const run = await thread.busy(1);
+    const stop = (runId) =>
+      client.call("orchestration.forceStopThread", { threadId: thread.id, runId });
+    await refused(stop(old.id), /superseded/);
+    NodeAssert.equal(thread.runs()[1].status, "running");
+    await stop(run.id);
+    await thread.finished(2);
+    NodeAssert.equal(thread.runs()[1].status, "interrupted");
+  }),
+  async rejectedStartEndsTheRun() {
+    const thread = new Thread("codex");
+    await thread.launch("refuse");
+    const [run] = await thread.finished(1);
+    NodeAssert.equal(run.status, "failed");
+    await thread.say("hello");
+    await thread.finished(2);
+  },
+  async stopEndsWhatCodexLeftRunning() {
+    const thread = new Thread("codex");
+    await thread.launch("linger");
+    await until("the command", () => thread.items("command_execution").length > 1);
+    await thread.command({ type: "thread.stop" });
+    await thread.finished(1);
+    const native = thread.rows("provider_threads")[0].nativeThreadRef.nativeId;
+    const ended = ({ value }) =>
+      value?.method === "thread/backgroundTerminals/terminate" && value.params.threadId === native;
+    await until("the end of the command", () => heard(ended).length === 1);
+  },
+  async unreadMessageGetsItsOwnRun() {
+    const thread = new Thread("codex");
+    await thread.launch("stream 20 60");
+    await thread.busy();
+    await thread.say("deaf");
+    const runs = await thread.finished(2);
+    NodeAssert.equal(runs[1].status, "completed");
+    NodeAssert.equal(thread.items("user_message").length, 2);
+    NodeAssert.ok(thread.items("user_message").every((item) => item.status === "completed"));
+    NodeAssert.match(thread.answers()[1], /You said: deaf/);
+  },
+  async stopDropsAnUnreadMessage() {
+    const thread = new Thread("codex");
+    await thread.launch("be slow");
+    await thread.busy();
+    await thread.say("deaf");
+    await sleep(300);
+    await thread.command({ type: "thread.stop" });
+    await thread.finished(1);
+    await sleep(300);
+    NodeAssert.equal(thread.runs().length, 1);
+    NodeAssert.equal(thread.items("system_notice").at(-1).title, "Steer delivery not confirmed");
+  },
+  messageDuringTheStartReachesTheTurn: both(async (driver) => {
+    const thread = new Thread(driver);
+    await thread.launch("stream 30 60");
+    await thread.say("look here", { deliveryIntent: "steer" });
+    await thread.finished(1);
+    await sleep(300);
+    const runs = thread.runs().filter((run) => run.status !== "cancelled");
+    NodeAssert.equal(runs.length, 1);
+    NodeAssert.ok(thread.answers().some((text) => /look here/.test(text)));
+  }),
+  async answersStayInTheirThread() {
+    const [asking, other] = [new Thread("claudeAgent", "approval-required"), new Thread("codex")];
+    await Promise.all([asking.launch("approve this"), other.launch("hello")]);
+    const request = await asking.request();
+    const answer = { type: "runtime-request.respond", requestId: request.id, decision: "accept" };
+    await refused(other.command(answer), /was not found/);
+    NodeAssert.equal(asking.rows("runtime_requests")[0].status, "pending");
+    await asking.command(answer);
+    await asking.finished(1);
+  },
+  async launchAgainGivesTheSameThread() {
+    const thread = new Thread("codex");
+    const commandId = uuid();
+    const first = await thread.launch("hello", { commandId, threadId: undefined });
+    const again = await thread.launch("hello", { commandId, threadId: undefined });
+    NodeAssert.equal(again.threadId, first.threadId);
+    NodeAssert.ok(again.projection);
+    const taken = new Thread("codex");
+    await refused(taken.launch("hello", { threadId: first.threadId }), /"threadIdTaken":true/);
+  },
+  async archiveDropsWhatWaits() {
+    const thread = new Thread("codex", "approval-required");
+    await thread.launch("approve this");
+    await thread.request();
+    await thread.queue("later");
+    await thread.command({ type: "thread.archive" });
+    await thread.finished(2);
+    NodeAssert.deepEqual(
+      thread.runs().map((run) => run.status),
+      ["interrupted", "cancelled"],
+    );
+    NodeAssert.equal(thread.rows("runtime_requests")[0].status, "cancelled");
+    await thread.command({ type: "thread.unarchive" });
+    await sleep(300);
+    NodeAssert.equal(thread.runs()[1].status, "cancelled");
+  },
+  async accountsThatAreOffStayOff() {
+    const thread = new Thread("off");
+    await refused(thread.launch("hello"), /is disabled for project/);
+    const used = new Thread("codex");
+    await used.launch("hello");
+    await used.finished(1);
+    used.model = { instanceId: "off", model: MODELS.codex };
+    await refused(used.say("again"), /is disabled for project/);
+  },
+  async waitingMessagesKeepAThreadOpen() {
+    const thread = new Thread("codex");
+    await thread.launch("stream 20 60");
+    await thread.queue("later");
+    await refused(thread.command({ type: "thread.settle" }), /is still running/);
+    await thread.command({ type: "thread.stop" });
+    await until("the stop", () => thread.runs()[0].status === "interrupted");
+    await refused(thread.command({ type: "thread.settle" }), /has a queued message/);
+    await thread.command({ type: "queued-run.cancel", runId: thread.runs()[1].id });
+    await thread.command({ type: "thread.pin" });
+    await thread.command({ type: "thread.settle" });
+    const [stored] = thread.rows("threads");
+    NodeAssert.equal(stored.settledOverride, "settled");
+    NodeAssert.equal(stored.pinnedAt, null);
+  },
+  async waitingMessageTakesAnotherAccount() {
+    const thread = new Thread("codex");
+    await thread.launch("stream 20 60");
+    await thread.queue("first");
+    const [, waiting] = thread.runs();
+    await thread.command({
+      type: "queued-run.edit",
+      runId: waiting.id,
+      text: "changed",
+      modelSelection: { instanceId: "second", model: MODELS.claudeAgent },
+    });
+    const runs = await thread.finished(2);
+    NodeAssert.equal(runs[1].providerInstanceId, "second");
+    NodeAssert.equal(runs[1].status, "completed");
+    NodeAssert.match(thread.answers()[1], /changed/);
+  },
+  async waitingMessageFollowsTheThread() {
+    const thread = new Thread("codex");
+    await thread.launch("stream 20 60");
+    await thread.queue("later", { modelSelection: undefined });
+    const modelSelection = { instanceId: "codex", model: "gpt-6-sol" };
+    await thread.command({ type: "thread.model-selection.set", modelSelection });
+    const runs = await thread.finished(2);
+    NodeAssert.equal(runs[1].modelSelection.model, "gpt-6-sol");
+  },
+  async snapshotHoldsOneTurn() {
+    const folder = NodePath.join(work, "project");
+    NodeFS.mkdirSync(folder);
+    const git = (...args) => NodeChildProcess.execFileSync("git", ["-C", folder, ...args]);
+    git("init", "-q");
+    NodeFS.writeFileSync(NodePath.join(folder, "a.txt"), "a\n");
+    git("add", ".");
+    git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "a");
+    const projectId = uuid();
+    await client.call("projects.mutate", {
+      type: "project.create",
+      commandId: uuid(),
+      projectId,
+      title: "project",
+      workspaceRoot: folder,
+      createdAt: new Date().toISOString(),
+    });
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("hello");
+    await until("the first reply", () => thread.runs()[0]?.status === "completed");
+    await thread.say("tools");
+    await thread.finished(2);
+    const changed = await until("both snapshots", () => {
+      const found = thread.rows("checkpoints").filter((one) => one.ordinalWithinScope > 0);
+      return (
+        found.length === 2 && found.toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope)
+      );
+    });
+    NodeAssert.deepEqual(
+      changed.map((one) => one.files.map((file) => file.path)),
+      [[], ["standin.txt"]],
+    );
+  },
+  filesOfAnAnswerArrive: both(async (driver) => {
+    const thread = new Thread(driver);
+    await thread.launch("ask a question");
+    const request = await thread.request();
+    const bytes = Buffer.from("some notes");
+    const upload = await client.call("attachments.createUploadUrl", {
+      type: "file",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: bytes.length,
+    });
+    const sent = await fetch(new URL(upload.relativeUrl, `http://127.0.0.1:${port}`), {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: bytes,
+    });
+    NodeAssert.ok(sent.ok, `upload ${sent.status}`);
+    const [{ id }] = thread.items("user_input_request")[0].questions;
+    const file = { type: "file", id: upload.attachmentId, name: "notes.txt" };
+    await thread.command({
+      type: "runtime-request.respond",
+      requestId: request.id,
+      answers: { [id]: "Blue" },
+      attachmentsByQuestionId: {
+        [id]: [{ ...file, mimeType: "text/plain", sizeBytes: bytes.length }],
+      },
+    });
+    await thread.finished(1);
+    const [reply] = thread.answers();
+    NodeAssert.match(reply, /Blue/);
+    const [, path] = /notes\.txt\\?": \\?"([^"\\]+)/.exec(reply) ?? [];
+    NodeAssert.equal(NodeFS.readFileSync(path, "utf8"), "some notes");
+  }),
+  async deletedThreadLeavesNoTerminal() {
+    const thread = new Thread("codex");
+    await thread.launch("hello");
+    await thread.finished(1);
+    const mark = NodePath.join(work, "terminal-mark");
+    await client.call("terminal.open", {
+      threadId: thread.id,
+      terminalId: "term-1",
+      cwd: thread.rows("threads")[0].worktreePath,
+      cols: 80,
+      rows: 24,
+    });
+    await client.call("terminal.write", {
+      threadId: thread.id,
+      terminalId: "term-1",
+      data: `sh -c 'echo $$ > ${mark}; exec sleep 300'\r`,
+    });
+    const pid = await until("the command", () => {
+      const text = NodeFS.existsSync(mark) ? NodeFS.readFileSync(mark, "utf8").trim() : "";
+      return text && Number(text);
+    });
+    await thread.command({ type: "thread.delete" });
+    await until("the end of the command", () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+  },
+};
+
+let failed = 0;
+try {
+  const cookie = await signIn();
+  client = await connect(port, cookie);
+  db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"), {
+    readOnly: true,
+    timeout: 5000,
+  });
+  scratch = (await client.call("projects.ensureScratch", {})).projectId;
+  const wanted = process.argv.slice(2);
+  const names = wanted.length ? wanted : Object.keys(checks);
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        await checks[name]();
+        console.log("ok     ", name);
+      } catch (error) {
+        failed += 1;
+        console.log("FAILED ", name, error.stack.split("\n").slice(0, 12).join("\n        "));
+      }
+    }),
+  );
+  client.close();
+} catch (error) {
+  failed += 1;
+  console.log("FAILED ", error.message, said.slice(-1500));
+} finally {
+  server.kill();
+  await ended;
+}
+if (failed) console.log(said.slice(-1500), `\nThe folder stays: ${work}`);
+else NodeFS.rmSync(work, { recursive: true, force: true });
+process.exitCode = failed ? 1 : 0;

@@ -2,7 +2,7 @@
 //! in one transaction. The rules and texts are those of `Orchestrator.ts`.
 
 use super::accounts::Account;
-use super::events::{self, Event, Receipt, Table, get, leave_work, list};
+use super::events::{self, Event, Receipt, Table, get, get_of, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
 use super::{Core, fork, ids, prompt, titles};
@@ -36,6 +36,8 @@ pub enum Then {
     /// Tells the agent that the thread has another name.
     Renamed(String),
     CloseTerminals,
+    /// Ends every terminal of the thread, busy or not, and forgets what they printed.
+    DeleteTerminals,
     Purge,
 }
 
@@ -61,12 +63,43 @@ pub fn register(registry: &mut Registry) {
     registry.method(
         "orchestration.forceStopThread",
         "orchestration:operate",
-        |call| async move {
-            let thread = call.text("threadId");
-            close_agent(&call.app, &thread).await;
-            Ok(Ok("null".to_owned()))
-        },
+        |call| async move { force_stop(call).await },
     );
+}
+
+/// Ends the agent at once, but only while the run that the person saw is still the last one.
+async fn force_stop(call: Call) -> Outcome {
+    let (app, thread) = (call.app.clone(), call.text("threadId"));
+    let slot = app.shared::<Core>().slot(&thread);
+    // Held from the look to the end, so no newer run can begin in between.
+    let mut agent = slot.lock().await;
+    let id = thread.clone();
+    let target = app
+        .db
+        .read(move |tx| {
+            let rest = "AND status <> 'queued' ORDER BY ordinal DESC";
+            let runs = list(tx, Table::Runs, &id, rest)?;
+            let active = runs.iter().find(|run| runs::is_active(run));
+            Ok(active.or(runs.first()).cloned())
+        })
+        .await?;
+    let target_id = target.as_ref().map(|run| text(run, "id"));
+    if let Some(wanted) = call.payload["runId"].as_str()
+        && target_id != Some(wanted)
+    {
+        return Ok(Err(failed(json!({
+            "_tag": "OrchestrationV2ForceStopThreadError", "threadId": thread, "reason": "superseded",
+        }))));
+    }
+    if let Some(agent) = agent.take() {
+        agent.close().await;
+    }
+    closed(&app, &thread).await;
+    drop(agent);
+    if let Some(run) = target_id {
+        super::recovery::end_run(&app, &thread, run, "interrupted").await?;
+    }
+    Ok(Ok("null".to_owned()))
 }
 
 fn refused(command: &Value, message: &str) -> Value {
@@ -96,47 +129,40 @@ async fn dispatch(call: Call) -> Outcome {
             "The Rust server does not do this yet: {kind}."
         ))));
     }
-    // Attachments are copied before the transaction, and given back when the command is refused.
-    let mut files = Vec::new();
-    if let Some(attachments) = command["attachments"]
-        .as_array()
-        .filter(|all| !all.is_empty())
-    {
-        let (folder, owner, attachments) = (
-            app.identity.data_dir.clone(),
-            thread.clone(),
-            attachments.clone(),
-        );
-        let claimed = tokio::task::spawn_blocking(move || {
-            crate::attachments::claim(&folder, &owner, &attachments)
-        })
+    // Attachments are copied before the transaction, and given back when the command is refused or
+    // was stored before.
+    let asked = id.clone();
+    let known = app
+        .db
+        .read(move |tx| Ok(events::receipt(tx, &asked)?.is_some()))
         .await?;
-        match claimed {
-            Ok(claimed) => {
-                let before = command["attachments"].take();
-                let before = before.as_array().cloned().unwrap_or_default();
-                crate::attachments::follow_ids(&mut command, &before, &claimed.attachments);
-                command["attachments"] = claimed.attachments.into();
-                files = claimed.files;
-            }
+    let files = if known {
+        Vec::new()
+    } else {
+        match claim_files(&app, &thread, &mut command).await? {
+            Ok(files) => files,
             Err(message) => return Ok(Err(refused(&command, &message))),
         }
-    }
+    };
     let asked = command.clone();
     let accounts = super::accounts::all(&app.settings.get());
     let result = app
         .db
         .write(move |tx| {
+            let again = events::receipt(tx, text(&asked, "commandId"))?.is_some();
             let stored = run_command(tx, &asked, &accounts)?;
             let beside = match &stored {
                 Ok(_) => side_chats(tx, &asked, &accounts)?,
                 Err(_) => Vec::new(),
             };
-            Ok(stored.map(|(sequence, then)| (sequence, then, beside)))
+            Ok(stored.map(|(sequence, then)| (sequence, then, beside, again)))
         })
         .await?;
     match result {
-        Ok((sequence, then, beside)) => {
+        Ok((sequence, then, beside, again)) => {
+            if again {
+                crate::attachments::release(&files);
+            }
             carry_out(&app, &thread, then).await;
             for (thread, then) in beside {
                 carry_out(&app, &thread, then).await;
@@ -148,6 +174,74 @@ async fn dispatch(call: Call) -> Outcome {
             Ok(Err(refused(&command, &message)))
         }
     }
+}
+
+/// Gives the uploads that a command names to its thread, and puts their new names in the command.
+async fn claim_files(
+    app: &App,
+    thread: &str,
+    command: &mut Value,
+) -> Result<Result<Vec<std::path::PathBuf>, String>, Failure> {
+    // An answer has its files by question.
+    let questions = command["attachmentsByQuestionId"].as_object().cloned();
+    let before: Vec<Value> = match &questions {
+        Some(questions) => questions
+            .values()
+            .filter_map(Value::as_array)
+            .flatten()
+            .cloned()
+            .collect(),
+        None => command["attachments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+    };
+    if before.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let (folder, owner, asked) = (
+        app.identity.data_dir.clone(),
+        thread.to_owned(),
+        before.clone(),
+    );
+    let claimed =
+        tokio::task::spawn_blocking(move || crate::attachments::claim(&folder, &owner, &asked))
+            .await?;
+    let claimed = match claimed {
+        Ok(claimed) => claimed,
+        Err(message) => return Ok(Err(message)),
+    };
+    let Some(questions) = questions else {
+        crate::attachments::follow_ids(command, &before, &claimed.attachments);
+        command["attachments"] = claimed.attachments.into();
+        return Ok(Ok(claimed.files));
+    };
+    let mut rest = claimed.attachments.into_iter();
+    let given: serde_json::Map<String, Value> = questions
+        .into_iter()
+        .map(|(question, files)| {
+            let count = files.as_array().map_or(0, Vec::len);
+            (question, rest.by_ref().take(count).collect())
+        })
+        .collect();
+    let request = text(command, "requestId").to_owned();
+    let request = app
+        .db
+        .read(move |tx| get(tx, Table::Requests, &request))
+        .await?;
+    // Only a waiting agent reads its answer as text. A message carries the files itself.
+    let by_message = request.is_some_and(|it| it["responseCapability"]["type"] == "message");
+    if !by_message {
+        match prompt::answers_with_files(&app.identity.data_dir, &command["answers"], &given) {
+            Ok(answers) => command["answers"] = answers,
+            Err(message) => {
+                crate::attachments::release(&claimed.files);
+                return Ok(Err(message));
+            }
+        }
+    }
+    command["attachmentsByQuestionId"] = given.into();
+    Ok(Ok(claimed.files))
 }
 
 /// Side chats are deleted, archived and brought back with the thread they stand beside.
@@ -269,6 +363,11 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 let thread = thread.to_owned();
                 tokio::task::spawn_blocking(move || terminals.close_on_settle(&thread));
             }
+            Then::DeleteTerminals => {
+                let terminals = app.shared::<crate::terminal::Terminals>();
+                let thread = thread.to_owned();
+                tokio::task::spawn_blocking(move || terminals.close_for_good(&thread));
+            }
             Then::Steer { run, message } => {
                 let (app, thread) = (app.clone(), thread.to_owned());
                 tokio::spawn(async move {
@@ -286,13 +385,44 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 tokio::spawn(async move {
                     let slot = app.shared::<Core>().slot(&thread);
                     let agent = slot.lock().await.clone();
-                    if let Some(agent) = agent {
-                        agent.answer(&request, &answer).await;
+                    let told = match agent {
+                        Some(agent) => agent.answer(&request, &answer).await,
+                        None => false,
+                    };
+                    if !told && let Err(error) = answer_lost(&app, &thread, &request).await {
+                        eprintln!("a lost answer could not be stored: {error}");
                     }
                 });
             }
         }
     }
+}
+
+/// The answer is stored already, so the thread says that the agent may not have it.
+async fn answer_lost(app: &App, thread: &str, request: &str) -> Result<(), Failure> {
+    let (thread, request) = (thread.to_owned(), request.to_owned());
+    app.db
+        .write(move |tx| {
+            let Some(known) = get_of(tx, Table::Requests, &thread, &request)? else {
+                return Ok(());
+            };
+            let node = get_of(tx, Table::Nodes, &thread, text(&known, "nodeId"))?;
+            let Some(node) = node else { return Ok(()) };
+            let now = time::now();
+            let item = json!({
+                "id": format!("turn-item:runtime-request-delivery-failure:{request}"),
+                "threadId": thread, "runId": node["runId"], "nodeId": node["id"],
+                "providerThreadId": node["providerThreadId"], "providerTurnId": node["providerTurnId"],
+                "nativeItemRef": null, "parentItemId": null, "ordinal": 0, "status": "failed",
+                "title": "Answer delivery not confirmed", "startedAt": now, "completedAt": now,
+                "updatedAt": now, "type": "error",
+                "failure": super::turn::failure("transport_error", None, "Slop Factory could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again."),
+            });
+            let meta = json!({ "runId": node["runId"], "nodeId": node["id"] });
+            let event = Event::new("turn-item.updated", item, meta);
+            events::append(tx, &thread, None, vec![event]).map(|_| ())
+        })
+        .await
 }
 
 /// The agent's own list of conversations shows the same name.
@@ -312,54 +442,68 @@ async fn steer(app: &App, thread: &str, run: &str, message: &Value) -> Result<()
     {
         return Ok(());
     }
-    // The turn ended just before, so the message gets a run of its own.
-    let (thread_id, run, message) = (thread.to_owned(), run.to_owned(), message.clone());
+    // The turn ended just before, or it is being stopped. While the run is still open, its end
+    // takes care of the messages that were not read.
+    let (id, run) = (thread.to_owned(), run.to_owned());
     app.db
-        .write(move |tx| {
-            let Some(run) = get(tx, Table::Runs, &run)? else {
-                return Ok(());
-            };
-            let runs = list(tx, Table::Runs, &thread_id, "")?;
-            let queued = runs.iter().filter(|run| run["status"] == "queued").count() as i64;
-            let last = runs
-                .iter()
-                .filter_map(|run| run["ordinal"].as_i64())
-                .max()
-                .unwrap_or(0);
-            let now = time::now();
-            let new = NewRun {
-                thread: &thread_id,
-                ordinal: last + 1,
-                selection: &run["modelSelection"],
-                instance: text(&run, "providerInstanceId"),
-                conversation: text(&run, "providerThreadId"),
-                message: text(&message, "id"),
-                status: "queued",
-                queue_position: Some(-queued - 1),
-                now: &now,
-            };
-            let (mut events, id, name) = new.events(tx, "")?;
-            let mut message = message;
-            merge(
-                &mut message,
-                &json!({ "runId": id, "nodeId": format!("node:run:{name}"), "updatedAt": now }),
-            );
-            let meta = events[0].meta.clone();
-            events.push(Event::new("message.updated", message, meta));
-            events::append(tx, &thread_id, None, events).map(|_| ())
-        })
+        .write(
+            move |tx| match get(tx, Table::Runs, &run)?.filter(|run| !runs::is_active(run)) {
+                Some(run) => super::recovery::place_unread(tx, &id, &run),
+                None => Ok(()),
+            },
+        )
         .await?;
     runs::next(app, thread).await
 }
 
+/// Hands over the messages that a person sent while the run was still starting.
+pub async fn hand_over_parked(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
+    let (id, target) = (thread.to_owned(), run.to_owned());
+    let accounts = super::accounts::all(&app.settings.get());
+    let then = app
+        .db
+        .write(move |tx| {
+            let mut then = Vec::new();
+            let mut parked = list(tx, Table::Runs, &id, "AND status = 'queued'")?;
+            parked.retain(|run| run["steerWhenReadyRunId"] == target.as_str());
+            parked.sort_by_key(|run| run["queuePosition"].as_i64());
+            for run in parked {
+                let run = text(&run, "id");
+                let command = json!({
+                    "type": "queued-message.promote-to-steer", "threadId": id, "queuedRunId": run,
+                    "targetRunId": target, "commandId": format!("command:deferred-steer:{run}:{target}"),
+                });
+                if let Ok((_, more)) = run_command(tx, &command, &accounts)? {
+                    then.extend(more);
+                }
+            }
+            Ok(then)
+        })
+        .await?;
+    carry_out(app, thread, then).await;
+    Ok(())
+}
+
 async fn stop(app: &App, thread: &str, run: &str) {
     let slot = app.shared::<Core>().slot(thread);
-    let agent = slot.lock().await.clone();
-    if let Some(agent) = agent {
-        agent.stop(app).await;
+    // Held until the agent stopped, so that no newer run begins and is stopped instead.
+    let agent = slot.lock().await;
+    let id = run.to_owned();
+    let open = app
+        .db
+        .read(move |tx| Ok(get(tx, Table::Runs, &id)?.is_some_and(|run| runs::is_active(&run))))
+        .await;
+    if matches!(open, Ok(false)) {
+        return;
     }
-    // An agent that is not there, or that does not answer, must not leave the run open for ever.
-    if let Err(error) = super::recovery::end_run(app, thread, run, "interrupted").await {
+    // One that did not confirm it may still work, and the thread must not say otherwise. Its end
+    // closes the run, or the person ends it with "Force stop".
+    let stopped = match agent.as_ref() {
+        Some(agent) => agent.stop(app).await,
+        None => true,
+    };
+    drop(agent);
+    if stopped && let Err(error) = super::recovery::end_run(app, thread, run, "interrupted").await {
         eprintln!("a stopped run could not be closed: {error}");
     }
 }
@@ -777,11 +921,17 @@ impl Deciding<'_> {
                 if self.is("archivedAt") {
                     return Ok(Err(format!("Thread {id} is already archived.")));
                 }
+                self.unwatch_pull_requests();
                 self.change(
                     "thread.archived",
                     &json!({ "archivedAt": now, "guestShare": null, "titleRegeneration": null }),
                     true,
                 );
+                // What waits is not started by surprise when the thread comes back.
+                for run in self.runs("AND status IN ('queued', 'preparing')")? {
+                    self.cancel(run)?;
+                }
+                self.close_requests("The thread was archived.")?;
                 then.extend([Then::CloseTerminals, Then::Close]);
             }
             "thread.unarchive" => {
@@ -802,29 +952,50 @@ impl Deciding<'_> {
                     &json!({ "deletedAt": now, "titleRegeneration": null }),
                     true,
                 );
-                then.extend([Then::CloseTerminals, Then::Purge]);
+                then.extend([Then::DeleteTerminals, Then::Purge]);
             }
             "thread.settle" | "thread.auto-settle" => {
-                if let Some(run) = self.active_run()? {
-                    let _ = run;
-                    return Ok(Err(format!(
-                        "Thread {id} is still working and cannot be settled."
-                    )));
+                if let Some(blocker) = self.keeps_open()? {
+                    return Ok(Err(format!("Thread {id} {blocker}")));
                 }
-                if self.thread["settledOverride"] != "settled" {
-                    let before = self.thread["unsettledAt"].clone();
-                    let at = self.asked("settledAt").as_str().map_or(now, |at| json!(at));
-                    self.change(
-                        "thread.settled",
-                        &json!({
-                            "settledOverride": "settled", "settledAt": at, "unsettledAt": before,
-                            "activeOrderKey": null, "activeOrderAt": null,
-                        }),
-                        true,
+                for request in self.pending_requests()? {
+                    self.dismiss(text(&request, "id"))?;
+                }
+                for run in self.queued()? {
+                    self.cancel(run)?;
+                }
+                let done = self.thread["settledOverride"] == "settled"
+                    && self.is("settledAt")
+                    && !self.is("pinnedAt");
+                let at = if done {
+                    self.thread["settledAt"].clone()
+                } else {
+                    self.asked("settledAt").as_str().map_or(now, |at| json!(at))
+                };
+                let before = if self.is("activeOrderKey") {
+                    Value::Null
+                } else {
+                    self.thread["unsettledAt"].clone()
+                };
+                let touch = !done || self.is("snoozedUntil") || self.is("snoozedAt");
+                if self.thread["limitRecovery"].is_object() {
+                    merge(
+                        &mut self.thread["limitRecovery"],
+                        &json!({ "autoResume": false, "snooze": false }),
                     );
-                    self.close_agent("Thread settled.", &mut then)?;
-                    then.push(Then::CloseTerminals);
                 }
+                self.unwatch_pull_requests();
+                self.change(
+                    "thread.settled",
+                    &json!({
+                        "settledOverride": "settled", "settledAt": at, "unsettledAt": before,
+                        "pinnedAt": null, "pinOrderKey": null, "activeOrderKey": null,
+                        "activeOrderAt": null, "snoozedUntil": null, "snoozedAt": null,
+                    }),
+                    touch,
+                );
+                self.close_agent("Thread settled.", &mut then)?;
+                then.push(Then::CloseTerminals);
             }
             "thread.unsettle" => {
                 let at = match self.asked("restoreUnsettledAt") {
@@ -924,6 +1095,9 @@ impl Deciding<'_> {
             "thread.metadata.update" => return self.metadata(),
             "thread.runtime-mode.set" => {
                 let mode = self.asked("runtimeMode").clone();
+                if !mode.as_str().is_some_and(super::is_access_mode) {
+                    return Ok(Err(super::UNKNOWN_MODE.to_owned()));
+                }
                 if self.thread["runtimeMode"] != mode {
                     self.change(
                         "thread.runtime-mode-updated",
@@ -934,6 +1108,9 @@ impl Deciding<'_> {
             }
             "thread.interaction-mode.set" => {
                 let mode = self.asked("interactionMode").clone();
+                if !mode.as_str().is_some_and(super::is_interaction_mode) {
+                    return Ok(Err(super::UNKNOWN_MODE.to_owned()));
+                }
                 if self.thread["interactionMode"] != mode {
                     self.change(
                         "thread.interaction-mode-updated",
@@ -952,6 +1129,115 @@ impl Deciding<'_> {
             _ => return Ok(Err("The Rust server does not do this yet.".to_owned())),
         }
         Ok(Ok(then))
+    }
+
+    fn pending_requests(&self) -> Result<Vec<Value>, Failure> {
+        let id = text(&self.thread, "id");
+        list(self.tx, Table::Requests, id, "AND status = 'pending'")
+    }
+
+    /// Why a thread cannot be marked as done, or `None`. A question that waits for a message and a
+    /// message that no person sent do not keep it open.
+    fn keeps_open(&self) -> Result<Option<&'static str>, Failure> {
+        let asks = self.pending_requests()?.iter().any(|request| {
+            request["kind"] != "user_input" || request["responseCapability"]["type"] != "message"
+        });
+        if asks {
+            return Ok(Some(
+                "is waiting on an approval or question. Answer it before settling.",
+            ));
+        }
+        if self.active_run()?.is_some() {
+            return Ok(Some("is still running. Stop it before settling."));
+        }
+        for run in self.queued()? {
+            let message = get(self.tx, Table::Messages, text(&run, "userMessageId"))?;
+            if message.is_none_or(|message| {
+                message["createdBy"] == "user" && message["notification"].is_null()
+            }) {
+                return Ok(Some(
+                    "has a queued message. Send it or remove it from the queue before settling.",
+                ));
+            }
+        }
+        let busy = list(
+            self.tx,
+            Table::ProviderThreads,
+            text(&self.thread, "id"),
+            "AND json_array_length(coalesce(json_extract(payload_json, '$.pendingBackgroundTasks'), '[]')) > 0 LIMIT 1",
+        )?;
+        Ok((!busy.is_empty()).then_some("is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."))
+    }
+
+    fn unwatch_pull_requests(&mut self) {
+        let links = self.thread["pullRequests"].as_array_mut();
+        for link in links.into_iter().flatten().filter_map(Value::as_object_mut) {
+            link.shift_remove("watch");
+        }
+    }
+
+    /// Nobody can answer these any more.
+    fn close_requests(&mut self, why: &str) -> Result<(), Failure> {
+        let end = json!({ "status": "cancelled", "completedAt": self.now });
+        let thread = text(&self.thread, "id").to_owned();
+        for mut request in self.pending_requests()? {
+            let (id, node) = (
+                text(&request, "id").to_owned(),
+                text(&request, "nodeId").to_owned(),
+            );
+            request["responseCapability"] = json!({ "type": "not_resumable", "reason": why });
+            merge(
+                &mut request,
+                &json!({ "status": "cancelled", "resolvedAt": self.now }),
+            );
+            let meta = json!({ "nodeId": node });
+            self.events
+                .push(Event::new("runtime-request.updated", request, meta.clone()));
+            let open =
+                |row: &Value| matches!(text(row, "status"), "pending" | "running" | "waiting");
+            if let Some(mut node) = get(self.tx, Table::Nodes, &node)?.filter(open) {
+                merge(&mut node, &end);
+                self.events
+                    .push(Event::new("node.updated", node, meta.clone()));
+            }
+            for mut item in list(self.tx, Table::Items, &thread, "AND status = 'waiting'")? {
+                if item["requestId"] == id.as_str() {
+                    merge(&mut item, &end);
+                    item["updatedAt"] = json!(self.now);
+                    self.events
+                        .push(Event::new("turn-item.updated", item, meta.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets a question that waits for a message go, as if the person had closed it.
+    fn dismiss(&mut self, request: &str) -> Result<(), Failure> {
+        let command = json!({ "type": "thread.user-input.dismiss", "requestId": request });
+        self.within(&command, |deciding| deciding.respond())
+            .map(|_| ())
+    }
+
+    /// Decides another command as part of this one.
+    fn within(
+        &mut self,
+        command: &Value,
+        decide: impl FnOnce(&mut Deciding<'_>) -> Result<Decision, Failure>,
+    ) -> Result<Decision, Failure> {
+        let mut deciding = Deciding {
+            tx: self.tx,
+            id: self.id,
+            command,
+            accounts: self.accounts,
+            thread: std::mem::take(&mut self.thread),
+            now: self.now.clone(),
+            events: std::mem::take(&mut self.events),
+        };
+        let decision = decide(&mut deciding);
+        self.events = deciding.events;
+        self.thread = deciding.thread;
+        decision
     }
 
     /// Chooses a model for what comes next. Another account is another agent.
@@ -1049,10 +1335,17 @@ impl Deciding<'_> {
         }
         let active = self.active_run()?;
         let mut queued = self.queued()?;
-        let selection = match &command["modelSelection"] {
+        let mut selection = match &command["modelSelection"] {
             Value::Null => self.thread["modelSelection"].clone(),
             selection => selection.clone(),
         };
+        let (project, instance) = (
+            text(&self.thread, "projectId"),
+            text(&selection, "instanceId"),
+        );
+        if !super::accounts::is_on(self.accounts, project, instance) {
+            return Ok(Err(super::accounts::off(project, instance)));
+        }
         let mode = text(&command["dispatchMode"], "type");
         let intent = command["deliveryIntent"].as_str().unwrap_or_default();
         let same_agent = active
@@ -1101,6 +1394,32 @@ impl Deciding<'_> {
             return Ok(Ok(then));
         }
         let waits = active.is_some() || (mode == "queue_after_active" && !queued.is_empty());
+        // Sent into a turn that is only starting: handed over as soon as it runs.
+        let mut parked = None;
+        if let Some(run) = &active
+            && !runs_now
+            && steers
+            && same_agent
+            && !restart
+            && mode != "queue_after_active"
+            && !self.stop_asked(run)?
+        {
+            parked = Some(run["id"].clone());
+        }
+        // One that names no model takes the thread's choice of the moment when it starts.
+        let follows = waits && command["modelSelection"].is_null();
+        if follows && parked.is_none() {
+            for run in queued.iter().rev() {
+                let before = get(self.tx, Table::Messages, text(run, "userMessageId"))?;
+                if before.is_none_or(|before| before["followsThreadSelection"] != true) {
+                    selection = run["modelSelection"].clone();
+                    break;
+                }
+            }
+        }
+        if follows {
+            message["followsThreadSelection"] = json!(true);
+        }
         if self.thread["settledOverride"] == "settled" {
             self.change(
                 "thread.unsettled",
@@ -1162,6 +1481,9 @@ impl Deciding<'_> {
         if waits && mode == "queue_after_active" {
             events[0].payload["explicitQueue"] = json!(true);
         }
+        if let Some(target) = parked {
+            events[0].payload["steerWhenReadyRunId"] = target;
+        }
         let run = events[0].payload.clone();
         let meta = events[0].meta.clone();
         self.events.append(&mut events);
@@ -1185,6 +1507,10 @@ impl Deciding<'_> {
             then.push(Then::Start(run_id));
         }
         Ok(Ok(then))
+    }
+
+    fn stop_asked(&self, run: &Value) -> Result<bool, Failure> {
+        super::recovery::stop_asked(self.tx, text(run, "id"))
     }
 
     fn folder(&self) -> Result<String, Failure> {
@@ -1352,21 +1678,19 @@ impl Deciding<'_> {
                     }
                 }
                 let meta = json!({ "providerInstanceId": run["providerInstanceId"], "runId": id, "nodeId": run["rootNodeId"] });
+                // A chosen model stays, also when the thread gets another one before the start.
+                if let Some(selection) = self.command.get("modelSelection") {
+                    if let Some(message) = message.as_object_mut() {
+                        message.shift_remove("followsThreadSelection");
+                    }
+                    if *selection != run["modelSelection"] {
+                        run["providerInstanceId"] = selection["instanceId"].clone();
+                        run["modelSelection"] = selection.clone();
+                        self.run_event(run);
+                    }
+                }
                 self.events
                     .push(Event::new("message.updated", message, meta));
-                if let Some(selection) = self
-                    .command
-                    .get("modelSelection")
-                    .filter(|new| **new != run["modelSelection"])
-                {
-                    if selection["instanceId"] != run["providerInstanceId"] {
-                        return Ok(Err(
-                            "Choose a model of the same account for a waiting message.".to_owned(),
-                        ));
-                    }
-                    run["modelSelection"] = selection.clone();
-                    self.run_event(run);
-                }
                 Ok(Ok(Vec::new()))
             }
             "queued-message.promote-to-steer" => {
@@ -1379,6 +1703,15 @@ impl Deciding<'_> {
                 let active = self
                     .active_run()?
                     .filter(|active| active["id"] == target.as_str());
+                if let Some(active) = &active
+                    && matches!(text(active, "status"), "preparing" | "starting")
+                    && !self.stop_asked(active)?
+                {
+                    let mut run = run;
+                    run["steerWhenReadyRunId"] = json!(target);
+                    self.run_event(run);
+                    return Ok(Ok(Vec::new()));
+                }
                 let Some(active) = active.filter(|active| active["status"] == "running") else {
                     return Ok(Err(format!("Run {target} is not running.")));
                 };
@@ -1438,6 +1771,17 @@ impl Deciding<'_> {
         Ok(())
     }
 
+    fn files_of_answer(&self) -> Vec<Value> {
+        let by_question = self.asked("attachmentsByQuestionId").as_object();
+        by_question
+            .into_iter()
+            .flat_map(|files| files.values())
+            .filter_map(Value::as_array)
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
     /// The answer to a question whose agent is gone: it reaches the next one as a message.
     fn answer_by_message(&mut self, request: &str, reply: &str) -> Result<Decision, Failure> {
         let running = self
@@ -1450,26 +1794,15 @@ impl Deciding<'_> {
         };
         let mut command = json!({
             "type": "message.dispatch", "commandId": self.id, "threadId": self.thread["id"],
-            "messageId": format!("async-answer:{request}"), "text": reply, "attachments": [],
+            "messageId": format!("async-answer:{request}"), "text": reply,
+            "attachments": self.files_of_answer(),
             "createdBy": "user", "creationSource": self.asked("creationSource").as_str().unwrap_or("server"),
             "dispatchMode": { "type": mode },
         });
         if self.asked("modelSelection").is_object() && self.active_run()?.is_none() {
             command["modelSelection"] = self.asked("modelSelection").clone();
         }
-        let mut deciding = Deciding {
-            tx: self.tx,
-            id: self.id,
-            command: &command,
-            accounts: self.accounts,
-            thread: std::mem::take(&mut self.thread),
-            now: self.now.clone(),
-            events: std::mem::take(&mut self.events),
-        };
-        let decision = deciding.message();
-        self.events = deciding.events;
-        self.thread = deciding.thread;
-        decision
+        self.within(&command, |deciding| deciding.message())
     }
 
     fn respond(&mut self) -> Result<Decision, Failure> {
@@ -1478,7 +1811,9 @@ impl Deciding<'_> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let Some(mut request) = get(self.tx, Table::Requests, &id)? else {
+        // One of another thread is not this one's to answer.
+        let own = text(&self.thread, "id").to_owned();
+        let Some(mut request) = get_of(self.tx, Table::Requests, &own, &id)? else {
             return Ok(Err(format!("Runtime request {id} was not found.")));
         };
         if request["status"] != "pending" {
@@ -1513,7 +1848,7 @@ impl Deciding<'_> {
             )));
         }
         let node_id = text(&request, "nodeId").to_owned();
-        let node = get(self.tx, Table::Nodes, &node_id)?;
+        let node = get_of(self.tx, Table::Nodes, &own, &node_id)?;
         let run_id = node
             .as_ref()
             .map(|node| node["runId"].clone())
@@ -1556,10 +1891,12 @@ impl Deciding<'_> {
                     )
                 })
                 .collect();
-            reply = prompt::answers_as_text(&questions, &answers);
-            if by_message && reply.is_empty() {
-                return Ok(Err("Answer each question before sending.".to_owned()));
-            }
+            let files = &self.command["attachmentsByQuestionId"];
+            reply = match prompt::answers_as_text(&questions, &answers, by_message.then_some(files))
+            {
+                Ok(reply) => reply,
+                Err(message) => return Ok(Err(message)),
+            };
             fields["questionAnswer"] = json!({
                 "requestId": id, "answers": answers,
                 "attachmentsByQuestionId": self.command.get("attachmentsByQuestionId").cloned().unwrap_or_else(|| json!({})),

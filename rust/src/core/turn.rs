@@ -341,23 +341,35 @@ impl Turn {
         )
     }
 
-    /// The plan an agent proposes in plan mode, which a person can accept.
-    pub fn proposal(&self, native: &str, markdown: &str, started: &str) -> Vec<Event> {
-        let key = format!("proposed_plan:{native}");
+    /// The plan an agent proposes in plan mode, which a person can accept. `plan` is the id of its
+    /// record when it is known already.
+    pub fn proposal(
+        &self,
+        native: &str,
+        markdown: &str,
+        started: &str,
+        plan: Option<&str>,
+        status: &str,
+    ) -> Vec<Event> {
+        let (key, step) = if self.driver == "codex" {
+            (native.to_owned(), "plan")
+        } else {
+            (format!("proposed_plan:{native}"), "proposed_plan")
+        };
         let node = ids::item("node", self.driver, &key);
-        let plan = self.plan_id();
+        let plan = plan.map_or_else(|| self.plan_id(), str::to_owned);
         let item = Item {
             native: &key,
             reference: Some(native),
             node: &node,
             kind: "proposed_plan",
-            status: "completed",
+            status,
             started,
             title: Value::Null,
-            fields: json!({ "planId": plan, "markdown": markdown, "streaming": false }),
+            fields: json!({ "planId": plan, "markdown": markdown, "streaming": !ended(status) }),
         };
         vec![
-            self.step(&item, "proposed_plan", &self.node, None),
+            self.step(&item, step, &self.node, None),
             self.plan(
                 &plan,
                 &node,
