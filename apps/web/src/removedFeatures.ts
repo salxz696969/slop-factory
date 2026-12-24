@@ -1,4 +1,3 @@
-import { isElectron } from "./env";
 import { hideFeatures } from "./hiddenFeatures";
 import {
   getClientSettings,
@@ -19,8 +18,7 @@ const FIXED_SETTINGS = {
   // Its switch was on the hidden Labs page.
   threadPopoutWindowsEnabled: true,
   fileLinkOpenTarget: "panel",
-  // A page outside the desktop app has no in-app browser and opens links itself.
-  ...(isElectron ? { browserLinkTarget: "app" as const } : {}),
+  browserLinkTarget: "app",
 } as const;
 
 /**

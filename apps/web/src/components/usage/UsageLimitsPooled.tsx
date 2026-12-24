@@ -743,7 +743,7 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
     <Button
       variant="ghost-muted"
       size="xs"
-      onClick={() => window.open(link.url, "_blank", "noopener,noreferrer")}
+      render={<a href={link.url} target="_blank" rel="noopener noreferrer" />}
     >
       {gt`Manage usage`}
       <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
