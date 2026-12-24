@@ -4,7 +4,7 @@
 
 mod icon;
 mod pages;
-mod serve;
+pub mod serve;
 
 use crate::App;
 use crate::db::Failure;

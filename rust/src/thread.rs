@@ -808,6 +808,37 @@ pub fn snapshot(
     thread_id: &str,
     bounded: bool,
 ) -> Result<Option<(i64, String)>, Failure> {
+    let sequence = snapshot_sequence(connection)?;
+    let start = format!(r#""kind":"snapshot","snapshotSequence":{sequence}"#);
+    let found = opening(connection, thread_id, bounded, false, sequence, &start)?;
+    Ok(found.map(|snapshot| (sequence, snapshot)))
+}
+
+/// The same opening for a plain request. It counts only the thread's own events, so it stays the
+/// same while other threads go on. With `compact`, items that the timeline has are not repeated.
+pub fn bounded(
+    connection: &Connection,
+    thread_id: &str,
+    compact: bool,
+) -> Result<Option<String>, Failure> {
+    let sequence: i64 = connection
+        .prepare_cached(
+            "SELECT coalesce(max(sequence), 0) FROM orchestration_events
+             WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    let start = format!(r#""snapshotSequence":{sequence}"#);
+    opening(connection, thread_id, true, compact, sequence, &start)
+}
+
+fn opening(
+    connection: &Connection,
+    thread_id: &str,
+    bounded: bool,
+    compact: bool,
+    sequence: i64,
+    start: &str,
+) -> Result<Option<String>, Failure> {
     let thread: Option<String> = connection
         .prepare_cached(
             "SELECT payload_json FROM orchestration_v2_projection_threads
@@ -818,7 +849,6 @@ pub fn snapshot(
     let Some(thread) = thread else {
         return Ok(None);
     };
-    let sequence = snapshot_sequence(connection)?;
     let window = read_window(
         connection,
         thread_id,
@@ -829,10 +859,7 @@ pub fn snapshot(
     let scope = bounded.then_some(&window);
 
     let mut out = String::with_capacity(256 * 1024);
-    let _ = write!(
-        out,
-        r#"{{"kind":"snapshot","snapshotSequence":{sequence},"projection":{{"thread":{thread}"#
-    );
+    let _ = write!(out, r#"{{{start},"projection":{{"thread":{thread}"#);
     let first_turn = match scope {
         Some(window) => first_turn(connection, window)?,
         None => None,
@@ -859,7 +886,10 @@ pub fn snapshot(
     out.push_str(r#","contextHandoffs":"#);
     write_list(&mut out, handoffs(connection, thread_id, scope)?);
     out.push_str(r#","turnItems":"#);
-    let local = window.rows.iter().filter(|row| row.visibility == "local");
+    let is_local = |row: &&Row| row.visibility == "local";
+    let omits_local = compact && window.rows.iter().any(|row| is_local(&row));
+    let local = window.rows.iter().filter(is_local);
+    let local = local.filter(|_| !omits_local);
     write_list(&mut out, local.map(|row| row.json.clone()));
     out.push_str(r#","visibleTurnItems":"#);
     window.write_visible(&mut out);
@@ -881,8 +911,11 @@ pub fn snapshot(
             latest.map_or("null".to_owned(), |ordinal| ordinal.to_string())
         );
     }
+    if omits_local {
+        out.push_str(r#","turnItemsOmitLocalVisible":true"#);
+    }
     out.push('}');
-    Ok(Some((sequence, out)))
+    Ok(Some(out))
 }
 
 /// What the app asks of the older part of a history.
@@ -1318,6 +1351,27 @@ mod tests {
         assert_eq!(said["nextCursor"], page(asked(None))["nextCursor"]);
         assert!(said["items"].as_array().unwrap().len() < 100);
 
+        // The same thread over a plain request, whole and without what stands in it twice.
+        let opened = |compact| -> Value {
+            let body = bounded(&connection, "t", compact).unwrap().unwrap();
+            serde_json::from_str(&body).unwrap()
+        };
+        let (whole, compact) = (opened(false), opened(true));
+        let (_, first) = snapshot(&connection, "t", true).unwrap().unwrap();
+        let mut first: Value = serde_json::from_str(&first).unwrap();
+        first.as_object_mut().unwrap().remove("kind");
+        assert_eq!(whole, first);
+        assert_eq!(compact["turnItemsOmitLocalVisible"], true);
+        assert_eq!(compact["projection"]["turnItems"], json!([]));
+        let shown = compact["projection"]["visibleTurnItems"]
+            .as_array()
+            .unwrap();
+        let shown: Vec<_> = shown.iter().map(|row| row["item"].clone()).collect();
+        assert_eq!(whole["projection"]["turnItems"], json!(shown));
+        // It stays the same while another thread goes on.
+        thread(&connection, "other", None);
+        assert_eq!(opened(false), whole);
+
         let wrong = Asked {
             cursor: "x".into(),
             ..Asked::default()
@@ -1333,6 +1387,7 @@ mod tests {
             )
             .unwrap();
         assert!(snapshot(&connection, "t", true).unwrap().is_none());
+        assert!(bounded(&connection, "t", true).unwrap().is_none());
         let answer = history_page(&connection, "t", &asked(None)).unwrap();
         assert!(matches!(answer, History::NoThread));
         drop(connection);
