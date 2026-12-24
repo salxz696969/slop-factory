@@ -30,6 +30,14 @@ The owner works in one copy and changes the other. Both run from source, because
   - Never commit either one, quote them in a commit or send them anywhere: this repo is public.
 - **Start Dev** with its desktop shortcut or `vp run dev`. The Git-ignored `.env.local` gives it its own data and ports, so do not delete it.
 
+## Long-term goal: all Rust
+
+The owner wants this app to become all Rust in the end, server and screens, and to stay small and made for them. They do not want to follow T3 Code closely, because they dislike its interface and clutter.
+
+- **Update only for a reason.** Take something from T3 Code when it keeps the app working (new Claude or Codex versions, Windows), fixes lost data or a security hole, makes something the owner uses clearly faster, or is a feature the owner would use. Leave the rest, above all new interface, settings, providers and mobile clients.
+- **Review each stable release, not the nightly ones.** A weekly cloud task does this and writes `UPSTREAM-REVIEW.md` on the branch `cloud/upstream-review`: what is worth rewriting in Rust, what is not, and why. It changes no code.
+- **The owner decides.** Tell them when that file has a review they have not answered. Rewrite only what they agree to, in the style of the Rust code, and do not merge upstream for it.
+
 ## Updating from upstream
 
 This repo starts from a snapshot, so it shares no Git history with upstream. The last upstream commit merged in is recorded here:
