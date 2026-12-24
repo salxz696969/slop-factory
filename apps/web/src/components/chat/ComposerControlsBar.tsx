@@ -270,8 +270,8 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
       {props.contextWindow ? <ComposerContextRing usage={props.contextWindow} /> : null}
+      {composerModelPicker}
 
       <>
         {restingBlockDefs.map((def, index) => {

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { percentOf } from "@t3tools/client-runtime/host-storage";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -24,7 +25,6 @@ import {
   subscribeDocumentVisibility,
 } from "../chat/ThreadDetailsMachineLoad";
 import { resolveThreadDetailsLimits } from "../chat/ThreadDetailsUsage.logic";
-import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -170,8 +170,9 @@ function PlanUsage({ usage }: { readonly usage: OpenThreadUsage }) {
     now,
   );
   if (limits === null) return null;
-  const name = providerClients.get(provider.driver)?.label ?? provider.driver;
+  const name = resolveProviderInstanceDisplayName(provider);
   const own = limits.kind === "instance" ? limits.limits : null;
+  const email = own ? provider.auth.email?.trim() : undefined;
   if (own?.needsUsageAccess) {
     return <AllowUsage usage={usage} driver={provider.driver} name={name} />;
   }
@@ -181,8 +182,11 @@ function PlanUsage({ usage }: { readonly usage: OpenThreadUsage }) {
     return notice ? <span className="truncate px-2">{`${name}: ${notice}`}</span> : null;
   }
   return (
-    <div className="flex items-center gap-3.5 px-2 tabular-nums">
-      <span>{name}</span>
+    <div className="flex min-w-0 items-center gap-3.5 px-2 tabular-nums">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="shrink-0 text-foreground">{name}</span>
+        {email ? <span className="truncate">{email}</span> : null}
+      </span>
       {rings.map((ring) => {
         const used = Math.round(ring.usedPercent);
         const label = ring.timeLeft
@@ -190,7 +194,9 @@ function PlanUsage({ usage }: { readonly usage: OpenThreadUsage }) {
           : gt`${{ limit: ring.label }}: ${{ used }}% used`;
         return (
           <Tooltip key={ring.key}>
-            <TooltipTrigger render={<span className="flex items-center gap-1.5 text-foreground" />}>
+            <TooltipTrigger
+              render={<span className="flex shrink-0 items-center gap-1.5 text-foreground" />}
+            >
               <UsageRing usedPercent={ring.usedPercent} label={label} />
               {ring.timeLeft ? (
                 <span className="text-muted-foreground">{ring.timeLeft}</span>
