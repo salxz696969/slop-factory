@@ -139,6 +139,8 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
+  /** The chat beside the open viewer is hidden. Dropped when the viewer closes. */
+  chatHidden?: true;
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
@@ -273,6 +275,7 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  setChatHidden: (ref: ScopedThreadRef, hidden: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
@@ -550,7 +553,10 @@ const updateThread = (
   const current = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, (thread) => {
     const updated = updater(thread);
-    return updated.surfaces.some(isHiddenSurface) ? thread : updated;
+    if (updated.surfaces.some(isHiddenSurface)) return thread;
+    if (updated.isOpen || updated.chatHidden === undefined) return updated;
+    const { chatHidden: _chatHidden, ...closed } = updated;
+    return closed;
   });
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let threadPanelVisibilityByThreadKey = state.threadPanelVisibilityByThreadKey;
@@ -949,6 +955,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(isOpen && validThreadState?.chatHidden === true
+                    ? { chatHidden: true as const }
+                    : {}),
                 },
               ];
             },
@@ -1646,6 +1655,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if ((current.maximized ?? false) === maximized) return current;
             const { maximized: _maximized, ...rest } = current;
             return maximized ? { ...rest, maximized: true } : rest;
+          }),
+        ),
+      setChatHidden: (ref, hidden) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            if ((current.chatHidden ?? false) === hidden) return current;
+            const { chatHidden: _chatHidden, ...rest } = current;
+            return hidden ? { ...rest, chatHidden: true } : rest;
           }),
         ),
       toggleVisibility: (ref, inPopout) =>
