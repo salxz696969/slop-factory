@@ -169,7 +169,7 @@ function UsageLimitsBannerBody({
                   size="sm"
                   variant="link"
                   className="self-start"
-                  onClick={() => window.open(externalUsage.url, "_blank", "noopener,noreferrer")}
+                  render={<a href={externalUsage.url} target="_blank" rel="noopener noreferrer" />}
                 >
                   <T>Manage usage</T>
                 </Button>

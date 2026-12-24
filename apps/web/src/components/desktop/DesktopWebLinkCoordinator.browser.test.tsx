@@ -81,6 +81,10 @@ vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => state.preview,
 }));
 vi.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("../../browser/browserLinkTarget"), async (original) => ({
+  ...(await original()),
+  canOpenLinksInApp: (ref) => ref != null,
+}));
 vi.mock(import("../../confirmDialog"), async (original) => ({
   ...(await original()),
   requestConfirmDialog: state.confirm,
@@ -104,7 +108,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
-import { DesktopInAppLinks } from "./DesktopInAppLinks";
+import { InAppLinks } from "../InAppLinks";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -237,22 +241,20 @@ it("starts a webpage's browser thread on the backend of the thread on screen", a
 it("opens a link clicked in the app beside the thread on screen", async () => {
   setup();
   state.routeParams = { environmentId: "local", threadId: "thread" };
-  let send: ((action: string) => void) | undefined;
-  using _bridge = stubGlobal("desktopBridge", {
-    getClientSettings: async () => null,
-    onMenuAction: (listener: (action: string) => void) => {
-      send = listener;
-      return () => undefined;
-    },
-  });
-  await using _links = await render(
+  await using screen = await render(
     <AppAtomRegistryProvider>
-      <DesktopInAppLinks />
+      <InAppLinks />
+      <a href="https://example.com/handled" onClick={(event) => event.preventDefault()}>
+        Handled
+      </a>
+      <a href="https://example.com/docs?a=1" target="_blank" rel="noreferrer">
+        Docs
+      </a>
     </AppAtomRegistryProvider>,
   );
-  send?.("open-settings");
+  await screen.getByText("Handled").click();
   expect(state.openLink).not.toHaveBeenCalled();
-  send?.("open-link:https://example.com/docs?a=1");
+  await screen.getByText("Docs").click();
   expect(state.openLink).toHaveBeenCalledExactlyOnceWith("https://example.com/docs?a=1", {
     threadRef,
   });

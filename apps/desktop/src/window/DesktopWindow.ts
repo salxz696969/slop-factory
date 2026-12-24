@@ -895,15 +895,6 @@ export const make = Effect.gen(function* () {
     };
     window.webContents.setWindowOpenHandler((details) => {
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
-        // A plain click goes to the renderer, which opens the in-app browser or falls back to the
-        // system one. Ctrl, Shift and middle clicks report another disposition.
-        if (
-          details.disposition === "foreground-tab" &&
-          Option.isSome(ElectronShell.parseWebExternalUrl(details.url))
-        ) {
-          window.webContents.send(MENU_ACTION_CHANNEL, `open-link:${details.url}`);
-          return { action: "deny" };
-        }
         return openWebLink(details);
       }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
