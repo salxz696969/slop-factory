@@ -257,22 +257,27 @@ fn name_of(path: &Path) -> String {
 pub fn register(registry: &mut Registry, data_dir: &Path) -> Result<(), Failure> {
     registry.share(Arc::new(Signer::load(data_dir)?));
     registry.share(Arc::new(pages::Pages::default()));
-    let scopes = |payload: &Value| {
-        let kind = payload["resource"]["_tag"].as_str().unwrap_or_default();
-        let app = payload["resource"]["app"]["_tag"] == "app-path";
-        let file = matches!(
-            kind,
-            "workspace-file" | "media-file" | "draft-workspace-file"
-        );
-        vec![if file || app {
-            "filesystem:read"
-        } else {
-            "orchestration:read"
-        }]
-    };
+    let scopes = |payload: &Value| vec![scope_of(&payload["resource"])];
     registry.method_with_scopes("assets.createUrl", scopes, create_url);
     registry.route(MethodFilter::GET, "/api/assets/{*path}", None, load);
     Ok(())
+}
+
+/// The kind as it was sent: `scope_of` and `create_url` must decide on the same text.
+fn kind_of(resource: &Value) -> &str {
+    resource["_tag"].as_str().unwrap_or_default()
+}
+
+fn scope_of(resource: &Value) -> &'static str {
+    let file = matches!(
+        kind_of(resource),
+        "workspace-file" | "media-file" | "draft-workspace-file"
+    );
+    if file || resource["app"]["_tag"] == "app-path" {
+        "filesystem:read"
+    } else {
+        "orchestration:read"
+    }
 }
 
 /// The project of a thread or a folder: where it is, and the picture chosen for it.
@@ -327,7 +332,7 @@ async fn create_url(call: Call) -> Outcome {
             .trim()
             .to_owned()
     };
-    let kind = field("_tag");
+    let kind = kind_of(&resource).to_owned();
     let nowhere = || error("AssetWorkspaceContextNotFoundError", &resource, Value::Null);
     let too_long = ["path", "cwd"]
         .iter()

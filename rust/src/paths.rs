@@ -16,7 +16,12 @@ pub fn from_client(path: &str) -> PathBuf {
             return home;
         }
         if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-            return home.join(rest);
+            // Not `join`: what follows could be a whole path, also on another computer, and would
+            // take the place of the home folder.
+            let mut whole = home.into_os_string();
+            whole.push(std::path::MAIN_SEPARATOR_STR);
+            whole.push(rest);
+            return whole.into();
         }
     }
     if cfg!(windows) {
@@ -111,7 +116,10 @@ pub fn inside(root: &Path, relative: &str) -> Option<PathBuf> {
 pub fn is_internal(data_dir: &Path, path: &Path) -> bool {
     let data = real(data_dir).unwrap_or_else(|| data_dir.to_owned());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.starts_with(data.join("secrets"))
+    let secrets = data.join("secrets");
+    path.starts_with(&secrets)
+        // The folder can be a link to elsewhere.
+        || real(&secrets).is_some_and(|secrets| path.starts_with(secrets))
         || (path.parent() == Some(data.as_path()) && name.to_lowercase().contains(".sqlite"))
         || path.starts_with("/dev/fd")
         || path.starts_with("/proc")
@@ -140,6 +148,17 @@ mod tests {
         assert_eq!(bash_drive("/d"), "D:/");
         assert_eq!(bash_drive("/dev/x"), "/dev/x");
         assert!(is_network(r"\\pc\share") && is_network("//pc/share") && !is_network("/pc"));
+    }
+
+    #[test]
+    fn a_name_after_the_home_sign_stays_in_the_home_folder() {
+        let home = std::env::home_dir().unwrap();
+        for named in ["~/a", "~//a", r"~\/a", r"~/\\server\share\a", "~/C:/a"] {
+            let path = from_client(named);
+            assert!(path.starts_with(&home), "{named}");
+            assert!(!is_network(&path.to_string_lossy()), "{named}");
+        }
+        assert_eq!(from_client("~"), home);
     }
 
     #[test]
@@ -197,6 +216,12 @@ mod tests {
             );
         }
         assert!(!is_internal(&data, &inside(&project, "in").unwrap()));
+        // The keys stay closed when their folder is a link to elsewhere.
+        std::fs::rename(data.join("secrets"), base.join("kept")).unwrap();
+        link("kept", "data/secrets");
+        let key = real(&base.join("kept/key")).unwrap();
+        assert!(is_internal(&data, &key));
+        assert!(!is_internal(&data, &real(&base.join("out")).unwrap()));
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
