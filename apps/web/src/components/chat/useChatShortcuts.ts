@@ -1,4 +1,5 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -29,6 +30,7 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
+import { type WorkspaceLayoutKey, workspaceLayoutKeyOf } from "./workspaceLayoutKeys";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 export type ChatShortcutHandler = (context: {
@@ -140,6 +142,8 @@ interface ChatShortcutsInput {
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
   readonly closeThreadFind: () => void;
   readonly commands: ChatShortcutCommands;
+  /** Runs a layout key from anywhere in the window, a side chat included; false lets it through. */
+  readonly onLayoutKey?: ((key: WorkspaceLayoutKey) => boolean | void) | undefined;
   /** Handles commands not in `commands`, such as project scripts. */
   readonly fallback: (command: KeybindingCommand) => ChatShortcutHandler | undefined;
 }
@@ -226,6 +230,17 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!inSideChatPane && handleFindShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
     if (event.defaultPrevented && terminalFocusOwner === null) return;
+    const layoutKey = input.onLayoutKey
+      ? workspaceLayoutKeyOf(event, isMacPlatform(navigator.platform))
+      : null;
+    if (layoutKey !== null && !event.isComposing && !doc.querySelector(OPEN_LAYER)) {
+      const resizes = event.code.startsWith("Arrow");
+      if ((event.repeat && !resizes) || input.onLayoutKey?.(layoutKey) !== false) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
     let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
     const getShortcutContext = () => {
       if (cachedShortcutContext === undefined) {
