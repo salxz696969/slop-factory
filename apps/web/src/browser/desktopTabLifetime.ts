@@ -1,7 +1,6 @@
 import { previewBridge } from "~/components/preview/previewBridge";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
-import { stopBrowserRecording } from "./browserRecording";
 
 interface DesktopTabLease {
   references: number;
@@ -74,10 +73,9 @@ export function acquireDesktopTab(
         const latest = leases.get(tabId);
         if (!latest || latest.references > 0) return;
         leases.delete(tabId);
-        void enqueueDesktopTabOperation(tabId, async () => {
-          await stopBrowserRecording(tabId).catch(() => null);
-          await previewBridge?.closeTab(tabId);
-        }).catch(() => undefined);
+        void enqueueDesktopTabOperation(tabId, () => previewBridge?.closeTab(tabId)).catch(
+          () => undefined,
+        );
       }, 0);
     },
   };

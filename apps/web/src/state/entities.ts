@@ -12,7 +12,6 @@ import type {
   EnvironmentThread,
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
-  ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
 import {
@@ -21,11 +20,7 @@ import {
   type ThreadHistoryMeta,
   type ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  arrayElementsEqual,
-  parseThreadKey,
-  threadKey,
-} from "@t3tools/client-runtime/state/entities";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type {
   ModelSelection,
   ScopedProjectRef,
@@ -370,16 +365,6 @@ export function resolveThreadDetailRef(
   return ref !== null && (!options.waitForShell || options.shellExists) ? ref : null;
 }
 
-export function useThreadVisibleTurnItems(
-  ref: ScopedThreadRef | null,
-): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
-  return useAtomValue(
-    ref === null
-      ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
-      : environmentThreadDetails.visibleTurnItemsAtom(ref),
-  );
-}
-
 /** Visible turn items held through streamed assistant text; see useAssistantMessageText. */
 export function useTimelineVisibleTurnItems(
   ref: ScopedThreadRef | null,
@@ -616,72 +601,6 @@ export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell>
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {
   return appAtomRegistry.get(environmentThreadShells.delegatedUnderParentAtom);
-}
-
-function shellParentThreadId(
-  thread: Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage">,
-): ThreadId | null {
-  return thread.forkedFrom?.type === "run"
-    ? thread.forkedFrom.threadId
-    : thread.lineage.parentThreadId;
-}
-
-/** Retains unchanged reachable shells so unrelated streams do not re-render the panel. */
-export function selectThreadRelationshipShells(
-  threadId: ThreadId,
-  projection: Pick<ThreadStructure, "thread" | "subagents" | "contextTransfers"> | null,
-  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
-  const named = new Set<string>([threadId]);
-  if (projection !== null) {
-    const parentThreadId = shellParentThreadId(projection.thread);
-    if (parentThreadId !== null) named.add(parentThreadId);
-    for (const subagent of projection.subagents) {
-      if (subagent.childThreadId !== null) named.add(subagent.childThreadId);
-      for (const agent of subagent.workflow?.agents ?? []) {
-        if (agent.childThreadId !== undefined) named.add(agent.childThreadId);
-      }
-    }
-    for (const transfer of projection.contextTransfers) {
-      named.add(transfer.sourceThreadId);
-      named.add(transfer.targetThreadId);
-    }
-  }
-  const current = threads.find((thread) => thread.id === threadId);
-  const currentParentId = current === undefined ? null : shellParentThreadId(current);
-  if (currentParentId !== null) named.add(currentParentId);
-  return threads.filter(
-    (thread) => named.has(thread.id) || shellParentThreadId(thread) === threadId,
-  );
-}
-
-const relationshipShellsAtomFamily = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
-  let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
-  return Atom.make((get) => {
-    const next = selectThreadRelationshipShells(
-      ref.threadId,
-      get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
-      get(environmentThreadShells.environmentThreadsAtom(ref.environmentId)),
-    ).map(
-      (thread) =>
-        get(
-          environmentThreadShells.quietThreadShellAtom({
-            environmentId: ref.environmentId,
-            threadId: thread.id,
-          }),
-        )?.source ?? thread,
-    );
-    if (arrayElementsEqual(previous, next)) return previous;
-    previous = next;
-    return next;
-  }).pipe(Atom.withLabel(`web-thread-relationship-shells:${key}`));
-});
-
-export function useThreadRelationshipShells(
-  ref: ScopedThreadRef,
-): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
 const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];

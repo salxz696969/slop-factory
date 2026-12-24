@@ -649,10 +649,6 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    directAnnotation?: {
-      annotation: PreviewAnnotationPayload;
-      image: ComposerImageAttachment | null;
-    },
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
@@ -3002,7 +2998,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             })
           : "auto",
         "foreground",
-        undefined,
         {
           prompt: message,
           sendContext: {
@@ -3153,7 +3148,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
-            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
+            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, {
               prompt: transcribedText,
               sendContext: {
                 ...capturedSendContext,

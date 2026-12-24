@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** Settings shows only on the highlighted row; the pin keeps the far-right column. */
+/** Settings shows only on the highlighted row. */
 export function ProjectRowActions(props: { readonly settings?: ReactNode }) {
   return (
     <span className="ml-auto flex shrink-0 items-center pointer-coarse:gap-1">

@@ -87,7 +87,6 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
-import { useActiveBrowserRecordingTabIds } from "~/browser/browserRecording";
 import { toastManager } from "~/components/ui/toast";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -159,7 +158,6 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
-  const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const previewState = useThreadPreviewState(threadRef);
   const recentHistoryEntries = useThreadRecentHistory(
@@ -572,11 +570,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   );
   const pageOverlays = (
     <>
-      {runtimeTabId &&
-      desktopOverlay &&
-      !showEmptyState &&
-      !isUnreachable &&
-      !activeRecordingTabIds.has(runtimeTabId) ? (
+      {runtimeTabId && desktopOverlay && !showEmptyState && !isUnreachable ? (
         <AgentBrowserCursor
           tabId={runtimeTabId}
           zoomFactor={layoutZoomFactor}

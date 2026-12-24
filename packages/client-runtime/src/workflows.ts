@@ -9,7 +9,6 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunDetail,
-  type WorkflowRunReference,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -972,14 +971,6 @@ export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
   if (reference.title !== "") return reference.title;
   const url = reference.url === null ? null : parseUrl(reference.url);
   return url?.host ?? reference.kind;
-}
-
-/** The references a step touched, in the order the run first touched them. */
-export function workflowStepReferences(
-  references: ReadonlyArray<WorkflowRunReference>,
-  step: string,
-): ReadonlyArray<WorkflowRunReference> {
-  return references.filter((reference) => reference.steps.includes(step));
 }
 
 const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();

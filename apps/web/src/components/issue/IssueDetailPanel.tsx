@@ -46,7 +46,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
-import { issueEnvironment, refreshIssueLists } from "~/state/issues";
+import { issueEnvironment } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
@@ -165,10 +165,7 @@ function IssueLabelPicker({
     const sent = { ...current, written: labels };
     setPicks(sent);
     void update({ environmentId, input: { ...reference, labels } }).then((result) => {
-      if (result._tag !== "Failure") {
-        refreshIssueLists(environmentId);
-        return;
-      }
+      if (result._tag !== "Failure") return;
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
       toastManager.add({
         type: "error",
@@ -294,10 +291,7 @@ function IssueAssigneePicker({
     const sent = { ...current, written: assignees };
     setPicks(sent);
     void update({ environmentId, input: { ...reference, assignees } }).then((result) => {
-      if (result._tag !== "Failure") {
-        refreshIssueLists(environmentId);
-        return;
-      }
+      if (result._tag !== "Failure") return;
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
       toastManager.add({
         type: "error",
@@ -627,7 +621,6 @@ export function IssueDetailPanel({
       });
       return;
     }
-    refreshIssueLists(environmentId);
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
@@ -654,7 +647,6 @@ export function IssueDetailPanel({
       });
       return;
     }
-    refreshIssueLists(environmentId);
   };
 
   const currentStateIcon = (

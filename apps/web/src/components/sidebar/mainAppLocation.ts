@@ -14,12 +14,6 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
-export function isSidebarUtilityPage(pathname: string) {
-  return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
-  );
-}
-
 // Pages the root route always renders without the app shell, so they are never
 // a page to return to. Other paths seen before auth or on a prompt-link landing
 // are still recorded; they are real app URLs, so returning to one is harmless.
@@ -37,7 +31,6 @@ export function isShellLessPage(pathname: string) {
 
 const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
 
-let mainAppHref: string | null = null;
 interface AppModalReturnLocation {
   readonly href: string;
   readonly historyIndex: number;
@@ -74,7 +67,7 @@ function dismissAppModalEntries(keys: readonly string[]) {
   } catch {}
 }
 
-/** Remembers where Settings, Usage, and the utility pages lead back to. */
+/** Remembers where Settings and Usage lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   appModalReturnLocations = [];
@@ -123,7 +116,6 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
       isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
@@ -143,11 +135,6 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnLocations.at(-1)?.threadTarget ?? null;
-}
-
-export function useNavigateToMainApp() {
-  const navigate = useNavigate();
-  return () => navigate({ href: mainAppHref ?? "/" });
 }
 
 /** Leaves Settings or Usage for the page that opened it. */
