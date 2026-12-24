@@ -16,6 +16,7 @@ use crate::pictures::Pictures;
 use crate::project_icons::Picker;
 use crate::replies::Rewind;
 use crate::search::Search;
+use crate::shortcuts::Shortcuts;
 use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
@@ -263,6 +264,7 @@ pub struct App {
     pub stored: Stored,
     /// The threads that were on screen, and which of them is.
     pub visited: Visited,
+    pub shortcuts: Shortcuts,
     /// When the person did something last.
     used: i64,
     /// What a measuring program may know, if one was announced.
@@ -351,6 +353,7 @@ impl App {
             notice: None,
             stored,
             visited: Visited::default(),
+            shortcuts: Shortcuts::default(),
             used: clock::now(),
             status: Status::default(),
             text_scale: None,
@@ -549,6 +552,7 @@ impl App {
             Some("snapshot" | "compactSnapshot") => {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
+                self.shortcuts.learn(&config["keybindings"]);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
@@ -557,6 +561,7 @@ impl App {
                 }
             }
             Some("settingsUpdated") => self.config.settings = value["payload"]["settings"].take(),
+            Some("keybindingsUpdated") => self.shortcuts.learn(&value["payload"]["keybindings"]),
             Some("providerStatuses" | "providersUpdated") => {
                 if let Value::Array(providers) = value["payload"]["providers"].take() {
                     self.config.providers = providers;
@@ -1033,6 +1038,7 @@ impl App {
         self.ask_question(ui);
         self.rewind_window(ui);
         self.footer(ui, bottom);
+        self.follow_thread_links(ui.ctx());
         self.remember(ui);
         self.status.end(&self.ctx);
     }

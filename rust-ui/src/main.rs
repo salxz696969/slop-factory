@@ -36,6 +36,7 @@ mod project_icons;
 mod replies;
 mod review;
 mod search;
+mod shortcuts;
 mod side;
 mod sidebar;
 mod spend;

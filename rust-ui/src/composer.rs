@@ -1007,6 +1007,15 @@ pub fn take_enter(input: &mut egui::InputState) -> Option<Modifiers> {
     Some(first)
 }
 
+/// Takes a key out of what was typed, with the letter that some systems send beside it.
+pub fn take_events(input: &mut egui::InputState, key: Key) {
+    input.events.retain(|event| match event {
+        egui::Event::Key { key: other, pressed: true, .. } => *other != key,
+        egui::Event::Copy => key != Key::C,
+        event => !matches!(event, egui::Event::Text(_)),
+    });
+}
+
 /// Takes a shortcut out of what was typed, with the letter that some systems send beside it.
 pub fn take_shortcut(input: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
     let taken = input.consume_key(modifiers, key);

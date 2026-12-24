@@ -1,0 +1,384 @@
+//! The keys that do something everywhere in a window. The usual ones are those of the web app
+//! (`packages/shared/src/keybindings.ts`), and the person's own from `keybindings.json` take their place.
+
+use crate::app::App;
+use crate::composer::take_events;
+use crate::log::Area;
+use crate::pages::Sheet;
+use crate::viewers::View;
+use eframe::egui::{self, Event, Key, Modifiers, Ui};
+use serde_json::{Value, json};
+
+const USUAL: [(&str, &str, &str); 33] = [
+    ("ctrl+b", "sidebar.toggle", ""),
+    ("ctrl+[", "navigation.back", "!terminalFocus"),
+    ("ctrl+]", "navigation.forward", "!terminalFocus"),
+    ("ctrl+j", "terminal.toggle", ""),
+    ("ctrl+alt+b", "rightPanel.toggle", ""),
+    ("ctrl+alt+e", "rightPanel.toggleMaximized", ""),
+    ("ctrl+w", "rightPanel.close", "!terminalFocus"),
+    ("ctrl+shift+t", "view.reopenClosed", ""),
+    ("ctrl+d", "diff.toggle", "!terminalFocus"),
+    ("ctrl+shift+j", "preview.toggle", ""),
+    ("ctrl+shift+p", "commandPalette.toggle", "!terminalFocus"),
+    ("ctrl+p", "filePicker.toggle", "!terminalFocus"),
+    ("ctrl+u", "usage.open", "!terminalFocus"),
+    ("escape", "thread.stop", "!terminalFocus && composerEmpty"),
+    ("ctrl+n", "chat.new", "!terminalFocus"),
+    ("ctrl+shift+o", "chat.new", "!terminalFocus"),
+    ("ctrl+alt+n", "chat.newWithoutProject", "!terminalFocus"),
+    ("ctrl+f", "chat.find", "!terminalFocus"),
+    ("ctrl+shift+m", "modelPicker.toggle", "!terminalFocus"),
+    ("ctrl+tab", "thread.next", ""),
+    ("ctrl+shift+tab", "thread.previous", ""),
+    ("ctrl+shift+c", "thread.copyReference", "!terminalFocus"),
+    ("ctrl+shift+s", "thread.settle", "!terminalFocus"),
+    ("ctrl+alt+p", "thread.pin", "!terminalFocus"),
+    ("c", "usage.cost", "usagePageOpen"),
+    ("t", "usage.tokens", "usagePageOpen"),
+    ("l", "usage.limits", "usagePageOpen"),
+    ("ctrl+shift+1", "usage.period.day", "usagePageOpen"),
+    ("ctrl+shift+2", "usage.period.week", "usagePageOpen"),
+    ("ctrl+shift+3", "usage.period.month", "usagePageOpen"),
+    ("ctrl+shift+4", "usage.period.quarter", "usagePageOpen"),
+    // Not in the list of the web app, which has them beside it.
+    ("ctrl+k", "commandPalette.open", ""),
+    ("ctrl+shift+n", "window.new", ""),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+struct Rule {
+    key: String,
+    modifiers: Modifiers,
+    command: String,
+    /// The condition in the form in which the server sends it, or nothing.
+    when: Value,
+}
+
+pub struct Shortcuts(Vec<Rule>);
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self(USUAL.iter().map(|usual| usual_rule(*usual)).collect())
+    }
+}
+
+fn usual_rule((keys, command, when): (&str, &str, &str)) -> Rule {
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    let key = parts.pop().unwrap_or_default().to_owned();
+    let held = |name| parts.contains(&name);
+    let modifiers =
+        Modifiers { ctrl: held("ctrl"), shift: held("shift"), alt: held("alt"), command: held("ctrl"), mac_cmd: false };
+    let one = |name: &str| match name.strip_prefix('!') {
+        Some(name) => json!({ "type": "not", "node": { "type": "identifier", "name": name } }),
+        None => json!({ "type": "identifier", "name": name }),
+    };
+    let both = |left, right| json!({ "type": "and", "left": left, "right": right });
+    let when = when.split(" && ").filter(|name| !name.is_empty()).map(one).reduce(both);
+    Rule { key, modifiers, command: command.to_owned(), when: when.unwrap_or_default() }
+}
+
+fn own_rule(rule: &Value) -> Option<Rule> {
+    let shortcut = &rule["shortcut"];
+    let held = |name: &str| shortcut[name] == true;
+    let ctrl = held("ctrlKey") || held("modKey");
+    // The Windows key belongs to Windows.
+    (!held("metaKey")).then_some(())?;
+    Some(Rule {
+        key: shortcut["key"].as_str()?.to_owned(),
+        modifiers: Modifiers { ctrl, shift: held("shiftKey"), alt: held("altKey"), command: ctrl, mac_cmd: false },
+        command: rule["command"].as_str()?.to_owned(),
+        when: rule["whenAst"].clone(),
+    })
+}
+
+/// The names under which a key can stand in a rule. A key with another letter than in the United
+/// States is only known by that letter; signs and digits are also known by their place.
+fn names(key: Key, place: Option<Key>) -> Vec<String> {
+    let name = |key: Key| match key {
+        Key::ArrowUp => "arrowup".to_owned(),
+        Key::ArrowDown => "arrowdown".to_owned(),
+        Key::ArrowLeft => "arrowleft".to_owned(),
+        Key::ArrowRight => "arrowright".to_owned(),
+        Key::Space => " ".to_owned(),
+        Key::Minus => "-".to_owned(),
+        key => key.symbol_or_name().to_lowercase(),
+    };
+    let mut names = vec![name(key)];
+    let is_letter = names[0].chars().all(char::is_alphabetic);
+    if let Some(place) = place.map(name).filter(|place| !is_letter && place.chars().count() == 1 && *place != names[0])
+        && !place.chars().all(char::is_alphabetic)
+    {
+        names.push(place);
+    }
+    names
+}
+
+fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
+    let holds = |part: &str| holds(&when[part], is);
+    match when["type"].as_str() {
+        Some("identifier") => is(when["name"].as_str().unwrap_or_default()),
+        Some("not") => !holds("node"),
+        Some("and") => holds("left") && holds("right"),
+        Some("or") => holds("left") || holds("right"),
+        _ => true,
+    }
+}
+
+impl Shortcuts {
+    /// Takes the rules of the server. Commands that are in them lose their usual keys.
+    pub fn learn(&mut self, rules: &Value) {
+        let own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
+        let mut all = Self::default().0;
+        all.retain(|usual| own.iter().all(|rule| rule.command != usual.command));
+        all.extend(own);
+        self.0 = all;
+    }
+
+    /// The command of a key. Later rules win, so the person's own come first.
+    fn find(&self, names: &[String], modifiers: Modifiers, is: &impl Fn(&str) -> bool) -> Option<&str> {
+        let same =
+            |held: Modifiers| (held.ctrl, held.shift, held.alt) == (modifiers.ctrl, modifiers.shift, modifiers.alt);
+        let fits = |rule: &&Rule| same(rule.modifiers) && names.contains(&rule.key) && holds(&rule.when, is);
+        self.0.iter().rev().find(fits).map(|rule| rule.command.as_str())
+    }
+
+    /// The keys of a command as a person reads them, as in "Ctrl+Shift+S".
+    pub fn label(&self, command: &str) -> String {
+        let Some(rule) = self.0.iter().rev().find(|rule| rule.command == command) else { return String::new() };
+        let mut text = String::new();
+        let held = [(rule.modifiers.ctrl, "Ctrl+"), (rule.modifiers.alt, "Alt+"), (rule.modifiers.shift, "Shift+")];
+        held.iter().filter(|(held, _)| *held).for_each(|(_, name)| text.push_str(name));
+        let mut letters = rule.key.chars();
+        if let Some(first) = letters.next() {
+            text.extend(first.to_uppercase());
+            text.push_str(letters.as_str());
+        }
+        text
+    }
+}
+
+impl App {
+    /// Runs the commands of the keys that were pressed since the last picture.
+    pub fn run_shortcuts(&mut self, ui: &Ui) {
+        let pressed: Vec<(Key, Option<Key>, Modifiers)> = ui.input(|input| {
+            let keys = input.events.iter().filter_map(|event| match event {
+                Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
+                    Some((*key, *physical_key, *modifiers))
+                }
+                // With Shift this is no copying, but it comes here as if it was.
+                Event::Copy if input.modifiers.shift => Some((Key::C, None, Modifiers::CTRL | Modifiers::SHIFT)),
+                _ => None,
+            });
+            keys.collect()
+        });
+        for (key, place, modifiers) in pressed {
+            let in_box = ui.memory(|memory| memory.has_focus(self.message_box()));
+            let typing = ui.ctx().egui_wants_keyboard_input();
+            let is = |name: &str| match name {
+                "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
+                "terminalOpen" => self.terminals.shown,
+                "editableFocus" => typing,
+                "composerFocus" => in_box,
+                "composerEmpty" => !self.has_text(),
+                "turnRunning" => self.ui_busy(),
+                "draftThreadRoute" => self.open.is_none(),
+                "rightPanelOpen" => self.viewers.shown(),
+                "usagePageOpen" => self.sheet == Some(Sheet::Usage),
+                "isDesktop" | "true" => true,
+                "isMac" => cfg!(target_os = "macos"),
+                _ => false,
+            };
+            let Some(command) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
+            let command = command.to_owned();
+            let on_page = command.starts_with("usage.");
+            if (self.sheet.is_none() || on_page) && self.run_command(ui, &command) {
+                ui.input_mut(|input| take_events(input, key));
+                let label = self.shortcuts.label(&command);
+                let name = if command == "commandPalette.open" { "commandPalette.toggle" } else { &command };
+                self.log_command(name, Some(&label));
+            }
+        }
+    }
+
+    /// Does what the command says. Gives whether there is such a command, and something for it to do.
+    fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
+        match command {
+            "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
+            "navigation.back" | "navigation.forward" => {
+                let threads = &self.shell.threads;
+                let there = |id: &str| threads.contains_key(id);
+                if let Some(thread) = self.visited.step(command == "navigation.back", there) {
+                    self.go_to_thread(&thread);
+                }
+            }
+            "terminal.toggle" => self.toggle_terminals(),
+            "rightPanel.toggle" if self.viewers.shown() => self.viewers.tabs.clear(),
+            "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
+            "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
+            "view.reopenClosed" => match self.viewers.closed.pop() {
+                Some(view) => self.open_view(view),
+                None => return false,
+            },
+            "diff.toggle" => self.toggle_view(View::Changes),
+            "preview.toggle" => self.toggle_view(View::Browser),
+            "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
+            "filePicker.toggle" => {
+                self.open_view(View::Files);
+                self.viewers.find_file = true;
+            }
+            "usage.open" if self.sheet == Some(Sheet::Usage) => self.sheet = None,
+            "usage.open" if self.sheet.is_none() => self.open_sheet(Sheet::Usage),
+            "usage.limits" | "usage.cost" | "usage.tokens" => {
+                self.stored.usage_tab = match command {
+                    "usage.limits" => 0,
+                    "usage.cost" => 1,
+                    _ => 2,
+                };
+                self.open_sheet(Sheet::Usage);
+            }
+            "usage.period.day" | "usage.period.week" | "usage.period.month" | "usage.period.quarter" => {
+                self.stored.usage_days = match command {
+                    "usage.period.day" => 1,
+                    "usage.period.week" => 7,
+                    "usage.period.month" => 30,
+                    _ => 90,
+                };
+                if self.stored.usage_tab > 0 {
+                    self.read_spend(true, false);
+                }
+            }
+            "thread.stop" if self.ui_busy() => self.stop(),
+            "chat.new" => self.show_draft(),
+            "chat.newWithoutProject" => {
+                self.show_project(None);
+                self.show_draft();
+            }
+            "chat.find" => self.open_find(),
+            "modelPicker.toggle" => self.composer.show_models = true,
+            "thread.next" | "thread.previous" => match self.neighbour(if command == "thread.next" { 1 } else { -1 }) {
+                Some(next) => self.show_thread(&next),
+                None => return false,
+            },
+            "thread.settle" => self.settle_open(),
+            "thread.pin" => self.toggle_pin(),
+            "thread.copyReference" => match self.open.clone() {
+                Some(thread) => {
+                    ui.copy_text(self.thread_link(&thread));
+                    self.say("Thread copied");
+                }
+                None => return false,
+            },
+            "thread.toggleRead" | "thread.regenerateTitle" => {
+                let Some(thread) = self.open.clone() else { return false };
+                let regenerates = command == "thread.regenerateTitle";
+                let command = if regenerates {
+                    json!({ "type": "thread.metadata.update", "threadId": thread, "regenerateTitle": true })
+                } else {
+                    json!({ "type": "thread.mark-unread", "threadId": thread })
+                };
+                self.command("The thread was not changed", command);
+            }
+            "window.new" => self.open_window(None),
+            _ => return false,
+        }
+        true
+    }
+
+    /// A link that opens the thread, also on a phone. A message with it opens the thread here.
+    pub fn thread_link(&self, thread: &str) -> String {
+        format!("{HOSTED}{}/{}", encoded(&self.config.environment), encoded(thread))
+    }
+
+    /// Opens a thread that a link names, instead of handing the link to the browser.
+    pub fn follow_thread_links(&mut self, ctx: &egui::Context) {
+        let mut wanted = None;
+        ctx.output_mut(|output| {
+            output.commands.retain(|command| {
+                let egui::OutputCommand::OpenUrl(link) = command else { return true };
+                let thread = thread_of(&link.url).filter(|thread| self.shell.threads.contains_key(thread));
+                // The browser knows nothing of links that only this app has.
+                let stays = thread.is_none() && !link.url.starts_with("t3-");
+                wanted = thread.or(wanted.take());
+                stays
+            });
+        });
+        if let Some(thread) = wanted {
+            self.go_to_thread(&thread);
+        }
+    }
+}
+
+const HOSTED: &str = "https://app.t3.codes/threads/";
+
+fn encoded(text: &str) -> String {
+    let safe = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte);
+    text.bytes().map(|byte| if safe(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+fn decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        rest = after;
+        if *first == b'%' {
+            let code = std::str::from_utf8(rest.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(code, 16).ok()?);
+            rest = &rest[2..];
+        } else {
+            bytes.push(*first);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The thread that a link names.
+pub fn thread_of(link: &str) -> Option<String> {
+    if let Some(path) = link.strip_prefix(HOSTED).or_else(|| link.strip_prefix("t3-thread://v2/")) {
+        return decoded(path.split_once('/')?.1);
+    }
+    decoded(link.strip_prefix("t3-thread://v1/")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command<'a>(all: &'a Shortcuts, key: Key, modifiers: Modifiers, now: &[&str]) -> Option<&'a str> {
+        all.find(&names(key, Some(key)), modifiers, &|name| now.contains(&name))
+    }
+
+    #[test]
+    fn own_keys_take_the_place_of_the_usual_ones() {
+        let mut all = Shortcuts::default();
+        assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
+        assert_eq!(command(&all, Key::D, Modifiers::CTRL, &["terminalFocus"]), None);
+        let shortcut = json!({ "key": "m", "modKey": true, "ctrlKey": false, "shiftKey": false, "altKey": false, "metaKey": false });
+        let when = json!({ "type": "not", "node": { "type": "identifier", "name": "terminalFocus" } });
+        all.learn(&json!([{ "command": "sidebar.toggle", "shortcut": shortcut, "whenAst": when }]));
+        assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), None);
+        assert_eq!(command(&all, Key::M, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
+        assert_eq!(command(&all, Key::M, Modifiers::CTRL, &["terminalFocus"]), None);
+        assert_eq!(command(&all, Key::N, Modifiers::CTRL, &[]), Some("chat.new"));
+        assert_eq!(all.label("sidebar.toggle"), "Ctrl+M");
+        assert_eq!(all.label("thread.settle"), "Ctrl+Shift+S");
+    }
+
+    #[test]
+    fn signs_are_found_by_their_place_and_letters_are_not() {
+        assert_eq!(names(Key::Exclamationmark, Some(Key::Num1)), ["!", "1"]);
+        assert_eq!(names(Key::A, Some(Key::Q)), ["a"]);
+        assert_eq!(names(Key::ArrowUp, Some(Key::ArrowUp)), ["arrowup"]);
+        assert_eq!(names(Key::Minus, Some(Key::Minus)), ["-"]);
+    }
+
+    #[test]
+    fn links_to_threads_are_read() {
+        assert_eq!(encoded("a b/ü"), "a%20b%2F%C3%BC");
+        assert_eq!(thread_of("https://app.t3.codes/threads/home/a%20b%2F%C3%BC").as_deref(), Some("a b/ü"));
+        assert_eq!(thread_of("t3-thread://v1/x").as_deref(), Some("x"));
+        assert_eq!(thread_of("t3-thread://v2/home/x").as_deref(), Some("x"));
+        assert_eq!(thread_of("https://app.t3.codes/threads/home"), None);
+        assert_eq!(thread_of("https://example.com/threads/a/b"), None);
+    }
+}

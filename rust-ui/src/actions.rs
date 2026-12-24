@@ -2,9 +2,7 @@
 
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
-use crate::log::Area;
 use crate::model::{Group, Status};
-use crate::pages::Sheet;
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -68,6 +66,9 @@ impl App {
             self.command("The title was not made again", command);
         }
         divider(ui);
+        if choice(ui, "Copy link", TEXT).clicked() {
+            ui.copy_text(self.thread_link(id));
+        }
         if choice(ui, "Copy thread ID", TEXT).clicked() {
             ui.copy_text(id.to_owned());
         }
@@ -224,7 +225,7 @@ impl App {
     }
 
     /// The thread after or before the open one in its group.
-    fn neighbour(&self, step: isize) -> Option<String> {
+    pub fn neighbour(&self, step: isize) -> Option<String> {
         let project = self.project_id()?;
         let group = self.open_thread().map_or(Group::Done, |thread| thread.group());
         let threads = self.shell.in_group(&project, group);
@@ -267,16 +268,9 @@ impl App {
             self.open_idea_box();
             return;
         }
+        self.run_shortcuts(ui);
         if self.sheet.is_some() {
             return;
-        }
-        if pressed(ctrl, Key::B) {
-            self.log_command("sidebar.toggle", Some("Ctrl+B"));
-            self.stored.sidebar_hidden = !self.stored.sidebar_hidden;
-        }
-        if pressed(ctrl, Key::J) {
-            self.log_command("terminal.toggle", Some("Ctrl+J"));
-            self.toggle_terminals();
         }
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
             // While a question is open these keys choose its answers.
@@ -292,49 +286,6 @@ impl App {
             self.viewers.full = false;
             self.composer.focus = true;
         }
-        // In a terminal these keys belong to the shell.
-        let in_terminal = self.terminals.shown && self.area == Area::Terminal;
-        if !in_terminal {
-            if pressed(ctrl, Key::W) && self.viewers.shown() {
-                self.close_view(self.viewers.active);
-            }
-            if pressed(ctrl, Key::D) {
-                self.toggle_view(View::Changes);
-            }
-            if pressed(ctrl, Key::P) {
-                self.open_view(View::Files);
-                self.viewers.find_file = true;
-            }
-            if pressed(ctrl, Key::U) {
-                self.open_sheet(Sheet::Usage);
-            }
-            if pressed(ctrl | shift, Key::M) {
-                self.composer.show_models = true;
-            }
-            for (key, back) in [(Key::OpenBracket, true), (Key::CloseBracket, false)] {
-                if pressed(ctrl, key) {
-                    let threads = &self.shell.threads;
-                    let there = |id: &str| threads.contains_key(id);
-                    if let Some(thread) = self.visited.step(back, there) {
-                        self.go_to_thread(&thread);
-                    }
-                }
-            }
-        }
-        if pressed(ctrl | shift, Key::T)
-            && let Some(view) = self.viewers.closed.pop()
-        {
-            self.open_view(view);
-        }
-        if pressed(ctrl | shift, Key::J) {
-            self.toggle_view(View::Browser);
-        }
-        if pressed(ctrl | alt, Key::E) && self.viewers.shown() {
-            self.viewers.full = !self.viewers.full;
-        }
-        if pressed(ctrl | alt, Key::B) && self.viewers.shown() {
-            self.viewers.tabs.clear();
-        }
         for (key, step) in [(Key::ArrowLeft, 40.0), (Key::ArrowRight, -40.0)] {
             if pressed(ctrl | alt, key) {
                 let width = self.stored.chat_width.unwrap_or(420.0) + step;
@@ -346,41 +297,8 @@ impl App {
                 self.terminals.height = (self.terminals.height + step).clamp(80.0, 700.0);
             }
         }
-        if pressed(ctrl | shift, Key::S) {
-            self.log_command("thread.settle", Some("Ctrl+Shift+S"));
-            self.settle_open();
-        }
-        if pressed(ctrl, Key::N) || pressed(ctrl | shift, Key::O) {
-            self.show_draft();
-        }
-        if pressed(ctrl | shift, Key::N) {
-            self.open_window(None);
-        }
-        if pressed(ctrl | alt, Key::N) {
-            self.show_project(None);
-            self.show_draft();
-        }
-        if pressed(ctrl | alt, Key::P) {
-            self.log_command("thread.pin", Some("Ctrl+Alt+P"));
-            self.toggle_pin();
-        }
-        if pressed(ctrl, Key::K) || pressed(ctrl | shift, Key::P) {
-            self.log_command("commandPalette.toggle", Some("Ctrl+K"));
-            self.open_palette();
-        }
         if pressed(ctrl, Key::T) {
             self.open_add_project();
-        }
-        if pressed(ctrl, Key::F) {
-            self.log_command("chat.find", Some("Ctrl+F"));
-            self.open_find();
-        }
-        for (step, modifiers) in [(1, ctrl), (-1, ctrl | shift)] {
-            if pressed(modifiers, Key::Tab)
-                && let Some(next) = self.neighbour(step)
-            {
-                self.show_thread(&next);
-            }
         }
         let groups = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
         for (group, key) in Group::ALL.into_iter().zip(groups) {
@@ -402,9 +320,6 @@ impl App {
             if empty && pressed(ctrl, key) {
                 self.step_tab(step);
             }
-        }
-        if empty && self.ui_busy() && pressed(Modifiers::NONE, Key::Escape) {
-            self.stop();
         }
     }
 }

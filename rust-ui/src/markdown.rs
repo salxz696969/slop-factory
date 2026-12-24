@@ -166,7 +166,7 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
             ui.set_cursor_icon(egui::CursorIcon::PointingHand);
             // The address is shown first, because the words of a link can say anything.
             response = response.on_hover_text(address);
-            if response.clicked() && is_web(address) {
+            if response.clicked() && (is_web(address) || crate::shortcuts::thread_of(address).is_some()) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(address));
             }
         }

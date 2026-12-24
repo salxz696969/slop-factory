@@ -54,19 +54,19 @@ impl App {
     fn title_menu(&mut self, ui: &mut Ui) {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
-        if line(ui, icons::TEXT_SEARCH, "Find in thread", "Ctrl+F", false) {
+        if line(ui, icons::TEXT_SEARCH, "Find in thread", &self.shortcuts.label("chat.find"), false) {
             self.open_find();
         }
-        if line(ui, icons::SQUARE_PEN, "New thread", "Ctrl+N", false) {
+        if line(ui, icons::SQUARE_PEN, "New thread", &self.shortcuts.label("chat.new"), false) {
             self.show_draft();
         }
         let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
-        if line(ui, icons::PIN, pin, "Ctrl+Alt+P", false) {
+        if line(ui, icons::PIN, pin, &self.shortcuts.label("thread.pin"), false) {
             self.toggle_pin();
         }
         let settled = thread.settled_at.is_some();
         let settle = if settled { "Move out of Archive" } else { "Move to Archive" };
-        if line(ui, icons::ARCHIVE, settle, "Ctrl+Shift+S", false) {
+        if line(ui, icons::ARCHIVE, settle, &self.shortcuts.label("thread.settle"), false) {
             self.settle_open();
         }
         divider(ui);
@@ -83,6 +83,9 @@ impl App {
             self.command("The thread was not marked as unread", command);
         }
         divider(ui);
+        if line(ui, icons::LINK, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
+            ui.copy_text(self.thread_link(&thread.id));
+        }
         if line(ui, icons::COPY, "Copy thread ID", "", false) {
             ui.copy_text(thread.id.clone());
         }

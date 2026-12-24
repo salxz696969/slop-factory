@@ -61,6 +61,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them         |
 | `emoji.rs`         | Emoji from the font of the computer that has them in color                  |
 | `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table            |
+| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads          |
 | `replies.rs`       | Answering one reply, going back to an earlier message                       |
 | `chips.rs`         | Files and threads in the message box as chips                               |
 | `search.rs`        | Search in the thread list, and messages in Ctrl+K                           |
@@ -118,7 +119,6 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
   the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
-- No "Copy link" of a thread.
 - No in-app browser: its tab says so.
 
 ## Speed
@@ -145,8 +145,9 @@ returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=
 - 25 December: turn map; answer a reply; edit from an earlier message; search in the list and over all
   messages; menus of title and tab with the color of a project; several windows (Ctrl+Shift+N); side chats.
 - 25 December: comments on changed lines, side by side view, saving files, variables and models in the settings; keys
-  Ctrl+W, Ctrl+Shift+T, Ctrl+D, Ctrl+P, Ctrl+U, Ctrl+Shift+M, Ctrl+Alt+E, Ctrl+[ and Ctrl+]. The keys are fixed: the
-  person's own ones from `keybindings.json` are not read.
+  Ctrl+W, Ctrl+Shift+T, Ctrl+D, Ctrl+P, Ctrl+U, Ctrl+Shift+M, Ctrl+Alt+E, Ctrl+[ and Ctrl+]. Later:
+  the person's own keys from `keybindings.json` count (`shortcuts.rs`). Keys in terminals and those with
+  Enter stay as they are, and commands without a part in this window do nothing.
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 
@@ -173,8 +174,8 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 23:10 UTC: a second session takes, from the list above, **the keys from
-`keybindings.json`, "Copy link" of a thread and the details of a model on the usage page**. Please leave
+25 December, from 23:10 UTC: a second session takes, from the list above, **the
+details of a model on the usage page**. Please leave
 these to it.
 
 Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page (`spend.rs`, the window's part;
@@ -182,7 +183,7 @@ the Rust server still has to count), terminals side by side (`panes.rs`), the mo
 windows that come back at the next start, the "Thinking" line and the moving light
 (`light.rs`), the icons of projects with their chooser (`project_icons.rs`; the
 color of a project was not saved by the TypeScript server before), colored icons of files (`file_icons.rs`), emoji in
-color, the branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
+color, own keys and links to threads (`shortcuts.rs`), the branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
 messages each time a thread is opened.
 
 ## Next
