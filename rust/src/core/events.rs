@@ -6,6 +6,10 @@ use crate::time;
 use rusqlite::{OptionalExtension, Transaction, params, params_from_iter, types};
 use serde_json::{Map, Value, json};
 
+/// Not an event but a place in the timeline for an item that only shows later: a reply stands
+/// where it began, before what a person said meanwhile.
+pub const PLACE: &str = "place";
+
 pub struct Event {
     pub kind: &'static str,
     pub payload: Value,
@@ -220,7 +224,13 @@ pub fn append(
         .query_row([thread], |row| row.get(0))?;
     let mut last = 0;
     let mut touched = false;
-    for (version, mut event) in (version..).zip(events) {
+    let mut version = version..;
+    for mut event in events {
+        if event.kind == PLACE {
+            position(tx, thread, &event.payload)?;
+            continue;
+        }
+        let version = version.next();
         if event.kind == "turn-item.updated" {
             event.payload["ordinal"] = position(tx, thread, &event.payload)?.into();
         }

@@ -708,11 +708,12 @@ impl Deciding<'_> {
                     )));
                 }
                 if self.thread["settledOverride"] != "settled" {
+                    let before = self.thread["unsettledAt"].clone();
                     let at = self.asked("settledAt").as_str().map_or(now, |at| json!(at));
                     self.change(
                         "thread.settled",
                         &json!({
-                            "settledOverride": "settled", "settledAt": at, "unsettledAt": null,
+                            "settledOverride": "settled", "settledAt": at, "unsettledAt": before,
                             "activeOrderKey": null, "activeOrderAt": null,
                         }),
                         true,

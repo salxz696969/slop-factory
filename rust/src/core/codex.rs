@@ -5,7 +5,7 @@ use super::claude::{Mode, Writing, account};
 use super::events::{Event, Table, get};
 use super::program::{self, Program};
 use super::runs::{self, End, Plan, text};
-use super::turn::{Asked, Item, Turn, ended, failure, merge};
+use super::turn::{Asked, Item, Turn, failure, merge};
 use super::{ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
@@ -224,7 +224,7 @@ struct Active {
     usage: Value,
     before: Option<Value>,
     error: Option<Value>,
-    plan: Option<String>,
+    plan: Option<Value>,
     stopping: bool,
 }
 
@@ -945,18 +945,25 @@ impl Active {
         if steps.is_empty() {
             return Vec::new();
         }
-        let id = self.plan.get_or_insert_with(|| self.turn.plan_id()).clone();
+        let id = self
+            .plan
+            .as_ref()
+            .map_or_else(|| self.turn.plan_id(), |plan| text(plan, "id").to_owned());
         let started = self
             .started
             .entry("turn-plan".to_owned())
             .or_insert_with(time::now)
             .clone();
-        self.turn.todo(
-            &format!("turn-plan:{}", self.turn.native),
-            &id,
-            &started,
-            &steps,
-        )
+        let native = format!("turn-plan:{}", self.turn.native);
+        let names = (native.as_str(), Some(self.turn.native.as_str()));
+        let events = self
+            .turn
+            .todo(names, &id, &started, &steps, self.plan.as_ref());
+        self.plan = events
+            .iter()
+            .find(|event| event.kind == "plan.updated")
+            .map(|event| event.payload.clone());
+        events
     }
 
     fn counted(&mut self, usage: &Value) -> Vec<Event> {
@@ -1005,7 +1012,8 @@ impl Active {
             .or_insert_with(time::now)
             .clone();
         let status = match (done, item["status"].as_str()) {
-            (_, Some("failed" | "declined")) => "failed",
+            (_, Some("declined")) => "cancelled",
+            (_, Some("failed")) => "failed",
             (true, _) => "completed",
             (false, _) => "running",
         };
@@ -1018,7 +1026,7 @@ impl Active {
                     let mut writing = Writing::new(id.to_owned());
                     writing.started = started;
                     self.writing.insert(id.to_owned(), (writing, more));
-                    return Vec::new();
+                    return vec![self.turn.place(id)];
                 }
                 self.writing.remove(id);
                 let said = text(item, "text");
@@ -1044,6 +1052,9 @@ impl Active {
                 let mut fields = json!({ "input": item["command"], "completionWake": "always" });
                 if let Some(output) = item["aggregatedOutput"].as_str() {
                     fields["output"] = json!(output);
+                }
+                if status == "cancelled" {
+                    fields["toolNonExecutionKind"] = json!("declined");
                 }
                 if item["exitCode"].is_number() {
                     fields["exitCode"] = item["exitCode"].clone();
@@ -1129,7 +1140,7 @@ impl Active {
                 ("dynamic_tool", json!({ "toolName": other, "input": input }))
             }
         };
-        let events = self.turn.tool(&Item {
+        self.turn.tool(&Item {
             native: id,
             reference: None,
             node: &ids::item("node", self.turn.driver, id),
@@ -1138,9 +1149,7 @@ impl Active {
             started: &started,
             title: Value::Null,
             fields: shown.1,
-        });
-        debug_assert!(done == ended(status) || status == "failed");
-        events
+        })
     }
 
     fn thought(&self, id: &str, index: usize, said: &str, started: &str) -> Vec<Event> {

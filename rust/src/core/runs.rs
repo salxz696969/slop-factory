@@ -686,12 +686,12 @@ pub async fn wake(app: &App, turn: &Turn) -> Result<Turn, Failure> {
                 [&old.thread],
                 |row| row.get(0),
             )?;
-            let run = get(tx, Table::Runs, &old.run)?.ok_or("no earlier run")?;
+            let before = get(tx, Table::Runs, &old.run)?.ok_or("no earlier run")?;
             let message = format!("message:thread:{}:ordinal:{last}:{}", ids::part(&old.thread), time::uuid());
             let new = super::commands::NewRun {
                 thread: &old.thread,
                 ordinal: last + 1,
-                selection: &run["modelSelection"],
+                selection: &before["modelSelection"],
                 instance: &old.instance,
                 conversation: &old.provider_thread,
                 message: &message,
@@ -701,6 +701,12 @@ pub async fn wake(app: &App, turn: &Turn) -> Result<Turn, Failure> {
             };
             let (mut events, run, name) = new.events(tx, &old.cwd)?;
             events[0].payload["startedAt"] = json!(now);
+            // The time shown for the work goes on from where the run before began.
+            let since = [&before["workStartedAt"], &before["startedAt"]];
+            if let Some(since) = since.into_iter().find(|since| since.is_string()) {
+                events[0].payload["workStartedAt"] = since.clone();
+            }
+            let attempt = get(tx, Table::Attempts, &old.attempt)?.unwrap_or_default();
             let meta = events[0].meta.clone();
             let notification = json!({
                 "source": { "kind": "background_task" },
@@ -730,6 +736,11 @@ pub async fn wake(app: &App, turn: &Turn) -> Result<Turn, Failure> {
                 meta,
             ));
             for event in &mut events {
+                if event.kind == "run-attempt.created" {
+                    for name in ["nativeThreadId", "startedModes"] {
+                        event.payload[name] = attempt[name].clone();
+                    }
+                }
                 if matches!(event.kind, "run-attempt.created" | "node.updated") {
                     merge(&mut event.payload, &json!({ "status": "running", "startedAt": now }));
                 }

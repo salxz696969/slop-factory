@@ -1098,7 +1098,10 @@ impl Active {
                 let native = format!("{}:{kind}:{place}", self.message);
                 *place += 1;
                 let (block, events) = match text(block, "type") {
-                    "text" => (Block::Text(Writing::new(native)), Vec::new()),
+                    "text" => {
+                        let place = self.turn.place(&native);
+                        (Block::Text(Writing::new(native)), vec![place])
+                    }
                     "thinking" => (Block::Thought(Writing::new(native)), Vec::new()),
                     "tool_use" => {
                         let (id, name) =
@@ -1312,9 +1315,10 @@ impl Active {
             ));
         }
         let plan = self.turn.plan_id();
+        let native = format!("todo_list:{id}");
         let new = self
             .turn
-            .todo(&format!("todo_list:{id}"), &plan, &time::now(), &steps);
+            .todo((&native, Some(id)), &plan, &time::now(), &steps, None);
         self.todo = new
             .iter()
             .find(|event| event.kind == "plan.updated")

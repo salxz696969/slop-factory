@@ -237,33 +237,51 @@ impl Turn {
         ]
     }
 
-    /// The list of steps an agent works through.
+    /// The list of steps an agent works through. `before` is the same plan as it was, for how long
+    /// its steps took.
     pub fn todo(
         &self,
-        native: &str,
+        (native, reference): (&str, Option<&str>),
         plan: &str,
         started: &str,
         steps: &[(String, String, String)],
+        before: Option<&Value>,
     ) -> Vec<Event> {
         let node = ids::item("node", self.driver, native);
-        let now = time::now();
+        let now = time::now_ms();
         let shown: Vec<_> = steps
             .iter()
             .map(|(id, text, status)| json!({ "id": id, "text": text, "status": status }))
             .collect();
-        let kept: Vec<_> = steps
+        let kept: Vec<_> = shown
             .iter()
-            .map(|(id, text, status)| {
-                let mut step = json!({ "id": id, "text": text, "status": status });
-                if status != "completed" {
-                    step["durationAnchorAt"] = json!(now);
+            .map(|step| {
+                let old = before
+                    .and_then(|plan| plan["steps"].as_array())
+                    .and_then(|steps| steps.iter().find(|old| old["id"] == step["id"]));
+                let anchor = old.and_then(|old| old["durationAnchorAt"].as_str());
+                let mut kept = step.clone();
+                if step["status"] != "completed" {
+                    let same = old.is_some_and(|old| old["status"] == step["status"]);
+                    kept["durationAnchorAt"] = json!(
+                        anchor
+                            .filter(|_| same)
+                            .map_or_else(|| time::iso(now), str::to_owned)
+                    );
+                } else if let Some(took) = old
+                    .map(|old| &old["durationMs"])
+                    .filter(|took| took.is_number())
+                {
+                    kept["durationMs"] = took.clone();
+                } else if let Some(anchor) = anchor.and_then(time::millis) {
+                    kept["durationMs"] = json!((now - anchor).max(0));
                 }
-                step
+                kept
             })
             .collect();
         let item = Item {
             native,
-            reference: None,
+            reference,
             node: &node,
             kind: "todo_list",
             status: "completed",
@@ -271,15 +289,16 @@ impl Turn {
             title: Value::Null,
             fields: json!({ "planId": plan, "steps": shown }),
         };
+        // Codex changes one plan for the whole turn, so that one stays open.
+        let all_done = steps.iter().all(|(_, _, status)| status == "completed");
+        let status = if all_done && self.driver != "codex" {
+            "completed"
+        } else {
+            "active"
+        };
         vec![
             self.step(&item, "todo_list", &self.node, None),
-            self.plan(
-                plan,
-                &node,
-                "todo_list",
-                todo_status(steps),
-                &json!({ "steps": kept }),
-            ),
+            self.plan(plan, &node, "todo_list", status, &json!({ "steps": kept })),
             self.item(&ids::item("turn-item", self.driver, native), &item),
         ]
     }
@@ -336,9 +355,21 @@ impl Turn {
         ]
     }
 
+    /// Keeps the place of a reply that begins now.
+    pub fn place(&self, native: &str) -> Event {
+        let id = ids::item("turn-item", self.driver, native);
+        let payload = json!({ "id": id, "runId": self.run, "nodeId": self.node, "type": "assistant_message" });
+        Event::new(super::events::PLACE, payload, Value::Null)
+    }
+
     pub fn failure(&self, failure: &Value) -> Event {
         let native = format!("terminal-failure:{}", self.id());
         let now = time::now();
+        let title = if failure["class"] == "usage_limit" {
+            "Usage limit reached"
+        } else {
+            "Provider error"
+        };
         let mut event = self.item(
             &ids::item("turn-item", self.driver, &native),
             &Item {
@@ -348,20 +379,12 @@ impl Turn {
                 kind: "error",
                 status: "failed",
                 started: &now,
-                title: Value::Null,
+                title: json!(title),
                 fields: json!({ "failure": failure }),
             },
         );
         event.payload["nativeItemRef"] = Value::Null;
         event
-    }
-}
-
-fn todo_status(steps: &[(String, String, String)]) -> &'static str {
-    if steps.iter().all(|(_, _, status)| status == "completed") {
-        "completed"
-    } else {
-        "active"
     }
 }
 

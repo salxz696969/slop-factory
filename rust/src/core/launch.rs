@@ -155,6 +155,16 @@ async fn launch(call: Call) -> Outcome {
         text(&input, "projectId").to_owned(),
     );
     let command = text(&input, "commandId").to_owned();
+    // Both ids may be left to the server.
+    if input["initialMessage"].is_object() && input["initialMessage"]["messageId"].is_null() {
+        input["initialMessage"]["messageId"] = json!(time::uuid());
+    }
+    let thread = if thread.is_empty() {
+        time::uuid()
+    } else {
+        thread
+    };
+    input["threadId"] = json!(thread);
     if [&thread, &project, &command]
         .iter()
         .any(|text| text.is_empty())
@@ -178,7 +188,7 @@ async fn launch(call: Call) -> Outcome {
         .await?;
     match known {
         // The app asks again when it did not get the answer.
-        Some(Receipt::Accepted(_)) => return answer(&app, &thread).await,
+        Some(Receipt::Accepted(sequence)) => return answer(&app, &thread, sequence, true).await,
         Some(Receipt::Rejected(message)) => return Ok(Err(refused(&input, &message))),
         None => {}
     }
@@ -248,9 +258,9 @@ async fn launch(call: Call) -> Outcome {
     let asked = input.clone();
     let stored = app.db.write(move |tx| store(tx, &asked, &place)).await?;
     match stored {
-        Ok(run) => {
+        Ok((run, sequence)) => {
             carry_out(&app, &thread, vec![Then::Start(run)]).await;
-            answer(&app, &thread).await
+            answer(&app, &thread, sequence, false).await
         }
         Err(message) => {
             crate::attachments::release(&files);
@@ -259,12 +269,14 @@ async fn launch(call: Call) -> Outcome {
     }
 }
 
-async fn answer(app: &App, thread: &str) -> Outcome {
+/// `sequence` is of the command that stored the message; `resumed` says that it was stored before.
+async fn answer(app: &App, thread: &str, sequence: i64, resumed: bool) -> Outcome {
     let id = thread.to_owned();
     let projection = app.db.read(move |tx| projection(tx, &id)).await?;
-    Ok(Ok(
-        json!({ "threadId": thread, "projection": projection }).to_string()
-    ))
+    let answer = json!({
+        "threadId": thread, "projection": projection, "resumed": resumed, "sequence": sequence,
+    });
+    Ok(Ok(answer.to_string()))
 }
 
 struct Place {
@@ -279,7 +291,7 @@ fn store(
     tx: &Transaction,
     input: &Value,
     place: &Place,
-) -> Result<Result<String, String>, Failure> {
+) -> Result<Result<(String, i64), String>, Failure> {
     let (id, command, now) = (
         text(input, "threadId"),
         text(input, "commandId"),
@@ -374,7 +386,7 @@ fn store(
     let last = events::append(tx, id, Some(command), events)?;
     events::write_receipt(tx, (command, "thread.create"), ("thread", id), Ok(last))?;
     leave_work(tx, id, command, "provider-turn.start", &run_id, &[])?;
-    Ok(Ok(run_id))
+    Ok(Ok((run_id, last)))
 }
 
 #[cfg(test)]

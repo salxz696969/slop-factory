@@ -34,7 +34,13 @@ tokio = { version = "1", features = [
   "sync",
   "time",
 ] }
-process-wrap = { version = "8", default-features = false, features = ["tokio1", "job-object", "process-group", "kill-on-drop"] }
+process-wrap = { version = "8", default-features = false, features = [
+  "creation-flags",
+  "tokio1",
+  "job-object",
+  "process-group",
+  "kill-on-drop",
+] }
 shell-words = "1"
 
 [target.'cfg(unix)'.dependencies]
