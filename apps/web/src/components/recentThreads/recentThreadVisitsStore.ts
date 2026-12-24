@@ -9,6 +9,27 @@ export function recordThreadVisit(threadKey: string): void {
   visits = [threadKey, ...visits.filter((key) => key !== threadKey)];
 }
 
+/** The threads the sidebar's Ctrl+Tab moves through, and what the list calls them. */
+export interface ThreadSwitcherSource {
+  readonly keys: readonly string[];
+  readonly heading: string | null;
+}
+
+type ThreadSwitcherOpener = (
+  event: KeyboardEvent,
+  backwards: boolean,
+  source: ThreadSwitcherSource,
+) => void;
+
+let threadSwitcherOpener: ThreadSwitcherOpener | null = null;
+
+export function setThreadSwitcherOpener(opener: ThreadSwitcherOpener | null): void {
+  threadSwitcherOpener = opener;
+}
+
+export const openThreadSwitcher: ThreadSwitcherOpener = (event, backwards, source) =>
+  threadSwitcherOpener?.(event, backwards, source);
+
 let switcherOpen = false;
 const switcherOpenListeners = new Set<() => void>();
 

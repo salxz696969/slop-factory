@@ -1398,14 +1398,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     statusGroups.find((group) =>
       group.threads.some((thread) => threadShellKey(thread) === routeRowThreadKey),
     )?.id ?? null;
-  // Opening a thread selects its group. After that the selection stays put, so Ctrl+Tab keeps
-  // walking the same group when an answered thread moves on to Working.
+  // The selection follows the open thread. It only stays on Needs my input while others wait
+  // there, so Ctrl+Tab reaches the next one after an answered thread moves on to Working.
   const [statusGroupSelection, setStatusGroupSelection] = useState<{
     readonly id: SidebarStatusGroupId;
     readonly routeKey: string | null;
-  }>({ id: "input", routeKey: null });
-  if (routeStatusGroupId !== null && statusGroupSelection.routeKey !== routeRowThreadKey) {
-    setStatusGroupSelection({ id: routeStatusGroupId, routeKey: routeRowThreadKey });
+    readonly routeGroupId: SidebarStatusGroupId | null;
+  }>({ id: "input", routeKey: null, routeGroupId: null });
+  if (
+    routeStatusGroupId !== null &&
+    (statusGroupSelection.routeKey !== routeRowThreadKey ||
+      statusGroupSelection.routeGroupId !== routeStatusGroupId)
+  ) {
+    const staysOnInput =
+      statusGroupSelection.routeKey === routeRowThreadKey &&
+      statusGroupSelection.id === "input" &&
+      statusGroups.some((group) => group.id === "input" && group.threads.length > 0);
+    setStatusGroupSelection({
+      id: staysOnInput ? "input" : routeStatusGroupId,
+      routeKey: routeRowThreadKey,
+      routeGroupId: routeStatusGroupId,
+    });
   }
   const selectedStatusGroupId = statusGroupSelection.id;
   const showMoreSettledRow = settledShelfExpanded && hiddenSettledCount > 0;
@@ -1594,7 +1607,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const selectStatusGroup = useStableCallback((id: SidebarStatusGroupId) => {
     const group = statusGroups.find((candidate) => candidate.id === id);
     if (!group) return;
-    setStatusGroupSelection({ id, routeKey: routeRowThreadKey });
+    setStatusGroupSelection({
+      id,
+      routeKey: routeRowThreadKey,
+      routeGroupId: routeStatusGroupId,
+    });
     if (group.collapsed) setStatusGroupCollapsed(id, false);
     const first = group.threads[0];
     if (first && routeStatusGroupId !== id)
