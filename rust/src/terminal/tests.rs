@@ -143,10 +143,9 @@ async fn types_reads_resizes_and_ends() {
         .unwrap();
     let again = lab.call("terminal.open", json!({})).await.unwrap();
     let again: Value = serde_json::from_str(&again).unwrap();
-    assert_eq!(
-        (&again["status"], &again["history"]),
-        (&json!("running"), &json!(""))
-    );
+    assert_eq!(again["status"], "running");
+    // The new prompt may be there already, but nothing of the old shell.
+    assert!(!again["history"].as_str().unwrap().contains("exit 3"));
     window.abort();
 }
 
