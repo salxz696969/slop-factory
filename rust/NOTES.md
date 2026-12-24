@@ -21,6 +21,8 @@
 | `files.rs`       | Folders and files of a project; `workspaces.rs` knows which folders are known |
 | `search.rs`      | Finding files by name and by what is in them                                  |
 | `review.rs`      | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch   |
+| `previews.rs`    | The tabs of the in-app browser. The pages are in the window that shows them   |
+| `web.rs`         | The built web app, with `--web-dir`                                           |
 | `terminal/`      | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions           |
 | `time.rs`        | Times, random bytes and ids                                                   |
 | `schema.sql`     | The empty database of migration 179. Made from the TypeScript server          |
