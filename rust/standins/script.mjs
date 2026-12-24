@@ -1,5 +1,5 @@
 // The words of a message choose what the stand-in agents do: tools, approve, question, todo, slow,
-// error, limit, die, or "stream 400 20" for 400 words, one every 20 ms. README.md explains them.
+// error, limit, die, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
 import * as NodeFS from "node:fs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

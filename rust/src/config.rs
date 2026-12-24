@@ -266,7 +266,7 @@ impl Config {
         let _ = self.changes.send(event.to_string().into());
     }
 
-    fn snapshot(&self, app: &App, session: &Session, sparse: bool) -> String {
+    fn whole(&self, app: &App, session: &Session, sparse: bool) -> Value {
         let mut config = app.identity.server_config(session, crate::time::now());
         for add in self.parts.iter() {
             add(app, session, &mut config);
@@ -274,6 +274,11 @@ impl Config {
         if !sparse {
             crate::preferences::without_sparse(app, &mut config);
         }
+        config
+    }
+
+    fn snapshot(&self, app: &App, session: &Session, sparse: bool) -> String {
+        let config = self.whole(app, session, sparse);
         json!({ "version": 1, "type": "compactSnapshot", "config": config }).to_string()
     }
 
@@ -295,6 +300,14 @@ impl Config {
 }
 
 pub fn register(registry: &mut Registry) {
+    registry.method(
+        "server.getConfig",
+        "orchestration:read",
+        |call| async move {
+            let config = call.app.config.whole(&call.app, &call.session, false);
+            Ok(Ok(config.to_string()))
+        },
+    );
     registry.method(
         "subscribeServerConfig",
         "orchestration:read",

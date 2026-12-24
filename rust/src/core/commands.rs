@@ -314,10 +314,16 @@ async fn stop(app: &App, thread: &str, run: &str) {
 /// Ends the agent of a thread and says so in the thread.
 async fn close_agent(app: &App, thread: &str) {
     let slot = app.shared::<Core>().slot(thread);
-    let agent = slot.lock().await.take();
-    if let Some(agent) = agent {
+    // Held until it is written down, so a new agent cannot start in between.
+    let mut agent = slot.lock().await;
+    if let Some(agent) = agent.take() {
         agent.close().await;
     }
+    closed(app, thread).await;
+}
+
+/// Writes down that a thread has no agent any more.
+pub async fn closed(app: &App, thread: &str) {
     let id = thread.to_owned();
     let stored = app
         .db

@@ -40,6 +40,8 @@ struct Shared {
     /// Where the messages of each conversation go.
     conversations: Lock<HashMap<String, mpsc::UnboundedSender<Heard>>>,
     gone: AtomicBool,
+    /// Since when no thread uses it.
+    unused: Lock<Option<Instant>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -66,11 +68,35 @@ impl Programs {
             && !shared.gone.load(Ordering::Acquire)
             && (shared.launch == launch || !held(&shared.conversations).is_empty())
         {
+            held(&shared.unused).take();
             return Ok(shared.clone());
         }
         let shared = Shared::start(app, launch).await?;
         open.insert(instance.to_owned(), shared.clone());
         Ok(shared)
+    }
+
+    /// Ends the programs that no thread has used for a while.
+    pub async fn close_idle(&self) {
+        // `get` waits for this lock, so nobody is handed a program that is about to end.
+        let mut open = self.open.lock().await;
+        let mut ended = Vec::new();
+        open.retain(|_, shared| {
+            let mut unused = held(&shared.unused);
+            if !held(&shared.conversations).is_empty() {
+                *unused = None;
+                return true;
+            }
+            let since = *unused.get_or_insert_with(Instant::now);
+            let keep = since.elapsed() < super::idle::UNUSED;
+            if !keep {
+                ended.push(shared.clone());
+            }
+            keep
+        });
+        for shared in ended {
+            shared.program.kill().await;
+        }
     }
 
     pub async fn close(&self) {
@@ -96,6 +122,7 @@ impl Shared {
             answers: Lock::default(),
             conversations: Lock::default(),
             gone: AtomicBool::new(false),
+            unused: Lock::default(),
         });
         let listening = shared.clone();
         tokio::spawn(async move {

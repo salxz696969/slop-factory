@@ -21,6 +21,7 @@ mod rpc;
 mod search;
 mod settings;
 mod shell;
+mod shortcuts;
 mod terminal;
 mod thread;
 mod time;
@@ -81,6 +82,7 @@ fn modules(
     assets::register(registry, data_dir)?;
     attachments::register(registry);
     preferences::register(registry, config);
+    shortcuts::register(config);
     core::register(registry, config);
     Ok(())
 }
@@ -351,6 +353,23 @@ async fn stop_asked() {
         }
         return;
     }
+    #[cfg(windows)]
+    if let (Ok(mut close), Ok(mut off), Ok(mut stop), Ok(mut shut)) = (
+        tokio::signal::windows::ctrl_close(),
+        tokio::signal::windows::ctrl_logoff(),
+        tokio::signal::windows::ctrl_break(),
+        tokio::signal::windows::ctrl_shutdown(),
+    ) {
+        // Closing the console window, signing out and shutting down leave a few seconds.
+        tokio::select! {
+            _ = close.recv() => {}
+            _ = off.recv() => {}
+            _ = stop.recv() => {}
+            _ = shut.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
     let _ = tokio::signal::ctrl_c().await;
 }
 
@@ -382,7 +401,9 @@ async fn serve(options: Options) -> Result<(), Failure> {
     core::recover(&app).await?;
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
+    tokio::spawn(shortcuts::follow(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
+    tokio::spawn(core::close_idle_agents(app.clone()));
     let looking = app.clone();
     tokio::spawn(async move { core::refresh_providers(&looking).await });
     let closing = app.clone();
@@ -395,13 +416,35 @@ async fn serve(options: Options) -> Result<(), Failure> {
         .fallback(missing)
         .with_state(app);
     println!("Listening on http://{address}");
-    axum::serve(listener, routes)
+    axum::serve(Listener(listener), routes)
         .with_graceful_shutdown(stop_asked())
         .await?;
     core::stop(&closing).await?;
     closing.shared::<core::Core>().close().await;
     tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
+}
+
+/// Accepts connections that no other program gets. On Windows a program that is started takes over
+/// what is open here, so an agent would keep the connection of a window that was closed.
+struct Listener(tokio::net::TcpListener);
+
+impl axum::serve::Listener for Listener {
+    type Io = tokio::net::TcpStream;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (stream, address) = axum::serve::Listener::accept(&mut self.0).await;
+        #[cfg(windows)]
+        if let Err(error) = socket2::SockRef::from(&stream).set_no_inherit(true) {
+            eprintln!("a connection could not be kept from other programs: {error}");
+        }
+        (stream, address)
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.0.local_addr()
+    }
 }
 
 async fn start() -> Result<(), Failure> {

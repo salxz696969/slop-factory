@@ -8,7 +8,11 @@
 | `registry.rs`    | WebSocket methods, HTTP routes and shared state of the modules                |
 | `db.rs`          | `read` and `write`, each one transaction                                      |
 | `home.rs`        | The data folder: which are allowed, the lock, a new one, `import`             |
-| `settings.rs`    | Reads `settings.json`                                                         |
+| `settings.rs`    | Reads `settings.json`; `preferences.rs` changes it and shows it to the app    |
+| `shortcuts.rs`   | `keybindings.json`                                                            |
+| `clients.rs`     | Pairing links and signed-in devices                                           |
+| `activity.rs`    | The activity log and the idea box                                             |
+| `core/`          | Threads and agents, see below                                                 |
 | `config.rs`      | What the app gets when it opens (`subscribeServerConfig`)                     |
 | `rpc.rs`         | The WebSocket protocol, the thread list and thread streams                    |
 | `paths.rs`       | Reading paths from a client, links, and the files that are never shown        |
@@ -69,10 +73,41 @@ open lists and threads look for new events by themselves. `app.db.events()` wait
 Events must go through the core's writer (`events.rs`), which stores the event, the projections
 and the receipt together. A module that is not about threads writes only its own tables.
 
+## Threads and agents (`src/core`)
+
+A command only decides and stores (`commands.rs`): it reads the records, makes events and writes
+them with their projections and its receipt in one transaction (`events.rs`). What has to happen
+outside the database comes back as a list of `Then`, which `carry_out` does after the commit. What
+must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
+
+- One slot per thread (`Core::slot`) holds its agent. Who starts, steers, stops or ends it locks the
+  slot, so these never overlap. `runs.rs` starts a run, ends it, takes the snapshot and starts the next.
+- `claude.rs` keeps one program for each thread, `codex.rs` one for each account. Both turn what the
+  program says into events with the helpers in `turn.rs`; `ids.rs` makes the same ids as the original.
+- `streaming.rs` stores a reply by paragraph, as the setting says. `questions.rs` has the live output
+  of commands, which is not stored.
+- `recovery.rs`: `stop` before the agents are ended and `recover` at the start write the same records
+  as the original and go on with turns that were cut off, at most three times for one message.
+- `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
+  a model for a title.
+- `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
+  `cmd.exe` would change special characters, and it ends a program with all its children.
+
+**Stand-ins.** `standins/claude.mjs` and `standins/codex.mjs` speak the protocols of the real programs
+as the recorded transcripts in `apps/server/testkit` show them. A word in the message chooses what
+they do: `tools`, `approve`, `question`, `todo`, `slow`, `error`, `limit`, `die`, `notitle`, or
+`stream 400 20` for 400 words, one every 20 ms. Put their full paths in `settings.json`, never only
+the name: a login shell in the cloud finds the real `claude` first. `drive.mjs` holds the same
+conversations on either server and writes down the events, so `diff` shows what is not the same.
+
+**Settings that the app may change** are those with a default in `settings-defaults.json`, except the
+list `NOT_HERE` in `preferences.rs`. That file is `DEFAULT_SERVER_SETTINGS` of `packages/contracts`
+encoded as JSON; make it again after an update of the original.
+
 ## Settings and configuration
 
 `app.settings.get()` gives `settings.json` as it is now and reads the file only when it changed.
-Write the file with a new file that takes its place, then call `get()`. The file can hold secrets.
+Write files with `activity::replace`, so that a crash leaves the old or the new one. The file can hold secrets.
 
 A module fills in its part of the configuration with
 `config.add(|app, session, config| { config["keybindings"] = …; })`, and tells open windows about a
@@ -109,7 +144,10 @@ cargo run --release -- --data-dir <new folder> --port 13773 --web-origin http://
 Checks before each push: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, and `cargo build --release --target x86_64-pc-windows-gnu` (needs `mingw-w64`).
 
-Part of the Windows build can be tried on Linux with Wine: `cargo test --no-run --target
+The Windows program runs in Wine on Linux, with a Windows Node (`npm pack node-win-x64@26.15.1`) and the
+stand-ins behind `.cmd` files like those of npm. Start Wine with an empty environment (`env -i`): with
+that of the sandbox it crashes, and the program would also get the sandbox's sign-ins. Git and a real
+console are not there. The tests run in it as well: `cargo test --no-run --target
 x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
 Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
 the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
