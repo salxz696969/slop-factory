@@ -3,6 +3,8 @@
 mod assets;
 mod attachments;
 mod auth;
+mod branches;
+mod checkpoints;
 mod config;
 mod db;
 mod files;
@@ -12,12 +14,14 @@ mod paths;
 mod registry;
 mod review;
 mod rpc;
+mod search;
 mod settings;
 mod shell;
 mod terminal;
 mod thread;
 mod time;
 mod wire;
+mod workspaces;
 
 use auth::{Auth, Session};
 use axum::body::Body;
@@ -62,7 +66,10 @@ fn modules(
     rpc::register(registry);
     config::register(registry);
     files::register(registry);
+    search::register(registry);
     review::register(registry);
+    checkpoints::register(registry);
+    branches::register(registry);
     register(registry);
     terminal::register(registry, data_dir)?;
     assets::register(registry, data_dir)?;

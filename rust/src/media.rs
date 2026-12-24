@@ -112,6 +112,45 @@ pub fn served_type(name: &str) -> &'static str {
     })
 }
 
+/// The type of a file without an ending, from its first bytes: a picture, or a script by the program
+/// that its first line names.
+pub fn type_of_start(bytes: &[u8]) -> Option<&'static str> {
+    let starts: [(&[u8], &str); 8] = [
+        (b"\x89PNG\r\n\x1a\n", "image/png"),
+        (b"\xff\xd8\xff", "image/jpeg"),
+        (b"GIF87a", "image/gif"),
+        (b"GIF89a", "image/gif"),
+        (b"PK\x03\x04", "application/zip"),
+        (b"PK\x05\x06", "application/zip"),
+        (b"%PDF-", "application/pdf"),
+        (b"SQLite format 3\0", "application/vnd.sqlite3"),
+    ];
+    if let Some((_, kind)) = starts.iter().find(|(start, _)| bytes.starts_with(start)) {
+        return Some(kind);
+    }
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        return Some("image/webp");
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut words = text.lines().next()?.strip_prefix("#!")?.split_whitespace();
+    let mut program = words.next()?.rsplit('/').next()?;
+    if program == "env" {
+        // `env` starts the first word that is neither an option nor a variable.
+        let own = |word: &&str| !word.starts_with('-') && !word.contains('=');
+        program = words.find(own)?.rsplit('/').next()?;
+    }
+    let name = program.trim_end_matches(|sign: char| sign.is_ascii_digit() || sign == '.');
+    match name {
+        "python" => Some("text/x-python"),
+        "node" | "nodejs" => Some("text/javascript"),
+        "ruby" => Some("text/x-ruby"),
+        "sh" | "bash" | "zsh" | "fish" | "ash" | "dash" | "ksh" | "mksh" => {
+            Some("text/x-shellscript")
+        }
+        _ => None,
+    }
+}
+
 /// Width and height from the start of a PNG, GIF, WebP or JPEG, as it is shown: a photo can say
 /// that it must be turned.
 pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -246,6 +285,19 @@ mod tests {
         assert_eq!(preview_type("a.rs"), None);
         assert!(is_preview_entry("x.pdf") && is_preview_entry("x.docx"));
         assert!(!is_preview_entry("x.mp4") && !is_preview_entry("x.ts"));
+    }
+
+    #[test]
+    fn knows_scripts_by_their_first_line() {
+        assert_eq!(
+            type_of_start(b"#!/bin/bash\necho"),
+            Some("text/x-shellscript")
+        );
+        let python = b"#!/usr/bin/env -S A=b python3.12 -u\r\nx";
+        assert_eq!(type_of_start(python), Some("text/x-python"));
+        assert_eq!(type_of_start(b"#!/usr/bin/perl"), None);
+        assert_eq!(type_of_start(b"%PDF-1.4"), Some("application/pdf"));
+        assert_eq!(type_of_start(b""), None);
     }
 
     #[test]
