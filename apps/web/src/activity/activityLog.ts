@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { INCOGNITO_BROWSER_PROFILE_ID, type ScopedThreadRef } from "@t3tools/contracts";
 import { ACTIVITY_BATCH_MAX, type ActivityEvent } from "@t3tools/shared/activityLog";
@@ -84,6 +88,8 @@ let focusedArea = "composer";
 
 function openThread(): {
   readonly threadRef: ScopedThreadRef | null;
+  /** Whose panels are open: a draft has panels before it has a thread. */
+  readonly panelRef: ScopedThreadRef | null;
   readonly project: string | undefined;
 } {
   const target = router
@@ -96,7 +102,10 @@ function openThread(): {
   const threadRef = target?.kind === "server" ? target.threadRef : null;
   const owner = draft ?? (threadRef ? readThreadShell(threadRef) : null);
   const project = owner ? readProject(scopeProjectRef(owner.environmentId, owner.projectId)) : null;
-  return { threadRef, project: project ? projectName(project) : undefined };
+  const panelRef = draft
+    ? (draft.promotedTo ?? scopeThreadRef(draft.environmentId, draft.threadId))
+    : threadRef;
+  return { threadRef, panelRef, project: project ? projectName(project) : undefined };
 }
 
 export const projectName = (project: Parameters<typeof isScratchProject>[0] & { title: string }) =>
@@ -106,9 +115,9 @@ function readPlace(): Place {
   const pathname = router?.state.location.pathname ?? "/";
   const page = /^\/(settings|usage|activity|welcome)(\/|$)/.exec(pathname)?.[1];
   if (page) return { page };
-  const { threadRef, project } = openThread();
-  const surface = threadRef
-    ? selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+  const { threadRef, panelRef, project } = openThread();
+  const surface = panelRef
+    ? selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef)
     : null;
   const kind = surface?.surfaces.find((entry) => entry.id === surface.activeSurfaceId)?.kind;
   const panel =
@@ -161,9 +170,9 @@ function shortcutName(event: KeyboardEvent): string | null {
   if (layoutKey) return `layout.${layoutKey}`;
   return resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
     readContext: () => {
-      const { threadRef } = openThread();
-      const panel = threadRef
-        ? selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+      const { panelRef } = openThread();
+      const panel = panelRef
+        ? selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef)
         : null;
       return {
         terminalFocus: isTerminalFocused(),
@@ -201,12 +210,12 @@ export function startActivityLog(appRouter: AppRouter): void {
   const site = createSiteLog();
   let lastFile = "";
   const logOpenFile = () => {
-    const { threadRef } = openThread();
-    if (!threadRef) return;
-    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    const { panelRef } = openThread();
+    if (!panelRef) return;
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef);
     const surface = panel.surfaces.find((entry) => entry.id === panel.activeSurfaceId);
     if (!panel.isOpen || surface?.kind !== "file") return;
-    const file = `${threadRef.threadId} ${surface.relativePath}`;
+    const file = `${panelRef.threadId} ${surface.relativePath}`;
     if (file === lastFile) return;
     lastFile = file;
     logActivity({ type: "file", ...activityPlace(), path: surface.relativePath.slice(0, 400) });
@@ -214,7 +223,7 @@ export function startActivityLog(appRouter: AppRouter): void {
   const onPlaceChange = () => {
     updatePlace();
     logOpenFile();
-    site.follow(openThread().threadRef);
+    site.follow(openThread().panelRef);
   };
   appRouter.subscribe("onResolved", onPlaceChange);
   useRightPanelStore.subscribe((state, previous) => {
