@@ -533,7 +533,7 @@ pub fn after(app: &App, turn: Turn) {
 }
 
 /// The caller holds the slot of the thread. A failure is written down, so nothing waits for it.
-async fn capture(app: &App, turn: &Turn) {
+pub async fn capture(app: &App, turn: &Turn) {
     let Err(error) = take_snapshot(app, turn).await else {
         return;
     };
