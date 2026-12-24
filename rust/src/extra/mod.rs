@@ -5,7 +5,7 @@ pub mod agent_tools;
 pub mod checkpoints;
 mod paths;
 mod permissions;
-mod process;
+pub mod process;
 mod shell_command;
 mod thread_lookups;
 
@@ -45,6 +45,7 @@ fn input<T: DeserializeOwned>(payload: &Value) -> Result<T, Value> {
 /// Runs Git in a folder. `Err` is what Git said, for the person.
 pub async fn run_git(cwd: &std::path::Path, arguments: &[&str]) -> Result<String, String> {
     let mut command = process::command("git", cwd);
+    crate::files::own_repository(&mut command);
     command.args(arguments).env("GIT_TERMINAL_PROMPT", "0");
     let limits = process::Limits {
         time: std::time::Duration::from_secs(120),
