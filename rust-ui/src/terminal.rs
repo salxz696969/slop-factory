@@ -1,8 +1,8 @@
 //! The terminals below a conversation. The server runs the shells; this draws them and sends keys.
 
 use crate::app::{App, Topic};
-use crate::bar::icon_button;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::panes::{self, Click, Wish};
+use crate::theme::{self, MUTED, TEXT, rgb, sm, tint};
 use eframe::egui::{
     self, Color32, Event, EventFilter, Key, Modifiers, Rect, Sense, Ui, pos2,
     text::{LayoutJob, TextFormat},
@@ -74,6 +74,8 @@ pub struct Terminal {
     size: (u16, u16),
     /// Why there is no shell, once it ended or could not start.
     ended: Option<String>,
+    /// The shell ended by itself, so the terminal closes as in the web app.
+    over: bool,
     selection: Option<(Place, Place)>,
 }
 
@@ -84,7 +86,7 @@ fn cells(size: u16) -> NonZeroU16 {
 impl Terminal {
     fn new(id: String) -> Self {
         let parser = vt100::Parser::new_with_callbacks(cells(30), cells(120), HISTORY, Answers::default());
-        Terminal { id, label: String::new(), parser, size: (120, 30), ended: None, selection: None }
+        Terminal { id, label: String::new(), parser, size: (120, 30), ended: None, over: false, selection: None }
     }
 
     /// Takes a message of the server, and gives what the shell must be told.
@@ -112,7 +114,7 @@ impl Terminal {
             }
             Some("cleared") => self.parser.process(b"\x1b[2J\x1b[3J\x1b[H"),
             Some("activity") => self.rename(message),
-            Some("exited") => self.ended = Some("The shell has ended.".into()),
+            Some("exited") => self.over = true,
             Some("error") => {
                 let why = message["message"].as_str().unwrap_or("The terminal stopped.");
                 self.ended = Some(why.to_owned());
@@ -140,13 +142,32 @@ pub struct Terminals {
     pub height: f32,
     pub shown: bool,
     list: Vec<Terminal>,
-    active: usize,
+    /// The one that gets the keys.
+    active: String,
     pub focus: bool,
+    /// The active terminal had the keyboard in the last picture.
+    pub has_keyboard: bool,
+    pub wish: Option<Wish>,
+}
+
+/// The name in the list: what the server calls it, or its number.
+pub fn name_of(terminals: &Terminals, id: &str) -> String {
+    let label = terminals.list.iter().find(|terminal| terminal.id == id).map(|terminal| terminal.label.clone());
+    let number = || format!("Terminal {}", id.trim_start_matches("term-"));
+    label.filter(|label| !label.is_empty()).unwrap_or_else(number)
 }
 
 impl Default for Terminals {
     fn default() -> Self {
-        Terminals { height: 280.0, shown: false, list: Vec::new(), active: 0, focus: false }
+        Terminals {
+            height: 280.0,
+            shown: false,
+            list: Vec::new(),
+            active: String::new(),
+            focus: false,
+            has_keyboard: false,
+            wish: None,
+        }
     }
 }
 
@@ -260,7 +281,7 @@ impl App {
             known.push("term-1".into());
         }
         known.sort();
-        self.terminals.active = 0;
+        self.terminals.active = known[0].clone();
         for id in known {
             self.open_terminal(&owner, id);
         }
@@ -296,6 +317,10 @@ impl App {
             let write = json!({ "threadId": owner, "terminalId": id, "data": data, "reply": true });
             self.ask("terminal.write", write, Topic::Quiet);
         }
+        if self.terminals.list.iter().any(|terminal| terminal.id == id && terminal.over) {
+            let left = self.stored.terminals.get(owner).and_then(|groups| panes::beside(groups, id));
+            self.close_terminal(owner, id, left);
+        }
     }
 
     pub fn toggle_terminals(&mut self) {
@@ -327,74 +352,110 @@ impl App {
             }
             return;
         }
-        self.terminals.active = self.terminals.active.min(self.terminals.list.len() - 1);
-        self.draw_terminal(ui, area.with_min_y(area.top() + 1.0), &owner);
-
-        let tabs = self.terminals.list.len();
-        let bar = Rect::from_min_size(pos2(area.right() - 75.0, area.top() + 9.0), vec2(67.0, 23.0));
-        theme::fill(&painter, bar, 6.0, theme::CANVAS);
-        theme::outline(&painter, bar, 6.0, tint(theme::BORDER, 0.8));
-        let place = |number: f32| Rect::from_min_size(bar.min + vec2(1.0 + number * 22.0, 1.0), vec2(21.0, 21.0));
-        if icon_button(ui, place(0.0), "New terminal", icons::PLUS, 13.0, TEXT).clicked() {
-            let used = |id: &String| self.terminals.list.iter().any(|terminal| terminal.id == *id);
-            let id = (1..).map(|number| format!("term-{number}")).find(|id| !used(id)).unwrap_or_default();
-            self.terminals.active = tabs;
-            self.terminals.focus = true;
-            self.open_terminal(&owner, id);
+        let there: Vec<String> = self.terminals.list.iter().map(|terminal| terminal.id.clone()).collect();
+        let mut groups = self.stored.terminals.remove(&owner).unwrap_or_default();
+        panes::settle(&mut groups, &there);
+        if !there.contains(&self.terminals.active) {
+            self.terminals.active.clone_from(&groups[0].ids[0]);
         }
-        if icon_button(ui, place(1.0), "Close terminal", icons::TRASH_2, 13.0, TEXT).clicked() {
-            self.close_terminal(&owner);
-        }
-        if icon_button(ui, place(2.0), "Hide terminals", icons::X, 13.0, TEXT).clicked() {
-            self.toggle_terminals();
-        }
-        if tabs > 1 {
-            let mut right = bar.left() - 6.0;
-            for number in (0..tabs).rev() {
-                let Some(terminal) = self.terminals.list.get(number) else { continue };
-                let label = if terminal.label.is_empty() { terminal.id.clone() } else { terminal.label.clone() };
-                let words = xs(TEXT).lay(&painter, &label, 120.0);
-                let tab = Rect::from_min_size(
-                    pos2(right - words.size().x - 16.0, bar.top()),
-                    vec2(words.size().x + 16.0, 23.0),
-                );
-                let on = number == self.terminals.active;
-                theme::fill(&painter, tab, 6.0, if on { theme::HOVER } else { theme::CANVAS });
-                painter.galley(tab.min + vec2(8.0, 3.5), words, TEXT);
-                if ui.interact(tab, ui.scope_id().with(("terminal tab", number)), Sense::click()).clicked() {
-                    self.terminals.active = number;
-                    self.terminals.focus = true;
-                }
-                right = tab.left() - 4.0;
+        let (body, list) = panes::with_list(area.with_min_y(area.top() + 1.0), there.len());
+        let active = self.terminals.active.clone();
+        let shown = groups.iter().find(|group| group.ids.contains(&active)).cloned().unwrap_or_default();
+        self.terminals.has_keyboard = false;
+        for (place, id) in panes::parts(body, shown.ids.len(), shown.stacked).into_iter().zip(&shown.ids) {
+            let line = tint(theme::BORDER, if *id == active { 1.0 } else { 0.7 });
+            let mut inner = place;
+            if shown.stacked && place.top() > body.top() {
+                theme::rule(&painter, place.left(), place.right(), place.top(), line);
+                inner = place.with_min_y(place.top() + 1.0);
+            } else if place.left() > body.left() {
+                theme::fill(&painter, place.with_max_x(place.left() + 1.0), 0.0, line);
+                inner = place.with_min_x(place.left() + 1.0);
             }
+            self.draw_terminal(ui, inner, &owner, id);
+        }
+        let (wish, click) = match list {
+            Some(list) => self.terminal_list(ui, list, &groups, &active),
+            None => (panes::toolbar(ui, area), Click::None),
+        };
+        match click {
+            Click::Show(id) => (self.terminals.active, self.terminals.focus) = (id, true),
+            Click::Close(id) => self.close_terminal(&owner, &id, panes::beside(&groups, &id)),
+            Click::None => {}
+        }
+        match wish.or(self.terminals.wish.take()) {
+            Some(Wish::New) => self.add_terminal(&owner),
+            Some(Wish::Split { stacked }) => {
+                let new = self.free_name();
+                if panes::split(&mut groups, &active, &new, stacked) {
+                    self.add_terminal(&owner);
+                } else {
+                    self.say("Four terminals fit side by side. Open a new one instead.");
+                }
+            }
+            Some(Wish::Close) => self.close_terminal(&owner, &active, panes::beside(&groups, &active)),
+            Some(Wish::Hide) => self.toggle_terminals(),
+            Some(Wish::Step(step)) => {
+                let all: Vec<&String> = groups.iter().flat_map(|group| &group.ids).collect();
+                let place = all.iter().position(|id| **id == active).unwrap_or(0) as isize;
+                let next = all[(place + step).rem_euclid(all.len() as isize) as usize].clone();
+                (self.terminals.active, self.terminals.focus) = (next, true);
+            }
+            None => {}
+        }
+        // One terminal alone is what there is without a note.
+        if groups.len() > 1 || groups.iter().any(|group| group.ids.len() > 1) {
+            self.stored.terminals.insert(owner, groups);
         }
     }
 
-    fn close_terminal(&mut self, owner: &str) {
-        let terminal = self.terminals.list.remove(self.terminals.active);
-        self.stop_topics(|topic| matches!(topic, Topic::Terminal(_, id) if *id == terminal.id));
-        let close = json!({ "threadId": owner, "terminalId": terminal.id, "deleteHistory": true });
+    fn free_name(&self) -> String {
+        let used = |id: &String| self.terminals.list.iter().any(|terminal| terminal.id == *id);
+        (1..).map(|number| format!("term-{number}")).find(|id| !used(id)).unwrap_or_default()
+    }
+
+    fn add_terminal(&mut self, owner: &str) {
+        let id = self.free_name();
+        self.terminals.active.clone_from(&id);
+        self.terminals.focus = true;
+        self.open_terminal(owner, id);
+    }
+
+    fn close_terminal(&mut self, owner: &str, id: &str, left: Option<String>) {
+        let Some(place) = self.terminals.list.iter().position(|terminal| terminal.id == id) else { return };
+        self.terminals.list.remove(place);
+        self.stop_topics(|topic| matches!(topic, Topic::Terminal(_, known) if known == id));
+        let close = json!({ "threadId": owner, "terminalId": id, "deleteHistory": true });
         self.ask("terminal.close", close, Topic::Action("The terminal did not close"));
-        self.known_terminals.retain(|(thread, id)| thread != owner || *id != terminal.id);
+        self.known_terminals.retain(|(thread, known)| thread != owner || known != id);
+        if self.terminals.active == id {
+            self.terminals.active = left.unwrap_or_default();
+            self.terminals.focus = true;
+        }
         if self.terminals.list.is_empty() {
             self.terminals.shown = false;
             self.composer.focus = true;
         }
     }
 
-    fn draw_terminal(&mut self, ui: &mut Ui, area: Rect, owner: &str) {
+    fn draw_terminal(&mut self, ui: &mut Ui, area: Rect, owner: &str, name: &str) {
+        let Some(active) = self.terminals.list.iter().position(|terminal| terminal.id == name) else { return };
         let look = sm(TEXT).size(SIZE, LINE).mono();
         let cell = look.lay(ui.painter(), "MMMMMMMMMM", f32::INFINITY).size().x / 10.0;
         let inner = area.shrink2(vec2(4.0, 3.0));
         let size =
             (((inner.width() - 8.0) / cell).floor().max(2.0) as u16, (inner.height() / LINE).floor().max(1.0) as u16);
-        let active = self.terminals.active;
-        let id = ui.scope_id().with("terminal");
+        let id = ui.scope_id().with(("terminal", owner, name));
         let response = ui.interact(area, id, Sense::click_and_drag());
-        if response.clicked() || response.drag_started() || std::mem::take(&mut self.terminals.focus) {
+        if response.clicked() || response.drag_started() {
+            name.clone_into(&mut self.terminals.active);
+            self.terminals.focus = true;
+        }
+        if self.terminals.active == name && std::mem::take(&mut self.terminals.focus) {
             response.request_focus();
         }
         let focused = response.has_focus();
+        self.terminals.has_keyboard |= focused;
         if self.terminals.list[active].size != size {
             let terminal = &mut self.terminals.list[active];
             terminal.size = size;

@@ -884,6 +884,7 @@ impl App {
             self.stored.save();
             return;
         }
+        self.terminal_keys(ui);
         self.keys(ui);
         let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);

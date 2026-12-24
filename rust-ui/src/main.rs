@@ -23,6 +23,7 @@ mod minimap;
 mod model;
 mod pages;
 mod palette;
+mod panes;
 mod pdf;
 mod pictures;
 mod replies;

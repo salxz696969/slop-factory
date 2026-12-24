@@ -33,6 +33,8 @@ pub struct Stored {
     pub records: BTreeMap<String, Value>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
+    /// Which terminals of a thread stand together.
+    pub terminals: BTreeMap<String, Vec<crate::panes::Group>>,
     /// The size of the window, and whether it filled the screen.
     pub window: Option<([f32; 2], bool)>,
     #[serde(skip)]
