@@ -237,13 +237,29 @@ fn project(row: &Row) -> Result<String, Failure> {
     ))
 }
 
-fn projects(connection: &Connection) -> Result<Vec<String>, Failure> {
+pub fn projects(connection: &Connection) -> Result<Vec<String>, Failure> {
     let mut statement =
         connection.prepare_cached(&format!("{PROJECTS} ORDER BY created_at, project_id"))?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         out.push(project(row)?);
+    }
+    Ok(out)
+}
+
+/// The rows of the threads that a condition on `t` picks, for the modules in `extra`.
+pub fn threads(
+    connection: &Connection,
+    condition: &str,
+    parameters: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<String>, Failure> {
+    let sql = format!("{} {condition}", threads_sql());
+    let mut statement = connection.prepare_cached(&sql)?;
+    let mut rows = statement.query(parameters)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(thread_shell(row)?.json);
     }
     Ok(out)
 }

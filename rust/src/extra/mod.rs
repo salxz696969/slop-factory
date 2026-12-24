@@ -1,0 +1,43 @@
+//! The rest of the server: what the web app and the agents use beside threads, files and the
+//! terminal. Each part has a module that registers the methods it answers.
+
+pub mod agent_tools;
+mod checkpoints;
+mod paths;
+mod permissions;
+mod process;
+mod shell_command;
+mod thread_lookups;
+
+use crate::registry::{Call, Outcome, Registry};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+pub fn register(registry: &mut Registry) {
+    agent_tools::register(registry);
+    checkpoints::register(registry);
+    shell_command::register(registry);
+    thread_lookups::register(registry);
+}
+
+/// Registers a method with the permission the original gives it. A method without one stops the
+/// server at its start, so none can be offered unguarded by mistake.
+fn offer<F, R>(registry: &mut Registry, method: &'static str, run: F)
+where
+    F: Fn(Call) -> R + Send + Sync + 'static,
+    R: Future<Output = Outcome> + Send + 'static,
+{
+    let scope = permissions::of_method(method).expect("a permission for every method");
+    let scopes = move |payload: &Value| permissions::of_call(method, scope, payload);
+    registry.method_with_scopes(method, scopes, run);
+}
+
+/// The answer to input that does not fit its method.
+fn invalid() -> Value {
+    crate::rpc::defect("Invalid input.")
+}
+
+/// The input as its type. Everything the original refuses must be refused here too.
+fn input<T: DeserializeOwned>(payload: &Value) -> Result<T, Value> {
+    T::deserialize(payload).map_err(|_| invalid())
+}
