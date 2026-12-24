@@ -967,6 +967,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     settleThread,
     unsettleThread,
+    setThreadDone,
     snoozeThread,
     unsnoozeThread,
     pinThread,
@@ -3181,7 +3182,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
                 supports: {
-                  settlement: false,
+                  settlement: configLoaded,
                   snooze: false,
                   pinning: configLoaded,
                   titleRegeneration: configLoaded,
@@ -3206,6 +3207,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
             else popOutThread(threadRef, messages);
+            return;
+          case "settle":
+          case "unsettle":
+            await setThreadDone(threadRef, clicked.value === "settle");
             return;
           case "pin":
             attemptPin(threadRef);
