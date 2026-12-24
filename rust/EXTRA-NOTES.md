@@ -18,6 +18,11 @@ Branch `cloud/rust-extra`, job text in `trial/EXTRA-JOB.md`. Another session can
 | Titles, link cards, thread family, archive list, older settled threads, threads of a worktree | `thread_lookups.rs`    | 22 of 22 cases the same                                                                                                              |
 | Changes of a turn, of several turns and of a whole thread                                     | `checkpoints/query.rs` | 70 of 70 cases the same, with branch switches, links and binary files                                                                |
 | Taking snapshots and going back to them                                                       | `checkpoints/`         | 150 random histories, about 1100 steps: the same trees, file lists, staged files and folders (`check-checkpoints.mjs`)               |
+| The endpoint `/mcp` for agents, their keys and the two tools that read projects               | `agent_tools/`         | 36 of 36 cases the same: protocol, wrong keys, web pages, sessions, wrong arguments                                                  |
+
+## For the core: tools for agents
+
+When an agent process starts, call `app.shared::<extra::agent_tools::credentials::Credentials>().issue(thread, account, subagent, browser)` and give the agent the address `http://127.0.0.1:<port>/mcp` with that `authorization` as the MCP server `t3-code`, in the way `ClaudeAdapter.ts` and `CodexAdapter.ts` do. Call `touch(thread)` when a turn starts, `revoke_session(..)` when the process ends and `revoke_thread(..)` when a thread is deleted. Never log the key. The tool list grows by itself with what is in `tools.rs`.
 
 ## For the core: checkpoints
 
