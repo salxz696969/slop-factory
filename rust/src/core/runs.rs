@@ -160,6 +160,11 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
             Agent::Claude(claude::begin(app, &plan, known).await?)
         }
     };
+    let named = plan.thread["titleRegeneration"].is_null() && !plan.earlier_turns;
+    if named {
+        let (agent, title) = (started.clone(), text(&plan.thread, "title").to_owned());
+        tokio::spawn(async move { agent.rename(&title).await });
+    }
     *agent = Some(started);
     let run = run.to_owned();
     app.db

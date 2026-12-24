@@ -1,9 +1,11 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
+mod activity;
 mod assets;
 mod attachments;
 mod auth;
 mod branches;
+mod clients;
 mod config;
 mod core;
 mod db;
@@ -12,6 +14,7 @@ mod files;
 mod home;
 mod media;
 mod paths;
+mod preferences;
 mod registry;
 mod review;
 mod rpc;
@@ -65,6 +68,8 @@ fn modules(
     data_dir: &Path,
 ) -> Result<(), Failure> {
     rpc::register(registry);
+    activity::register(registry);
+    clients::register(registry);
     config::register(registry);
     files::register(registry);
     search::register(registry);
@@ -75,6 +80,7 @@ fn modules(
     terminal::register(registry, data_dir)?;
     assets::register(registry, data_dir)?;
     attachments::register(registry);
+    preferences::register(registry, config);
     core::register(registry, config);
     Ok(())
 }
@@ -241,6 +247,7 @@ async fn pair(http: Http) -> Response {
         Ok(None) => return unauthorized(),
         Err(error) => return broken(error),
     };
+    app.shared::<clients::Clients>().tell();
     let cookie = format!(
         "{}={}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax",
         app.identity.cookie_name(),
@@ -373,6 +380,9 @@ async fn serve(options: Options) -> Result<(), Failure> {
     print_pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
     core::recover(&app).await?;
+    tokio::spawn(activity::follow_threads(app.clone()));
+    tokio::spawn(preferences::follow(app.clone()));
+    tokio::spawn(core::settle_quiet_threads(app.clone()));
     let looking = app.clone();
     tokio::spawn(async move { core::refresh_providers(&looking).await });
     let closing = app.clone();

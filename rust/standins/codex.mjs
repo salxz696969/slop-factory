@@ -3,12 +3,22 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { choose, lines, log, sleep, words } from "./script.mjs";
+import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
 const args = process.argv.slice(2);
 log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
 if (args.includes("--version")) {
   console.log("codex-cli 0.159.0");
+  process.exit(0);
+}
+
+if (args.includes("exec")) {
+  const made = await title(NodeFS.readFileSync(0, "utf8"));
+  if (made === undefined) {
+    console.error("The stand-in makes no title.");
+    process.exit(1);
+  }
+  NodeFS.writeFileSync(args[args.indexOf("--output-last-message") + 1], JSON.stringify(made));
   process.exit(0);
 }
 

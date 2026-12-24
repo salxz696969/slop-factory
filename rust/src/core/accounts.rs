@@ -79,7 +79,10 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
         environment: environment
             .filter_map(|entry| {
                 let name = entry["name"].as_str()?.to_owned();
-                Some((name, entry["value"].as_str().map(str::to_owned)))
+                // A secret value is kept elsewhere; `known` puts it here.
+                let elsewhere = entry["valueRedacted"] == true || !entry["secret"].is_null();
+                let value = entry["value"].as_str().filter(|_| !elsewhere);
+                Some((name, value.map(str::to_owned)))
             })
             .collect(),
     }
@@ -113,10 +116,21 @@ pub fn all(settings: &Value) -> Vec<Account> {
     out
 }
 
+/// All accounts, ready to start their programs.
+pub fn known(app: &App) -> Vec<Account> {
+    let mut accounts = all(&app.settings.get());
+    for account in &mut accounts {
+        for (name, value) in &mut account.environment {
+            if value.is_none() {
+                *value = crate::preferences::secret_of(&app.identity.data_dir, &account.id, name);
+            }
+        }
+    }
+    accounts
+}
+
 pub fn find(app: &App, id: &str) -> Option<Account> {
-    all(&app.settings.get())
-        .into_iter()
-        .find(|account| account.id == id)
+    known(app).into_iter().find(|account| account.id == id)
 }
 
 /// `~` is the home folder of the person.
@@ -158,8 +172,8 @@ impl Account {
         for (name, value) in &self.environment {
             match value {
                 Some(value) => command.env(name, value),
-                // A secret that is kept elsewhere has no value here, and an inherited one of the
-                // same name must not stand in for it.
+                // The secret is not there, and an inherited value of the same name must not stand
+                // in for it.
                 None => command.env_remove(name),
             };
         }

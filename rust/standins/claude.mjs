@@ -3,7 +3,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { choose, lines, log, sleep, words } from "./script.mjs";
+import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
 const args = process.argv.slice(2);
 log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
@@ -28,6 +28,16 @@ if (args[0] === "auth") {
       email: "standin@example.com",
     }),
   );
+  process.exit(0);
+}
+
+if (args.includes("-p")) {
+  const made = await title(NodeFS.readFileSync(0, "utf8"));
+  if (made === undefined) {
+    console.error("The stand-in makes no title.");
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ type: "result", structured_output: made }));
   process.exit(0);
 }
 
