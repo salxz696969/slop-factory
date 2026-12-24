@@ -19,6 +19,10 @@ trial/compare/sandbox.sh node trial/compare/serve.mjs          # stays open, for
 
 What is left out: ids, times, ports, folder names, the clock, memory and CPU in the bar at the bottom, messages about threads of other steps, and the lines in `KNOWN` of `steps.mjs`, which are on every screen and stand in the list once.
 
+## Now
+
+Night of 24 December (UTC), third session: merged `cloud/rust-app` at `079932d2` and is comparing everything again. After that `cloud/electron-app`.
+
 ## State
 
 Rust server of `10e80020` compared with every file in `steps/`, in three runs. Each file ended without `FAILED`. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
