@@ -255,14 +255,7 @@ impl App {
             Run::Stop => self.stop(),
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
-            Run::Thread(id) => {
-                let project = self.shell.threads.get(&id).map(|thread| thread.project_id.clone());
-                if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
-                    let laptop = self.is_laptop(&project);
-                    self.show_project((!laptop).then_some(project));
-                }
-                self.show_thread(&id);
-            }
+            Run::Thread(id) => self.go_to_thread(&id),
         }
     }
 

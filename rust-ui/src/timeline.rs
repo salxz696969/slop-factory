@@ -527,6 +527,7 @@ impl App {
                     }
                 }
                 if ui.is_rect_visible(rect) {
+                    self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
                     self.draw(ui, row, rect);
                 }
                 y += height;

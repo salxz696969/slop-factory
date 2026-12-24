@@ -13,11 +13,12 @@ use crate::model::{Conversation, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
+use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
 use crate::timeline::Timeline;
 use crate::viewers::{self, Viewers};
-use crate::{Options, Server, clock, theme};
+use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -169,11 +170,15 @@ pub struct App {
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
+    /// What a measuring program may know, if one was announced.
+    pub status: Status,
+    /// The text size that the window has now, unless a fixed one was given.
+    text_scale: Option<f32>,
     pub now: i64,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, options: Options) -> Self {
+    pub fn new(ctx: &egui::Context, options: Options, status: Status) -> Self {
         theme::install(ctx);
         let stored = Stored::read(&options.state_dir);
         let mut inside = None;
@@ -233,6 +238,8 @@ impl App {
             question: None,
             notice: None,
             stored,
+            status,
+            text_scale: options.text_scale.is_none().then(text_size::scale),
             now: clock::now(),
         };
         app.composer.focus = true;
@@ -533,6 +540,16 @@ impl App {
         }
     }
 
+    /// Opens a thread wherever it is, with the tab of its project.
+    pub fn go_to_thread(&mut self, id: &str) {
+        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
+            let laptop = self.is_laptop(&project);
+            self.show_project((!laptop).then_some(project));
+        }
+        self.show_thread(id);
+    }
+
     pub fn show_thread(&mut self, id: &str) {
         if self.open.as_deref() == Some(id) {
             return;
@@ -632,6 +649,28 @@ impl App {
 
     pub fn open_thread(&self) -> Option<&Thread> {
         self.shell.threads.get(self.open.as_ref()?)
+    }
+
+    /// Windows may get another text size while the window is open. The zoom of the person stays.
+    fn keep_text_size(&mut self) {
+        let returned =
+            self.ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true))));
+        if let Some(old) = self.text_scale.filter(|_| returned) {
+            let new = text_size::scale();
+            if new != old {
+                self.ctx.set_zoom_factor(self.ctx.zoom_factor() * new / old);
+                self.text_scale = Some(new);
+            }
+        }
+    }
+
+    /// Tells the measuring program what the last picture showed, and does what it asked for.
+    fn tell_status(&mut self) {
+        let cookie = self.stored.sessions.get(&self.address);
+        let Some(wanted) = self.status.begin(&self.ctx, self.open.as_deref(), cookie) else { return };
+        if self.shell.threads.contains_key(wanted) {
+            self.go_to_thread(wanted);
+        }
     }
 
     fn keep_time(&mut self) {
@@ -736,9 +775,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.tell_status();
         self.hear_inside();
         self.listen();
         self.keep_time();
+        self.keep_text_size();
         self.hear_activity();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did));
@@ -822,6 +863,7 @@ impl eframe::App for App {
         self.ask_question(ui);
         self.footer(ui, bottom);
         self.remember(ui);
+        self.status.end(&self.ctx);
     }
 }
 

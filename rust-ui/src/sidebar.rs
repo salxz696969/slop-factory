@@ -166,6 +166,7 @@ impl App {
             let top = panel.top() + HEAD + place as f32 * ROW;
             let row = Rect::from_min_size(pos2(panel.left() + 5.0, top + 1.0), vec2(229.0, 54.0));
             if ui.is_rect_visible(row) {
+                self.status.drawn.thread_rows = true;
                 self.row(ui, row, thread, color, thread.id == open);
             }
         }

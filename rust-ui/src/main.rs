@@ -24,8 +24,10 @@ mod palette;
 mod pdf;
 mod pictures;
 mod sidebar;
+mod status;
 mod stored;
 mod terminal;
+mod text_size;
 mod theme;
 mod timeline;
 mod viewers;
@@ -44,7 +46,9 @@ Options:
   --port <number>        The port of the server inside. Default: 14073
   --server <address>     Such as http://127.0.0.1:13773, or the whole pairing link of that server
   --state-dir <folder>   Where the window keeps its tabs, drafts and sign-in. Default: beside the data
-  --size <width>x<height>";
+  --size <width>x<height>
+  --text-size <percent>  Instead of the text size of Windows
+  --status-port <number> Tells a measuring program on this computer what the window shows. Off unless given";
 
 pub enum Server {
     Inside { data_dir: PathBuf, port: u16 },
@@ -56,6 +60,9 @@ pub struct Options {
     pub state_dir: PathBuf,
     /// The size of the window if it was given, instead of that of the last time.
     size: Option<[f32; 2]>,
+    /// How much larger everything is drawn, if it was given.
+    pub text_scale: Option<f32>,
+    pub status_port: Option<u16>,
 }
 
 enum Command {
@@ -73,6 +80,7 @@ fn command() -> Result<Command, String> {
     let (mut server, mut data_dir, mut state_dir) = (None, None, None);
     let mut port = 14073;
     let mut size = None;
+    let (mut text_scale, mut status_port) = (None, None);
     let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
@@ -81,6 +89,8 @@ fn command() -> Result<Command, String> {
             "--data-dir" => data_dir = Some(PathBuf::from(value)),
             "--port" => port = value.parse().map_err(|_| USAGE)?,
             "--state-dir" => state_dir = Some(PathBuf::from(value)),
+            "--text-size" => text_scale = Some(text_size::scale_of(value.parse().map_err(|_| USAGE)?)),
+            "--status-port" => status_port = Some(value.parse().map_err(|_| USAGE)?),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or(USAGE)?;
                 size = Some([width.parse().map_err(|_| USAGE)?, height.parse().map_err(|_| USAGE)?]);
@@ -102,7 +112,7 @@ fn command() -> Result<Command, String> {
     if state_dir.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".t3")) {
         return Err("The folder .t3 belongs to the normal Slop Factory. Choose another one.".into());
     }
-    Ok(Command::Window(Options { server, state_dir, size }))
+    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port }))
 }
 
 /// Says in a window why the program cannot start, because on Windows it has no console.
@@ -119,10 +129,13 @@ impl eframe::App for Problem {
     }
 }
 
-fn window(size: [f32; 2], full: bool) -> eframe::NativeOptions {
+/// `scale` is how much larger everything is drawn: the window is made before it can be told.
+fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
+    let size = size.map(|side| side * scale);
+    let least = [480.0, 320.0].map(|side| side * scale);
     let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
     let viewport = viewport.with_maximized(full);
-    eframe::NativeOptions { viewport: viewport.with_min_inner_size([480.0, 320.0]), ..Default::default() }
+    eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
 }
 
 fn show_problem(problem: String) -> std::process::ExitCode {
@@ -133,11 +146,13 @@ fn show_problem(problem: String) -> std::process::ExitCode {
 
 /// A small window with a few words.
 fn show(problem: String) {
+    let scale = text_size::scale();
     let _ = eframe::run_native(
         "slop-factory",
-        window([900.0, 360.0], false),
+        window([900.0, 360.0], false, scale),
         Box::new(move |context| {
             theme::install(&context.egui_ctx);
+            context.egui_ctx.set_zoom_factor(scale);
             Ok(Box::new(Problem(problem)))
         }),
     );
@@ -162,10 +177,15 @@ fn main() -> std::process::ExitCode {
     };
     let last = stored::Stored::read(&options.state_dir).window.unwrap_or(([1440.0, 900.0], false));
     let (size, full) = options.size.map_or(last, |size| (size, false));
+    let scale = options.text_scale.unwrap_or_else(text_size::scale);
     let started = eframe::run_native(
         "slop-factory",
-        window(size, full),
-        Box::new(move |context| Ok(Box::new(app::App::new(&context.egui_ctx, options)))),
+        window(size, full, scale),
+        Box::new(move |context| {
+            context.egui_ctx.set_zoom_factor(scale);
+            let status = status::Status::listen(options.status_port, &context.egui_ctx)?;
+            Ok(Box::new(app::App::new(&context.egui_ctx, options, status)))
+        }),
     );
     match started {
         Ok(()) => std::process::ExitCode::SUCCESS,

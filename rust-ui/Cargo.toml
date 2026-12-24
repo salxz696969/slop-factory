@@ -36,6 +36,7 @@ hayro = "0.10"
 [target.'cfg(windows)'.dependencies]
 arboard = { version = "3.7", default-features = false }
 rfd = { version = "0.15", default-features = false }
+winreg = "0.10"
 
 [profile.dev]
 debug = "line-tables-only"

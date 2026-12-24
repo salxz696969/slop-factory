@@ -1,6 +1,6 @@
 //! Times as the server writes them, and the words the screens use for them.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local, NaiveDateTime};
 
 /// Milliseconds since 1970.
 pub fn now() -> i64 {
@@ -56,13 +56,23 @@ pub fn took(milliseconds: i64) -> String {
     }
 }
 
-/// The time on the clock, such as `5:29 PM`, with the day in front when it was not today.
+/// The time of a message: `5:29 PM` today, `yesterday at 5:29 PM`, `12/23 5:29 PM` before that, with
+/// the year when it was another one. The same rule as `formatDayAwareTimestamp` of the web app.
 pub fn stamp(at: i64, now: i64) -> String {
-    let local = |ms| DateTime::from_timestamp_millis(ms).map(|time| time.with_timezone(&Local));
-    let (Some(at), Some(now)) = (local(at), local(now)) else {
-        return String::new();
+    let local = |ms| DateTime::from_timestamp_millis(ms).map(|time| time.with_timezone(&Local).naive_local());
+    match (local(at), local(now)) {
+        (Some(at), Some(now)) => stamp_of(at, now),
+        _ => String::new(),
+    }
+}
+
+fn stamp_of(at: NaiveDateTime, now: NaiveDateTime) -> String {
+    let format = match (now.date() - at.date()).num_days() {
+        ..=0 => "%-I:%M %p",
+        1 => "yesterday at %-I:%M %p",
+        _ if at.year() == now.year() => "%-m/%-d %-I:%M %p",
+        _ => "%-m/%-d/%Y %-I:%M %p",
     };
-    let format = if at.date_naive() == now.date_naive() { "%-I:%M %p" } else { "%b %-d, %-I:%M %p" };
     at.format(format).to_string()
 }
 
@@ -82,5 +92,15 @@ mod tests {
         assert_eq!(took(2_000), "2s");
         assert_eq!(took(120_000), "2m 0s");
         assert_eq!(parse("1970-01-01T00:00:01.500Z"), Some(1_500));
+    }
+
+    #[test]
+    fn older_messages_say_their_day() {
+        let time = |text| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        let stamp = |at| stamp_of(time(at), time("2026-12-25 00:10"));
+        assert_eq!(stamp("2026-12-25 00:05"), "12:05 AM");
+        assert_eq!(stamp("2026-12-24 23:55"), "yesterday at 11:55 PM");
+        assert_eq!(stamp("2026-12-23 13:38"), "12/23 1:38 PM");
+        assert_eq!(stamp("2025-12-31 09:00"), "12/31/2025 9:00 AM");
     }
 }
