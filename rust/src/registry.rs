@@ -162,7 +162,7 @@ impl Modules {
         }
         (method.run)(call).await.unwrap_or_else(|error| {
             // The reason stays here: it can name files or repeat stored text.
-            eprintln!("{name} failed: {error}");
+            eprintln!("{name} failed: {}", crate::db::reason(&error));
             Err(crate::rpc::defect(
                 "The Rust server could not answer this request.",
             ))

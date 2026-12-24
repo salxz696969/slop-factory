@@ -112,7 +112,7 @@ pub async fn call(
         Ok(Err(refusal)) => refusal,
         Err(error) => {
             // The reason stays here: it can name files or repeat stored text.
-            eprintln!("{name} failed: {error}");
+            eprintln!("{name} failed: {}", crate::db::reason(&error));
             refuse(
                 "orchestration_error",
                 "The operation could not be completed.",

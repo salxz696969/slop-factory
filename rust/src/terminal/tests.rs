@@ -307,10 +307,16 @@ async fn refuses_what_the_contract_refuses() {
         json!({ "env": { "1A": "x" } }),
         json!({ "env": { "A": "x\u{0}y" } }),
         json!({ "data": "x".repeat(MAX_WRITE + 1) }),
+        json!({ "cols": "typed" }),
     ] {
         let input = lab.input(more.clone());
         let result = lab.terminals.handle("terminal.open", input, &reply).await;
-        assert!(result.is_err(), "{more}");
+        let error = result.expect("nothing for the log").unwrap_err();
+        // What was sent can be typed text, so the answer does not repeat it.
+        assert_eq!(
+            error["defect"]["message"],
+            "The terminal request is not valid."
+        );
     }
     let error = lab
         .call("terminal.open", json!({ "cwd": "/no/such" }))

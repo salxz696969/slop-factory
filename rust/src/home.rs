@@ -87,6 +87,19 @@ pub fn write_new(path: &Path, content: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Makes the folder if needed. Threads, logs and pairing codes in it are only for this user.
+pub fn make_private(data_dir: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(data_dir)?;
+    #[cfg(unix)]
+    if let Err(error) = std::fs::set_permissions(
+        data_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    ) {
+        eprintln!("The data folder could not be closed to other users: {error}");
+    }
+    Ok(())
+}
+
 /// Makes what is missing in a folder: an empty database, the signing key and the server's id.
 pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
     let secrets = data_dir.join("secrets");

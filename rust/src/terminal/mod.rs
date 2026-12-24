@@ -179,8 +179,10 @@ fn present<'de, D: serde::Deserializer<'de>>(
 
 impl Input {
     /// The limits that the contract sets.
-    fn read(payload: Value, method: &str) -> Result<Self, Failure> {
-        let mut input: Input = serde_json::from_value(payload)?;
+    fn read(payload: Value, method: &str) -> Result<Self, Value> {
+        // Without the reason: it repeats what was sent, which can be typed text.
+        let invalid = || crate::rpc::defect("The terminal request is not valid.");
+        let mut input: Input = serde_json::from_value(payload).map_err(|_| invalid())?;
         input.thread_id = input.thread_id.trim().to_owned();
         let id = input.terminal_id.take().map(|id| id.trim().to_owned());
         let names_one = id
@@ -225,11 +227,7 @@ impl Input {
             && phase(&input.bracketed_paste)
             && phase(&input.plain_write)
             && input.data.encode_utf16().count() <= MAX_WRITE;
-        if good {
-            Ok(input)
-        } else {
-            Err("the terminal request is not valid".into())
-        }
+        if good { Ok(input) } else { Err(invalid()) }
     }
 
     fn key(&self) -> Key {
@@ -1060,7 +1058,10 @@ impl Terminals {
         payload: Value,
         reply: &Reply,
     ) -> Result<Result<String, Value>, Failure> {
-        let input = Input::read(payload, method)?;
+        let input = match Input::read(payload, method) {
+            Ok(input) => input,
+            Err(invalid) => return Ok(Err(invalid)),
+        };
         let done = Ok(Ok("null".to_owned()));
         match method {
             "terminal.open" => {
