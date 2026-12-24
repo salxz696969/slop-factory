@@ -232,7 +232,7 @@ fn change(
         text => text
             .map_err(|_| refused("The settings file could not be read."))
             .and_then(|text| {
-                serde_json::from_slice(&text).map_err(|_| {
+                crate::settings::lenient(&String::from_utf8_lossy(&text)).ok_or_else(|| {
                     refused("The settings file is not valid JSON, so it is left as it is.")
                 })
             }),

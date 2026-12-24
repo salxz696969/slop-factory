@@ -25,6 +25,8 @@ fn real(path: &Path) -> Result<PathBuf, Failure> {
     let mut known = absolute.as_path();
     loop {
         if let Ok(found) = known.canonicalize() {
+            // Agents and shells start in folders below this one, and they do not take `\\?\`.
+            let found = crate::paths::plain(found);
             return Ok(missing
                 .iter()
                 .rev()
@@ -119,7 +121,7 @@ pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
 /// Copies a data folder. The original is opened read-only and may be in use: SQLite's own backup
 /// gives a copy of one moment. Threads that were working are cleaned up by the first start.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
-    let from = from.canonicalize()?;
+    let from = crate::paths::plain(from.canonicalize()?);
     let to = check_allowed(to)?;
     if to.starts_with(&from) || from.starts_with(&to) {
         return Err("The new folder must be outside the one it is copied from.".into());
@@ -163,7 +165,31 @@ pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
             copy(&entry.path(), &to.join(&name))?;
         }
     }
+    move_my_laptop(&target, &from, &to)?;
     println!("Copied to {}", to.display());
+    Ok(())
+}
+
+/// "My laptop" is the project in the folder `scratch` beside the data. The copy has a folder of
+/// its own, so that the two servers do not write to one. A thread that has a folder keeps it.
+fn move_my_laptop(target: &Connection, from: &Path, to: &Path) -> Result<(), Failure> {
+    let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
+        return Ok(());
+    };
+    let old = old.join("scratch");
+    let new = new.join("scratch").to_string_lossy().into_owned();
+    let roots = target
+        .prepare("SELECT DISTINCT workspace_root FROM projection_projects")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    for root in roots {
+        if crate::paths::real(Path::new(&root)).is_some_and(|root| root == old) {
+            target.execute(
+                "UPDATE projection_projects SET workspace_root = ?1 WHERE workspace_root = ?2",
+                [&new, &root],
+            )?;
+        }
+    }
     Ok(())
 }
 

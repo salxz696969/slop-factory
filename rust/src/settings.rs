@@ -40,7 +40,7 @@ impl Settings {
         {
             let read = std::fs::read(self.path.as_path())
                 .ok()
-                .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+                .and_then(|text| lenient(&String::from_utf8_lossy(&text)))
                 .filter(Value::is_object);
             if let Some(value) = read {
                 *seen = stamp;
@@ -62,9 +62,59 @@ impl Settings {
     }
 }
 
+/// JSON as people write it: with comments and a comma after the last entry. As `schemaJson.ts`.
+pub fn lenient(text: &str) -> Option<Value> {
+    let text = text.trim_start_matches('\u{feff}');
+    if let Ok(value) = serde_json::from_str(text) {
+        return Some(value);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(letter) = rest.chars().next() {
+        let size = match letter {
+            '"' => {
+                let mut escaped = false;
+                let end = rest[1..].find(|letter| {
+                    let ends = letter == '"' && !escaped;
+                    escaped = letter == '\\' && !escaped;
+                    ends
+                });
+                end.map_or(rest.len(), |end| end + 2)
+            }
+            '/' if rest.starts_with("//") => {
+                rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+                continue;
+            }
+            '/' if rest.starts_with("/*") => {
+                rest = &rest[rest.find("*/").map_or(rest.len(), |end| end + 2)..];
+                continue;
+            }
+            ']' | '}' => {
+                let kept = out.trim_end();
+                if kept.ends_with(',') {
+                    out.truncate(kept.len() - 1);
+                }
+                1
+            }
+            other => other.len_utf8(),
+        };
+        out.push_str(&rest[..size]);
+        rest = &rest[size..];
+    }
+    serde_json::from_str(&out).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_json_with_comments() {
+        let text = "// a\n{ \"a\": \"// \\\" ,]\", /* b */ \"b\": [1, 2, ], }";
+        let value = lenient(text).unwrap();
+        assert_eq!(value, serde_json::json!({ "a": "// \" ,]", "b": [1, 2] }));
+        assert_eq!(lenient("{ \"a"), None);
+    }
 
     #[test]
     fn follows_the_file_and_survives_a_broken_one() {

@@ -2783,6 +2783,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shell-words",
+ "socket2",
  "sysinfo",
  "tokio",
  "unicode-normalization",
