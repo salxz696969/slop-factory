@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex as Lock, MutexGuard};
 use std::time::Duration;
 use std::time::Instant;
-use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot, watch};
 
 fn held<T>(lock: &Lock<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|held| held.into_inner())
@@ -72,7 +72,10 @@ impl Programs {
             return Ok(shared.clone());
         }
         let shared = Shared::start(app, launch).await?;
-        open.insert(instance.to_owned(), shared.clone());
+        // Its listener holds the old program, so it would wait for ever if nobody ended it.
+        if let Some(old) = open.insert(instance.to_owned(), shared.clone()) {
+            old.program.kill().await;
+        }
         Ok(shared)
     }
 
@@ -195,6 +198,7 @@ impl Shared {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, answer) = oneshot::channel();
         held(&self.answers).insert(id, send);
+        let _forget = Forget(&self.answers, id);
         if !self
             .program
             .send(&json!({ "id": id, "method": method, "params": params }))
@@ -210,20 +214,37 @@ impl Shared {
     }
 }
 
+/// Takes a question out of the list, also when nobody waits for its answer any more.
+struct Forget<'a>(
+    &'a Lock<HashMap<i64, oneshot::Sender<Result<Value, String>>>>,
+    i64,
+);
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        held(self.0).remove(&self.1);
+    }
+}
+
 pub struct Conversation {
     shared: Arc<Shared>,
     native: String,
     credential: String,
     state: Mutex<State>,
     ends: watch::Sender<u64>,
+    /// Told when Codex gives a turn its name, which a message into the turn needs.
+    named: Notify,
 }
 
 #[derive(Default)]
 struct State {
     turn: Option<Active>,
+    /// Commands that run, with the name of their process. Some go on after their turn.
+    commands: HashMap<String, String>,
     waiting: HashMap<String, Waiting>,
-    /// What a person allowed until the agent ends.
+    /// What a person allowed until the agent ends or the access mode changes.
     allowed: HashSet<String>,
+    allowed_in: String,
     session: Value,
 }
 
@@ -241,6 +262,10 @@ struct Active {
     before: Option<Value>,
     error: Option<Value>,
     plan: Option<Value>,
+    /// Plans that are being written, by item, with the id of their record.
+    proposals: HashMap<String, (Writing, String)>,
+    /// What a call that changes files is about to do, for the question about it.
+    changes: HashMap<String, Vec<Value>>,
     stopping: bool,
 }
 
@@ -262,8 +287,8 @@ fn effort(plan: &Plan) -> String {
 }
 
 /// What an agent may do without asking, for each access mode.
-fn permissions(mode: &str) -> Value {
-    match mode {
+fn permissions(mode: &str) -> Result<Value, Failure> {
+    Ok(match mode {
         "approval-required" => json!({
             "approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandboxPolicy": { "type": "readOnly" },
         }),
@@ -273,7 +298,7 @@ fn permissions(mode: &str) -> Value {
         "auto" => json!({
             "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandboxPolicy": { "type": "workspaceWrite" },
         }),
-        _ => json!({
+        "full-access" => json!({
             // `never` also turns down questions of apps before a person sees them.
             "approvalPolicy": { "granular": {
                 "mcp_elicitations": true, "request_permissions": false, "rules": false,
@@ -281,7 +306,21 @@ fn permissions(mode: &str) -> Value {
             }},
             "approvalsReviewer": "user", "sandboxPolicy": { "type": "dangerFullAccess" },
         }),
-    }
+        _ => return Err(super::UNKNOWN_MODE.into()),
+    })
+}
+
+/// The same for opening an earlier conversation. Codex can go on with a goal in it at once, with
+/// what was allowed before, so it opens with nothing more than the turn gets. Here Codex takes
+/// only the name of a sandbox and reads the rest of it from the settings of the person.
+fn permissions_to_open(mode: &str) -> Result<Value, Failure> {
+    let turn = permissions(mode)?;
+    let full = turn["sandboxPolicy"]["type"] == "dangerFullAccess";
+    Ok(json!({
+        "approvalPolicy": turn["approvalPolicy"],
+        "approvalsReviewer": turn["approvalsReviewer"],
+        "sandbox": if full { "danger-full-access" } else { "read-only" },
+    }))
 }
 
 fn session_record(plan: &Plan) -> Value {
@@ -333,6 +372,10 @@ pub async fn begin(
     if let Some(native) = plan.native_thread().filter(|_| plan.earlier_turns) {
         let mut params = params.clone();
         params["threadId"] = json!(native);
+        merge(
+            &mut params,
+            &permissions_to_open(text(&plan.thread, "runtimeMode"))?,
+        );
         // Codex can have lost it. Then a new conversation starts with what was said.
         opened = shared.ask("thread/resume", &params).await.ok();
     }
@@ -363,9 +406,13 @@ pub async fn begin(
             ..State::default()
         }),
         ends: watch::Sender::new(0),
+        named: Notify::new(),
     });
     tokio::spawn(conversation.clone().listen(app.clone(), heard));
-    conversation.turn(app, plan, Some(record)).await?;
+    if let Err(error) = conversation.turn(app, plan, Some(record)).await {
+        conversation.close().await;
+        return Err(error);
+    }
     Ok(conversation)
 }
 
@@ -392,7 +439,7 @@ impl Conversation {
         message.text = earlier + &message.text;
         let mode = text(&plan.thread, "runtimeMode");
         let (model, effort) = (&plan.run["modelSelection"]["model"], effort(plan));
-        let mut params = permissions(mode);
+        let mut params = permissions(mode)?;
         merge(
             &mut params,
             &json!({
@@ -427,6 +474,10 @@ impl Conversation {
         }
         {
             let mut state = self.state.lock().await;
+            if state.allowed_in != mode {
+                state.allowed.clear();
+                mode.clone_into(&mut state.allowed_in);
+            }
             let events = runs::running(plan, &self.native, record, &json!({}));
             runs::store_running(app, plan, &self.native, events).await?;
             state.turn = Some(Active {
@@ -441,6 +492,8 @@ impl Conversation {
                 before: None,
                 error: None,
                 plan: None,
+                proposals: HashMap::new(),
+                changes: HashMap::new(),
                 stopping: false,
             });
         }
@@ -453,6 +506,7 @@ impl Conversation {
                 {
                     let events = active.name(id);
                     let thread = active.turn.thread.clone();
+                    self.named.notify_waiters();
                     store(app, &thread, events).await?;
                 }
                 Ok(())
@@ -556,6 +610,16 @@ impl Conversation {
         } else {
             "interrupted"
         };
+        for (writing, plan) in active.proposals.values() {
+            if !writing.text().trim().is_empty() {
+                let (native, words) = (&writing.native, writing.text());
+                let started = &writing.started;
+                let shown = active
+                    .turn
+                    .proposal(native, words, started, Some(plan), part);
+                events.extend(shown);
+            }
+        }
         for (writing, more) in active.writing.values() {
             if !writing.text().is_empty() {
                 events.extend(active.turn.reply(
@@ -610,6 +674,19 @@ impl Conversation {
         if !message["id"].is_null() {
             return self.asked(app, &mut state, method, message).await;
         }
+        let item = &params["item"];
+        if item["type"] == "commandExecution" {
+            let id = text(item, "id");
+            match (method, item["processId"].as_str()) {
+                ("item/started", Some(process)) => {
+                    state.commands.insert(id.to_owned(), process.to_owned());
+                }
+                ("item/completed", _) => {
+                    state.commands.remove(id);
+                }
+                _ => {}
+            }
+        }
         let Some(active) = state.turn.as_mut() else {
             return Ok(());
         };
@@ -621,7 +698,10 @@ impl Conversation {
             return Ok(());
         }
         let events = match method {
-            "turn/started" => active.name(text(&params["turn"], "id")),
+            "turn/started" => {
+                self.named.notify_waiters();
+                active.name(text(&params["turn"], "id"))
+            }
             "item/started" => active.item(&params["item"], false),
             "item/completed" => {
                 if params["item"]["type"] == "userMessage"
@@ -655,6 +735,7 @@ impl Conversation {
             "item/agentMessage/delta" => {
                 active.words(text(params, "itemId"), text(params, "delta"))
             }
+            "item/plan/delta" => active.proposes(text(params, "itemId"), text(params, "delta")),
             "item/commandExecution/outputDelta" => {
                 let item = active.output_of(text(params, "itemId"));
                 questions::print(app, &item, text(params, "delta"));
@@ -717,17 +798,33 @@ impl Conversation {
         let item = text(params, "itemId");
         let (kind, words) = match method {
             "item/commandExecution/requestApproval" => {
-                if active.full_access && params["networkApprovalContext"].is_null() {
+                let network = &params["networkApprovalContext"];
+                let more_network = params["proposedNetworkPolicyAmendments"]
+                    .as_array()
+                    .is_some_and(|all| !all.is_empty());
+                if active.full_access && network.is_null() && !more_network {
                     self.reply(id, &json!({ "decision": "accept" }));
                     return Ok(());
                 }
-                let mut words = text(params, "command").to_owned();
-                if let Some(cwd) = params["cwd"].as_str() {
-                    words = format!("{words}\ncwd {cwd}");
+                let filled = |name: &str| {
+                    let text = params[name].as_str();
+                    text.filter(|text| !text.trim().is_empty())
+                };
+                let mut lines = Vec::from_iter(filled("command").map(str::to_owned));
+                lines.extend(filled("cwd").map(|cwd| format!("cwd {cwd}")));
+                if network.is_object() {
+                    let (protocol, host) = (text(network, "protocol"), text(network, "host"));
+                    lines.push(format!("network {protocol} {host}"));
                 }
-                ("command", words)
+                ("command", lines.join("\n"))
             }
-            "item/fileChange/requestApproval" => ("file-change", text(params, "reason").to_owned()),
+            "item/fileChange/requestApproval" => {
+                let known = active.changes.get(item).map_or(&[][..], Vec::as_slice);
+                (
+                    "file-change",
+                    changes_in_words(known, text(params, "grantRoot")),
+                )
+            }
             "item/tool/requestUserInput" => {
                 let questions: Vec<Value> = params["questions"]
                     .as_array()
@@ -762,7 +859,10 @@ impl Conversation {
             self.reply(id, &json!({ "decision": "acceptForSession" }));
             return Ok(());
         }
-        let mut fields = json!({ "prompt": words });
+        let mut fields = json!({});
+        if !words.is_empty() {
+            fields["prompt"] = json!(words);
+        }
         if let Some(reason) = params["reason"].as_str() {
             fields["reason"] = json!(reason);
         }
@@ -812,11 +912,23 @@ impl Conversation {
 
     pub async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
         let input = prompt::read(&app.identity.data_dir, message).for_codex();
-        let turn = {
-            let state = self.state.lock().await;
-            match &state.turn {
-                Some(active) if active.named && !active.stopping => active.turn.native.clone(),
-                _ => return Ok(false),
+        let until = Instant::now() + Duration::from_secs(30);
+        let turn = loop {
+            let named = self.named.notified();
+            tokio::pin!(named);
+            named.as_mut().enable();
+            {
+                let state = self.state.lock().await;
+                match &state.turn {
+                    Some(active) if active.stopping => return Ok(false),
+                    Some(active) if active.named => break active.turn.native.clone(),
+                    None => return Ok(false),
+                    // Just begun: Codex names it in a moment.
+                    Some(_) => {}
+                }
+            }
+            if tokio::time::timeout_at(until.into(), named).await.is_err() {
+                return Ok(false);
             }
         };
         let params = json!({
@@ -826,7 +938,8 @@ impl Conversation {
         Ok(self.shared.ask("turn/steer", &params).await.is_ok())
     }
 
-    pub async fn stop(&self) {
+    /// `false` when Codex did not confirm in time that the turn and its commands ended.
+    pub async fn stop(&self) -> bool {
         let mut ends = self.ends.subscribe();
         ends.borrow_and_update();
         let turn = {
@@ -840,21 +953,76 @@ impl Conversation {
                     self.reply(&waiting.request, &json!({ "decision": "cancel" }));
                 }
             }
-            match state.turn.as_mut() {
-                Some(active) => {
-                    active.stopping = true;
-                    active.turn.native.clone()
+            state.turn.as_mut().map(|active| {
+                active.stopping = true;
+                active.turn.native.clone()
+            })
+        };
+        let mut stopped = true;
+        if let Some(turn) = turn {
+            let params = json!({ "threadId": self.native, "turnId": turn });
+            let asked = self.shared.ask("turn/interrupt", &params);
+            let ended = tokio::time::timeout(Duration::from_secs(10), async {
+                let _ = asked.await;
+                ends.changed().await.is_ok()
+            });
+            stopped = ended.await.is_ok();
+        }
+        // Codex ends the turn, but not the commands that it started.
+        let commands = self.state.lock().await.commands.clone();
+        let ending = commands.values().map(|process| self.end_command(process));
+        let ended = futures_util::future::join_all(ending).await;
+        let mut state = self.state.lock().await;
+        for (item, ended) in commands.keys().zip(ended) {
+            stopped &= ended;
+            if ended {
+                state.commands.remove(item);
+            }
+        }
+        stopped
+    }
+
+    /// Ends a command that Codex still runs. `false` when it may go on.
+    async fn end_command(&self, process: &str) -> bool {
+        let params = json!({ "threadId": self.native, "processId": process });
+        let ending = async {
+            let answer = self
+                .shared
+                .ask("thread/backgroundTerminals/terminate", &params)
+                .await;
+            match answer {
+                Ok(answer) if answer["terminated"] == true => return true,
+                Ok(_) => {}
+                // With the program or the conversation gone, its commands are gone too.
+                Err(error) => {
+                    return self.shared.gone.load(Ordering::Acquire)
+                        || error.to_string().contains("thread not found");
                 }
-                None => return,
+            }
+            // It had ended by itself, unless Codex still lists it.
+            let mut cursor = Value::Null;
+            loop {
+                let mut params = json!({ "threadId": self.native });
+                if !cursor.is_null() {
+                    params["cursor"] = cursor;
+                }
+                let list = "thread/backgroundTerminals/list";
+                let Ok(page) = self.shared.ask(list, &params).await else {
+                    return false;
+                };
+                let running = page["data"].as_array().into_iter().flatten();
+                if running.into_iter().any(|it| it["processId"] == process) {
+                    return false;
+                }
+                cursor = page["nextCursor"].clone();
+                if cursor.is_null() {
+                    return true;
+                }
             }
         };
-        let params = json!({ "threadId": self.native, "turnId": turn });
-        let asked = self.shared.ask("turn/interrupt", &params);
-        let _ = tokio::time::timeout(Duration::from_secs(5), async {
-            let _ = asked.await;
-            let _ = ends.changed().await;
-        })
-        .await;
+        tokio::time::timeout(Duration::from_secs(10), ending)
+            .await
+            .unwrap_or(false)
     }
 
     /// `codex resume` lists the conversation by this name. An older Codex cannot do it.
@@ -906,6 +1074,27 @@ fn why_failed(error: Option<&Value>) -> Value {
             .as_str()
             .unwrap_or("Codex stopped with an error."),
     )
+}
+
+/// Every file that a call would change, one on a line, and the folder it wants to write in.
+fn changes_in_words(changes: &[Value], folder: &str) -> String {
+    let mut lines: Vec<_> = changes
+        .iter()
+        .map(|change| {
+            let kind = change["kind"]["type"].as_str();
+            let kind = kind.or(change["kind"].as_str()).unwrap_or("update");
+            let line = format!("{kind} {}", text(change, "path"));
+            match change["kind"]["move_path"].as_str() {
+                Some(to) => format!("{line} -> {to}"),
+                None => line,
+            }
+        })
+        .collect();
+    lines.sort();
+    if !folder.trim().is_empty() {
+        lines.push(format!("write {}", folder.trim()));
+    }
+    lines.join("\n")
 }
 
 /// A path as Git writes it in a patch, in quotes when it holds something special.
@@ -960,14 +1149,42 @@ fn patch(changes: &[Value]) -> String {
 
 impl Active {
     fn due(&self) -> Option<Instant> {
-        self.writing
-            .values()
-            .filter_map(|(writing, _)| writing.due())
-            .min()
+        let texts = self.writing.values().map(|(writing, _)| writing);
+        let plans = self.proposals.values().map(|(writing, _)| writing);
+        texts.chain(plans).filter_map(Writing::due).min()
+    }
+
+    /// A piece of a plan that is being written.
+    fn proposes(&mut self, item: &str, piece: &str) -> Vec<Event> {
+        if piece.is_empty() {
+            return Vec::new();
+        }
+        let (writing, plan) = self.proposals.entry(item.to_owned()).or_insert_with(|| {
+            (
+                Writing::new(item.to_owned(), Mode::Paragraphs),
+                self.turn.plan_id(),
+            )
+        });
+        let (plan, started) = (plan.clone(), writing.started.clone());
+        match writing.add(piece) {
+            Some(shown) => self
+                .turn
+                .proposal(item, shown, &started, Some(&plan), "running"),
+            None => Vec::new(),
+        }
     }
 
     fn flush(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
+        for (writing, plan) in self.proposals.values_mut() {
+            let (native, started) = (writing.native.clone(), writing.started.clone());
+            if let Some(shown) = writing.flush() {
+                let shown = self
+                    .turn
+                    .proposal(&native, shown, &started, Some(plan), "running");
+                events.extend(shown);
+            }
+        }
         for (writing, more) in self.writing.values_mut() {
             let (native, started) = (writing.native.clone(), writing.started.clone());
             if let Some(shown) = writing.flush() {
@@ -1145,6 +1362,11 @@ impl Active {
             }
             "fileChange" => {
                 let changes = item["changes"].as_array().cloned().unwrap_or_default();
+                if done {
+                    self.changes.remove(id);
+                } else {
+                    self.changes.insert(id.to_owned(), changes.clone());
+                }
                 let names: Vec<_> = changes.iter().map(|change| text(change, "path")).collect();
                 let listed: Vec<_> = changes
                     .iter()
@@ -1177,7 +1399,9 @@ impl Active {
                 if !done || plan.trim().is_empty() {
                     return Vec::new();
                 }
-                return self.turn.proposal(id, plan, &started);
+                let known = self.proposals.remove(id);
+                let known = known.as_ref().map(|(_, plan)| plan.as_str());
+                return self.turn.proposal(id, plan, &started, known, "completed");
             }
             "contextCompaction" => {
                 if !done {

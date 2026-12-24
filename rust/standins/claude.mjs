@@ -140,12 +140,13 @@ const toolResult = (id, content, extra, is_error = false) =>
     tool_use_result: extra ?? content,
   });
 
-async function run(name, input, work) {
+async function run(name, input, work, held) {
   const tool = toolUse(name, input);
   await say([tool], 5);
   if (stopped) return;
   const free = mode === "bypassPermissions" || (mode === "acceptEdits" && name !== "Bash");
-  if (name === "AskUserQuestion" || !free) {
+  // `held` is what a rule or a safety check of Claude says about it, also with full access.
+  if (name === "AskUserQuestion" || !free || held) {
     const answer = await ask({
       subtype: "can_use_tool",
       tool_name: name,
@@ -163,6 +164,7 @@ async function run(name, input, work) {
             ]
           : [],
       ...(name === "Bash" ? { description: input.description } : {}),
+      ...held,
     });
     log("permission", answer);
     if (stopped) return;
@@ -178,11 +180,21 @@ async function run(name, input, work) {
   toolResult(tool.id, content, extra);
   return content;
 }
-const bash = (command, output) =>
-  run("Bash", { command, description: "Run a command" }, () => [
-    output,
-    { stdout: output, stderr: "", interrupted: false, isImage: false, noOutputExpected: false },
-  ]);
+const bash = (command, output, held) =>
+  run(
+    "Bash",
+    { command, description: "Run a command" },
+    () => [
+      output,
+      { stdout: output, stderr: "", interrupted: false, isImage: false, noOutputExpected: false },
+    ],
+    held,
+  );
+const heldBack = (command, held) => async () => {
+  const result = await bash(command, "done", held);
+  if (stopped) return;
+  await say([{ type: "text", text: result === "denied" ? "It was held back." : "It ran." }]);
+};
 
 const scenarios = {
   async tools() {
@@ -281,6 +293,14 @@ const scenarios = {
     }
     await say([{ type: "text", text: "Both steps are done." }]);
   },
+  removal: heldBack("rm -rf ~/things", {
+    decision_reason: "\u001b[1mDangerous rm\u001b[0m of a home folder",
+  }),
+  rule: heldBack("git push", {
+    decision_reason: "A rule asks about git push",
+    matched_ask_rule: { source: "userSettings", tool_name: "Bash", rule_content: "git push:*" },
+    suppress_always_allow_rule: true,
+  }),
   slow: () => say([{ type: "text", text: [...words(40)].join(""), pieces: [...words(40)] }], 250),
   stream: ({ count, wait }) =>
     say([{ type: "text", text: [...words(count)].join(""), pieces: [...words(count)] }], wait),

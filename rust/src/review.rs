@@ -160,6 +160,12 @@ impl Index {
     }
 }
 
+impl Index {
+    pub fn file(&self) -> PathBuf {
+        self.0.join("index")
+    }
+}
+
 impl Drop for Index {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
