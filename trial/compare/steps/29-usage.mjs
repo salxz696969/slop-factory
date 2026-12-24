@@ -12,14 +12,9 @@ export default async ({ look, page, sleep, log }) => {
         all.map((one) => one.getAttribute("aria-label") || one.textContent.trim()).filter(Boolean),
       );
   log("buttons:", await names());
-  for (const name of ["Week", "Month", "7 days", "30 days", "90 days", "All time"]) {
-    const choice = main
-      .getByRole("button", { name, exact: true })
-      .or(main.getByRole("tab", { name, exact: true }))
-      .or(main.getByRole("radio", { name, exact: true }));
-    if (!(await choice.count())) continue;
-    await choice.first().click();
-    await sleep(1200);
-    await look(`usage-${name.replace(" ", "-")}`);
+  for (const name of ["Cost", "Tokens"]) {
+    await main.getByRole("button", { name, exact: true }).click();
+    await sleep(2500);
+    await look(`usage-${name}`);
   }
 };
