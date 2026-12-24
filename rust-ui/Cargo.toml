@@ -1,0 +1,38 @@
+[package]
+name = "slop-factory"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Slop Factory with its screens written in Rust, made to compare with the web app"
+
+[[bin]]
+name = "slop-factory"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "system_fonts", "x11"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = [
+  "connect",
+  "handshake",
+] }
+ureq = { version = "3", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

@@ -1,0 +1,648 @@
+//! What the server says about projects and threads, as far as the screens need it.
+
+use crate::clock;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+
+fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(from: D) -> Result<T, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
+}
+
+fn time<'de, D: Deserializer<'de>>(from: D) -> Result<Option<i64>, D::Error> {
+    Ok(Option::<String>::deserialize(from)?.and_then(|text| clock::parse(&text)))
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Project {
+    pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub title: String,
+    #[serde(deserialize_with = "or_default")]
+    pub workspace_root: String,
+    pub default_model_selection: Option<ModelSelection>,
+    pub project_icon: Option<Value>,
+    #[serde(deserialize_with = "time")]
+    pub archived_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelSelection {
+    pub instance_id: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pending {
+    pub kind: String,
+}
+
+/// A thread as its row in the list needs it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Thread {
+    pub id: String,
+    pub project_id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub title: String,
+    #[serde(deserialize_with = "or_default")]
+    pub provider_instance_id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub model_selection: ModelSelection,
+    #[serde(deserialize_with = "or_default")]
+    pub runtime_mode: String,
+    #[serde(deserialize_with = "or_default")]
+    pub interaction_mode: String,
+    pub branch: Option<String>,
+    pub worktree_path: Option<String>,
+    pub lineage: Lineage,
+    pub latest_run_id: Option<String>,
+    #[serde(deserialize_with = "time")]
+    pub latest_run_requested_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub latest_run_started_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub latest_run_completed_at: Option<i64>,
+    #[serde(deserialize_with = "or_default")]
+    pub latest_run_quiet: bool,
+    pub active_run_id: Option<String>,
+    #[serde(deserialize_with = "time")]
+    pub activity_run_started_at: Option<i64>,
+    pub activity_run_status: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    pub blocked_on_thread_wait: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub status: String,
+    pub last_error: Option<String>,
+    pub last_error_class: Option<String>,
+    pub pending_runtime_request: Option<Pending>,
+    #[serde(deserialize_with = "or_default")]
+    pub pending_guest_message_count: u32,
+    #[serde(deserialize_with = "or_default")]
+    pub pending_background_tasks: Vec<Value>,
+    #[serde(deserialize_with = "or_default")]
+    pub has_actionable_proposed_plan: bool,
+    #[serde(deserialize_with = "time")]
+    pub latest_user_message_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub created_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub updated_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub archived_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub settled_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub pinned_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub last_visited_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub deleted_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Lineage {
+    pub parent_thread_id: Option<String>,
+    pub relationship_to_parent: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Approval,
+    Input,
+    Action,
+    Request,
+    Preparing,
+    Working,
+    Waiting,
+    Failed,
+    Limited,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    Done,
+    Input,
+    Working,
+    Archive,
+}
+
+impl Group {
+    pub const ALL: [Group; 4] = [Group::Done, Group::Input, Group::Working, Group::Archive];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Done => "Recently done",
+            Group::Input => "Needs my input",
+            Group::Working => "Working",
+            Group::Archive => "Archive",
+        }
+    }
+}
+
+impl Thread {
+    /// A background task holds the thread open, and may need something only the person can do.
+    fn background(&self, field: &str) -> bool {
+        self.pending_background_tasks.iter().any(|task| task[field] == true)
+    }
+
+    fn holds_completion(&self) -> bool {
+        self.pending_background_tasks
+            .iter()
+            .any(|task| task["awaited"] == true || task["kind"] == "subagent" || task["kind"] == "background_task")
+    }
+
+    fn runtime(&self) -> Option<&str> {
+        let idle = self.status != "failed" && self.holds_completion();
+        if self.latest_run_id.is_none() && !idle && self.activity_run_status.is_none() {
+            return None;
+        }
+        Some(if idle { "idle" } else { self.activity_run_status.as_deref().unwrap_or(&self.status) })
+    }
+
+    fn asks(&self) -> Option<&str> {
+        self.pending_runtime_request.as_ref().map(|request| request.kind.as_str())
+    }
+
+    pub fn status(&self) -> Status {
+        match self.asks() {
+            Some("user_input") => return Status::Input,
+            Some("auth_refresh") | None => {}
+            Some(_) => return Status::Approval,
+        }
+        if self.background("needsUserAction") {
+            return Status::Action;
+        }
+        if self.pending_guest_message_count > 0 {
+            return Status::Request;
+        }
+        match self.runtime() {
+            Some("running") if self.blocked_on_thread_wait => Status::Waiting,
+            Some("preparing") => Status::Preparing,
+            Some("queued" | "starting" | "running" | "waiting") => Status::Working,
+            Some("idle") => Status::Waiting,
+            Some("failed") if self.last_error_class.as_deref() == Some("usage_limit") => Status::Limited,
+            Some("failed") if self.failure_is_new() => Status::Failed,
+            _ => Status::Ready,
+        }
+    }
+
+    /// A failure the person has already opened is not new any more, like a finished reply.
+    fn failure_is_new(&self) -> bool {
+        let failed = self.latest_run_completed_at.or(self.latest_run_started_at).or(self.latest_run_requested_at);
+        match (failed, self.last_visited_at) {
+            (Some(failed), Some(visited)) => self.status != "failed" || failed > visited,
+            _ => true,
+        }
+    }
+
+    pub fn is_unread(&self) -> bool {
+        let quiet = self.latest_run_quiet || matches!(self.status.as_str(), "interrupted" | "cancelled");
+        match (self.latest_run_completed_at, self.last_visited_at) {
+            (Some(done), Some(visited)) => !quiet && done > visited,
+            _ => false,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
+    }
+
+    pub fn group(&self) -> Group {
+        if self.settled_at.is_some() {
+            return Group::Archive;
+        }
+        match self.status() {
+            Status::Approval | Status::Input | Status::Action | Status::Request => Group::Input,
+            Status::Failed | Status::Limited => Group::Input,
+            Status::Preparing | Status::Working | Status::Waiting => Group::Working,
+            Status::Ready if self.interaction_mode == "plan" && self.has_actionable_proposed_plan => Group::Input,
+            Status::Ready => Group::Done,
+        }
+    }
+
+    /// What the row counts from: the last message of the person, or the end of the reply.
+    pub fn active_at(&self) -> i64 {
+        let run = self.latest_run_completed_at.or(self.latest_run_started_at).or(self.latest_run_requested_at);
+        run.max(self.latest_user_message_at).or(self.created_at).unwrap_or(0)
+    }
+
+    pub fn finished_at(&self) -> i64 {
+        self.latest_run_completed_at.or(self.created_at).unwrap_or(0)
+    }
+
+    /// Helpers of a thread have rows of their own nowhere in the list.
+    fn is_listed(&self) -> bool {
+        self.deleted_at.is_none()
+            && self.archived_at.is_none()
+            && self.lineage.relationship_to_parent.as_deref() != Some("subagent")
+            && self.latest_run_id.is_some()
+    }
+}
+
+/// Everything the thread list shows.
+#[derive(Default)]
+pub struct Shell {
+    pub loaded: bool,
+    pub projects: Vec<Project>,
+    pub threads: HashMap<String, Thread>,
+}
+
+impl Shell {
+    pub fn apply(&mut self, mut item: Value) {
+        match item["kind"].as_str() {
+            // The server sends projects again once it knows their repositories, without the threads.
+            Some("snapshot") if item.get("resolvedRepositoryIdentityRoots").is_some() => {
+                for project in read(item["snapshot"]["projects"].take()) {
+                    self.put(project);
+                }
+            }
+            Some("snapshot") => {
+                let snapshot = &mut item["snapshot"];
+                self.projects = read(snapshot["projects"].take());
+                let threads: Vec<Thread> = read(snapshot["threads"].take());
+                self.threads = threads.into_iter().map(|thread| (thread.id.clone(), thread)).collect();
+                self.loaded = true;
+            }
+            Some("project.updated") => {
+                if let Some(project) = known(item["project"].take()) {
+                    self.put(project);
+                }
+            }
+            Some("project.removed" | "project.deleted") => {
+                self.projects.retain(|project| item["projectId"] != project.id.as_str());
+            }
+            Some("thread.updated") => {
+                if let Some(thread) = known::<Thread>(item["thread"].take()) {
+                    self.threads.insert(thread.id.clone(), thread);
+                }
+            }
+            Some("thread.removed" | "thread.deleted") => {
+                self.threads.remove(item["threadId"].as_str().unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    fn put(&mut self, project: Project) {
+        match self.projects.iter_mut().find(|known| known.id == project.id) {
+            Some(known) => *known = project,
+            None => self.projects.push(project),
+        }
+    }
+
+    pub fn project(&self, id: &str) -> Option<&Project> {
+        self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// The threads of a project in one group, in the order of the list.
+    pub fn in_group(&self, project: &str, group: Group) -> Vec<&Thread> {
+        let mut threads: Vec<_> = self
+            .threads
+            .values()
+            .filter(|thread| thread.project_id == project && thread.is_listed() && thread.group() == group)
+            .collect();
+        threads.sort_by_key(|thread| {
+            let time = match group {
+                Group::Done => thread.finished_at(),
+                Group::Archive => thread.settled_at.unwrap_or(0),
+                _ => thread.created_at.unwrap_or(0),
+            };
+            (thread.pinned_at.is_none(), -time, thread.id.clone())
+        });
+        threads
+    }
+
+    pub fn waiting(&self, project: &str) -> usize {
+        self.in_group(project, Group::Input).len()
+    }
+}
+
+/// Entries this program does not understand are left out, and it says so.
+fn read<T: serde::de::DeserializeOwned>(list: Value) -> Vec<T> {
+    let Value::Array(items) = list else { return Vec::new() };
+    items.into_iter().filter_map(known).collect()
+}
+
+fn known<T: serde::de::DeserializeOwned>(value: Value) -> Option<T> {
+    serde_json::from_value(value)
+        .inspect_err(|error| eprintln!("Not understood, {}: {error}", std::any::type_name::<T>()))
+        .ok()
+}
+
+/// One entry of a conversation: a message, a tool call or a note.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Item {
+    pub id: String,
+    pub run_id: Option<String>,
+    pub ordinal: i64,
+    #[serde(deserialize_with = "or_default")]
+    pub status: String,
+    pub title: Option<String>,
+    #[serde(deserialize_with = "time")]
+    pub started_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub completed_at: Option<i64>,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub message_id: Option<String>,
+    #[serde(deserialize_with = "or_default")]
+    pub text: String,
+    #[serde(deserialize_with = "or_default")]
+    pub streaming: bool,
+    pub parent_item_id: Option<String>,
+    pub request_id: Option<String>,
+    /// The fields only one kind of entry has.
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, Value>,
+    /// Grows with each change, so that what was drawn before can be kept.
+    #[serde(skip)]
+    pub version: u64,
+}
+
+impl Item {
+    pub fn field(&self, name: &str) -> &str {
+        self.more.get(name).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "running" | "waiting" | "queued" | "in_progress")
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Run {
+    pub id: String,
+    pub ordinal: i64,
+    #[serde(deserialize_with = "or_default")]
+    pub status: String,
+    pub user_message_id: Option<String>,
+    pub queue_position: Option<i64>,
+    #[serde(deserialize_with = "or_default")]
+    pub queue_held: bool,
+    #[serde(deserialize_with = "time")]
+    pub requested_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub started_at: Option<i64>,
+    #[serde(deserialize_with = "time")]
+    pub completed_at: Option<i64>,
+}
+
+impl Run {
+    pub fn is_live(&self) -> bool {
+        matches!(self.status.as_str(), "preparing" | "starting" | "running" | "waiting")
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Request {
+    pub id: String,
+    pub kind: String,
+    pub status: String,
+    pub run_id: Option<String>,
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, Value>,
+}
+
+/// The open conversation.
+#[derive(Default)]
+pub struct Conversation {
+    pub loaded: bool,
+    pub sequence: i64,
+    pub thread: Thread,
+    pub runs: BTreeMap<String, Run>,
+    /// In the order they are shown.
+    pub items: Vec<Item>,
+    pub requests: Vec<Request>,
+    pub usage: Option<(i64, i64)>,
+    pub history: Option<String>,
+    versions: u64,
+}
+
+/// The stream no longer fits what is held, so it must start again.
+pub struct Lost;
+
+impl Conversation {
+    pub fn apply(&mut self, mut change: Value) -> Result<(), Lost> {
+        let sequence = change["sequence"].as_i64();
+        if change["kind"] != "snapshot" && sequence.is_some_and(|sequence| sequence <= self.sequence) {
+            return Ok(());
+        }
+        match change["kind"].as_str() {
+            Some("snapshot") => {
+                self.sequence = change["snapshotSequence"].as_i64().unwrap_or(0);
+                self.history = match change["hasMoreHistory"].as_bool() {
+                    Some(true) => change["historyCursor"].as_str().map(str::to_owned),
+                    _ => None,
+                };
+                self.start(change["projection"].take());
+            }
+            Some("event") => {
+                self.sequence = change["sequence"].as_i64().unwrap_or(self.sequence);
+                let kind = change["event"]["type"].as_str().unwrap_or_default().to_owned();
+                self.event(&kind, change["event"]["payload"].take());
+            }
+            Some("text-delta") => return self.grow(&change),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, mut projection: Value) {
+        self.loaded = true;
+        self.thread = known(projection["thread"].take()).unwrap_or_default();
+        self.runs = read::<Run>(projection["runs"].take()).into_iter().map(|run| (run.id.clone(), run)).collect();
+        self.requests = read(projection["runtimeRequests"].take());
+        self.items = match projection["visibleTurnItems"].take() {
+            Value::Array(shown) if !shown.is_empty() => {
+                shown.into_iter().filter_map(|mut entry| known(entry["item"].take())).collect()
+            }
+            _ => read(projection["turnItems"].take()),
+        };
+        for item in &mut self.items {
+            self.versions += 1;
+            item.version = self.versions;
+        }
+        self.usage = None;
+        if let Value::Array(turns) = projection["providerTurns"].take() {
+            turns.iter().for_each(|turn| self.count(turn));
+        }
+    }
+
+    fn count(&mut self, turn: &Value) {
+        let usage = &turn["tokenUsage"];
+        if let (Some(used), Some(most)) = (usage["usedTokens"].as_i64(), usage["maxTokens"].as_i64()) {
+            self.usage = Some((used, most));
+        }
+    }
+
+    fn event(&mut self, kind: &str, payload: Value) {
+        match kind {
+            "turn-item.updated" | "turn-item.created" => {
+                if let Some(item) = known::<Item>(payload) {
+                    self.put(item);
+                }
+            }
+            "run.updated" | "run.created" => {
+                if let Some(run) = known::<Run>(payload) {
+                    self.runs.insert(run.id.clone(), run);
+                }
+            }
+            "provider-turn.updated" => self.count(&payload),
+            kind if kind.starts_with("runtime-request.") => {
+                if let Some(request) = known::<Request>(payload) {
+                    match self.requests.iter_mut().find(|known| known.id == request.id) {
+                        Some(known) => *known = request,
+                        None => self.requests.push(request),
+                    }
+                }
+            }
+            kind if kind.starts_with("thread.") => {
+                if let Some(thread) = known::<Thread>(payload)
+                    && thread.id == self.thread.id
+                {
+                    self.thread = thread;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn put(&mut self, mut item: Item) {
+        self.versions += 1;
+        item.version = self.versions;
+        // The changed entry is nearly always one of the last.
+        if let Some(known) = self.items.iter_mut().rev().find(|known| known.id == item.id) {
+            *known = item;
+            return;
+        }
+        let end = self.items.iter().rposition(|known| known.ordinal <= item.ordinal).map_or(0, |last| last + 1);
+        self.items.insert(end, item);
+    }
+
+    /// Adds the next piece of a reply to its text.
+    fn grow(&mut self, change: &Value) -> Result<(), Lost> {
+        self.sequence = change["sequence"].as_i64().unwrap_or(self.sequence);
+        let id = change["mirrorItemId"].as_str().or(change["id"].as_str()).unwrap_or_default();
+        self.versions += 1;
+        let version = self.versions;
+        let found =
+            self.items.iter_mut().rev().find(|item| {
+                item.id == id || (change["target"] == "message" && item.message_id.as_deref() == Some(id))
+            });
+        let Some(item) = found else {
+            // A plan and a message that is not shown have no entry here.
+            return if change["target"] == "turn-item" { Err(Lost) } else { Ok(()) };
+        };
+        let offset = change["offset"].as_u64().unwrap_or(0) as usize;
+        let place = byte_of(&item.text, offset).ok_or(Lost)?;
+        item.text.truncate(place);
+        item.text.push_str(change["chunk"].as_str().unwrap_or_default());
+        item.version = version;
+        if change["done"] == true {
+            item.streaming = false;
+        }
+        Ok(())
+    }
+
+    pub fn live_run(&self) -> Option<&Run> {
+        self.runs.values().filter(|run| run.is_live()).max_by_key(|run| run.ordinal)
+    }
+
+    pub fn queued(&self) -> Vec<&Run> {
+        let mut queued: Vec<_> = self.runs.values().filter(|run| run.status == "queued").collect();
+        queued.sort_by_key(|run| (run.queue_position, run.ordinal));
+        queued
+    }
+
+    pub fn open_request(&self) -> Option<&Request> {
+        self.requests.iter().find(|request| request.status == "pending")
+    }
+}
+
+/// The server counts text in the units of JavaScript, which are UTF-16.
+fn byte_of(text: &str, units: usize) -> Option<usize> {
+    if text.is_ascii() {
+        return (units <= text.len()).then_some(units);
+    }
+    let mut passed = 0;
+    for (place, character) in text.char_indices() {
+        if passed == units {
+            return Some(place);
+        }
+        passed += character.len_utf16();
+    }
+    (passed == units).then_some(text.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn thread(more: Value) -> Thread {
+        let mut base = json!({
+            "id": "t", "projectId": "p", "title": "A", "latestRunId": "r", "status": "completed",
+            "latestRunCompletedAt": "2026-01-01T00:00:10.000Z", "createdAt": "2026-01-01T00:00:00.000Z",
+            "lastVisitedAt": "2026-01-01T00:00:05.000Z", "lineage": {},
+        });
+        for (key, value) in more.as_object().unwrap() {
+            base[key] = value.clone();
+        }
+        serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn threads_are_in_the_group_of_what_they_need() {
+        assert_eq!(thread(json!({})).group(), Group::Done);
+        assert!(thread(json!({})).is_unread());
+        let asks = json!({ "status": "waiting", "pendingRuntimeRequest": { "kind": "command" } });
+        assert_eq!(thread(asks.clone()).status(), Status::Approval);
+        assert_eq!(thread(asks).group(), Group::Input);
+        let question = json!({ "activityRunStatus": "waiting", "pendingRuntimeRequest": { "kind": "user_input" } });
+        assert_eq!(thread(question).status(), Status::Input);
+        assert_eq!(thread(json!({ "activityRunStatus": "running" })).group(), Group::Working);
+        assert_eq!(thread(json!({ "settledAt": "2026-01-02T00:00:00.000Z" })).group(), Group::Archive);
+    }
+
+    #[test]
+    fn a_failure_needs_input_until_it_was_seen() {
+        assert_eq!(thread(json!({ "status": "failed" })).group(), Group::Input);
+        let seen = json!({ "status": "failed", "lastVisitedAt": "2026-01-01T00:00:11.000Z" });
+        assert_eq!(thread(seen).group(), Group::Done);
+    }
+
+    #[test]
+    fn news_about_repositories_keeps_the_threads() {
+        let mut shell = Shell::default();
+        let thread = json!({ "id": "t", "projectId": "p", "lineage": {} });
+        let projects = json!([{ "id": "p", "title": "A" }, { "id": "q", "title": "B" }]);
+        shell.apply(json!({ "kind": "snapshot", "snapshot": { "threads": [thread], "projects": projects } }));
+        let known = json!({ "threads": [], "projects": [{ "id": "p", "title": "C" }] });
+        shell.apply(json!({ "kind": "snapshot", "resolvedRepositoryIdentityRoots": [], "snapshot": known }));
+        assert_eq!((shell.threads.len(), shell.projects.len()), (1, 2));
+        assert_eq!(shell.projects[0].title, "C");
+    }
+
+    #[test]
+    fn pieces_of_a_reply_join_at_their_place() {
+        let mut open = Conversation::default();
+        open.put(Item { id: "i".into(), text: "a😀".into(), ..Item::default() });
+        let piece = |offset, chunk| json!({ "kind": "text-delta", "target": "message", "id": "m", "mirrorItemId": "i", "offset": offset, "chunk": chunk });
+        assert!(open.apply(piece(3, "b")).is_ok());
+        assert_eq!(open.items[0].text, "a😀b");
+        assert!(open.apply(piece(9, "c")).is_err());
+        assert!(open.apply(piece(1, "z")).is_ok());
+        assert_eq!(open.items[0].text, "az");
+    }
+}

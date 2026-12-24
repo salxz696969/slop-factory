@@ -1,0 +1,290 @@
+//! The list of threads in its four groups. Each group is a panel in its own color.
+
+use crate::app::App;
+use crate::bar::{icon_button, square};
+use crate::clock;
+use crate::model::{Group, ModelSelection, Status, Thread};
+use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
+
+/// Recently done starts this short, so that the groups below stay in view.
+const SHOWN_DONE: usize = 4;
+const HEAD: f32 = 36.0;
+const ROW: f32 = 56.0;
+const MORE: f32 = 34.0;
+
+fn look(group: Group) -> (Icon, Color32) {
+    match group {
+        Group::Done => (icons::CHECK, theme::SUCCESS),
+        Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::WARNING),
+        Group::Working => (icons::LOADER, theme::INFO),
+        Group::Archive => (icons::ARCHIVE, theme::VIOLET),
+    }
+}
+
+impl App {
+    /// The account and model a new thread starts with.
+    pub fn new_model(&self) -> ModelSelection {
+        let project = self.project_id().and_then(|id| self.shell.project(&id)?.default_model_selection.clone());
+        let usable = |choice: &ModelSelection| {
+            self.config.provider(&choice.instance_id).is_some_and(|provider| provider["enabled"] == true)
+        };
+        let latest = self.shell.threads.values().max_by_key(|thread| thread.created_at);
+        project.or_else(|| latest.map(|thread| thread.model_selection.clone())).filter(usable).unwrap_or_else(|| {
+            let first = self.config.providers.iter().find(|provider| provider["enabled"] == true);
+            let models = first.and_then(|provider| provider["models"].as_array());
+            let model =
+                models.and_then(|models| models.iter().find(|model| model["isDefault"] == true).or(models.first()));
+            let text = |value: Option<&str>| value.unwrap_or_default().to_owned();
+            ModelSelection {
+                instance_id: text(first.and_then(|provider| provider["instanceId"].as_str())),
+                model: text(model.and_then(|model| model["slug"].as_str())),
+                options: None,
+            }
+        })
+    }
+
+    pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
+        theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
+        let edge = Rect::from_min_max(pos2(area.right() - 1.0, area.top()), area.max);
+        ui.painter().rect_filled(edge, 0.0, tint(TEXT, 0.08));
+        let Some(project) = self.project_id() else { return };
+
+        let top = area.top();
+        icons::SEARCH.at(ui.painter(), pos2(16.0, top + 16.0), 16.0, ICON);
+        sm(MUTED).weight(500.0).at(ui.painter(), pos2(40.0, top + 14.5), "Search");
+        self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
+        if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
+            self.show_draft();
+        }
+
+        let foot = area.bottom() - 48.0;
+        for (left, name, icon) in [
+            (10.0, "Settings", icons::SETTINGS),
+            (46.0, "Usage", icons::CHART_NO_AXES_COLUMN),
+            (82.0, "Activity", icons::ACTIVITY),
+        ] {
+            icon_button(ui, square(left, foot + 10.0, 28.0), name, icon, 16.0, ICON);
+        }
+
+        let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
+            ui.add_space(6.0);
+            self.groups(ui, &project);
+            ui.add_space(8.0);
+        });
+    }
+
+    fn groups(&mut self, ui: &mut Ui, project: &str) {
+        let groups = Group::ALL.map(|group| {
+            let threads: Vec<Thread> = self.shell.in_group(project, group).into_iter().cloned().collect();
+            (group, threads)
+        });
+        if self.shell.loaded && groups.iter().all(|(_, threads)| threads.is_empty()) {
+            let text = format!("No threads in {} yet", self.project_name(project));
+            let text = xs(tint(MUTED, 0.6)).lay(ui.painter(), &text, 220.0);
+            let at = ui.next_widget_position() + vec2(127.5 - text.size().x / 2.0, 24.0);
+            ui.painter().galley(at, text, MUTED);
+            return;
+        }
+        for (group, threads) in groups {
+            self.group(ui, group, &threads);
+            ui.add_space(8.0);
+        }
+    }
+
+    fn group(&mut self, ui: &mut Ui, group: Group, threads: &[Thread]) {
+        let key = format!("{group:?}");
+        // Archive starts closed, so for it the note says that it was opened.
+        let noted = self.stored.collapsed.contains(&key);
+        let closed = noted != (group == Group::Archive);
+        let open = self.open.clone().unwrap_or_default();
+        let selected = threads.iter().any(|thread| thread.id == open);
+        let short = |place: usize, thread: &Thread| {
+            let first = group != Group::Done || self.all_done || place < SHOWN_DONE;
+            thread.id == open || (!closed && first)
+        };
+        let shown: Vec<_> =
+            threads.iter().enumerate().filter(|(place, thread)| short(*place, thread)).map(|(_, it)| it).collect();
+        let hidden = if group == Group::Done && !closed {
+            let brief = threads.iter().enumerate().filter(|(place, it)| *place < SHOWN_DONE || it.id == open).count();
+            threads.len() - brief
+        } else {
+            0
+        };
+        let rows = shown.len() as f32 * ROW;
+        let height = match (shown.is_empty(), hidden > 0) {
+            (_, true) => HEAD + rows + MORE,
+            (true, false) => HEAD + 4.0,
+            (false, false) => HEAD + rows + 4.0,
+        };
+        let (space, _) = ui.allocate_exact_size(vec2(255.0, height), Sense::hover());
+        let panel = Rect::from_min_size(space.min + vec2(8.0, 0.0), vec2(239.0, height));
+        let (icon, color) = look(group);
+        let painter = ui.painter().clone();
+        let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
+        theme::fill(&painter, panel, 12.0, tint(color, fill));
+        theme::outline(&painter, panel, 12.0, tint(color, line));
+
+        let head = Rect::from_min_size(panel.min + vec2(5.0, 3.0), vec2(229.0, 32.0));
+        let response = ui.interact(head, ui.scope_id().with(("group", &key)), Sense::click());
+        if response.hovered() {
+            theme::fill(&painter, head, 8.0, tint(color, 0.18));
+        }
+        icon.at(&painter, panel.min + vec2(15.0, 12.0), 14.0, color);
+        let weight = if selected { 600.0 } else { 500.0 };
+        let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 9.0), group.name());
+        let count = threads.len().to_string();
+        xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 11.0), &count);
+        let arrow = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+        let arrow = icon_button(ui, square(panel.left() + 206.0, panel.top() + 7.0, 24.0), &key, arrow, 14.0, MUTED);
+        if arrow.clicked() || response.double_clicked() {
+            if noted {
+                self.stored.collapsed.remove(&key);
+            } else {
+                self.stored.collapsed.insert(key);
+            }
+        } else if response.clicked()
+            && !selected
+            && let Some(first) = threads.first()
+        {
+            self.show_thread(&first.id);
+        }
+
+        for (place, thread) in shown.iter().enumerate() {
+            let top = panel.top() + HEAD + place as f32 * ROW;
+            let row = Rect::from_min_size(pos2(panel.left() + 5.0, top + 1.0), vec2(229.0, 54.0));
+            if ui.is_rect_visible(row) {
+                self.row(ui, row, thread, color, thread.id == open);
+            }
+        }
+        if hidden > 0 {
+            let top = panel.top() + HEAD + rows + 1.0;
+            let more = Rect::from_min_size(pos2(panel.left() + 5.0, top), vec2(229.0, 28.0));
+            let response = ui.interact(more, ui.scope_id().with("more"), Sense::click());
+            let hovered = response.hovered();
+            if hovered {
+                theme::fill(&painter, more, 8.0, tint(color, 0.18));
+            }
+            let text = if self.all_done { "Show less".into() } else { format!("Show {hidden} more") };
+            xs(if hovered { TEXT } else { MUTED }).at(&painter, more.min + vec2(10.0, 6.0), &text);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.all_done = !self.all_done;
+            }
+        }
+    }
+
+    fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, color: Color32, open: bool) {
+        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click());
+        let hovered = response.hovered();
+        let painter = ui.painter().clone();
+        if open {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.35));
+            theme::outline(&painter, rect, 6.0, tint(color, 0.8));
+        } else if hovered {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.18));
+        }
+        let status = thread.status();
+        let unread = thread.is_unread() && !open;
+        let busy = matches!(status, Status::Preparing | Status::Working | Status::Waiting);
+        let weight = if open {
+            600.0
+        } else if busy {
+            400.0
+        } else {
+            500.0
+        };
+        let width = if unread || hovered { 195.0 } else { 209.0 };
+        let width = if hovered && !busy { width - 50.0 } else { width };
+        sm(TEXT).weight(weight).within(&painter, rect.min + vec2(10.0, 8.0), &thread.title, width);
+        if hovered && !busy {
+            self.row_action(ui, rect, thread);
+        } else if unread {
+            painter.circle_filled(rect.min + vec2(215.0, 18.0), 4.0, color);
+        }
+
+        let mut x = rect.left() + 10.0;
+        let line = rect.top() + 30.0;
+        let account = self.config.account_name(&thread.provider_instance_id);
+        x += xs(MUTED).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
+        x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
+        self.row_status(&painter, pos2(x, line), thread, status);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            self.show_thread(&thread.id);
+        }
+    }
+
+    fn row_status(&self, painter: &egui::Painter, at: egui::Pos2, thread: &Thread, status: Status) {
+        let center = at + vec2(7.0, 8.0);
+        let round = |color: Color32, sign: &str| {
+            painter.circle_filled(center, 6.4, color);
+            let sign = xs(theme::SURFACE).size(10.0, 10.0).weight(800.0).lay(painter, sign, 20.0);
+            painter.galley(center - sign.size() / 2.0, sign, theme::SURFACE);
+        };
+        let since = thread.activity_run_started_at.or(thread.latest_run_started_at);
+        let (text, color) = match status {
+            Status::Ready => {
+                xs(MUTED).at(painter, at, &clock::ago(thread.active_at(), self.now));
+                return;
+            }
+            Status::Approval => {
+                icons::SHIELD_ALERT.draw(painter, center, 14.0, theme::WARNING_TEXT);
+                ("Approval".to_owned(), theme::WARNING_TEXT)
+            }
+            Status::Input | Status::Action => {
+                round(theme::WARNING, "?");
+                (if status == Status::Input { "Input" } else { "Action" }.to_owned(), theme::WARNING)
+            }
+            Status::Request => {
+                round(theme::WARNING, "?");
+                ("Request".to_owned(), theme::WARNING)
+            }
+            Status::Failed => {
+                round(theme::ERROR_TEXT, "!");
+                ("Failed".to_owned(), theme::ERROR_TEXT)
+            }
+            Status::Limited => {
+                icons::CLOCK.draw(painter, center, 14.0, theme::WARNING_TEXT);
+                ("Limited".to_owned(), theme::WARNING_TEXT)
+            }
+            Status::Waiting => {
+                icons::CLOCK.draw(painter, center, 14.0, MUTED);
+                ("Waiting".to_owned(), MUTED)
+            }
+            Status::Preparing | Status::Working => {
+                icons::CIRCLE_DASHED.draw(painter, center, 14.0, theme::INFO_TEXT);
+                let name = if status == Status::Working { "Working" } else { "Preparing" };
+                let since = since.map(|since| format!(" {}", clock::running(since, self.now)));
+                (format!("{name}{}", since.unwrap_or_default()), theme::INFO_TEXT)
+            }
+        };
+        xs(color).weight(500.0).at(painter, at + vec2(18.0, 0.0), &text);
+    }
+
+    /// Done with a thread moves it to Archive, and Unsettle brings it back.
+    fn row_action(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread) {
+        let settled = thread.settled_at.is_some();
+        let (icon, name) = if settled { (icons::UNDO_2, "Unsettle") } else { (icons::CHECK, "Settle") };
+        let text = xs(MUTED).lay(ui.painter(), name, 80.0);
+        let size = vec2(text.size().x + 18.0 + 12.0, 20.0);
+        let place = Rect::from_min_size(pos2(rect.right() - 6.0 - size.x, rect.top() + 8.0), size);
+        let response = ui.interact(place, ui.scope_id().with(("settle", &thread.id)), Sense::click());
+        let color = if response.hovered() { TEXT } else { MUTED };
+        icon.at(ui.painter(), place.min + vec2(6.0, 3.0), 14.0, color);
+        xs(color).at(ui.painter(), place.min + vec2(24.0, 2.0), name);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.set_settled(&thread.id, !settled);
+        }
+    }
+
+    pub fn set_settled(&mut self, thread: &str, settled: bool) {
+        let command = if settled {
+            serde_json::json!({ "type": "thread.settle", "threadId": thread })
+        } else {
+            serde_json::json!({ "type": "thread.unsettle", "threadId": thread, "reason": "user" })
+        };
+        self.command("The thread could not be moved", command);
+    }
+}

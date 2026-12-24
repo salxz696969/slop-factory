@@ -1,0 +1,78 @@
+//! What the window remembers between two starts. The web app keeps the same in the browser.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stored {
+    /// The session with each server, by its address. Whoever reads this can use the server.
+    pub sessions: BTreeMap<String, String>,
+    /// The projects with a tab, in order. The laptop's tab is always there.
+    pub tabs: Vec<String>,
+    pub active: Option<String>,
+    /// The thread each tab last showed.
+    pub open: BTreeMap<String, String>,
+    pub collapsed: BTreeSet<String>,
+    pub sidebar_hidden: bool,
+    /// Text that was typed and not sent, by thread.
+    pub drafts: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub file: PathBuf,
+    #[serde(skip)]
+    written: String,
+}
+
+impl Stored {
+    pub fn read(folder: &Path) -> Self {
+        let file = folder.join("window.json");
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let stored: Stored = serde_json::from_str(&text).unwrap_or_default();
+        Stored { file, written: text, ..stored }
+    }
+
+    /// Writes the file if something changed. A failure costs only what the window remembers.
+    pub fn save(&mut self) {
+        let Ok(text) = serde_json::to_string_pretty(self) else { return };
+        if text == self.written {
+            return;
+        }
+        if let Err(error) = replace(&self.file, &text) {
+            eprintln!("The state of the window was not saved: {error}");
+        }
+        self.written = text;
+    }
+}
+
+fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("new");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&new)?.write_all(text.as_bytes())?;
+    std::fs::rename(new, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_comes_back_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("slop-factory-stored-{}", std::process::id()));
+        let mut stored = Stored::read(&folder);
+        stored.tabs = vec!["a".into()];
+        stored.drafts.insert("t".into(), "ខ្មែរ".into());
+        stored.save();
+        let again = Stored::read(&folder);
+        assert_eq!(again.tabs, ["a"]);
+        assert_eq!(again.drafts["t"], "ខ្មែរ");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

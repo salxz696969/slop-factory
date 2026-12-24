@@ -1,0 +1,451 @@
+//! The state of the window, and what connects its parts to the server.
+
+use crate::client::{self, Client, Event};
+use crate::model::{Conversation, ModelSelection, Shell, Thread};
+use crate::stored::Stored;
+use crate::{Options, clock, theme};
+use eframe::egui::{self, Rect, Ui, pos2};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::mpsc;
+
+pub const BAR: f32 = 46.0;
+pub const SIDEBAR: f32 = 256.0;
+pub const HEADER: f32 = 52.0;
+pub const FOOTER: f32 = 34.0;
+
+/// What an answer of the server is about.
+pub enum Topic {
+    Shell,
+    Config,
+    Laptop,
+    Host,
+    Thread(String),
+    /// Something the person did. A failure must be said.
+    Action(&'static str),
+}
+
+/// The part of the server's configuration that the screens use.
+#[derive(Default)]
+pub struct Config {
+    pub providers: Vec<Value>,
+    pub settings: Value,
+}
+
+impl Config {
+    pub fn provider(&self, instance: &str) -> Option<&Value> {
+        self.providers.iter().find(|provider| provider["instanceId"] == instance)
+    }
+
+    pub fn account_name(&self, instance: &str) -> String {
+        let name = self.provider(instance).and_then(|provider| provider["displayName"].as_str());
+        name.unwrap_or(instance).to_owned()
+    }
+}
+
+/// How full and busy the computer is.
+#[derive(Default, Clone, Copy)]
+pub struct Host {
+    pub free: f64,
+    pub total: f64,
+    pub cpu: Option<f64>,
+}
+
+pub enum Page {
+    /// Nothing is known yet, or the person must sign in.
+    SignIn {
+        link: String,
+        problem: Option<String>,
+        answer: Option<mpsc::Receiver<Result<String, String>>>,
+    },
+    Main,
+}
+
+pub struct App {
+    pub ctx: egui::Context,
+    pub address: String,
+    pub page: Page,
+    pub client: Option<Client>,
+    pub connected: bool,
+    topics: HashMap<u64, Topic>,
+    pub shell: Shell,
+    pub config: Config,
+    pub host: Host,
+    host_asked: i64,
+    /// The project of the tab "My laptop".
+    pub laptop: Option<String>,
+    /// The open thread, with the stream it comes from.
+    pub open: Option<String>,
+    stream: Option<u64>,
+    pub conversation: Conversation,
+    pub all_done: bool,
+    pub notice: Option<(String, i64)>,
+    pub stored: Stored,
+    pub now: i64,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, options: &Options) -> Self {
+        theme::install(ctx);
+        let stored = Stored::read(&options.state_dir);
+        let (address, link) = match client::read_link(&options.server) {
+            Some((address, _)) => (address, options.server.clone()),
+            None => (options.server.clone(), String::new()),
+        };
+        let mut app = App {
+            ctx: ctx.clone(),
+            address,
+            page: Page::SignIn { link, problem: None, answer: None },
+            client: None,
+            connected: false,
+            topics: HashMap::new(),
+            shell: Shell::default(),
+            config: Config::default(),
+            host: Host::default(),
+            host_asked: 0,
+            laptop: None,
+            open: None,
+            stream: None,
+            conversation: Conversation::default(),
+            all_done: false,
+            notice: None,
+            stored,
+            now: clock::now(),
+        };
+        if client::read_link(&options.server).is_some() {
+            app.sign_in();
+        } else if let Some(cookie) = app.stored.sessions.get(&app.address).cloned() {
+            app.connect(cookie);
+        }
+        app
+    }
+
+    fn connect(&mut self, cookie: String) {
+        let ctx = self.ctx.clone();
+        self.client = Some(Client::start(&self.address, cookie, move || ctx.request_repaint()));
+        self.page = Page::Main;
+    }
+
+    fn sign_in(&mut self) {
+        let Page::SignIn { link, problem, answer } = &mut self.page else { return };
+        let Some((address, code)) = client::read_link(link) else {
+            *problem = Some("Paste the whole pairing link, such as http://127.0.0.1:13773/pair#token=…".into());
+            return;
+        };
+        let (send, receive) = mpsc::channel();
+        (*problem, *answer) = (None, Some(receive));
+        self.address.clone_from(&address);
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(client::sign_in(&address, &code));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn ask(&mut self, tag: &'static str, payload: Value, topic: Topic) -> Option<u64> {
+        let id = self.client.as_ref()?.request(tag, payload);
+        self.topics.insert(id, topic);
+        Some(id)
+    }
+
+    /// Changes something about a thread. The server answers with an event that all windows get.
+    pub fn command(&mut self, what: &'static str, mut command: Value) {
+        command["commandId"] = new_id().into();
+        self.ask("orchestration.dispatchCommand", command, Topic::Action(what));
+    }
+
+    pub fn say(&mut self, notice: impl Into<String>) {
+        self.notice = Some((notice.into(), self.now));
+    }
+
+    fn listen(&mut self) {
+        while let Some(event) = self.client.as_ref().and_then(|client| client.events.try_recv().ok()) {
+            match event {
+                Event::Up => self.start(),
+                Event::Down => self.connected = false,
+                Event::SignedOut => {
+                    self.client = None;
+                    self.connected = false;
+                    self.stored.sessions.remove(&self.address);
+                    let problem = Some("You are signed out. Make a new pairing link and paste it here.".into());
+                    self.page = Page::SignIn { link: String::new(), problem, answer: None };
+                }
+                Event::Values(id, values) => self.hear(id, values),
+                Event::Done(id, outcome) => self.finish(id, outcome),
+            }
+        }
+    }
+
+    /// A new connection knows nothing of the old one, so everything is asked for again.
+    fn start(&mut self) {
+        self.connected = true;
+        self.topics.clear();
+        self.stream = None;
+        self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
+        self.ask("subscribeServerConfig", json!({}), Topic::Config);
+        self.ask("projects.ensureScratch", json!({}), Topic::Laptop);
+        self.host_asked = 0;
+        self.follow();
+    }
+
+    fn follow(&mut self) {
+        if let (Some(old), Some(client)) = (self.stream.take(), &self.client) {
+            client.cancel(old);
+            self.topics.remove(&old);
+        }
+        if let Some(thread) = self.open.clone() {
+            let payload = json!({ "threadId": thread, "acceptBoundedSnapshot": true, "acceptTextDeltas": true });
+            self.stream = self.ask("orchestration.subscribeThread", payload, Topic::Thread(thread));
+        }
+    }
+
+    fn hear(&mut self, id: u64, values: Vec<Value>) {
+        match self.topics.get(&id) {
+            Some(Topic::Shell) => {
+                values.into_iter().for_each(|value| self.shell.apply(value));
+                self.settle_tabs();
+            }
+            Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
+            Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
+                let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
+                if !fits {
+                    self.follow();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn configure(&mut self, mut value: Value) {
+        match value["type"].as_str() {
+            Some("snapshot") => {
+                let config = &mut value["config"];
+                self.config.settings = config["settings"].take();
+                if let Value::Array(providers) = config["providers"].take() {
+                    self.config.providers = providers;
+                }
+            }
+            Some("settingsUpdated") => self.config.settings = value["payload"]["settings"].take(),
+            Some("providerStatuses" | "providersUpdated") => {
+                if let Value::Array(providers) = value["payload"]["providers"].take() {
+                    self.config.providers = providers;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish(&mut self, id: u64, outcome: Result<Value, String>) {
+        match (self.topics.remove(&id), outcome) {
+            (Some(Topic::Laptop), Ok(answer)) => {
+                self.laptop = answer["projectId"].as_str().map(str::to_owned);
+                self.settle_tabs();
+            }
+            (Some(Topic::Host), Ok(answer)) => {
+                self.host = Host {
+                    free: answer["availableMemoryBytes"].as_f64().unwrap_or(0.0),
+                    total: answer["totalMemoryBytes"].as_f64().unwrap_or(0.0),
+                    cpu: answer["cpuUtilization"].as_f64(),
+                };
+            }
+            (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
+            (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
+                self.stream = None;
+                self.say(problem);
+            }
+            _ => {}
+        }
+    }
+
+    /// Tabs of projects that are gone close, and the first list opens what was open last time.
+    fn settle_tabs(&mut self) {
+        if !self.shell.loaded {
+            return;
+        }
+        let laptop = self.laptop.clone();
+        let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
+        self.stored.tabs.retain(known);
+        let tabs = &self.stored.tabs;
+        if self.stored.active.as_ref().is_some_and(|active| !tabs.contains(active)) {
+            self.stored.active = None;
+        }
+        if self.open.is_none()
+            && let Some(project) = self.project_id()
+            && let Some(thread) = self.stored.open.get(&project).cloned()
+            && self.shell.threads.contains_key(&thread)
+        {
+            self.show_thread(&thread);
+        }
+    }
+
+    /// The project on screen: that of the active tab, or the laptop's.
+    pub fn project_id(&self) -> Option<String> {
+        self.stored.active.clone().or_else(|| self.laptop.clone())
+    }
+
+    pub fn show_project(&mut self, project: Option<String>) {
+        if let Some(project) = &project
+            && !self.stored.tabs.contains(project)
+        {
+            self.stored.tabs.push(project.clone());
+        }
+        self.stored.active = project;
+        self.all_done = false;
+        let thread = self.project_id().and_then(|project| self.stored.open.get(&project).cloned());
+        match thread.filter(|thread| self.shell.threads.contains_key(thread)) {
+            Some(thread) => self.show_thread(&thread),
+            None => self.show_draft(),
+        }
+    }
+
+    pub fn show_thread(&mut self, id: &str) {
+        if self.open.as_deref() == Some(id) {
+            return;
+        }
+        self.open = Some(id.to_owned());
+        self.conversation = Conversation::default();
+        if let Some(thread) = self.shell.threads.get(id) {
+            self.stored.open.insert(thread.project_id.clone(), id.to_owned());
+        }
+        self.follow();
+        self.visit();
+    }
+
+    /// The page for a new thread.
+    pub fn show_draft(&mut self) {
+        self.open = None;
+        self.conversation = Conversation::default();
+        if let Some(project) = self.project_id() {
+            self.stored.open.remove(&project);
+        }
+        self.follow();
+    }
+
+    /// Tells the server that the person has seen the open thread up to its last reply.
+    fn visit(&mut self) {
+        let Some(thread) = self.open_thread() else { return };
+        let Some(done) = thread.latest_run_completed_at.filter(|_| thread.is_unread()) else { return };
+        let id = thread.id.clone();
+        let seen = chrono::DateTime::from_timestamp_millis(done).unwrap_or_default();
+        let seen = seen.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if let Some(thread) = self.shell.threads.get_mut(&id) {
+            thread.last_visited_at = Some(done);
+        }
+        let visit = json!({ "type": "thread.visit", "threadId": id, "visitedAt": seen, "opened": true });
+        self.command("The thread was not marked as read", visit);
+    }
+
+    pub fn open_thread(&self) -> Option<&Thread> {
+        self.shell.threads.get(self.open.as_ref()?)
+    }
+
+    fn keep_time(&mut self) {
+        self.now = clock::now();
+        if self.connected && self.now - self.host_asked > 5_000 {
+            self.host_asked = self.now;
+            self.ask("server.getHostResources", json!({}), Topic::Host);
+        }
+        if self.notice.as_ref().is_some_and(|(_, since)| self.now - since > 8_000) {
+            self.notice = None;
+        }
+        // Counters of running threads move each second; the rest can wait for the next look at the computer.
+        let counts = self.shell.threads.values().any(Thread::is_running);
+        let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
+        self.ctx.request_repaint_after(std::time::Duration::from_millis(wait as u64));
+        let focused = self.ctx.input(|input| input.focused);
+        if focused && self.open_thread().is_some_and(Thread::is_unread) {
+            self.visit();
+        }
+    }
+
+    fn sign_in_page(&mut self, ui: &mut Ui) {
+        if let Page::SignIn { problem, answer, .. } = &mut self.page
+            && let Some(outcome) = answer.as_ref().and_then(|answer| answer.try_recv().ok())
+        {
+            *answer = None;
+            match outcome {
+                Ok(cookie) => {
+                    self.stored.sessions.insert(self.address.clone(), cookie.clone());
+                    self.connect(cookie);
+                    return;
+                }
+                Err(text) => *problem = Some(text),
+            }
+        }
+        let area = ui.max_rect();
+        let left = area.center().x - 200.0;
+        let top = area.center().y - 90.0;
+        let painter = ui.painter().clone();
+        theme::sm(theme::TEXT).size(24.0, 32.0).at(&painter, pos2(left, top), "Connect to Slop Factory");
+        let hint = "Start the server and paste the pairing link that it prints.";
+        theme::sm(theme::MUTED).at(&painter, pos2(left, top + 40.0), hint);
+        let mut go = false;
+        if let Page::SignIn { link, problem, answer } = &mut self.page {
+            let field = Rect::from_min_size(pos2(left, top + 76.0), egui::vec2(400.0, 36.0));
+            theme::fill(&painter, field, 8.0, theme::CONTROL);
+            theme::outline(&painter, field, 8.0, theme::INPUT);
+            let edit = egui::TextEdit::singleline(link)
+                .frame(egui::Frame::NONE)
+                .hint_text("http://127.0.0.1:13773/pair#token=…");
+            let typed = ui.put(field.shrink2(egui::vec2(10.0, 8.0)), edit);
+            go = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if answer.is_some() {
+                theme::sm(theme::MUTED).at(&painter, pos2(left, top + 124.0), "Connecting…");
+            } else if let Some(problem) = problem {
+                let text = theme::sm(theme::ERROR_TEXT).wrap(&painter, problem, 400.0);
+                painter.galley(pos2(left, top + 124.0), text, theme::ERROR_TEXT);
+            }
+        }
+        if go {
+            self.sign_in();
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.listen();
+        self.keep_time();
+        let area = ui.max_rect();
+        theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
+        if matches!(self.page, Page::SignIn { .. }) {
+            self.sign_in_page(ui);
+            self.stored.save();
+            return;
+        }
+        let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
+        let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
+        let (left, main) = rest.split_left_right_at_x(area.left() + side);
+        let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
+        let (header, _content) = middle.split_top_bottom_at_y(middle.top() + HEADER);
+        self.project_bar(ui, top);
+        if side > 0.0 {
+            self.sidebar(ui, left);
+        }
+        self.header(ui, header);
+        self.footer(ui, bottom);
+        self.stored.save();
+    }
+}
+
+/// A random id in the form the server's own ids have.
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 16];
+    // Without random bytes from the system no id would be safe to use.
+    getrandom::fill(&mut bytes).expect("the system gives random bytes");
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// The model a thread or a new thread uses, in the words of the message box.
+pub fn model_name(config: &Config, choice: &ModelSelection) -> String {
+    let models = config.provider(&choice.instance_id).map(|provider| &provider["models"]);
+    let name = models
+        .and_then(Value::as_array)
+        .and_then(|models| models.iter().find(|model| model["slug"] == choice.model.as_str()))
+        .and_then(|model| model["name"].as_str())
+        .unwrap_or(&choice.model);
+    name.trim_start_matches("Claude ").trim_start_matches("GPT-").to_owned()
+}
