@@ -168,4 +168,6 @@ console are not there. The tests run in it as well: `cargo test --no-run --targe
 x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
 Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
 the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
-that opens `CONIN$` and `CONOUT$` for `cmd.exe`.
+that opens `CONIN$` and `CONOUT$` for `cmd.exe`. A server that is killed in the very moment in which
+it starts a program can leave that program behind, suspended and doing nothing: `process-wrap` makes it
+suspended and only then puts it in the job that ends with the server.
