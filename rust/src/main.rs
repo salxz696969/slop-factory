@@ -1,6 +1,7 @@
 //! A read-only server for the Slop Factory web app, written to compare with the original.
 
 mod auth;
+mod clock;
 mod config;
 mod db;
 mod files;
@@ -8,6 +9,7 @@ mod live;
 mod review;
 mod rpc;
 mod shell;
+mod terminal;
 mod thread;
 mod wire;
 
@@ -31,6 +33,7 @@ pub struct App {
     pub auth: Auth,
     pub identity: Identity,
     pub live: watch::Receiver<i64>,
+    pub terminals: terminal::Terminals,
 }
 
 impl App {
@@ -193,6 +196,18 @@ async fn missing(request: Request) -> Response {
     )
 }
 
+async fn stop_asked() {
+    #[cfg(unix)]
+    if let Ok(mut end) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = end.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn start() -> Result<(), Failure> {
     let options = options()?;
     let db = Db::open(&options.data_dir)?;
@@ -200,8 +215,10 @@ async fn start() -> Result<(), Failure> {
         auth: Auth::load(&options.data_dir, options.trusted_origins)?,
         identity: Identity::load(&db, &options.data_dir, options.port).await?,
         live: live::follow(&db)?,
+        terminals: terminal::Terminals::new(&options.data_dir)?,
         db,
     };
+    let terminals = app.terminals.clone();
     let routes = Router::new()
         .route("/.well-known/t3/environment", get(environment))
         .route("/api/auth/session", get(session))
@@ -217,10 +234,9 @@ async fn start() -> Result<(), Failure> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Listening on http://{address}");
     axum::serve(listener, routes)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_asked())
         .await?;
+    tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
 }
 
