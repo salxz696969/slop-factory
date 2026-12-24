@@ -1,0 +1,20 @@
+Slop Factory, Tauri trial for Windows (64 bit)
+
+Start "Slop Factory.exe". Keep everything of this folder together. It needs the WebView2 Runtime of
+Microsoft, which Windows 11 has.
+
+  --data-dir <folder>        Where everything is kept. Default: .slop-factory-tauri in your home folder
+  --port <number>            Default: 14173
+  --debug-port <number>      Remote debugging on 127.0.0.1, off by default. The app is on this port,
+                             the web pages of the browser panel are on the next one
+  --overlay picture|holes    What happens to a web page while a menu covers it: a still picture takes
+                             its place (default), or the page gets a hole where the menu is
+
+To try it with a copy of your threads, while the program is closed:
+
+  slop-factory-server.exe import %USERPROFILE%\.t3\dev %USERPROFILE%\.slop-factory-tauri\userdata
+
+The first folder is only read. The program refuses to work in a folder named .t3.
+Agents work with your real accounts and in your real project folders.
+
+If it does not start, look in server-errors.log in the data folder.
