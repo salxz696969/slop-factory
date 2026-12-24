@@ -20,8 +20,9 @@ exec unshare --mount --propagation private -- bash -c '
   set -eu
   [ -e "$REAL" ] && mount --bind "$WORK/agents/claude" "$REAL"
   mkdir -p "$WORK/empty" && mount --bind "$WORK/empty" /root/.claude
-  { cat /etc/hosts; for name in api.anthropic.com console.anthropic.com platform.claude.com claude.ai \
-      api.openai.com chatgpt.com auth.openai.com; do echo "0.0.0.0 $name"; done; } > "$WORK/hosts"
+  names="api.anthropic.com console.anthropic.com platform.claude.com claude.ai api.openai.com chatgpt.com auth.openai.com"
+  # The first line for a name wins, so the lines that are there already go.
+  { grep -vwF "$(tr " " "\n" <<< "$names")" /etc/hosts; for name in $names; do echo "0.0.0.0 $name"; done; } > "$WORK/hosts"
   mount --bind "$WORK/hosts" /etc/hosts
   room=(env -i HOME="$WORK/home" TERM=xterm LANG=C.UTF-8 DISPLAY="${DISPLAY:-}" SHELL=/bin/bash
     CARGO_HOME=/root/.cargo RUSTUP_HOME=/root/.rustup CARGO_NET_OFFLINE=true

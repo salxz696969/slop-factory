@@ -202,11 +202,6 @@ impl App {
                 xs(MUTED).within(&painter, pos2(left, y), notice, width);
                 y += 24.0;
             }
-            xs(MUTED).at(
-                &painter,
-                pos2(left, y + 8.0),
-                "Costs and tokens are not in this version. They are in the web app.",
-            );
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 48.0)), Sense::hover());
         });
         if again {

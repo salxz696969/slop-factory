@@ -23,6 +23,9 @@ pub struct Stored {
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
+    /// The part of the usage page and its number of days.
+    pub usage_tab: u8,
+    pub usage_days: u16,
     /// Changes stand side by side.
     pub split_changes: bool,
     /// Text that was typed and not sent, by thread.

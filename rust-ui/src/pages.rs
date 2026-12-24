@@ -5,6 +5,7 @@ use crate::bar::icon_button;
 use crate::composer::{brand, take_shortcut};
 use crate::log::Answer;
 use crate::palette::{SCRIM, idea_field, sheet_frame};
+use crate::spend::{Spend, TABS};
 use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -37,6 +38,7 @@ pub struct Pages {
     ideas: Option<Result<Vec<Value>, String>>,
     new_idea: String,
     account: Option<String>,
+    pub spend: Spend,
     /// Text of a setting while it is typed, by its account and name.
     typing: BTreeMap<String, String>,
 }
@@ -48,34 +50,39 @@ fn list_of(answer: Result<Value, String>, name: &str) -> Result<Vec<Value>, Stri
     })
 }
 
-/// Two words of which one is on, as the web app has them for a choice of two.
-pub fn pair(ui: &mut Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) -> bool {
-    let painter = ui.painter().clone();
-    let words = names.map(|name| sm(TEXT).weight(500.0).lay(&painter, name, 200.0));
-    let widths = words.each_ref().map(|words| words.size().x + 20.0);
-    let whole =
-        Rect::from_min_size(pos2(right - widths[0] - widths[1] - 6.0, top), vec2(widths[0] + widths[1] + 6.0, 28.0));
-    theme::fill(&painter, whole, 8.0, tint(rgb(0x2a2a3c), 0.4));
+/// Words of which one is on. Gives the place of another one that was chosen.
+pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Option<usize> {
+    let painter = ui.painter();
+    let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
+    let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
+    let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
+    theme::fill(painter, whole, 8.0, tint(rgb(0x2a2a3c), 0.4));
     let mut left = whole.left() + 2.0;
-    let before = *second;
+    let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
-        let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(widths[place], 24.0));
-        let on = (place == 1) == before;
-        if on {
-            theme::fill(&painter, rect, 6.0, tint(rgb(0x2b2b3c), 0.72));
+        let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(words.size().x + 22.0, 24.0));
+        if place == on {
+            theme::fill(painter, rect, 6.0, tint(rgb(0x2b2b3c), 0.72));
         }
-        let color = if on { TEXT } else { MUTED };
-        painter.galley_with_override_text_color(rect.min + vec2(10.0, 2.0), words, color);
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            *second = place == 1;
+        let color = if place == on || response.hovered() { TEXT } else { MUTED };
+        painter.galley_with_override_text_color(rect.min + vec2(11.0, 2.0), words, color);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && place != on {
+            chosen = Some(place);
         }
-        left += widths[place] + 2.0;
+        left = rect.right() + 2.0;
     }
-    *second != before
+    chosen
 }
 
-fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
+/// Two words of which one is on, as the web app has them for a choice of two.
+pub fn pair(ui: &Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) -> bool {
+    let chosen = segments(ui, right, top, &names, usize::from(*second));
+    *second ^= chosen.is_some();
+    chosen.is_some()
+}
+
+pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let rect = Rect::from_min_size(at, vec2(30.0, 18.0));
     let response = ui.interact(rect.expand(4.0), ui.scope_id().with(("switch", name)), Sense::click());
     theme::fill(ui.painter(), rect, 9.0, if on { PRIMARY } else { theme::INPUT });
@@ -89,7 +96,12 @@ impl App {
         self.sheet = Some(sheet);
         match sheet {
             Sheet::Activity => self.load_activity(),
-            Sheet::Usage => self.read_limits(false),
+            Sheet::Usage => {
+                self.read_limits(false);
+                if self.stored.usage_tab > 0 {
+                    self.read_spend(true, false);
+                }
+            }
             Sheet::Settings => {
                 self.ask("server.refreshProviders", json!({}), Topic::Quiet);
             }
@@ -154,7 +166,19 @@ impl App {
                         self.activity_page(ui, body);
                     }
                 }
-                Sheet::Usage => self.usage_page(ui, body),
+                Sheet::Usage => {
+                    let on = usize::from(self.stored.usage_tab).min(2);
+                    if let Some(tab) = segments(ui, cross.left() - 8.0, rect.top() + 9.5, &TABS, on) {
+                        self.stored.usage_tab = tab as u8;
+                        if on == 0 {
+                            self.read_spend(true, false);
+                        }
+                    }
+                    match on {
+                        0 => self.usage_page(ui, body),
+                        tab => self.spend_page(ui, body, tab == 1),
+                    }
+                }
             }
         });
         if close || (shown.backdrop_response.clicked() && !busy) {
@@ -374,7 +398,11 @@ impl App {
 
     fn change_account(&mut self, id: &str, change: impl FnOnce(&mut Value)) {
         let driver = self.config.provider(id).and_then(|it| it["driver"].as_str()).unwrap_or(id).to_owned();
-        let mut instance = self.instance(id, &driver);
+        self.change_account_of(id, &driver, change);
+    }
+
+    pub fn change_account_of(&mut self, id: &str, driver: &str, change: impl FnOnce(&mut Value)) {
+        let mut instance = self.instance(id, driver);
         change(&mut instance);
         let mutation = json!({ "operation": "upsert", "instanceId": id, "instance": instance });
         let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });

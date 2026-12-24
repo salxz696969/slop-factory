@@ -58,6 +58,13 @@ pub enum Topic {
     /// The folders inside a path, for a new project.
     Folders(String),
     NewProject(String),
+    /// Costs and tokens: the number of the question, its days and their names, and whether to ask again.
+    Spend {
+        asked: u64,
+        days: u16,
+        periods: Vec<String>,
+        again: bool,
+    },
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -529,6 +536,9 @@ impl App {
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
             (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
+            (Some(Topic::Spend { asked, days, periods, again }), outcome) => {
+                self.hear_spend(asked, days, periods, again, outcome);
+            }
             (Some(Topic::Commits), outcome) => self.hear_commits(outcome),
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),

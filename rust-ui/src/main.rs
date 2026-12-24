@@ -32,6 +32,7 @@ mod review;
 mod search;
 mod side;
 mod sidebar;
+mod spend;
 mod status;
 mod stored;
 mod terminal;

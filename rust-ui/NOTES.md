@@ -113,7 +113,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show name, program, home folder and arguments of each account. No signing in or out, no new
   accounts, no list of models, no shortcuts.
-- The usage page has limits, no costs and tokens.
+- Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
+  the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - No icon chooser for a project, only its color. No "Copy link" of a thread.
 - No in-app browser: its tab says so.
@@ -167,9 +168,9 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 22:35 UTC: a second session takes, from the list above, **costs and tokens on the usage
-page**, and after that the mouse in terminals. Please leave these to it. Done there: terminals side by side
-(`panes.rs`), and windows that come back at the next start. It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
+25 December, from 22:35 UTC: a second session takes, from the list above, **the mouse in terminals**, and
+after that signing in and out in the settings. Please leave these to it. Done there: costs and tokens on the
+usage page (`spend.rs`), terminals side by side (`panes.rs`), and windows that come back at the next start. It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
 time a thread is opened.
 
 ## Next
