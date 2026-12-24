@@ -1,6 +1,6 @@
 // Terminals: type, split, another one, a lot of text, resize, close, and after a reload.
 export default async ({ look, page, openThread, sleep }) => {
-  await openThread("give an error");
+  await openThread("ask a question");
   const type = async (text) => {
     await page.keyboard.type(`${text}\n`);
     await sleep(700);

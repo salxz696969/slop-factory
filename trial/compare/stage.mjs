@@ -315,11 +315,48 @@ async function makeSeed() {
   return seed;
 }
 
+/** Moves everything that happened in a thread some days back. */
+function makeOld(data, title, days) {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+  const thread = db
+    .prepare("SELECT thread_id AS id FROM orchestration_v2_projection_threads WHERE title = ?")
+    .get(title);
+  if (!thread) throw new Error(`no thread "${title}" in the made-up data`);
+  const earlier = (text) =>
+    text.replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (time) =>
+      new Date(Date.parse(time) - days * 86_400_000).toISOString(),
+    );
+  const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all();
+  for (const { name } of triggers) db.exec(`DROP TRIGGER "${name}"`);
+  for (const { name, key } of db
+    .prepare(
+      "SELECT m.name, c.name AS key FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name IN ('thread_id', 'stream_id') WHERE m.type = 'table'",
+    )
+    .all()) {
+    for (const { name: column } of db
+      .prepare(`SELECT name FROM pragma_table_info('${name}')`)
+      .all()) {
+      const values = db
+        .prepare(`SELECT DISTINCT "${column}" AS value FROM "${name}" WHERE "${key}" = ?`)
+        .all(thread.id);
+      for (const { value } of values)
+        if (typeof value === "string" && earlier(value) !== value)
+          db.prepare(
+            `UPDATE "${name}" SET "${column}" = ? WHERE "${key}" = ? AND "${column}" = ?`,
+          ).run(earlier(value), thread.id, value);
+    }
+  }
+  for (const { sql } of triggers) db.exec(sql);
+  db.close();
+}
+
 /** A copy of the seed for one side, with every path in its database changed to that side's. */
 function copySeed(seed, side) {
   const folder = NodePath.join(root, side);
   NodeFS.rmSync(folder, { recursive: true, force: true });
   NodeFS.cpSync(seed, folder, { recursive: true });
+  makeOld(folders(side).data, "give an error", 10);
+  makeOld(folders(side).data, "make a todo", 45);
   if (side === "ts") return;
   const db = new NodeSqlite.DatabaseSync(NodePath.join(folders(side).data, "statev2.sqlite"));
   const from = NodePath.join(root, "ts") + NodePath.sep;
