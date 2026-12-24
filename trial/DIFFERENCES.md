@@ -10,23 +10,15 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Serious
 
-#### 1. Going back to an earlier message does not work
+#### 1. An agent that takes over does not know what was done before
 
-- **Steps:** click the pencil "Edit from here" under one of your messages, then "Revert and keep changes". For "Revert files too", do it in a thread with its own worktree.
-- **Today:** the message and everything after it disappear, and its text is back in the message box. With "Revert files too", a file that the agent made is gone too. The next message goes on from there.
-- **Rust:** "The Rust server does not do this yet: checkpoint.rollback." The messages and the file stay, so what you type next is added at the end, and the agent still remembers what you wanted to take back.
-- **Where:** `rust/src/core/commands.rs` has no `checkpoint.rollback`. The part for the files is ready (`go_back` in `extra/checkpoints/service.rs`, see `EXTRA-NOTES.md`); the agent must take back its conversation first.
-- **Check:** `19-edit`.
-
-#### 2. An agent that takes over does not know what was done before
-
-- **Steps:** let Codex use tools, choose Claude in the same thread, send another message. The same happens after a fork, and when Claude no longer has its conversation.
+- **Steps:** let Codex use tools, choose Claude in the same thread, send another message. The same happens after a fork, after "Edit from here", and when Claude no longer has its conversation.
 - **Today:** the thread shows a line "Context handoff 6 Luna → Sonnet 5.6". The new agent gets the messages, **the commands with their output and the changed files**, and is told how to read more. Back at the first agent, only what it missed is sent.
-- **Rust:** no line in the thread. The new agent gets only the messages, so it does not know which commands ran or which files changed. Back at the first agent, the old messages are sent again.
+- **Rust:** no line in the thread. The new agent gets only the messages, so it does not know which commands ran or which files changed. Back at the first agent, the old messages are sent again. After "Edit from here" the original simply goes on in the same conversation of Claude up to that point, while Rust starts a new one and sends the earlier messages as text.
 - **Where:** `prompt::earlier` in `rust/src/core/prompt.rs`; the original is `ContextHandoffService.ts`, with the tables `context_handoffs` and `context_transfers` and an entry `handoff` in the thread.
-- **Check:** `18-switch-agent`, `13-lost`, `08-fork`.
+- **Check:** `18-switch-agent`, `13-lost`, `08-fork`, `19-edit`.
 
-#### 3. The in-app browser is off
+#### 2. The in-app browser is off
 
 - **Steps:** Ctrl+Alt+B.
 - **Today:** "Browser" and "Open browser in a profile" can be clicked. A PDF in the file viewer has "Open file in preview browser".
@@ -36,23 +28,23 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Medium
 
-#### 4. A fork is a new conversation for the agent
+#### 3. A fork is a new conversation for the agent
 
 - **Steps:** "Fork from this response" under a reply of Codex, then send a message.
 - **Today:** Codex itself is asked to copy its conversation (`thread/fork`), so the copy knows everything. Only when that fails, the thread says so and the messages are handed over. A model then also makes a title for the copy.
-- **Rust:** the copy is never asked for, so it always gets only the messages (number 2). The title stays "… fork". The circle with the used context is missing until the first answer, also in a side chat.
+- **Rust:** the copy is never asked for, so it always gets only the messages (number 1). The title stays "… fork". The circle with the used context is missing until the first answer, also in a side chat.
 - **Where:** nothing in `rust/src` uses `thread/fork`, nor `forkSession` of Claude.
 - **Not seen:** the stand-in of Codex cannot copy a conversation, so only the way without it was compared.
 - **Check:** `08-fork`.
 
-#### 5. No plan limits
+#### 4. No plan limits
 
 - **Steps:** look at the right end of the bar at the bottom, then at the Usage page.
 - **Today:** the limits of the account in use, or "Codex: No limits reported." and "Claude: This account has no subscription limits."
 - **Rust:** the bar is empty, and Usage says "None of your agents reports a plan limit."
 - **Where:** `rust/src/core/providers.rs`: the accounts have no `usageLimits`, and `server.refreshProviders` ignores `usageLimitsCommand`.
 
-#### 6. Signing in and out is missing in Settings
+#### 5. Signing in and out is missing in Settings
 
 - **Steps:** Settings, an account.
 - **Today:** "Signed in as", "Sign-in method", "Change account" and "Sign out".
@@ -60,22 +52,22 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** `core/providers.rs` (`canAuthenticate`), and the methods `provider.auth.*`.
 - **Check:** `12-settings`.
 
-#### 7. Less in the "/" menu
+#### 6. Less in the "/" menu
 
 - **Steps:** type `/` in the message box.
 - **Today:** also `/secret`, `/goal`, `/feedback` and `/usage-limits`.
 - **Rust:** these four are missing.
-- **Where:** the `secrets.*` methods, what an account says it can do, and number 5.
+- **Where:** the `secrets.*` methods, what an account says it can do, and number 4.
 - **Check:** `15-composer`.
 
-#### 8. No microphone, no secrets
+#### 7. No microphone, no secrets
 
 - **Steps:** look at the message box.
 - **Today:** a microphone, and "Attach files or a secret" behind the paper clip.
 - **Rust:** no microphone, and only "Attach files".
 - **Where:** capabilities `voiceTranscription` and `cloudVoiceTranscription`, and the `secrets.*` methods.
 
-#### 9. The branch of a new worktree gets no name
+#### 8. The branch of a new worktree gets no name
 
 - **Steps:** choose "New worktree" under the message box and send a message.
 - **Today:** a model makes a name for the branch, as it does for the title. When that fails, the thread says "Could not rename the worktree branch, so it stays t3/…".
@@ -84,7 +76,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Not seen:** the stand-ins only make titles, so a made branch name was not compared.
 - **Check:** `16-worktree`.
 
-#### 10. Finding files is stricter
+#### 9. Finding files is stricter
 
 - **Steps:** type `@cart` in the message box, or press Ctrl+P and type `cart`.
 - **Today:** `cart.ts` first, then names that only look a little like it (`new-name.ts`, `standin.txt`, `checkout.ts`, …).
@@ -92,7 +84,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** `rust/src/search.rs`; the original also allows typing mistakes (`WorkspaceSearchIndex.ts`).
 - **Check:** `11-files`, `15-composer`.
 
-#### 11. Archived threads stand in the command palette
+#### 10. Archived threads stand in the command palette
 
 - **Steps:** Ctrl+Shift+P, and look below the commands, where the threads are.
 - **Today:** threads that went to the Archive days ago are not there. Typing finds them.
@@ -101,7 +93,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** the capability `shellOlderSettled`, the option `omitOlderSettled` of `orchestration.subscribeShell`, and the method `orchestration.getOlderSettledThreads`.
 - **Check:** `02-lists`.
 
-#### 12. No warning when the computer has too much to do
+#### 11. No warning when the computer has too much to do
 
 - **Steps:** keep every core of the processor busy for a while, for example with a large build.
 - **Today:** an orange triangle at the bottom of the thread list, "… is overloaded". It also warns about memory, a slow disk and a full disk, and lists the threads that use the most.
@@ -109,7 +101,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** the capability `hostPressure`, the message `hostPressureUpdated` in `subscribeServerConfig`, and `HostResources.ts`. `server.getHostResources` also leaves out the free space of the disks.
 - **Check:** any run of all steps in the cloud, because it keeps the processor busy.
 
-#### 13. After an error the thread stops 32 pixels before its end
+#### 12. After an error the thread stops 32 pixels before its end
 
 - **Steps:** in a thread that is longer than the window, send a message that ends in an error (with the stand-ins "give an error" for Codex, "please die" for Claude).
 - **Today:** the thread is at its end.
@@ -117,13 +109,13 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** not found. The app is the same, so the order or the number of the updates at the end of a failed run must differ (`core/runs.rs`, `thread.rs`).
 - **Check:** `05-codex` ("pixels to the end"), `04-claude`.
 
-#### 14. Two entries are missing from menus
+#### 13. Two entries are missing from menus
 
 - **"Move to project…"** in the thread menu (capability `threadWorkspaceMoves`, method `threads.moveWorkspace`).
 - **"New project"**, "Start a new Git repository from a name", in the command palette and behind the + next to the project tabs (`projects.createNew`).
 - **Check:** `02-lists`.
 
-#### 15. Advice to update Codex is missing
+#### 14. Advice to update Codex is missing
 
 - **Steps:** open the model picker with a Codex that is too old for the newest model.
 - **Today:** "Update the Codex CLI to v0.177.3 or newer to use GPT-6.3 Astra.", with a button "Provider settings". GPT-6 Sol is behind "Show more".
@@ -133,18 +125,18 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Small
 
-16. **The panel for changes follows the folder by itself.** A new file shows up within a second in Rust. Today's app showed nothing new for 16 seconds, until you refresh. Nicer, but it is another behaviour, and it costs Rust a look at the folder every 3 seconds, which counts in the measurements (`11-live-changes`).
-17. **The number of changed files** counts a renamed file once (5 instead of 6), and counts the lines of new files too (5 added instead of 2). Seen in the data only.
-18. **A picture reaches Codex as the path of a file,** where the original sends the picture itself (`localImage` instead of `image`, `09-attachments`). The real Codex should read both. Try it on the laptop.
-19. **After the server was stopped during a reply,** the original also keeps the state of the files at the end of the reply that was cut off (checkpoint 1 without a run number). Rust skips it, and the next one names it as its parent although it is not there. The changes of the next turn could then be missing or too many (`core/recovery.rs`, `extra/checkpoints/service.rs`, `13-restart`).
-20. **`GET /api/orchestration/threads/…/bounded` gives 404.** The app asks it first for a thread that was just started, and then falls back to the socket, so nobody sees it.
-21. **Stored records nobody sees:** almost no `provider-session.updated` events; the column `parent_checkpoint_id` is filled where the original leaves it empty (the text beside it is the same); `provider_threads` misses `nativeMetadata.claudeAttachmentBudget`, and has `contextUsage`, `goal` and `pendingBackgroundTasks` where the original has nothing; a queued message keeps `runs.explicitQueue` after it ran; a Claude reply that ended early still names a model; `search_text` is filled for each message with a link, where the original fills it only when the words of the link are written in code (searching finds the same); while a reply comes in, its text so far is stored more often as `message.updated`; when another agent takes over, the first one stays "ready" where the original has it "stopped"; deleting a thread stores `thread.deleted` twice and clears its records at once, where the original still had them a second later.
-22. **At its start** the original also prints a QR code, the address, the code alone and a link for the phone app. Rust prints only `pairingUrl:`.
-23. **Commit, push and pull,** which no button of this app uses. The results are the same. Rust does not pass on what Git's hooks print, and when the other side has newer commits it shows Git's own long answer instead of "The remote has commits this branch doesn't have. Pull or rebase, then push again." (`26-git-calls`).
+15. **The panel for changes follows the folder by itself.** A new file shows up within a second in Rust. Today's app showed nothing new for 16 seconds, until you refresh. Nicer, but it is another behaviour, and it costs Rust a look at the folder every 3 seconds, which counts in the measurements (`11-live-changes`).
+16. **The number of changed files** counts a renamed file once (5 instead of 6), and counts the lines of new files too (5 added instead of 2). Seen in the data only.
+17. **A picture reaches Codex as the path of a file,** where the original sends the picture itself (`localImage` instead of `image`, `09-attachments`). The real Codex should read both. Try it on the laptop.
+18. **After the server was stopped during a reply,** the original also keeps the state of the files at the end of the reply that was cut off (checkpoint 1 without a run number). Rust skips it, and the next one names it as its parent although it is not there. The changes of the next turn could then be missing or too many (`core/recovery.rs`, `extra/checkpoints/service.rs`, `13-restart`).
+19. **`GET /api/orchestration/threads/…/bounded` gives 404.** The app asks it first for a thread that was just started, and then falls back to the socket, so nobody sees it.
+20. **Stored records nobody sees:** almost no `provider-session.updated` events; the column `parent_checkpoint_id` is filled where the original leaves it empty (the text beside it is the same); `provider_threads` misses `nativeMetadata.claudeAttachmentBudget`, and has `contextUsage`, `goal` and `pendingBackgroundTasks` where the original has nothing; a queued message keeps `runs.explicitQueue` after it ran; a Claude reply that ended early still names a model; `search_text` is filled for each message with a link, where the original fills it only when the words of the link are written in code (searching finds the same); while a reply comes in, its text so far is stored more often as `message.updated`; when another agent takes over, the first one stays "ready" where the original has it "stopped"; deleting a thread stores `thread.deleted` twice and clears its records at once, where the original still had them a second later.
+21. **At its start** the original also prints a QR code, the address, the code alone and a link for the phone app. Rust prints only `pairingUrl:`.
+22. **Commit, push and pull,** which no button of this app uses. The results are the same. Rust does not pass on what Git's hooks print, and when the other side has newer commits it shows Git's own long answer instead of "The remote has commits this branch doesn't have. Pull or rebase, then push again." (`26-git-calls`).
 
 ### Fixed since the first list
 
-Seen again in the web app and now the same: saving and showing settings, the activity log and the idea box, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
+Seen again in the web app and now the same: saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 
 ### Not a difference after all
 
