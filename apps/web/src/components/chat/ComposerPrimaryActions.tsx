@@ -504,7 +504,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
-      className="flex h-9 w-9 items-center justify-center rounded-full bg-foreground text-background transition-colors duration-150 enabled:cursor-pointer hover:bg-foreground/85 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
+      className="flex h-9 w-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-colors duration-150 enabled:cursor-pointer hover:bg-message-action-hover disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
       {...pointerFocusProps}
       ref={pointer === null ? undefined : watchModifier}
       onPointerEnter={syncPointer}
