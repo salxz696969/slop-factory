@@ -5,14 +5,19 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::markdown::{self, Document};
 use crate::model::{Conversation, Item, Run};
+use crate::pictures::Picture;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
-use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
-use serde_json::Value;
+use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 /// The widest a conversation gets.
 pub const COLUMN: f32 = 736.0;
 /// A message of the person that is longer than this starts shortened.
+fn picture_key(file: &Value) -> String {
+    format!("attachment:{}", file["id"].as_str().unwrap_or_default())
+}
+
 const LONG: f32 = 206.0;
 
 /// Where the conversation and the message box are in their part of the window.
@@ -500,7 +505,11 @@ impl App {
                 let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
                 let shown = if text > LONG && !opened { LONG } else { text };
-                shown + 24.0 + 28.0 + self.pictures_height(*item)
+                let media = self.media(*item, width).1;
+                if media > 0.0 && self.conversation.items[*item].text.trim().is_empty() {
+                    return media + 28.0;
+                }
+                shown + 24.0 + 28.0 + media
             }
             Row::Fold { .. } => 35.75,
             Row::Live { .. } => 37.0,
@@ -514,9 +523,82 @@ impl App {
         }
     }
 
-    fn pictures_height(&self, item: usize) -> f32 {
+    /// The pictures and the other files of a message.
+    fn files_of(&self, item: usize) -> [Vec<Value>; 2] {
         let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
-        files.map_or(0.0, |files| files.len() as f32 * 28.0)
+        let (pictures, others) = files.into_iter().flatten().cloned().partition(|file| file["type"] == "image");
+        [pictures, others]
+    }
+
+    /// The size of a picture that a message has alone: its own shape, at most 192 high.
+    fn lone_picture(&self, file: &Value, most: f32) -> Vec2 {
+        let size = match self.pictures.get(&picture_key(file)) {
+            Some(Picture::Ready(texture)) => texture.resolution_vec2(),
+            _ => vec2(256.0, 192.0),
+        };
+        size * (192.0 / size.y).min(most / size.x).min(1.0)
+    }
+
+    /// Where the pictures and files over the text of a message go, from its upper right corner.
+    fn media(&self, item: usize, width: f32) -> (Vec<(Value, Rect)>, f32) {
+        let most = (width * 0.8).floor();
+        let [pictures, others] = self.files_of(item);
+        let mut places = Vec::new();
+        let mut y = 0.0;
+        if let [one] = pictures.as_slice() {
+            let size = self.lone_picture(one, most);
+            places.push((one.clone(), Rect::from_min_size(pos2(-size.x, 0.0), size)));
+            y = size.y + 4.0;
+        } else if !pictures.is_empty() {
+            let whole = most.min(320.0);
+            let (count, half) = (pictures.len(), (whole - 1.0) / 2.0);
+            for (place, file) in pictures.into_iter().enumerate() {
+                let (row, column) = (place / 2, place % 2);
+                let rect = match (count, place) {
+                    (2, _) => (column as f32 * (half + 1.0), 0.0, half, 192.0),
+                    (3, 0) => (0.0, 0.0, (whole - 1.0) * 0.6, 192.0),
+                    (3, _) => (whole * 0.6 + 0.4, (place - 1) as f32 * 96.5, (whole - 1.0) * 0.4, 95.5),
+                    _ if place + 1 == count && column == 0 => (0.0, row as f32 * 97.0, whole, 96.0),
+                    _ => (column as f32 * (half + 1.0), row as f32 * 97.0, half, 96.0),
+                };
+                let rect = Rect::from_min_size(pos2(rect.0 - whole, rect.1), vec2(rect.2, rect.3));
+                y = f32::max(y, rect.bottom() + 4.0);
+                places.push((file, rect));
+            }
+        }
+        for file in others {
+            let wide = most.min(320.0);
+            places.push((file, Rect::from_min_size(pos2(-wide, y), vec2(wide, 40.0))));
+            y += 44.0;
+        }
+        (places, y)
+    }
+
+    fn show_media(&mut self, ui: &mut Ui, corner: egui::Pos2, places: Vec<(Value, Rect)>) {
+        for (file, place) in places {
+            let place = place.translate(corner.to_vec2());
+            let name = file["name"].as_str().unwrap_or("Attachment");
+            if file["type"] != "image" {
+                let painter = ui.painter();
+                theme::fill(painter, place, 12.0, theme::MESSAGE);
+                icons::FILE.at(painter, place.min + vec2(12.0, 12.0), 16.0, TEXT);
+                let size = file["fullSizeBytes"].as_u64().or(file["sizeBytes"].as_u64()).unwrap_or(0);
+                let size = xs(rgb(0xb3cae0)).lay(painter, &crate::attach::size_name(size), 90.0);
+                let room = place.width() - 60.0 - size.size().x;
+                painter.galley(pos2(place.right() - 12.0 - size.size().x, place.top() + 12.0), size, TEXT);
+                sm(TEXT).within(painter, place.min + vec2(36.0, 10.0), name, room);
+                continue;
+            }
+            let key = picture_key(&file);
+            let resource = json!({ "_tag": "attachment", "attachmentId": file["id"] });
+            self.load_picture(key.clone(), resource);
+            crate::attach::thumbnail(ui, place, 16.0, self.pictures.get(&key));
+            theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
+            let response = ui.interact(place, ui.scope_id().with(&key), Sense::click());
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+                self.enlarged = Some((key, false));
+            }
+        }
     }
 
     fn failure_text(&self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
@@ -709,16 +791,19 @@ impl App {
         let opened = self.timeline.opened.contains(&id);
         let long = document.height > LONG;
         let height = if long && !opened { LONG } else { document.height };
-        let extra = self.pictures_height(item);
         let width = document.natural_width().min(most) + 24.0;
-        let width = if long || extra > 0.0 { most + 24.0 } else { width };
-        let bubble = Rect::from_min_size(pos2(rect.right() - width, rect.top()), vec2(width, height + 24.0 + extra));
-        theme::fill(&painter, bubble, 16.0, theme::MESSAGE);
+        let width = if long { most + 24.0 } else { width };
+        let (places, media) = self.media(item, rect.width());
+        let bubble = Rect::from_min_size(pos2(rect.right() - width, rect.top() + media), vec2(width, height + 24.0));
+        let silent = media > 0.0 && entry.text.trim().is_empty();
+        let bubble = if silent { bubble.with_max_y(bubble.top() - 4.0) } else { bubble };
+        theme::fill(&painter, bubble, 16.0, if silent { Color32::TRANSPARENT } else { theme::MESSAGE });
         let corner = bubble.min + vec2(12.0, 12.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bubble));
         let text = if long && !opened { height - 20.0 } else { height };
         inside.shrink_clip_rect(Rect::from_min_size(bubble.min, vec2(width, text + 14.0)));
         document.show(&mut inside, corner, ui.scope_id().with(&id));
+        self.show_media(ui, rect.right_top(), places);
         if long {
             let words = if opened { "Show less" } else { "Show full message" };
             let words = xs(rgb(0xb3cae0)).weight(500.0).lay(&painter, words, 200.0);
@@ -729,13 +814,6 @@ impl App {
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.toggle(&id);
             }
-        }
-        let files = self.conversation.items[item].more.get("attachments").and_then(Value::as_array);
-        for (place, file) in files.into_iter().flatten().enumerate() {
-            let line = corner + vec2(0.0, height + 4.0 + place as f32 * 28.0);
-            icons::IMAGE.at(&painter, line + vec2(0.0, 3.0), 16.0, TEXT);
-            let name = file["name"].as_str().unwrap_or("Attachment");
-            sm(TEXT).within(&painter, line + vec2(24.0, 1.0), name, width - 50.0);
         }
         if self.timeline.near == Some(item) {
             let top = bubble.bottom() + 4.0;

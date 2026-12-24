@@ -36,7 +36,7 @@ fn load(address: &str) -> Result<ColorImage, String> {
     decode(&bytes)
 }
 
-fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
     let unknown = |_| "This kind of picture cannot be shown.".to_owned();
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
     let mut limits = image::Limits::default();
@@ -69,11 +69,25 @@ impl Pictures {
     }
 
     pub fn load(&mut self, ctx: &egui::Context, key: String, address: String) {
+        self.load_with(ctx, key, move || load(&address));
+    }
+
+    /// Reads a picture in another way, on a thread of its own.
+    pub fn load_with(
+        &mut self,
+        ctx: &egui::Context,
+        key: String,
+        read: impl FnOnce() -> Result<ColorImage, String> + Send + 'static,
+    ) {
         let (send, ctx) = (self.send.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let _ = send.send((key, load(&address)));
+            let _ = send.send((key, read()));
             ctx.request_repaint();
         });
+    }
+
+    pub fn forget(&mut self, key: &str) {
+        self.all.remove(key);
     }
 
     pub fn take_loaded(&mut self, ctx: &egui::Context) {

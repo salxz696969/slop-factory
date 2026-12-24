@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-eframe = { version = "0.38", default-features = false, features = ["glow", "system_fonts", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "glow", "system_fonts", "x11"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +26,9 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 pulldown-cmark = { version = "0.13", default-features = false }
 ureq = { version = "3", default-features = false }
 vt100 = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
 
 [profile.dev]
 debug = "line-tables-only"

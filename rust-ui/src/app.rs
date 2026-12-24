@@ -1,6 +1,7 @@
 //! The state of the window, and what connects its parts to the server.
 
 use crate::actions::{Question, Renaming};
+use crate::attach::{Attached, Attachments};
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
@@ -50,7 +51,15 @@ pub enum Topic {
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
-    Launch(String),
+    /// A message under way: the draft it came from, its text and its files, to put back.
+    Sent {
+        draft: String,
+        text: String,
+        files: Vec<Attached>,
+        launch: bool,
+    },
+    /// Where a file of the message box goes.
+    Upload(String),
     /// Something the person did. A failure must be said.
     Action(&'static str),
 }
@@ -131,6 +140,9 @@ pub struct App {
     /// The views of threads that are not on screen.
     other_viewers: HashMap<String, Viewers>,
     pub pictures: Pictures,
+    pub attachments: Attachments,
+    /// The picture shown over the window, and whether it is one of the message box.
+    pub enlarged: Option<(String, bool)>,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
@@ -190,6 +202,8 @@ impl App {
             viewers: Viewers::default(),
             other_viewers: HashMap::new(),
             pictures: Pictures::default(),
+            attachments: Attachments::default(),
+            enlarged: None,
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
@@ -437,7 +451,10 @@ impl App {
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
-            (Some(Topic::Launch(text)), outcome) => self.launched(text, outcome),
+            (Some(Topic::Sent { draft, text, files, launch }), outcome) => {
+                self.message_sent(&draft, text, files, launch, outcome);
+            }
+            (Some(Topic::Upload(key)), outcome) => self.hear_upload(&key, outcome),
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
                 self.stream = None;
@@ -697,6 +714,7 @@ impl eframe::App for App {
         let views = middle.with_max_x(chat.left());
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
+        self.take_files(ui);
         self.project_bar(ui, top);
         if side > 0.0 {
             self.sidebar(ui, left);
@@ -735,6 +753,7 @@ impl eframe::App for App {
         self.palette_window(ui);
         self.add_project_window(ui);
         self.idea_window(ui);
+        self.enlarged_picture(ui);
         self.ask_question(ui);
         self.footer(ui, bottom);
         self.stored.save();

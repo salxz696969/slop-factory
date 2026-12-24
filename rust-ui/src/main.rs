@@ -5,6 +5,7 @@
 mod actions;
 mod activity;
 mod app;
+mod attach;
 mod bar;
 mod client;
 mod clock;

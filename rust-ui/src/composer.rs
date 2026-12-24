@@ -1,6 +1,7 @@
 //! The message box, with everything that is sent from it, and the page for a new thread.
 
 use crate::app::{App, Topic, new_id};
+use crate::attach::Attached;
 use crate::bar::{icon_button, square};
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
@@ -57,7 +58,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 
 impl App {
     /// The key under which the text and choices of the open page are kept.
-    fn draft_key(&self) -> String {
+    pub fn draft_key(&self) -> String {
         match &self.open {
             Some(thread) => thread.clone(),
             None => format!("new:{}", self.project_id().unwrap_or_default()),
@@ -124,7 +125,8 @@ impl App {
         let request = self.conversation.open_request().cloned();
         let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
         let edit_height = self.composer.height.clamp(46.0, MOST_TEXT);
-        let height = 17.0 + edit_height + 53.0;
+        let files = self.files_room(width - 34.0);
+        let height = 17.0 + files + edit_height + 53.0;
         let top = match self.open {
             Some(_) => area.bottom() - 20.0 - height,
             None => (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
@@ -145,13 +147,17 @@ impl App {
             Some(_) => "Send feedback to decline this request",
             None => PLACEHOLDER,
         };
-        let sends = self.edit(ui, frame, &mut text, hint, edit_height);
+        self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
+        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
         let bottom = frame.bottom();
-        icon_button(ui, square(left + 9.0, bottom - 41.0, 28.0), "Attach files", icons::PAPERCLIP, 16.0, MUTED);
+        let clip = square(left + 9.0, bottom - 41.0, 28.0);
+        if icon_button(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED).clicked() {
+            self.choose_files();
+        }
 
         let busy = self.ui_busy();
         let mut right = frame.right();
-        let empty = text.trim().is_empty();
+        let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
         if question.is_some() && busy {
             if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
                 self.stop();
@@ -272,7 +278,14 @@ impl App {
             }
             return;
         }
-        if text.trim().is_empty() {
+        let files = match self.files_to_send() {
+            Ok(files) => files,
+            Err(why) => {
+                self.say(why);
+                return;
+            }
+        };
+        if text.trim().is_empty() && files.is_empty() {
             return;
         }
         let model = self.chosen_model();
@@ -288,13 +301,14 @@ impl App {
         }
         let mode = self.chosen_mode();
         let Some(thread) = self.open.clone() else {
-            self.launch(&text, &model, &mode);
+            self.launch(&text, &model, &mode, files);
             return;
         };
         let queues = self.config.settings["followUpBehavior"] == "queue";
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
-            "messageId": new_id(), "text": text, "attachments": [], "modelSelection": model,
+            "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
+            "commandId": new_id(),
         });
         if self.ui_busy() && queues != other {
             command["dispatchMode"] = json!({ "type": "queue_after_active" });
@@ -304,7 +318,8 @@ impl App {
             command["deliveryIntent"] = "auto".into();
         }
         self.log_message(&model);
-        self.command("The message was not sent", command);
+        let files = self.take_attached();
+        self.ask("orchestration.dispatchCommand", command, Topic::Sent { draft: key, text, files, launch: false });
     }
 
     fn log_message(&mut self, model: &ModelSelection) {
@@ -312,7 +327,7 @@ impl App {
         self.log(json!({ "type": "message", "model": model.model, "account": account }));
     }
 
-    fn launch(&mut self, text: &str, model: &ModelSelection, mode: &str) {
+    fn launch(&mut self, text: &str, model: &ModelSelection, mode: &str, files: Vec<Value>) {
         let Some(project) = self.project_id() else { return };
         let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
         let title: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
@@ -320,25 +335,36 @@ impl App {
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
             "interactionMode": "default", "workspaceStrategy": { "type": "root" },
-            "initialMessage": { "messageId": new_id(), "text": text, "attachments": [] },
+            "initialMessage": { "messageId": new_id(), "text": text, "attachments": files },
         });
         self.composer.models.remove(&self.draft_key());
         self.log_message(model);
-        self.ask("orchestration.launchThread", payload, Topic::Launch(text.to_owned()));
+        let (draft, files) = (self.draft_key(), self.take_attached());
+        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true };
+        self.ask("orchestration.launchThread", payload, topic);
     }
 
-    /// The text of a thread that could not start comes back into the box.
-    pub fn launched(&mut self, text: String, outcome: Result<Value, String>) {
+    /// The text and files of a message that did not arrive come back into the box.
+    pub fn message_sent(
+        &mut self,
+        draft: &str,
+        text: String,
+        files: Vec<Attached>,
+        launch: bool,
+        outcome: Result<Value, String>,
+    ) {
         match outcome {
             Ok(answer) => {
-                if let Some(thread) = answer["threadId"].as_str() {
+                self.forget_files(&files);
+                if let Some(thread) = answer["threadId"].as_str().filter(|_| launch) {
                     self.show_thread(thread);
                 }
             }
             Err(problem) => {
-                let key = self.draft_key();
-                self.stored.drafts.entry(key).or_insert(text);
-                self.say(format!("The thread did not start. {problem}"));
+                self.stored.drafts.entry(draft.to_owned()).or_insert(text);
+                self.put_back(draft, files);
+                let what = if launch { "The thread did not start" } else { "The message was not sent" };
+                self.say(format!("{what}. {problem}"));
             }
         }
     }
