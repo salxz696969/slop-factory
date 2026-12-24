@@ -313,7 +313,7 @@ function replaceText(db, pairs) {
   }
 }
 
-function childEnvironment(run, variables, settings = {}) {
+function childEnvironment(run, variables, settings = {}, source = false) {
   const system = process.env.SystemRoot ?? "C:\\Windows";
   const env = {};
   for (const key of [
@@ -370,9 +370,6 @@ function childEnvironment(run, variables, settings = {}) {
     T3CODE_HOME: variables.home,
     T3CODE_PORT: String(variables.server),
     T3CODE_HOST: "127.0.0.1",
-    T3CODE_DEV_WEB_HOST: "127.0.0.1",
-    T3CODE_SINGLE_ORIGIN_DEV: "1",
-    VITE_DEV_SERVER_URL: variables.origin,
     T3CODE_NO_BROWSER: "true",
     T3CODE_LAN: "false",
     T3CODE_TAILSCALE_SERVE: "false",
@@ -380,11 +377,18 @@ function childEnvironment(run, variables, settings = {}) {
     T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_DEV_SEED: "0",
     T3CODE_TERMINAL_SHELL: NodePath.join(system, "System32", "cmd.exe"),
-    NODE_ENV: "development",
-    // Kept between runs, as in daily use. The unmeasured first run fills it.
-    NODE_COMPILE_CACHE: NodePath.join(NodePath.dirname(run), "node-cache"),
     STANDIN_LOG: standinLog,
   });
+  // A packed app must not see these: they switch it to development, with a DevTools window.
+  if (source)
+    Object.assign(env, {
+      T3CODE_DEV_WEB_HOST: "127.0.0.1",
+      T3CODE_SINGLE_ORIGIN_DEV: "1",
+      VITE_DEV_SERVER_URL: variables.origin,
+      NODE_ENV: "development",
+      // Kept between runs, as in daily use. The unmeasured first run fills it.
+      NODE_COMPILE_CACHE: NodePath.join(NodePath.dirname(run), "node-cache"),
+    });
   NodeFS.writeFileSync(
     NodePath.join(variables.data, "settings.json"),
     JSON.stringify({
@@ -765,6 +769,9 @@ function visible(selector) {
   );
 }
 
+// A packed app keeps the address of the open thread behind a #.
+const shownPath = "(location.hash.startsWith('#/') ? location.hash.slice(1) : location.pathname)";
+
 async function openUi(version, pairing, times, started, longMessages) {
   const ui = version.ui;
   if (ui.kind === "http") {
@@ -787,7 +794,10 @@ async function openUi(version, pairing, times, started, longMessages) {
   const debug = loopback(ui.debug, version.ports);
   const target = await waitFor("Chrome target", async () => {
     const list = await fetchJson(debug + "/json/list").catch(() => []);
-    return list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+    return list.find(
+      (item) =>
+        item.type === "page" && item.webSocketDebuggerUrl && !item.url.startsWith("devtools:"),
+    );
   });
   const cdp = await DevTools.open(loopback(target.webSocketDebuggerUrl, version.ports));
   try {
@@ -802,8 +812,8 @@ async function openUi(version, pairing, times, started, longMessages) {
     const environment = identity.environmentId ?? identity.id;
     const begin = performance.now();
     await navigateThread(cdp, environment, "bench-long", ui.longSelector);
-    const rendered = `location.pathname.endsWith('/bench-long') && [...document.querySelectorAll(${JSON.stringify(ui.messageSelector)})].some(e => e.getBoundingClientRect().height > 0 && ${JSON.stringify(longMessages)}.includes(e.getAttribute('data-message-id')))`;
-    await waitFor("rendered long thread", () => cdp.eval(rendered).catch(() => false));
+    const rendered = `${shownPath}.endsWith('/bench-long') && [...document.querySelectorAll(${JSON.stringify(ui.messageSelector)})].some(e => e.getBoundingClientRect().height > 0 && ${JSON.stringify(longMessages)}.includes(e.getAttribute('data-message-id')))`;
+    await waitFor("rendered long thread", () => cdp.eval(rendered).catch(() => false), 30000);
     times.longMs = performance.now() - begin;
     return cdp;
   } catch (error) {
@@ -835,8 +845,12 @@ async function navigateThread(
     const row = document.querySelector(${JSON.stringify(selector)})?.querySelector('[data-sidebar-row], a[href]');
     if (row && row.getBoundingClientRect().height) row.click();
     else {
-      history.pushState(null, "", ${JSON.stringify("/" + encodeURIComponent(environment) + "/" + encodeURIComponent(thread))});
-      dispatchEvent(new PopStateEvent("popstate"));
+      const path = ${JSON.stringify("/" + encodeURIComponent(environment) + "/" + encodeURIComponent(thread))};
+      if (location.hash.startsWith("#/")) location.hash = path;
+      else {
+        history.pushState(null, "", path);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }
     }
   })()`);
 }
@@ -859,9 +873,9 @@ async function cookiePair(url, port) {
 
 // The existing bench connection uses a bearer header. Here a fresh browser cookie is used,
 // with the framing from standins/drive.mjs for large replies.
-async function rpc(port, cookie, origin) {
+async function rpc(port, login, origin) {
   const socket = new WebSocket("ws://127.0.0.1:" + port + "/ws?orchestrationProtocol=2", {
-    headers: { cookie, origin },
+    headers: { ...login, origin },
   });
   const pending = new Map();
   let next = 0;
@@ -1069,7 +1083,7 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
       spec.args.push("--headless=new");
   }
   await availablePorts(version.ports);
-  const env = childEnvironment(run, variables, version.settings);
+  const env = childEnvironment(run, variables, version.settings, version.source);
   const supervisor = new Supervisor(env);
   const history = new Map();
   const agentPids = new Set();
@@ -1255,7 +1269,12 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
         cookie = (await fetchJson(loopback(version.ui.session, version.ports))).cookie;
       }
     }
-    if (cookie) client = await rpc(version.ports.server, cookie, variables.origin);
+    let login = cookie ? { cookie } : undefined;
+    if (cdp && version.ui.bearer) {
+      const token = await cdp.eval(version.ui.bearer);
+      if (token) login = { authorization: "Bearer " + token };
+    }
+    if (login) client = await rpc(version.ports.server, login, variables.origin);
     db = new DatabaseSync(NodePath.join(variables.data, "statev2.sqlite"), {
       readOnly: true,
       timeout: 5000,
@@ -1330,7 +1349,8 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
           "last word rendered",
           () =>
             cdp.eval(
-              "location.pathname.endsWith('/" +
+              shownPath +
+                ".endsWith('/" +
                 ids[0] +
                 "') && [...document.querySelectorAll('[data-message-role=assistant]')].some(e => e.getBoundingClientRect().height > 0 && e.textContent.includes('finished.'))",
             ),
