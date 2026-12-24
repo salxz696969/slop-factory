@@ -147,7 +147,7 @@ export function finishIssueCommentPost(
 }
 
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */
-export function issueEntryKey(
+function issueEntryKey(
   entry: Pick<IssueListEntry, "projectId" | "host" | "scope" | "key">,
 ): string {
   return `${entry.projectId}\u0000${entry.host.toLowerCase()}\u0000${entry.scope.toLowerCase()}\u0000${entry.key}`;

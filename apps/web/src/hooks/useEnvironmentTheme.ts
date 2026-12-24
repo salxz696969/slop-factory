@@ -1,16 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
-
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
-import {
-  environmentThemeDefinitionsAtom,
-  storePublishedEnvironmentThemes,
-  type ThemeDefinition,
-} from "../themePalette";
+import { environmentThemeDefinitionsAtom, storePublishedEnvironmentThemes } from "../themePalette";
 import { refreshTheme } from "./useTheme";
-
-export function useEnvironmentThemeDefinitions(): ReadonlyArray<ThemeDefinition> {
-  return useAtomValue(environmentThemeDefinitionsAtom);
-}
 
 /**
  * The palette is painted from a snapshot taken when the theme last changed, so new colors

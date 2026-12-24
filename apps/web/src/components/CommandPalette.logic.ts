@@ -423,10 +423,8 @@ export function buildProjectActionItems(input: {
   searchTerms?: (project: CommandPaletteProject) => ReadonlyArray<string>;
   renderDescription?: (project: CommandPaletteProject) => ReactNode;
   shortcutCommand?: KeybindingCommand;
-  pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
-    const pin = input.pin?.(project) ?? null;
     const pathTerm = projectSearchPathTerm(project.workspaceRoot);
     return {
       kind: "action",
@@ -442,7 +440,6 @@ export function buildProjectActionItems(input: {
       descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
-      ...(pin ? { pin } : {}),
       run: async () => {
         await input.runProject(project);
       },
