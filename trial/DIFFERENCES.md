@@ -141,7 +141,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 21. **Stored records nobody sees:** almost no `provider-session.updated` events; the column `parent_checkpoint_id` is filled where the original leaves it empty (the text beside it is the same); `provider_threads` misses `nativeMetadata.claudeAttachmentBudget`, and has `contextUsage`, `goal` and `pendingBackgroundTasks` where the original has nothing; a queued message keeps `runs.explicitQueue` after it ran; a Claude reply that ended early still names a model; `search_text` is filled for each message with a link, where the original fills it only when the words of the link are written in code (searching finds the same); while a reply comes in, its text so far is stored more often as `message.updated`; when another agent takes over, the first one stays "ready" where the original has it "stopped"; deleting a thread stores `thread.deleted` twice and clears its records at once, where the original still had them a second later.
 22. **At its start** the original also prints a QR code, the address, the code alone and a link for the phone app. Rust prints only `pairingUrl:`.
 23. **Commit, push and pull,** which no button of this app uses. The results are the same. Rust does not pass on what Git's hooks print, and when the other side has newer commits it shows Git's own long answer instead of "The remote has commits this branch doesn't have. Pull or rebase, then push again." (`26-git-calls`).
-24. **The open thread is sometimes marked as unread after a restart.** The server stops during a reply, starts again and finishes the reply by itself. In 2 of 5 tries the thread then had the green dot of an unread one, although it was on the screen. Never in today's app (`13-restart`).
+24. **The open thread is sometimes marked as unread after a restart.** The server stops during a reply, starts again and finishes the reply by itself. In 2 of 6 tries the thread then had the green dot of an unread one, although it was on the screen. Never in today's app (`13-restart`).
 
 ### Fixed since the first list
 
@@ -178,7 +178,7 @@ Checked in the web app, with the same words and the same picture, apart from wha
 12. Settings: the name of an account, switching one off and on, with the same `settings.json` afterwards. Own shortcuts from `keybindings.json`.
 13. The server stopped in the middle of a reply, in the normal way and by force: the reply goes on by itself, and so can the thread.
 14. The activity log and the idea box, with the same lines in their files.
-15. The `!` command. A thread in a new worktree, and deleting both. Two windows on one thread while a reply comes in. The output of a tool call.
+15. The `!` command. A thread in a new worktree, and deleting both. Finding words in messages. Two windows on one thread while a reply comes in. The output of a tool call.
 
 ## The Electron version
 
