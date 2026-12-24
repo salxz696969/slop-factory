@@ -5,10 +5,10 @@ use crate::bar::{icon_button, square};
 use crate::client;
 use crate::clock;
 use crate::markdown::{self, Document};
-use crate::minimap::{self, Minimap};
+use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::pictures::Picture;
-use crate::reply;
+use crate::replies::{small_button, split_reference};
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ fn picture_key(file: &Value) -> String {
 }
 
 const LONG: f32 = 206.0;
+/// The answered reply at the top of a message, with the space below it.
+const QUOTE: f32 = 42.4;
 
 /// Where the conversation and the message box are in their part of the window.
 pub fn column(area: Rect) -> (f32, f32) {
@@ -88,16 +90,19 @@ pub struct Timeline {
     /// How far the person scrolled and how high everything was in the last picture.
     offset: f32,
     total: f32,
-    /// The message to bring to the top in the next picture, by the id of its entry.
-    pub go: Option<String>,
-    pub minimap: Minimap,
+    /// The messages of the person in the last picture, from the top of the conversation.
+    pub turns: Vec<Turn>,
+    /// The part of the conversation that was on the screen, from and to.
+    pub seen: (f32, f32),
+    /// An entry or a message to bring to the top in the next picture, by its id.
+    pub goto: Option<String>,
     /// The end of the conversation was asked for.
     to_end: bool,
 }
 
 impl Timeline {
-    pub fn offset(&self) -> f32 {
-        self.offset
+    pub fn whole(&self) -> f32 {
+        self.total
     }
 }
 
@@ -123,7 +128,9 @@ fn is_shown(item: &Item) -> bool {
 /// The lines of a conversation, from its entries and what the person opened.
 pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
     let mut rows = Vec::new();
-    let shown: Vec<usize> = (0..open.items.len()).filter(|place| is_shown(&open.items[*place])).collect();
+    let shown: Vec<usize> = (0..open.items.len())
+        .filter(|place| is_shown(&open.items[*place]) && !open.is_taken_back(&open.items[*place]))
+        .collect();
     let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);
     let mut at = 0;
     while at < shown.len() {
@@ -428,11 +435,6 @@ fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
     (icon, text)
 }
 
-/// Goes there at once. A slow move would end in the wrong place when older messages arrive meanwhile.
-fn jump(ui: &Ui, place: Rect, align: Option<egui::Align>) {
-    ui.scroll_to_rect_animation(place, align, egui::style::ScrollAnimation::none());
-}
-
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
     let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(_));
@@ -481,7 +483,7 @@ impl App {
         }
         // Before the first picture nobody knows yet how far it is to the top.
         let near = self.timeline.total > 0.0 && self.timeline.offset < 1500.0;
-        let wanted = near || self.find.is_some();
+        let wanted = near || self.find.is_some() || self.timeline.goto.is_some();
         let waits = self.timeline.older.is_some() || self.timeline.no_older || !self.conversation.loaded;
         if let (Some(cursor), Some(thread), true) = (&self.conversation.history, &self.open, wanted && !waits) {
             let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
@@ -497,7 +499,7 @@ impl App {
         false
     }
 
-    pub fn timeline(&mut self, ui: &mut Ui, area: Rect, chat: Rect) {
+    pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
         let grew = self.load_older();
         let rows = rows(&self.conversation, &self.timeline.opened);
         let (left, width) = column(area);
@@ -509,13 +511,20 @@ impl App {
             sizes.push((gap, self.height(&mut inside, row, width)));
         }
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
-        let mut scroll =
-            egui::ScrollArea::vertical().id_salt(("conversation", &id)).auto_shrink(false).stick_to_bottom(true);
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(("conversation", &id))
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            // A slow move would end in the wrong place when older messages arrive meanwhile.
+            .animated(false);
         if grew {
             // What the person reads stays where it is.
             scroll = scroll.vertical_scroll_offset(self.timeline.offset + total - self.timeline.total);
         }
         self.timeline.total = total;
+        self.timeline.turns.clear();
+        let goto = self.timeline.goto.take();
+        let mut arrived = goto.is_none();
         let shown = scroll.show_viewport(&mut inside, |ui, _| {
             let top = ui.max_rect().top();
             let mut y = top;
@@ -536,14 +545,19 @@ impl App {
                         _ => message,
                     };
                 }
+                if let Row::Person(item) = row {
+                    self.timeline.turns.push(Turn { item: *item, top: y - top });
+                }
                 if let Row::Person(item) | Row::Text(item) = row {
-                    if self.timeline.go.take_if(|it| *it == self.conversation.items[*item].id).is_some() {
-                        jump(ui, rect.translate(vec2(0.0, -minimap::ABOVE)), Some(egui::Align::Min));
+                    let entry = &self.conversation.items[*item];
+                    if goto.as_ref().is_some_and(|id| entry.id == *id || entry.message_id.as_ref() == Some(id)) {
+                        ui.scroll_to_rect(rect.with_min_y(rect.top() - 24.0), Some(egui::Align::TOP));
+                        arrived = true;
                     }
                     if self.find.as_mut().is_some_and(|find| {
                         find.wanted.take_if(|it| *it == self.conversation.items[*item].id).is_some()
                     }) {
-                        jump(ui, rect, Some(egui::Align::Center));
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
                     }
                     if self.is_match(*item) {
                         let mark =
@@ -559,21 +573,20 @@ impl App {
             }
             self.timeline.near = near;
             if std::mem::take(&mut self.timeline.to_end) {
-                let end = pos2(left, y + 34.0);
-                jump(ui, Rect::from_min_max(end - vec2(0.0, 1.0), end), Some(egui::Align::Max));
+                let end = pos2(left, y + 43.0);
+                ui.scroll_to_rect(Rect::from_min_max(end - vec2(0.0, 1.0), end), Some(egui::Align::Max));
             }
-            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 34.0)), Sense::hover());
+            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 43.0)), Sense::hover());
         });
         self.timeline.offset = shown.state.clamped_offset().y;
-        let mut y = 0.0;
-        let place = |(gap, height): (f32, f32)| {
-            y += gap + height;
-            (y - height, height)
-        };
-        let places: Vec<_> = sizes.into_iter().map(place).collect();
-        self.minimap(&mut inside, chat, area, &rows, &places);
-        if total + 34.0 - self.timeline.offset - area.height() > 40.0 {
+        self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
+        if total + 43.0 - self.timeline.seen.1 > 40.0 {
             self.scroll_to_end(&mut inside, area);
+        }
+        // It may be further up, in a part that is still to be loaded.
+        let may_come = !self.conversation.loaded || (self.conversation.history.is_some() && !self.timeline.no_older);
+        if !arrived && may_come {
+            self.timeline.goto = goto;
         }
         if self.timeline.older.is_some() && self.timeline.offset < 60.0 {
             let text = xs(MUTED).lay(ui.painter(), "Loading older messages…", 200.0);
@@ -606,8 +619,9 @@ impl App {
         let entry = &self.conversation.items[item];
         let (version, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
         if *version != entry.version || self.timeline.heights.get(&entry.id) != Some(&width) {
-            let text = if entry.kind == "user_message" { reply::split(&entry.text).1 } else { (&entry.text).into() };
-            document.update(ui.painter(), &text, width);
+            let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
+            document.keep_tags = entry.kind == "user_message";
+            document.update(ui.painter(), text, width);
             *version = entry.version;
             self.timeline.heights.insert(entry.id.clone(), width);
         }
@@ -618,13 +632,14 @@ impl App {
         match row {
             Row::Person(item) => {
                 let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
+                let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
                 let shown = if text > LONG && !opened { LONG } else { text };
                 let media = self.media(*item, width).1;
                 if media > 0.0 && self.conversation.items[*item].text.trim().is_empty() {
                     return media + 28.0;
                 }
-                shown + 24.0 + 28.0 + media + self.quote(ui, *item, width).map_or(0.0, |(_, room)| room)
+                shown + 24.0 + 28.0 + media + quote
             }
             Row::Fold { .. } => 35.75,
             Row::Live { .. } => 37.0,
@@ -636,12 +651,6 @@ impl App {
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
             Row::Failure(item) => 28.0 + self.failure_text(ui, *item, width).size().y,
         }
-    }
-
-    /// The response a message replies to, laid out as wide as the message can be.
-    fn quote(&self, ui: &Ui, item: usize, width: f32) -> Option<(std::sync::Arc<egui::Galley>, f32)> {
-        let (label, _) = reply::split(&self.conversation.items[item].text);
-        Some(reply::quote(ui, &label?, (width * 0.8 - 24.0).floor()))
     }
 
     /// The pictures and the other files of a message.
@@ -912,30 +921,30 @@ impl App {
         let opened = self.timeline.opened.contains(&id);
         let long = document.height > LONG;
         let height = if long && !opened { LONG } else { document.height };
-        let quote = self.quote(ui, item, rect.width());
-        let wide = quote.as_ref().map_or(0.0, |(words, _)| words.size().x + 20.0);
-        let width = document.natural_width().max(wide).min(most) + 24.0;
+        let quote = split_reference(&entry.text).0.map(str::to_owned);
+        let words = quote.as_ref().map(|label| (sm(MUTED).lay(&painter, label, most - 20.0).size().x + 20.0).ceil());
+        let width = document.natural_width().max(words.unwrap_or(0.0)).min(most) + 24.0;
         let width = if long { most + 24.0 } else { width };
+        let quoted = if quote.is_some() { QUOTE } else { 0.0 };
         let (places, media) = self.media(item, rect.width());
-        let bubble = Rect::from_min_size(pos2(rect.right() - width, rect.top() + media), vec2(width, height + 24.0));
-        let above = quote.as_ref().map_or(0.0, |(_, room)| *room);
-        let bubble = bubble.with_max_y(bubble.bottom() + above);
+        let bubble =
+            Rect::from_min_size(pos2(rect.right() - width, rect.top() + media), vec2(width, height + quoted + 24.0));
         let silent = media > 0.0 && entry.text.trim().is_empty();
         let bubble = if silent { bubble.with_max_y(bubble.top() - 4.0) } else { bubble };
         theme::fill(&painter, bubble, 16.0, if silent { Color32::TRANSPARENT } else { theme::MESSAGE });
-        if let Some((words, _)) = quote {
-            reply::draw_quote(ui, bubble.min + vec2(12.0, 12.0), width - 24.0, words);
-        }
-        let bubble = bubble.with_min_y(bubble.top() + above);
-        let corner = bubble.min + vec2(12.0, 12.0);
+        let corner = bubble.min + vec2(12.0, 12.0 + quoted);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bubble));
         let text = if long && !opened { height - 20.0 } else { height };
-        inside.shrink_clip_rect(Rect::from_min_size(bubble.min, vec2(width, text + 14.0)));
+        inside.shrink_clip_rect(Rect::from_min_size(bubble.min, vec2(width, text + quoted + 14.0)));
         document.show(&mut inside, corner, ui.scope_id().with(&id));
         self.show_media(ui, rect.right_top(), places);
+        if let Some(label) = quote {
+            let place = Rect::from_min_size(bubble.min + vec2(12.0, 12.0), vec2(width - 24.0, 32.0));
+            self.quote(ui, place, &label, item);
+        }
         if long && !opened {
             // The last lines go over into the color of the bubble, so that the cut is no surprise.
-            let end = bubble.top() + text + 14.0;
+            let end = bubble.top() + text + quoted + 14.0;
             let fade = Rect::from_min_max(pos2(bubble.left(), end - 28.0), pos2(bubble.right(), end));
             let mut mesh = egui::Mesh::default();
             for (corner, share) in
@@ -950,7 +959,7 @@ impl App {
         if long {
             let words = if opened { "Show less" } else { "Show full message" };
             let words = xs(rgb(0xb3cae0)).weight(500.0).lay(&painter, words, 200.0);
-            let place = pos2(bubble.right() - 20.0 - words.size().x, bubble.top() + height - 2.0);
+            let place = pos2(bubble.right() - 20.0 - words.size().x, bubble.top() + height + quoted - 2.0);
             let hit = Rect::from_min_size(place, words.size()).expand(4.0);
             painter.galley(place, words, TEXT);
             let response = ui.interact(hit, ui.scope_id().with(("long", &id)), Sense::click());
@@ -962,10 +971,17 @@ impl App {
             let top = bubble.bottom() + 4.0;
             let copy = square(rect.right() - 28.0, top, 24.0);
             if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
-                ui.copy_text(reply::split(&self.conversation.items[item].text).1.into_owned());
+                ui.copy_text(split_reference(&self.conversation.items[item].text).1.to_owned());
+            }
+            let mut end = rect.right() - 36.0;
+            if self.can_rewind(item) {
+                if small_button(ui, pos2(rect.right() - 54.0, top), "Edit from here", icons::PENCIL) {
+                    self.ask_rewind(item);
+                }
+                end -= 26.0;
             }
             let text = xs(MUTED).lay(&painter, &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
-            painter.galley(pos2(rect.right() - 36.0 - text.size().x, top + 4.0), text, MUTED);
+            painter.galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
         }
     }
 
@@ -983,7 +999,7 @@ impl App {
             x += pill.width() + 8.0;
         }
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
-            ui.copy_text(reply::split(&self.conversation.items[item].text).1.into_owned());
+            ui.copy_text(self.conversation.items[item].text.clone());
         }
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
@@ -1001,9 +1017,9 @@ impl App {
             }
             x += 32.0;
         }
-        if !self.conversation.items[item].streaming {
-            let button = icon_button(ui, square(x, rect.top(), 24.0), "Reply", icons::REPLY, 12.0, MUTED);
-            if button.on_hover_text("Reply to this response").clicked() {
+        let entry = &self.conversation.items[item];
+        if !entry.streaming && entry.message_id.is_some() && !entry.text.trim().is_empty() {
+            if small_button(ui, pos2(x, rect.top()), "Reply to this response", icons::REPLY) {
                 self.reply_to(item);
             }
             x += 32.0;

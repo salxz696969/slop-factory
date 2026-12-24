@@ -129,6 +129,8 @@ pub fn install(ctx: &egui::Context) {
         style.spacing.item_spacing = Vec2::ZERO;
         style.interaction.selectable_labels = true;
         style.spacing.scroll = egui::style::ScrollStyle::thin();
+        // Lists end where they end. The bounce would also pull the text away when older messages are added.
+        style.spacing.scroll.kinetic.rubber_band = false;
         style.animation_time = 0.1;
     });
 }
@@ -286,7 +288,6 @@ pub mod icons {
         COPY '\u{e09e}'
         GIT_FORK '\u{e28d}'
         PAPERCLIP '\u{e12d}'
-        MIC '\u{e118}'
         ARROW_UP '\u{e04a}'
         ELLIPSIS '\u{e0b6}'
         MEMORY_STICK '\u{e445}'
@@ -304,8 +305,6 @@ pub mod icons {
         GLOBE '\u{e0e8}'
         BOT '\u{e1bb}'
         EYE '\u{e0ba}'
-        REPLY '\u{e22a}'
-        APP_WINDOW '\u{e426}'
         REFRESH_CW '\u{e145}'
         LIGHTBULB '\u{e1c2}'
         SHIELD_CHECK '\u{e1ff}'
@@ -313,6 +312,9 @@ pub mod icons {
         PANEL_RIGHT '\u{e431}'
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
+        REPLY '\u{e22a}'
+        APP_WINDOW '\u{e426}'
+        MAIL_OPEN '\u{e363}'
     }
 }
 

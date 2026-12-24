@@ -37,6 +37,27 @@ pub struct Stored {
 }
 
 impl Stored {
+    /// What another window starts with: one project, or none yet.
+    pub fn for_another(&self, project: Option<String>) -> Stored {
+        Stored {
+            sessions: self.sessions.clone(),
+            tabs: project.iter().cloned().collect(),
+            active: project,
+            started: true,
+            collapsed: self.collapsed.clone(),
+            chat_width: self.chat_width,
+            ..Stored::default()
+        }
+    }
+
+    /// Goes on in the file of a window that was closed.
+    pub fn take_place_of(&mut self, other: &Stored) {
+        self.file.clone_from(&other.file);
+        for (thread, text) in &other.drafts {
+            self.drafts.entry(thread.clone()).or_insert_with(|| text.clone());
+        }
+    }
+
     pub fn read(folder: &Path) -> Self {
         let file = folder.join("window.json");
         let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -47,6 +68,10 @@ impl Stored {
     /// Writes the file if something changed. A failure costs only what the window remembers.
     /// Gives whether it was written.
     pub fn save(&mut self) -> bool {
+        // Only the first window has a file.
+        if self.file.as_os_str().is_empty() {
+            return false;
+        }
         let Ok(text) = serde_json::to_string_pretty(self) else { return false };
         if text == self.written {
             return false;

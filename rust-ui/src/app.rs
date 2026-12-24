@@ -13,8 +13,8 @@ use crate::model::{Conversation, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
-use crate::search::MessageSearch;
-use crate::side_search::SideSearch;
+use crate::replies::Rewind;
+use crate::search::Search;
 use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
@@ -69,13 +69,24 @@ pub enum Topic {
         text: String,
         files: Vec<Attached>,
         launch: bool,
-        /// What the message replies to.
+        /// The reply it answers.
         reply: Option<Value>,
     },
+    /// The thread went back to before this message, whose text and files return to the box.
+    Rewound {
+        thread: String,
+        text: String,
+        files: Vec<Value>,
+    },
+    /// Messages with these words, in all threads or in those of the open project.
+    Search {
+        query: String,
+        everywhere: bool,
+    },
+    /// A file of an earlier message, for this draft and with this name.
+    Restore(String, String),
     /// Files whose name fits what follows the `@`.
     Mention(String),
-    /// Messages of all threads that hold some words.
-    Search(String),
     /// Where a file of the message box goes.
     Upload(String),
     /// Something the person did. A failure must be said.
@@ -89,7 +100,7 @@ pub struct Config {
     pub settings: Value,
     /// The home folder of the computer the server runs on.
     pub home: String,
-    /// The id by which the apps know this server.
+    /// The id of the server, which links to its threads carry.
     pub environment: String,
 }
 
@@ -166,11 +177,18 @@ pub struct App {
     pub runs: Runs,
     /// The picture shown over the window, and whether it is one of the message box.
     pub enlarged: Option<(String, bool)>,
+    /// An earlier message to go back to, once the person said yes.
+    pub rewind: Option<Rewind>,
+    pub search: Search,
+    /// Windows to open next to this one, each for a project or for one that is chosen there.
+    pub wanted_windows: Vec<Option<String>>,
+    /// This window does not know yet which project it is for.
+    pub choosing: bool,
+    /// The person closed this window.
+    pub closed: bool,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
-    pub messages: MessageSearch,
-    pub side_search: SideSearch,
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
@@ -191,24 +209,30 @@ impl App {
     pub fn new(ctx: &egui::Context, options: Options, status: Status) -> Self {
         theme::install(ctx);
         let stored = Stored::read(&options.state_dir);
-        let mut inside = None;
-        let (address, page) = match options.server {
-            Server::Inside { data_dir, port } => {
-                let wake = ctx.clone();
-                inside = Some(Inside::start(data_dir, port, move || wake.request_repaint()));
-                (String::new(), Page::Starting(None))
-            }
-            Server::At(server) => {
-                let address = client::read_link(&server).map_or(server.clone(), |(address, _)| address);
-                (address, Page::SignIn { link: server, problem: None, answer: None })
-            }
+        let server = match &options.server {
+            Server::Inside { .. } => String::new(),
+            Server::At(server) => server.clone(),
         };
+        let mut app = App::with(ctx, stored, server);
+        app.status = status;
+        app.text_scale = options.text_scale.is_none().then(text_size::scale);
+        if let Server::Inside { data_dir, port } = options.server {
+            let wake = ctx.clone();
+            app.inside = Some(Inside::start(data_dir, port, move || wake.request_repaint()));
+            app.page = Page::Starting(None);
+        }
+        app
+    }
+
+    /// A window for the server at this address, or at none yet.
+    pub fn with(ctx: &egui::Context, stored: Stored, server: String) -> Self {
+        let address = client::read_link(&server).map_or(server.clone(), |(address, _)| address);
         let mut app = App {
             ctx: ctx.clone(),
             address,
-            page,
+            page: Page::SignIn { link: server, problem: None, answer: None },
             client: None,
-            inside,
+            inside: None,
             own_link: None,
             connected: false,
             started: false,
@@ -236,11 +260,14 @@ impl App {
             branches: Branches::default(),
             runs: Runs::default(),
             enlarged: None,
+            rewind: None,
+            search: Search::default(),
+            wanted_windows: Vec::new(),
+            choosing: false,
+            closed: false,
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
-            messages: MessageSearch::default(),
-            side_search: SideSearch::default(),
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
@@ -250,8 +277,8 @@ impl App {
             question: None,
             notice: None,
             stored,
-            status,
-            text_scale: options.text_scale.is_none().then(text_size::scale),
+            status: Status::default(),
+            text_scale: None,
             now: clock::now(),
         };
         app.composer.focus = true;
@@ -445,9 +472,9 @@ impl App {
             Some("snapshot" | "compactSnapshot") => {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
+                let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
+                self.config.environment = environment.to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
-                self.config.environment =
-                    config["environment"]["environmentId"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
                 }
@@ -493,9 +520,17 @@ impl App {
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
             (Some(Topic::Sent { draft, text, files, launch, reply }), outcome) => {
-                self.message_sent(&draft, text, files, launch, reply, outcome);
+                if let (Some(reply), true) = (reply, outcome.is_err()) {
+                    self.composer.replies.entry(draft.clone()).or_insert(reply);
+                }
+                self.message_sent(&draft, text, files, launch, outcome);
             }
-            (Some(Topic::Search(query)), outcome) => self.hear_messages(&query, outcome),
+            (Some(Topic::Rewound { thread, text, files }), outcome) => match outcome {
+                Ok(_) => self.rewound(&thread, &text, files),
+                Err(problem) => self.say(format!("The thread did not go back. {problem}")),
+            },
+            (Some(Topic::Search { query, everywhere }), outcome) => self.hear_search(query, everywhere, outcome),
+            (Some(Topic::Restore(draft, name)), outcome) => self.hear_restore(&draft, name, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
                 Ok(_) => self.show_thread(&id),
@@ -547,6 +582,7 @@ impl App {
             self.stored.tabs.push(project.clone());
         }
         self.stored.active = project;
+        self.choosing = false;
         self.all_done = false;
         let thread = self.project_id().and_then(|project| self.stored.open.get(&project).cloned());
         match thread.filter(|thread| self.shell.threads.contains_key(thread)) {
@@ -566,6 +602,7 @@ impl App {
     }
 
     pub fn show_thread(&mut self, id: &str) {
+        self.choosing = false;
         if self.open.as_deref() == Some(id) {
             return;
         }
@@ -628,6 +665,7 @@ impl App {
 
     /// The page for a new thread.
     pub fn show_draft(&mut self) {
+        self.choosing = false;
         self.put_views_away(None);
         self.open = None;
         self.conversation = Conversation::default();
@@ -780,8 +818,19 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+impl App {
+    /// The other window takes this place, and this one goes there. What the program has once stays.
+    pub fn change_places(&mut self, other: &mut App) {
+        std::mem::swap(self, other);
+        std::mem::swap(&mut self.inside, &mut other.inside);
+        std::mem::swap(&mut self.own_link, &mut other.own_link);
+        std::mem::swap(&mut self.status, &mut other.status);
+        std::mem::swap(&mut self.text_scale, &mut other.text_scale);
+        self.stored.take_place_of(&other.stored);
+    }
+
+    /// The window closes, or the whole program ends.
+    pub fn leave(&mut self) {
         self.close_log();
         self.stored.save();
         self.client = None;
@@ -789,7 +838,7 @@ impl eframe::App for App {
         self.inside = None;
     }
 
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    pub fn window(&mut self, ui: &mut Ui) {
         self.tell_status();
         self.hear_inside();
         self.listen();
@@ -843,13 +892,18 @@ impl eframe::App for App {
         if self.viewers.shown() {
             self.view_panel(ui, views);
         }
-        if chat.width() > 0.0 {
+        if self.choosing {
+            self.choose_project(ui, chat);
+        } else if chat.width() > 0.0 {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
             if self.open.is_some() {
-                self.timeline(ui, content.with_max_y(box_top), chat);
+                self.timeline(ui, content.with_max_y(box_top));
             }
             self.room = self.composer(ui, content);
+            if self.open.is_some() {
+                self.turn_map(ui, chat);
+            }
             if self.viewers.shown() {
                 viewers::border(ui, chat);
                 self.chat_edge(ui, chat);
@@ -876,6 +930,7 @@ impl eframe::App for App {
         self.idea_window(ui);
         self.enlarged_picture(ui);
         self.ask_question(ui);
+        self.rewind_window(ui);
         self.footer(ui, bottom);
         self.remember(ui);
         self.status.end(&self.ctx);

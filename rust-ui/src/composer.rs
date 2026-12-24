@@ -34,10 +34,10 @@ pub struct Composer {
     shown_provider: Option<String>,
     search: String,
     all_models: bool,
+    /// The reply that the next message of a thread answers.
+    pub replies: BTreeMap<String, Value>,
     pub focus: bool,
     pub height: f32,
-    /// The response that the next message replies to, by thread.
-    pub replies: BTreeMap<String, Value>,
     /// The queued message that is being changed in the box.
     editing: Option<(String, String)>,
 }
@@ -213,8 +213,6 @@ impl App {
             right -= 53.0;
         }
         let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
-        icon_button(ui, square(right - 28.0, line, 28.0), "Speak", icons::MIC, 16.0, TEXT);
-        right -= 36.0;
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             right = self.mode_button(ui, right, line, sm(TEXT).weight(500.0), 16.0);
         }
@@ -234,7 +232,7 @@ impl App {
     /// The text itself. Gives whether Enter was pressed to send it.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> bool {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
-        let id = message_box();
+        let id = message_box(ui.ctx());
         let mut sends = false;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
@@ -337,29 +335,15 @@ impl App {
             return;
         }
         let queues = (self.config.settings["followUpBehavior"] == "queue") != other;
-        let reply = self.composer.replies.remove(&key);
-        self.dispatch(key, text, files, &model, self.ui_busy() && queues, reply);
+        self.dispatch(key, text, files, &model, self.ui_busy() && queues);
     }
 
-    fn dispatch(
-        &mut self,
-        thread: String,
-        text: String,
-        files: Vec<Value>,
-        model: &ModelSelection,
-        queued: bool,
-        reply: Option<Value>,
-    ) {
-        let whole = reply.as_ref().map(|record| crate::reply::with_reply(&text, record));
+    fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
             "commandId": new_id(),
         });
-        if let Some((text, context)) = whole {
-            command["text"] = text.into();
-            command["context"] = context;
-        }
         if queued {
             command["dispatchMode"] = json!({ "type": "queue_after_active" });
             command["explicitQueue"] = true.into();
@@ -367,13 +351,15 @@ impl App {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
+        let reply = self.composer.replies.remove(&thread);
+        if let Some(record) = &reply {
+            command["text"] = crate::replies::with_reference(record, &text).into();
+            command["context"] = json!({ "version": 1, "records": [record] });
+        }
         self.log_message(model);
         let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
-        self.ask(
-            "orchestration.dispatchCommand",
-            command,
-            Topic::Sent { draft: thread, text, files, launch: false, reply },
-        );
+        let topic = Topic::Sent { draft: thread, text, files, launch: false, reply };
+        self.ask("orchestration.dispatchCommand", command, topic);
     }
 
     /// Sends the output of a command to the page it was started on.
@@ -393,7 +379,7 @@ impl App {
         };
         let queued = self.config.settings["followUpBehavior"] == "queue"
             && self.shell.threads.get(draft).is_some_and(Thread::is_running);
-        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued, None);
+        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued);
     }
 
     fn log_message(&mut self, model: &ModelSelection) {
@@ -427,7 +413,6 @@ impl App {
         text: String,
         files: Vec<Attached>,
         launch: bool,
-        reply: Option<Value>,
         outcome: Result<Value, String>,
     ) {
         match outcome {
@@ -439,9 +424,6 @@ impl App {
             }
             Err(problem) => {
                 self.stored.drafts.entry(draft.to_owned()).or_insert(text);
-                if let Some(reply) = reply {
-                    self.composer.replies.entry(draft.to_owned()).or_insert(reply);
-                }
                 self.put_back(draft, files);
                 let what = if launch { "The thread did not start" } else { "The message was not sent" };
                 self.say(format!("{what}. {problem}"));
@@ -915,7 +897,7 @@ impl App {
             let text = message.as_ref().and_then(|id| self.conversation.messages.get(id)).cloned().unwrap_or_default();
             let top = corner.y + place as f32 * 78.0;
             let right = corner.x + width;
-            let words = sm(MUTED).lay(&painter, &crate::reply::split(&text).1, width * 0.8 - 26.0);
+            let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
             let size = vec2(words.size().x + 26.0, 38.0);
             let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
             theme::outline(&painter, bubble, 16.0, tint(MUTED, 0.4));
@@ -986,16 +968,17 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
 }
 
-fn message_box() -> egui::Id {
-    egui::Id::unique("message box")
+/// Each window has a message box of its own.
+fn message_box(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("message box", ctx.viewport_id()))
 }
 
 /// Puts the cursor of the message box after this many letters.
 fn set_cursor(ui: &Ui, letters: usize) {
-    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box()) {
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box(ui.ctx())) {
         let cursor = egui::text::CCursor::new(letters);
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-        state.store(ui.ctx(), message_box());
+        state.store(ui.ctx(), message_box(ui.ctx()));
     }
 }
 

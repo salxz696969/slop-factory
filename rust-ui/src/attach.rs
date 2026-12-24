@@ -14,6 +14,8 @@ use std::sync::mpsc;
 /// The server takes no larger pictures. They go along as files, which the agent opens itself.
 const MOST_PICTURE: u64 = 10 << 20;
 const MOST_FILE: u64 = 2 << 30;
+/// A file that comes back from an earlier message is held in memory.
+const MOST_BACK: u64 = 256 << 20;
 const TILE: f32 = 64.0;
 const GAP: f32 = 8.0;
 const LINE: f32 = 28.0;
@@ -48,6 +50,8 @@ enum News {
     Chosen(String, Vec<PathBuf>),
     /// The file with this key is on the server under this id, or not.
     Sent(String, String, Result<(), String>),
+    /// A file of an earlier message with its name, for a draft.
+    Back(String, String, Result<Vec<u8>, String>),
 }
 
 pub struct Attachments {
@@ -228,6 +232,26 @@ impl App {
         self.attachments.all.entry(draft.to_owned()).or_default().push(file);
     }
 
+    /// Fetches a file of an earlier message, to send it again with this draft.
+    pub fn bring_back(&mut self, draft: &str, file: &Value) {
+        let name = file["name"].as_str().unwrap_or("file").to_owned();
+        let payload = json!({ "resource": { "_tag": "attachment", "attachmentId": file["id"] } });
+        self.ask("assets.createUrl", payload, Topic::Restore(draft.to_owned(), name));
+    }
+
+    pub fn hear_restore(&mut self, draft: &str, name: String, outcome: Result<Value, String>) {
+        let relative = outcome.ok().and_then(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
+        let Some(relative) = relative else { return self.say(format!("{name} is not there any more.")) };
+        let (address, draft) = (format!("{}{relative}", self.address), draft.to_owned());
+        let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let answer = ureq::get(&address).call();
+            let bytes = answer.and_then(|mut answer| answer.body_mut().with_config().limit(MOST_BACK).read_to_vec());
+            let _ = send.send(News::Back(draft, name, bytes.map_err(|error| error.to_string())));
+            ctx.request_repaint();
+        });
+    }
+
     fn upload(&mut self, file: &Attached) {
         let payload = json!({
             "type": if file.picture { "image" } else { "file" },
@@ -285,6 +309,10 @@ impl App {
                     }
                     self.composer.focus = true;
                 }
+                News::Back(draft, name, Ok(bytes)) => {
+                    self.attach(&draft, name, bytes.len() as u64, Source::Bytes(bytes));
+                }
+                News::Back(_, name, Err(problem)) => self.say(format!("{name} did not come back. {problem}")),
                 News::Sent(key, id, outcome) => {
                     if let Some(file) = self.attached(&key) {
                         file.state = match outcome {

@@ -55,6 +55,9 @@ pub struct Document {
     width: f32,
     blocks: Vec<Block>,
     pub height: f32,
+    /// Tags of HTML are shown as they were typed, as in a message of the person. In other texts only
+    /// the words between them are shown.
+    pub keep_tags: bool,
 }
 
 impl Document {
@@ -74,7 +77,7 @@ impl Document {
                     let empty = Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new() };
                     std::mem::replace(block, empty)
                 }
-                None => Builder::new(painter, width).block(source),
+                None => Builder::new(painter, width, self.keep_tags).block(source),
             };
             if place > 0 {
                 self.height += if block.heading { 20.0 } else { GAP };
@@ -171,6 +174,25 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
     );
 }
 
+/// The words between the tags of a piece of HTML.
+fn between_tags(html: &str) -> String {
+    let mut words = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        words.push_str(&rest[..start]);
+        let tag = &rest[start..];
+        let end =
+            if tag.starts_with("<!--") { tag.find("-->").map(|end| end + 3) } else { tag.find('>').map(|end| end + 1) };
+        // A piece can end inside a comment that goes on in the next line.
+        let Some(end) = end else { return words };
+        if tag[1..].trim_start().get(..2).is_some_and(|name| name.eq_ignore_ascii_case("br")) {
+            words.push('\n');
+        }
+        rest = &tag[end..];
+    }
+    words + rest
+}
+
 /// Only pages on the web open, and only after a click. A file or another program never does.
 fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
@@ -212,6 +234,7 @@ struct Inline {
 struct Builder<'a> {
     painter: &'a Painter,
     width: f32,
+    keep_tags: bool,
     parts: Vec<Part>,
     top: f32,
 }
@@ -282,8 +305,8 @@ impl Words {
 }
 
 impl<'a> Builder<'a> {
-    fn new(painter: &'a Painter, width: f32) -> Self {
-        Builder { painter, width, parts: Vec::new(), top: 0.0 }
+    fn new(painter: &'a Painter, width: f32, keep_tags: bool) -> Self {
+        Builder { painter, width, keep_tags, parts: Vec::new(), top: 0.0 }
     }
 
     fn block(mut self, source: &str) -> Block {
@@ -371,7 +394,7 @@ impl<'a> Builder<'a> {
                     self.parts.push(Part::Box { rect: line, radius: 0.0, fill: TEXT, line: Color32::TRANSPARENT });
                     self.top += 1.0;
                 }
-                // HTML is shown as it was written and never run.
+                // HTML is never run.
                 Some(Event::Start(Tag::HtmlBlock)) => {
                     let words = self.words(events, body(TEXT), self.width - left);
                     events.next();
@@ -403,7 +426,9 @@ impl<'a> Builder<'a> {
         while let Some(event) = events.next_if(|event| !ends_block(event)) {
             let look = looks[looks.len() - 1];
             match event {
-                Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => words.push(&text, look),
+                Event::Text(text) => words.push(&text, look),
+                Event::InlineHtml(text) | Event::Html(text) if self.keep_tags => words.push(&text, look),
+                Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => words.code(&text, look),
                 Event::SoftBreak => words.push(" ", look),
                 Event::HardBreak => words.push("\n", look),
@@ -623,6 +648,13 @@ mod tests {
         close("1. a\n2. b\n   - c\n   - d\n3. e", 142.53);
         close("```ts\na\nb\nc\nd\ne\n```", 146.97);
         close("| a | b |\n| - | - |\n| c | d |\n| e | f |", 143.6);
+    }
+
+    #[test]
+    fn only_the_words_between_tags_are_shown() {
+        assert_eq!(between_tags("<context id=\"a\">"), "");
+        assert_eq!(between_tags("<b>one</b><br/>two <!-- > -->three"), "one\ntwo three");
+        assert_eq!(between_tags("<!-- open"), "");
     }
 
     #[test]

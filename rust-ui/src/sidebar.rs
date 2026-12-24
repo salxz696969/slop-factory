@@ -53,7 +53,7 @@ impl App {
         let Some(project) = self.project_id() else { return };
 
         let top = area.top();
-        self.search_field(ui, top);
+        self.search_field(ui, area, &project);
         self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
         if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
             self.show_draft();
@@ -74,9 +74,7 @@ impl App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(6.0);
-            if self.is_side_searching() {
-                self.search_results(ui, &project);
-            } else {
+            if !self.search_list(ui, &project) {
                 self.groups(ui, &project);
             }
             ui.add_space(8.0);
