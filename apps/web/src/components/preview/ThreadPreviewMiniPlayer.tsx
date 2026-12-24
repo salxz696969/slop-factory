@@ -17,10 +17,6 @@ import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
-import {
-  findActiveBrowserRecordingRuntimeTabId,
-  useActiveBrowserRecordingTabIds,
-} from "~/browser/browserRecording";
 import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
@@ -127,10 +123,6 @@ function BrowserMiniPlayer({
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
-  const recordingTabIds = useActiveBrowserRecordingTabIds();
-  const recording =
-    recordingTabIds.has(runtimeTabId) ||
-    findActiveBrowserRecordingRuntimeTabId(threadRef, tabId) !== null;
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
   const serverPictureInPicture =
     useServerPictureInPictureKey() === serverPictureInPictureKey(threadRef.threadId, tabId);
@@ -186,7 +178,6 @@ function BrowserMiniPlayer({
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
-      recording={recording}
       onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
         canPopOut ? (
@@ -347,7 +338,6 @@ function MiniPlayerShell({
   label,
   onOpenInPanel,
   pillActions,
-  recording = false,
   cornerRadius = frameCornerRadius,
   children,
 }: {
@@ -358,7 +348,6 @@ function MiniPlayerShell({
   /** Absent for another thread's browser, which the host's panel cannot hold. */
   readonly onOpenInPanel: (() => void) | undefined;
   readonly pillActions?: ReactNode;
-  readonly recording?: boolean;
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
 }) {
@@ -531,26 +520,12 @@ function MiniPlayerShell({
             }}
           >
             <div
-              role={recording ? "status" : undefined}
-              aria-label={recording ? gt`Recording preview` : undefined}
-              aria-hidden={!recording}
+              aria-hidden
               className="absolute right-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:right-2.5 pointer-coarse:top-2.5"
             >
-              <span
-                className={cn(
-                  "block size-2 rounded-full shadow-sm ring-1 ring-background/70",
-                  recording
-                    ? "bg-destructive motion-safe:animate-status-pulse"
-                    : "bg-foreground/25",
-                )}
-              />
+              <span className="block size-2 rounded-full bg-foreground/25 shadow-sm ring-1 ring-background/70" />
             </div>
             <div className="pointer-events-none absolute right-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:right-2.5 pointer-coarse:top-2.5">
-              {recording ? (
-                <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
-                  <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
-                </span>
-              ) : null}
               {onOpenInPanel ? (
                 <SharedTooltipTrigger
                   render={

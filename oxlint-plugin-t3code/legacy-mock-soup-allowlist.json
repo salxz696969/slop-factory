@@ -183,7 +183,6 @@
   "apps/web/src/bootstrap.test.ts",
   "apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
   "apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
-  "apps/web/src/browser/browserRecording.test.ts",
   "apps/web/src/browser/browserTargetResolver.test.ts",
   "apps/web/src/browser/browserViewportActions.test.ts",
   "apps/web/src/browser/desktopTabLifetime.test.ts",

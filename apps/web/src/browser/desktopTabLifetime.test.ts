@@ -1,18 +1,13 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { closeTab, createTab, stopBrowserRecording } = vi.hoisted(() => ({
+const { closeTab, createTab } = vi.hoisted(() => ({
   closeTab: vi.fn<(tabId: string) => Promise<void>>(async () => undefined),
   createTab: vi.fn<() => Promise<void>>(),
-  stopBrowserRecording: vi.fn(async () => null),
 }));
 
 vi.mock("~/components/preview/previewBridge", () => ({
   previewBridge: { closeTab, createTab },
-}));
-
-vi.mock("./browserRecording", () => ({
-  stopBrowserRecording,
 }));
 
 import { acquireDesktopTab } from "./desktopTabLifetime";
@@ -23,7 +18,6 @@ describe("desktopTabLifetime", () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     closeTab.mockClear();
     createTab.mockClear();
-    stopBrowserRecording.mockClear();
     vi.stubGlobal("window", globalThis);
   });
 
