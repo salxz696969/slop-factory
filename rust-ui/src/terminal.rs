@@ -1,6 +1,7 @@
 //! The terminals below a conversation. The server runs the shells; this draws them and sends keys.
 
 use crate::app::{App, Topic};
+use crate::mouse::{self, Mouse};
 use crate::panes::{self, Click, Wish};
 use crate::theme::{self, MUTED, TEXT, rgb, sm, tint};
 use eframe::egui::{
@@ -77,6 +78,9 @@ pub struct Terminal {
     /// The shell ended by itself, so the terminal closes as in the web app.
     over: bool,
     selection: Option<(Place, Place)>,
+    mouse: Mouse,
+    /// The part of a line that the wheel was turned already.
+    turned: f32,
 }
 
 fn cells(size: u16) -> NonZeroU16 {
@@ -86,7 +90,17 @@ fn cells(size: u16) -> NonZeroU16 {
 impl Terminal {
     fn new(id: String) -> Self {
         let parser = vt100::Parser::new_with_callbacks(cells(30), cells(120), HISTORY, Answers::default());
-        Terminal { id, label: String::new(), parser, size: (120, 30), ended: None, over: false, selection: None }
+        Terminal {
+            id,
+            label: String::new(),
+            parser,
+            size: (120, 30),
+            ended: None,
+            over: false,
+            selection: None,
+            mouse: Mouse::default(),
+            turned: 0.0,
+        }
     }
 
     /// Takes a message of the server, and gives what the shell must be told.
@@ -465,25 +479,35 @@ impl App {
         }
         let mut write = String::new();
         let terminal = &mut self.terminals.list[active];
+        let cell_at = |at: egui::Pos2| {
+            let place = at - inner.min;
+            let column = (place.x / cell).clamp(0.0, f32::from(size.0 - 1)) as u16;
+            (column, (place.y / LINE).clamp(0.0, f32::from(size.1 - 1)) as u16)
+        };
+        let (modifiers, pointer) = ui.input(|input| (input.modifiers, input.pointer.hover_pos()));
+        let gives = mouse::wants(terminal.parser.screen(), modifiers);
         if response.hovered() {
-            let turned = ui.input(|input| input.smooth_scroll_delta().y);
-            if turned != 0.0 {
-                let lines = (turned / LINE).abs().ceil() as usize;
-                if terminal.parser.screen().alternate_screen() {
-                    // A program that fills the screen scrolls by itself, with the arrows.
-                    write.push_str(&(if turned > 0.0 { "\x1b[A" } else { "\x1b[B" }).repeat(lines.min(5)));
-                } else {
-                    let now = terminal.parser.screen().scrollback();
-                    let next = if turned > 0.0 { now + lines } else { now.saturating_sub(lines) };
-                    terminal.parser.screen_mut().set_scrollback(next);
-                    terminal.selection = None;
-                }
+            // A turn of the wheel comes in small parts, which are counted until they are whole lines.
+            terminal.turned += ui.input(|input| input.smooth_scroll_delta().y);
+            let (lines, up) = ((terminal.turned / LINE).abs() as usize, terminal.turned > 0.0);
+            terminal.turned %= LINE;
+            if lines > 0 && gives {
+                let at = pointer.map_or((0, 0), cell_at);
+                write.push_str(&mouse::wheel(terminal.parser.screen(), up, lines, at, modifiers));
+            } else if lines > 0 && terminal.parser.screen().alternate_screen() {
+                // A program that fills the screen scrolls by itself, with the arrows.
+                write.push_str(&(if up { "\x1b[A" } else { "\x1b[B" }).repeat(lines.min(5)));
+            } else if lines > 0 {
+                let now = terminal.parser.screen().scrollback();
+                let next = if up { now + lines } else { now.saturating_sub(lines) };
+                terminal.parser.screen_mut().set_scrollback(next);
+                terminal.selection = None;
             }
         }
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let place = pointer - inner.min;
-            let column = (place.x / cell).clamp(0.0, f32::from(size.0 - 1)) as u16;
-            let row = (place.y / LINE).clamp(0.0, f32::from(size.1 - 1)) as u16;
+        if gives {
+            write.push_str(&terminal.mouse.follow(ui, &response, inner, terminal.parser.screen(), cell_at));
+        } else if let Some(pointer) = response.interact_pointer_pos() {
+            let (column, row) = cell_at(pointer);
             if response.drag_started() {
                 terminal.selection = Some(((row, column), (row, column)));
             } else if response.dragged() {

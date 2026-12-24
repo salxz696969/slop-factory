@@ -41,6 +41,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `review.rs`     | Changes side by side, comments on their lines                               |
 | `edit.rs`       | Changing a text file                                                        |
 | `pdf.rs`        | PDF files, drawn by `hayro` on a thread of their own                        |
+| `mouse.rs`      | The mouse for programs in a terminal                                        |
 | `panes.rs`      | Which terminals stand together, their list, buttons and keys                |
 | `terminal.rs`   | Terminals                                                                   |
 | `actions.rs`    | Thread menu, rename, questions, all keys                                    |
@@ -107,7 +108,6 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
-- Programs in a terminal do not get the mouse.
 - No moving light over the words of a running step.
 - Going back to an earlier message works with the TypeScript server. The Rust server refuses `checkpoint.rollback`
   so far, and the window says so.
@@ -169,10 +169,13 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 22:35 UTC: a second session takes, from the list above, **the mouse in terminals**.
-Please leave this to it. Done there: costs and tokens on the
-usage page (`spend.rs`), terminals side by side (`panes.rs`), and windows that come back at the next start. It has also added Find on a found message and "Scroll to end", and stopped older messages from loading each
-time a thread is opened.
+25 December, from 22:50 UTC: a second session takes, from the list above, **the icon chooser of a project, the
+list of shortcuts in the settings and the moving light over a running step**. Please leave these to it.
+
+Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page (`spend.rs`, the window's part;
+the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
+windows that come back at the next start, Find on a found message, "Scroll to end", and no loading of older
+messages each time a thread is opened.
 
 ## Next
 

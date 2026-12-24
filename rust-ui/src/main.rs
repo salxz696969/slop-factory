@@ -23,6 +23,7 @@ mod markdown;
 mod menu;
 mod minimap;
 mod model;
+mod mouse;
 mod pages;
 mod palette;
 mod panes;
