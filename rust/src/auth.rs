@@ -49,7 +49,7 @@ struct Claims {
 }
 
 /// What a normal client may do, and what the first one may, as in `packages/contracts`.
-const CLIENT_SCOPES: [&str; 16] = [
+pub const CLIENT_SCOPES: [&str; 16] = [
     "orchestration:read",
     "orchestration:operate",
     "settings:write",
@@ -112,33 +112,50 @@ fn now_ms() -> f64 {
     time::now_ms() as f64
 }
 
+pub struct Link {
+    pub id: String,
+    pub code: String,
+    pub expires_at: String,
+}
+
 /// A code for one new browser, valid for five minutes. It gives every right the owner has.
 pub async fn pairing_code(db: &Db) -> Result<String, Failure> {
+    let scopes = CLIENT_SCOPES.iter().chain([&OWNER_SCOPE]);
+    let scopes: Vec<String> = scopes.map(|scope| (*scope).to_owned()).collect();
+    Ok(link(db, &scopes, "administrative-bootstrap", None)
+        .await?
+        .code)
+}
+
+/// A code for one new client, valid for five minutes, with these rights.
+pub async fn link(
+    db: &Db,
+    scopes: &[String],
+    subject: &'static str,
+    label: Option<&str>,
+) -> Result<Link, Failure> {
     // 32 letters divide 256 evenly, so every letter is as likely as any other.
     let code: String = time::random::<CODE_LENGTH>()
         .iter()
         .map(|byte| char::from(CODE_ALPHABET[usize::from(byte % 32)]))
         .collect();
-    let scopes: Vec<_> = CLIENT_SCOPES.iter().chain([&OWNER_SCOPE]).collect();
-    let (stored, scopes) = (code.clone(), serde_json::to_string(&scopes)?);
+    let (scopes, label) = (serde_json::to_string(scopes)?, label.map(str::to_owned));
     db.write(move |transaction| {
         let now = time::now_ms();
+        let (id, expires_at) = (time::uuid(), time::iso(now + CODE_LIFE_MS));
         transaction.execute(
             "INSERT INTO auth_pairing_links (id, credential, method, scopes, subject, label,
                proof_key_thumbprint, requires_connect_approval, created_at, expires_at)
-             VALUES (?1, ?2, 'one-time-token', ?3, 'administrative-bootstrap', NULL, NULL, 0, ?4, ?5)",
-            [
-                &time::uuid(),
-                &stored,
-                &scopes,
-                &time::iso(now),
-                &time::iso(now + CODE_LIFE_MS),
-            ],
+             VALUES (?1, ?2, 'one-time-token', ?3, ?4, ?5, NULL, 0, ?6, ?7)",
+            rusqlite::params![id, code, scopes, subject, label, time::iso(now), expires_at],
         )?;
-        Ok(())
+        Ok(Link {
+            id,
+            code,
+            expires_at,
+        })
     })
-    .await?;
-    Ok(code)
+    .await
 }
 
 pub struct NewSession {

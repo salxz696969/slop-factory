@@ -172,10 +172,18 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
     });
     let mut open: HashMap<Arc<str>, (Reply, AbortHandle)> = HashMap::new();
     let mut check = tokio::time::interval(SESSION_CHECK);
+    let _connected = crate::clients::connect(&app, &session.id).await;
+    // A session that is taken away loses its connection at once.
+    let mut clients = app.shared::<crate::clients::Clients>().changes();
     loop {
         let message = tokio::select! {
             message = incoming.next() => message,
-            _ = check.tick() => {
+            _ = async {
+                tokio::select! {
+                    _ = check.tick() => {}
+                    _ = clients.changed() => {}
+                }
+            } => {
                 open.retain(|_, (_, task)| !task.is_finished());
                 if app.auth.still_active(&app.db, &session).await {
                     continue;
@@ -298,12 +306,7 @@ pub fn register(registry: &mut Registry) {
             Ok(Ok(stream(&call.reply, first.to_owned()).await))
         });
     }
-    for (name, scope) in [
-        ("subscribePreviewEvents", read),
-        ("subscribeAuthAccess", "access:read"),
-    ] {
-        registry.method(name, scope, |_| std::future::pending());
-    }
+    registry.method("subscribePreviewEvents", read, |_| std::future::pending());
     for (name, scope, answer) in [
         (
             "preview.list",

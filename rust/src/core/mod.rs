@@ -20,7 +20,9 @@ mod providers;
 mod questions;
 mod recovery;
 mod runs;
+mod settle;
 mod streaming;
+mod titles;
 mod turn;
 
 use crate::App;
@@ -34,6 +36,8 @@ use std::sync::{Arc, Mutex};
 
 pub use providers::refresh as refresh_providers;
 pub use recovery::{recover, stop};
+pub use settle::settle_quiet_threads;
+pub use turn::{merge as merge_fields, merge_deep};
 
 /// The agent of a thread.
 #[derive(Clone)]
@@ -63,6 +67,13 @@ impl Agent {
         match self {
             Agent::Claude(session) => session.answer(request, answer).await,
             Agent::Codex(conversation) => conversation.answer(request, answer).await,
+        }
+    }
+
+    async fn rename(&self, title: &str) {
+        match self {
+            Agent::Claude(session) => session.rename(title),
+            Agent::Codex(conversation) => conversation.rename(title).await,
         }
     }
 

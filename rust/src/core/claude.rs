@@ -802,6 +802,12 @@ impl Session {
         Ok(told)
     }
 
+    /// `claude --resume` lists the conversation by this name.
+    pub fn rename(&self, title: &str) {
+        let request = json!({ "subtype": "rename_session", "title": title, "source": "host" });
+        self.program.send(&control(request));
+    }
+
     /// Stops the turn. The program ends as well, with whatever it left running, and the next
     /// message opens the conversation again.
     pub async fn stop(&self, _app: &App) {
