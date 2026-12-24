@@ -7,6 +7,7 @@ import type {
 import { getMessages, msg } from "gt-react";
 
 import { isWebUrl } from "@t3tools/shared/url";
+import { tauriPreview } from "./browser/tauriPages";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
@@ -36,6 +37,8 @@ export function createLocalApi(): LocalApi {
         }
 
         if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
+        // The shell sends it to the system's browser, and never gives a window back.
+        if (tauriPreview) return void window.open(url, "_blank", "noreferrer");
         // `noopener` makes open() return null even on success, so open a blank tab to detect a
         // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
         const opened = window.open("", "_blank");

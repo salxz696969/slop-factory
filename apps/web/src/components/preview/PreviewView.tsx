@@ -75,6 +75,7 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { focusPage, tauriPreview } from "~/browser/tauriPages";
 import {
   alternatePreviewRuntime,
   useDesktopLoadsLoopback,
@@ -137,6 +138,7 @@ function ServerTabFileNotShown(props: {
 }
 
 function focusPreviewWebview(runtimeTabId: string) {
+  if (tauriPreview) return void focusPage(runtimeTabId);
   document
     .querySelector<HTMLElement>(`[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`)
     ?.focus();
@@ -354,6 +356,8 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
 
   const canFindInPage =
     previewBridge !== null &&
+    // WebView2 has its own find bar, which opens in the page.
+    tauriPreview === null &&
     runtimeTabId !== null &&
     desktopOverlay !== null &&
     !isServerTab &&
@@ -506,7 +510,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
             void previewBridge
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
-          openDevTools: desktopCall(previewBridge.openDevTools),
+          ...(tauriPreview ? {} : { openDevTools: desktopCall(previewBridge.openDevTools) }),
           ...(canFindInPage ? { find: handleFind } : {}),
         }
       : null;

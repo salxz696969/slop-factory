@@ -2,6 +2,8 @@ import { PreviewCaptureFailure, type PreviewCaptureFailureEncoded } from "@t3too
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { tauriPreview } from "~/browser/tauriPages";
+
 const decodeCaptureFailure = Schema.decodeUnknownOption(PreviewCaptureFailure);
 
 // Decode here because contextBridge strips custom properties from rejected Errors.
@@ -12,7 +14,7 @@ function unwrapPreviewCaptureResult<A>(result: A | PreviewCaptureFailureEncoded)
 }
 
 const nativePreviewBridge =
-  typeof window === "undefined" ? null : (window.desktopBridge?.preview ?? null);
+  typeof window === "undefined" ? null : (window.desktopBridge?.preview ?? tauriPreview);
 
 export const previewBridge = nativePreviewBridge
   ? {

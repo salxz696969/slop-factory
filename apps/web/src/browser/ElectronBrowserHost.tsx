@@ -32,6 +32,7 @@ import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
+import { tauriPreview } from "./tauriPages";
 
 /** Every session this window renders as a hosted webview, in a fixed (non-display) order. */
 function hostedBrowserSessions(
@@ -112,7 +113,7 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
 
 /** App-lifetime listeners for the desktop preview bridge: annotation theme, agent pointer, links. */
 export function startElectronBrowserHost(): () => void {
-  const preview = window.desktopBridge?.preview;
+  const preview = window.desktopBridge?.preview ?? tauriPreview;
   if (!preview) return () => {};
   const disposers = [
     startAnnotationThemeSync(preview),
@@ -137,7 +138,7 @@ export function ElectronBrowserHost() {
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
-  if (!isElectron) return null;
+  if (!isElectron && tauriPreview === null) return null;
   return (
     <div className="contents" data-electron-browser-host>
       {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {

@@ -1,0 +1,87 @@
+import { type CSSProperties, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+
+import { observeResize } from "~/lib/observeResize";
+
+import { withDesktopTab } from "./desktopTabLifetime";
+import { createPagePlacer, type PagePlacer } from "./pagePlacer";
+import { watchPageCovers } from "./pageCovers";
+import { onPageFocus, openPage, setPageProfile } from "./tauriPages";
+
+interface Props {
+  readonly runtimeTabId: string;
+  readonly initialUrl: string;
+  readonly profile: string;
+  readonly active: boolean;
+  readonly className: string;
+  readonly style: CSSProperties;
+}
+
+/** Where a real page of the Tauri version belongs, and the picture that stands in for it. */
+export function TauriPage(props: Props) {
+  const { runtimeTabId, initialUrl, profile, active, className, style } = props;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const pictureRef = useRef<HTMLImageElement | null>(null);
+  const placerRef = useRef<PagePlacer | null>(null);
+  const update = useEffectEvent(() => placerRef.current?.update(active));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ties the real page to the element it covers, for as long as that element is there
+  useLayoutEffect(() => {
+    if (!boxRef.current || !pictureRef.current) return;
+    placerRef.current = createPagePlacer(runtimeTabId, boxRef.current, pictureRef.current);
+    return () => {
+      placerRef.current = null;
+    };
+  }, [runtimeTabId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a real page is outside the DOM, so every new layout has to be sent to it
+  useLayoutEffect(() => update());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the WebView2 page when its tab is first shown, after the tab itself
+  useEffect(() => {
+    withDesktopTab(runtimeTabId, async () => setPageProfile(runtimeTabId, profile));
+    if (!active) return;
+    withDesktopTab(runtimeTabId, async () => {
+      await openPage(runtimeTabId, initialUrl);
+      placerRef.current?.again();
+    });
+  }, [active, initialUrl, profile, runtimeTabId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the place of the real page when something other than this component moves or covers it
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!active || !box) return;
+    const moved = () => update();
+    const stops = [observeResize([box], moved), watchPageCovers(moved)];
+    window.addEventListener("resize", moved);
+    window.addEventListener("scroll", moved, true);
+    return () => {
+      for (const stop of stops) stop();
+      window.removeEventListener("resize", moved);
+      window.removeEventListener("scroll", moved, true);
+    };
+  }, [active]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a press in the real page never reaches this document, so it is repeated here to close open menus
+  useEffect(
+    () =>
+      onPageFocus((tabId) => {
+        if (tabId !== runtimeTabId) return;
+        boxRef.current?.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+        );
+      }),
+    [runtimeTabId],
+  );
+
+  return (
+    <div
+      ref={boxRef}
+      className={className}
+      style={style}
+      data-tauri-page={runtimeTabId}
+      aria-hidden={active ? undefined : true}
+    >
+      <img ref={pictureRef} alt="" hidden className="h-full w-full" draggable={false} />
+    </div>
+  );
+}

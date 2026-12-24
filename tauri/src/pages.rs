@@ -805,7 +805,8 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
             if !press.keeps_page_focus()
                 && let Some(window) = app.get_webview_window(&key.0)
             {
-                let _ = window.set_focus();
+                // The window has the focus already. The app's page in it does not.
+                let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
             }
             tell(&app, &key.0, &Told::Key { press: &press });
             Ok(())

@@ -91,6 +91,7 @@ import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
+import { tauriPreview } from "~/browser/tauriPages";
 import {
   useDeferredValue,
   useEffect,
@@ -1653,7 +1654,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThreadPreviewOpen && previewBridge) {
+  if (activeThreadPreviewOpen && previewBridge && !tauriPreview) {
     actionItems.push({
       kind: "action",
       value: "find-in-browser-page",
