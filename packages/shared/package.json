@@ -47,6 +47,7 @@
     "./editor": "./src/editor.ts",
     "./shell": "./src/shell.ts",
     "./shellCommand": "./src/shellCommand.ts",
+    "./activityLog": "./src/activityLog.ts",
     "./appImageRuntimeEnv": "./src/appImageRuntimeEnv.ts",
     "./windowsSystem": "./src/windowsSystem.ts",
     "./envTrampoline": "./src/envTrampoline.ts",
