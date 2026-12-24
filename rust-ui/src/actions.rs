@@ -242,7 +242,7 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        let covered = self.palette.open || self.idea.open || self.new_project.is_some();
+        let covered = self.palette.open || self.idea.open || self.new_project.is_some() || self.icon_picker.is_some();
         if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered {
             return;
         }

@@ -23,6 +23,8 @@ pub struct Project {
     pub workspace_root: String,
     pub default_model_selection: Option<ModelSelection>,
     pub project_icon: Option<Value>,
+    /// The file with the icon, if the person named one.
+    pub favicon_path: Option<String>,
     #[serde(deserialize_with = "time")]
     pub archived_at: Option<i64>,
 }

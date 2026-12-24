@@ -30,10 +30,13 @@ impl Default for Pictures {
 }
 
 fn load(address: &str) -> Result<ColorImage, String> {
+    decode(&fetch(address)?)
+}
+
+pub fn fetch(address: &str) -> Result<Vec<u8>, String> {
     let mut answer = ureq::get(address).call().map_err(|_| "The picture could not be loaded.")?;
     let bytes = answer.body_mut().with_config().limit(MOST_BYTES).read_to_vec();
-    let bytes = bytes.map_err(|_| "The picture is too large to show.")?;
-    decode(&bytes)
+    Ok(bytes.map_err(|_| "The picture is too large to show.")?)
 }
 
 pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {

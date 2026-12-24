@@ -13,6 +13,7 @@ use crate::model::{Conversation, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
+use crate::project_icons::Picker;
 use crate::replies::Rewind;
 use crate::search::Search;
 use crate::status::Status;
@@ -49,6 +50,7 @@ pub enum Topic {
     Found(String),
     File(String),
     Picture(String),
+    ProjectIcon(String),
     Pdf(String),
     /// Changes, with the number of the question.
     Changes(u64),
@@ -187,6 +189,9 @@ pub struct App {
     /// The views of threads that are not on screen.
     other_viewers: HashMap<String, Viewers>,
     pub pictures: Pictures,
+    /// The icons that projects have among their files.
+    pub favicons: Pictures,
+    pub icon_picker: Option<Picker>,
     pub attachments: Attachments,
     pub menu: Menu,
     pub branches: Branches,
@@ -277,6 +282,8 @@ impl App {
             viewers: Viewers::default(),
             other_viewers: HashMap::new(),
             pictures: Pictures::default(),
+            favicons: Pictures::default(),
+            icon_picker: None,
             attachments: Attachments::default(),
             menu: Menu::default(),
             branches: Branches::default(),
@@ -413,6 +420,7 @@ impl App {
             self.log(json!({ "type": "app", "state": "opened" }));
         }
         self.topics.clear();
+        self.favicons.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
         self.ask("subscribeServerConfig", json!({}), Topic::Config);
@@ -534,6 +542,7 @@ impl App {
             (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
+            (Some(Topic::ProjectIcon(key)), outcome) => self.hear_project_icon(key, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
             (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
@@ -918,6 +927,7 @@ impl App {
         let views = middle.with_max_x(chat.left());
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
+        self.want_project_icons();
         self.take_files(ui);
         self.take_commands();
         self.project_bar(ui, top);
@@ -962,6 +972,7 @@ impl App {
         self.sheet_window(ui);
         self.palette_window(ui);
         self.add_project_window(ui);
+        self.icon_window(ui);
         self.idea_window(ui);
         self.enlarged_picture(ui);
         self.ask_question(ui);

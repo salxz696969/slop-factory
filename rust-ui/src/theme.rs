@@ -238,7 +238,7 @@ impl Type {
 }
 
 /// The icons of Lucide that the screens use.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Icon(pub char);
 
 macro_rules! icons {
@@ -295,6 +295,7 @@ pub mod icons {
         ELLIPSIS '\u{e0b6}'
         MEMORY_STICK '\u{e445}'
         FOLDER '\u{e0d7}'
+        FOLDER_CODE '\u{e5fb}'
         FOLDER_PLUS '\u{e0d9}'
         GIT_BRANCH '\u{e0e2}'
         FILE '\u{e0c0}'

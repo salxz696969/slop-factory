@@ -29,6 +29,7 @@ mod palette;
 mod panes;
 mod pdf;
 mod pictures;
+mod project_icons;
 mod replies;
 mod review;
 mod search;

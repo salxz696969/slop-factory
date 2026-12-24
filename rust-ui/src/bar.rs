@@ -33,7 +33,7 @@ pub fn identity(project: &Project) -> (Color32, String) {
     (color.1, monogram(&project.title))
 }
 
-fn monogram(name: &str) -> String {
+pub fn monogram(name: &str) -> String {
     let words: Vec<Vec<char>> = name
         .split(|letter: char| !letter.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -50,21 +50,6 @@ impl App {
         self.laptop.as_deref() == Some(project)
     }
 
-    /// The picture of a project: two letters on a tile, or a laptop.
-    pub fn project_icon(&self, ui: &Ui, rect: Rect, project: &str) {
-        if self.is_laptop(project) {
-            icons::LAPTOP.draw(ui.painter(), rect.center(), rect.width(), MUTED);
-            return;
-        }
-        let Some(project) = self.shell.project(project) else { return };
-        let (color, letters) = identity(project);
-        theme::fill(ui.painter(), rect, rect.width() / 4.0, tint(color, 0.14));
-        let size = rect.width() * 0.59;
-        let letters = sm(color).size(size, size).weight(700.0).mono().lay(ui.painter(), &letters, f32::INFINITY);
-        let at = rect.center() - letters.size() / 2.0;
-        ui.painter().galley(at, letters, color);
-    }
-
     pub fn project_name(&self, project: &str) -> String {
         if self.is_laptop(project) {
             return "My laptop".into();
@@ -73,7 +58,8 @@ impl App {
     }
 
     pub fn project_bar(&mut self, ui: &mut Ui, area: Rect) {
-        let color = self.stored.active.as_deref().and_then(|id| self.shell.project(id)).map(|it| identity(it).0);
+        let color =
+            self.stored.active.as_deref().and_then(|id| self.shell.project(id)).map(|it| self.project_color(it));
         let (fill, line) = match color {
             Some(color) => (mix(color, 0.24, CANVAS), mix(color, 0.45, CANVAS)),
             None => (theme::SIDEBAR, theme::BORDER),

@@ -1,8 +1,8 @@
 //! What can be done with the open thread, behind its title, and with a project, behind its tab.
 
 use crate::actions::{Question, Renaming};
-use crate::app::{App, new_id};
-use crate::bar::{identity, menu_label};
+use crate::app::App;
+use crate::bar::menu_label;
 use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -106,7 +106,7 @@ impl App {
         let Some(known) = self.shell.project(project).cloned() else { return };
         menu_label(ui, "Colour");
         let (colors, _) = ui.allocate_exact_size(vec2(246.0, 88.0), Sense::hover());
-        let now = identity(&known).0;
+        let now = self.project_color(&known);
         for (place, (name, light, color)) in theme::PROJECT_COLORS.into_iter().enumerate() {
             let middle = vec2(21.0 + (place % 7) as f32 * 34.0, 14.0 + (place / 7) as f32 * 28.0);
             let hit = Rect::from_center_size(colors.min + middle, vec2(34.0, 28.0));
@@ -122,6 +122,9 @@ impl App {
                 self.color_project(project, name);
             }
         }
+        if line(ui, icons::IMAGE, "Choose an icon…", "", false) {
+            self.open_icon_picker(project);
+        }
         divider(ui);
         if line(ui, icons::APP_WINDOW, "Open in a new window", "", false) {
             self.open_window(Some(project.to_owned()));
@@ -133,17 +136,5 @@ impl App {
         if line(ui, icons::X, "Close tab", "", false) {
             self.close_tab(project);
         }
-    }
-
-    fn color_project(&mut self, project: &str, color: &str) {
-        let Some(known) = self.shell.project(project) else { return };
-        let mut icon = known.project_icon.clone().filter(|icon| icon["kind"] == "lucide" || icon["kind"] == "monogram");
-        let letters = identity(known).1;
-        let icon = icon.get_or_insert_with(|| json!({ "kind": "monogram", "text": letters }));
-        icon["color"] = color.into();
-        let change = json!({
-            "type": "project.meta.update", "commandId": new_id(), "projectId": project, "projectIcon": icon,
-        });
-        self.ask("projects.mutate", change, crate::app::Topic::Action("The color was not changed"));
     }
 }
