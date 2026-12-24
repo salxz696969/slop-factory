@@ -151,6 +151,7 @@ impl App {
         if !has_branches {
             return;
         }
+        self.open_menu(&response, "workspace");
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
             ui.set_width(210.0);
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
@@ -174,6 +175,7 @@ impl App {
         }
         let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
         let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        self.open_menu(&response, "branch");
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

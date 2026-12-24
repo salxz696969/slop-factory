@@ -36,6 +36,8 @@ pub struct Composer {
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
+    /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
+    pub opens: Option<&'static str>,
     /// The next new thread starts behind the page for new ones.
     stays: bool,
     pub focus: bool,
@@ -234,6 +236,8 @@ impl App {
         } else if sends.is_some_and(|held| held.command) {
             self.send_first_waiting();
         }
+        // A button that is not there now must not open its menu later.
+        self.composer.opens = None;
         taken
     }
 
@@ -770,6 +774,37 @@ impl App {
         icon.brand_or_icon(ui.painter(), center, size, if dim { tint(color, 0.6) } else { color });
     }
 
+    fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: &str) {
+        let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+        options.retain(|one| one["id"] != option["id"]);
+        options.push(json!({ "id": option["id"], "value": value }));
+        self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
+    }
+
+    /// Takes the next or the previous effort of the model. Gives whether there is one.
+    pub fn step_effort(&mut self, up: bool) -> bool {
+        let choice = self.chosen_model();
+        let Some(option) = self.choices(&choice).first().map(|option| (*option).clone()) else { return false };
+        let chosen = Self::chosen_option(&choice, &option);
+        let words = option["promptInjectedValues"].as_array().cloned().unwrap_or_default();
+        let values = option["options"].as_array().into_iter().flatten().filter(|value| !words.contains(&value["id"]));
+        let values: Vec<String> = values.map(|value| text_of(&value["id"])).collect();
+        let Some(place) = values.iter().position(|value| Some(value) == chosen.as_ref()) else { return false };
+        let next = if up { place.checked_add(1) } else { place.checked_sub(1) };
+        if let Some(next) = next.and_then(|next| values.get(next)) {
+            self.choose_option(&choice, &option, next);
+        }
+        true
+    }
+
+    /// Opens the menu of this button if a key asked for it.
+    pub fn open_menu(&mut self, response: &Response, name: &str) {
+        if self.composer.opens == Some(name) {
+            self.composer.opens = None;
+            egui::Popup::open_id(&response.ctx, egui::Popup::default_response_id(response));
+        }
+    }
+
     fn choose(&mut self, choice: ModelSelection) {
         self.composer.models.insert(self.draft_key(), choice);
     }
@@ -901,10 +936,7 @@ impl App {
                     icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-                    options.retain(|one| one["id"] != option["id"]);
-                    options.push(json!({ "id": option["id"], "value": id }));
-                    self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
+                    self.choose_option(choice, &option, &id);
                 }
                 top += 34.0;
             }
@@ -922,6 +954,7 @@ impl App {
         let width = words.size().x + icon_size + 6.0 + 16.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
+        self.open_menu(&response, "mode");
         if response.hovered() {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
@@ -1073,6 +1106,7 @@ pub fn take_events(input: &mut egui::InputState, key: Key) {
     input.events.retain(|event| match event {
         egui::Event::Key { key: other, pressed: true, .. } => *other != key,
         egui::Event::Copy => key != Key::C,
+        egui::Event::Cut => key != Key::X,
         event => !matches!(event, egui::Event::Text(_)),
     });
 }

@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 35] = [
+const USUAL: [(&str, &str, &str); 41] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -31,6 +31,12 @@ const USUAL: [(&str, &str, &str); 35] = [
     ("ctrl+alt+n", "chat.newWithoutProject", "!terminalFocus"),
     ("ctrl+f", "chat.find", "!terminalFocus"),
     ("ctrl+shift+m", "modelPicker.toggle", "!terminalFocus"),
+    ("ctrl+shift+e", "composer.effort", "!terminalFocus"),
+    ("ctrl+shift+,", "composer.decreaseEffort", "!terminalFocus"),
+    ("ctrl+shift+.", "composer.increaseEffort", "!terminalFocus"),
+    ("ctrl+shift+a", "composer.mode", "!terminalFocus"),
+    ("ctrl+shift+x", "composer.workspace", "!terminalFocus"),
+    ("ctrl+shift+g", "composer.branch", "!terminalFocus"),
     ("ctrl+tab", "thread.next", ""),
     ("ctrl+shift+tab", "thread.previous", ""),
     ("ctrl+shift+c", "thread.copyReference", "!terminalFocus"),
@@ -174,6 +180,7 @@ impl App {
                 }
                 // With Shift this is no copying, but it comes here as if it was.
                 Event::Copy if input.modifiers.shift => Some((Key::C, None, Modifiers::CTRL | Modifiers::SHIFT)),
+                Event::Cut if input.modifiers.shift => Some((Key::X, None, Modifiers::CTRL | Modifiers::SHIFT)),
                 _ => None,
             });
             keys.collect()
@@ -263,7 +270,13 @@ impl App {
                 self.show_draft();
             }
             "chat.find" => self.open_find(),
-            "modelPicker.toggle" => self.composer.show_models = true,
+            // The effort is chosen beside the model.
+            "modelPicker.toggle" | "composer.effort" => self.composer.show_models = true,
+            "composer.decreaseEffort" => return self.step_effort(false),
+            "composer.increaseEffort" => return self.step_effort(true),
+            "composer.mode" => self.composer.opens = Some("mode"),
+            "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
+            "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
             "thread.next" | "thread.previous" => match self.neighbour(if command == "thread.next" { 1 } else { -1 }) {
                 Some(next) => self.show_thread(&next),
                 None => return false,

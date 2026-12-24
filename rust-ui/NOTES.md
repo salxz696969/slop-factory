@@ -196,7 +196,7 @@ the program from `99ea09cb`:
   messages were loaded each time a thread was opened.
 
 Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
-(next area), Ctrl+Shift+E, A, X, G and L (menus of the box), Ctrl+Shift+comma and full stop (effort), Ctrl+O.
+(next area), Ctrl+Shift+L (last worktree), Ctrl+O (open the editor).
 
 ## Next
 
