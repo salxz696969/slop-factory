@@ -239,10 +239,12 @@ async fn with_untracked(root: &Path) -> Result<Option<Index>, Failure> {
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("slop-review-{}-{number}", std::process::id());
     let index = Index(std::env::temp_dir().join(name));
-    let mut folder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-    folder.create(&index.0)?;
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&index.0)?;
+    // The folder for temporary files belongs to the person there.
+    #[cfg(windows)]
+    std::fs::create_dir(&index.0)?;
     let real = line(root, &["rev-parse", "--git-path", "index"])
         .await
         .ok_or("no index path")?;

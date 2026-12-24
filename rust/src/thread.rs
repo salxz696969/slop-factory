@@ -570,6 +570,16 @@ fn handoffs(
     Ok(out)
 }
 
+/// A whole thread, as a launch answers it.
+pub fn projection(connection: &Connection, thread_id: &str) -> Result<Option<String>, Failure> {
+    let Some((_, item)) = snapshot(connection, thread_id, false)? else {
+        return Ok(None);
+    };
+    Ok(wire::Fields::parse(&item)?
+        .raw("projection")
+        .map(str::to_owned))
+}
+
 /// The first message of a thread subscription. `None` when there is no such thread.
 pub fn snapshot(
     connection: &Connection,

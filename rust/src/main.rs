@@ -1,17 +1,30 @@
 //! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
+mod accounts;
 mod auth;
+mod checkpoint;
+mod claude;
+mod codex;
+mod commands;
 mod config;
 mod db;
+mod engine;
+mod events;
 mod files;
 mod home;
+mod process;
+mod projects;
+mod providers;
+mod recovery;
 mod registry;
 mod review;
 mod rpc;
 mod settings;
 mod shell;
+mod streaming;
 mod thread;
 mod time;
+mod turn;
 mod wire;
 
 use auth::{Auth, Session};
@@ -54,8 +67,10 @@ fn modules(registry: &mut Registry, config: &mut ConfigParts) {
     config::register(registry);
     files::register(registry);
     review::register(registry);
+    engine::register(registry);
+    projects::register(registry);
+    providers::register(registry, config);
     register(registry);
-    let _ = config;
 }
 
 fn register(registry: &mut Registry) {
@@ -314,6 +329,22 @@ async fn missing(request: Request) -> Response {
     )
 }
 
+/// Ctrl+C, or the way a system asks a program to end.
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn serve(options: Options) -> Result<(), Failure> {
     std::fs::create_dir_all(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
@@ -337,7 +368,14 @@ async fn serve(options: Options) -> Result<(), Failure> {
         modules,
         db,
     };
+    let cut = recovery::settle(&app, recovery::When::Start).await?;
+    if cut > 0 {
+        println!("The last stop cut off {cut} replies. Their threads can go on.");
+    }
+    engine::run(&app);
+    providers::follow(&app);
     print_pairing_link(&app.db, &options).await?;
+    let closing = app.clone();
     let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
@@ -349,9 +387,10 @@ async fn serve(options: Options) -> Result<(), Failure> {
     println!("Listening on http://{address}");
     axum::serve(listener, routes)
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            stopped().await;
         })
         .await?;
+    engine::close_all(&closing).await;
     Ok(())
 }
 

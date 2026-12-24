@@ -6,51 +6,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import { connect } from "./client.mjs";
 
 const [port, token, database, output, ...only] = process.argv.slice(2);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-export async function connect(port, token) {
-  const socket = new WebSocket(
-    `ws://127.0.0.1:${port}/ws?orchestrationProtocol=2&frameParts=1&ackWindow=4`,
-    {
-      headers: { authorization: `Bearer ${token}` },
-    },
-  );
-  const requests = new Map();
-  let parts = "";
-  let next = 0;
-  socket.onmessage = ({ data }) => {
-    if (data[0] === "\u001e") return void (parts += data.slice(1));
-    const message = JSON.parse(parts + data);
-    parts = "";
-    for (const frame of Array.isArray(message) ? message : [message]) {
-      const request = requests.get(String(frame.requestId));
-      if (frame._tag === "Chunk") {
-        for (const value of frame.values) request?.onValue?.(value);
-        if (++request.chunks % 4 === 0)
-          socket.send(JSON.stringify({ _tag: "Ack", requestId: frame.requestId }));
-      } else if (frame._tag === "Exit") {
-        requests.delete(String(frame.requestId));
-        if (frame.exit._tag === "Success") request?.resolve(frame.exit.value);
-        else request?.reject(new Error(JSON.stringify(frame.exit.cause).slice(0, 1500)));
-      }
-    }
-  };
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = () => reject(new Error("no connection"));
-  });
-  return {
-    close: () => socket.close(),
-    call: (tag, payload, onValue) =>
-      new Promise((resolve, reject) => {
-        const id = next++;
-        requests.set(String(id), { resolve, reject, onValue, chunks: 0 });
-        socket.send(JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }));
-      }),
-  };
-}
 
 const MODELS = {
   claudeAgent: process.env.CLAUDE_MODEL ?? "claude-sonnet-5-6",
@@ -346,7 +305,26 @@ function normalize(c, events) {
 
 const client = await connect(port, token);
 const db = new NodeSqlite.DatabaseSync(database, { readOnly: true, timeout: 5000 });
-const { projectId } = await client.call("projects.ensureScratch", {});
+let { projectId } = await client.call("projects.ensureScratch", {});
+if (process.env.PROJECT) {
+  // A folder of its own instead of "My laptop".
+  const known = db
+    .prepare(
+      "SELECT project_id FROM projection_projects WHERE workspace_root = ? AND deleted_at IS NULL",
+    )
+    .get(process.env.PROJECT);
+  projectId = known?.project_id ?? NodeCrypto.randomUUID();
+  if (!known) {
+    await client.call("projects.mutate", {
+      type: "project.create",
+      commandId: NodeCrypto.randomUUID(),
+      projectId,
+      title: NodePath.basename(process.env.PROJECT),
+      workspaceRoot: process.env.PROJECT,
+      createdAt: new Date().toISOString(),
+    });
+  }
+}
 NodeFS.mkdirSync(output, { recursive: true });
 const providers = (process.env.PROVIDERS ?? "claudeAgent,codex").split(",");
 const jobs = providers.flatMap((provider) =>
