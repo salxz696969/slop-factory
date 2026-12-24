@@ -110,7 +110,14 @@ export function tools(it, page = it.page) {
     async send(text) {
       await composer.click();
       await composer.pressSequentially(text, { delay: 3 });
-      await page.keyboard.press("Enter");
+      // After a restart the app keeps the text until it is connected again.
+      for (let tries = 0; tries < 20; tries += 1) {
+        await page.keyboard.press("Enter");
+        await sleep(400);
+        if (!(await composer.innerText()).trim()) return;
+        await sleep(800);
+      }
+      throw new Error("the message could not be sent");
     },
   };
   return self;
@@ -147,6 +154,7 @@ export async function report(stage) {
     out.push(
       `## ${look.name}: ${lines.length ? `${lines.length} lines differ` : "same text"}, ${boxes.length ? `picture differs in ${boxes.map((box) => box.join(",")).join(" and ")}` : "same picture"}`,
       ...lines.slice(0, 14),
+      ...(lines.length > 14 ? [`  and ${lines.length - 14} more`] : []),
     );
   }
   for (const look of rs.looks)
@@ -173,7 +181,12 @@ export async function report(stage) {
     );
     // Rows of a table are matched by their kind, because the order of two parts can differ.
     const kindOf = (row) => {
-      const { type, role, kind, ordinal } = row.payload_json ?? {};
+      const {
+        type,
+        role,
+        kind,
+        ordinal = row.payload_json?.ordinalWithinScope,
+      } = row.payload_json ?? {};
       return [type, role, kind, type ? undefined : ordinal]
         .filter((part) => part !== undefined)
         .join(" ");

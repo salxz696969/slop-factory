@@ -37,6 +37,16 @@ export async function runSteps(
         await stop(main.server, signal);
         await sleep(pause);
         main.server = await startServer(side, true);
+        // The app waits longer after each failed try, so ask it to try now.
+        const now = page.getByRole("button", { name: /^Retry/ });
+        for (const end = Date.now() + 20_000; Date.now() < end; await sleep(300)) {
+          if (await now.count())
+            await now
+              .first()
+              .click({ timeout: 1000 })
+              .catch(() => undefined);
+          else if (!(await page.getByText(/is reconnecting/).count())) break;
+        }
       };
       try {
         await page.goto("/");

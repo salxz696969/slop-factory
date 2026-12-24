@@ -237,7 +237,10 @@ function makeProject(folder, empty) {
 }
 
 function settingsFor() {
-  const standin = (name) => NodePath.join(repo, "rust/standins", `${name}.mjs`);
+  const standin = (name) =>
+    name === "claude"
+      ? NodePath.join(import.meta.dirname, "claude.mjs")
+      : NodePath.join(repo, "rust/standins", `${name}.mjs`);
   return {
     providers: {
       claudeAgent: { enabled: true, binaryPath: standin("claude") },
