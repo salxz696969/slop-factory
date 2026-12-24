@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Slop Factory",
+  "version": "0.1.0",
+  "identifier": "local.slop-factory.tauri",
+  "build": {
+    "frontendDist": "start"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../assets/prod/t3-black-windows.ico",
+      "../assets/prod/t3-black-web-apple-touch-180.png"
+    ]
+  }
+}

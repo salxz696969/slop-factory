@@ -1,0 +1,274 @@
+//! Slop Factory in a Tauri window: the web app in WebView2, the Rust server beside it, and real web
+//! pages in the browser panel. See NOTES.md.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+// Only WebView2 uses all of it.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+mod options;
+#[cfg(windows)]
+mod pages;
+#[cfg(not(windows))]
+#[path = "pages_elsewhere.rs"]
+mod pages;
+mod rules;
+mod server;
+mod system;
+mod wire;
+
+use options::{Options, Overlay};
+use server::Server;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tauri::ipc::CapabilityBuilder;
+use tauri::webview::{NewWindowFeatures, NewWindowResponse};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{WindowEvent, window::Color};
+
+/// What wry turns off by itself, which giving it any argument would undo.
+const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking";
+const BACKGROUND: Color = Color(10, 10, 13, 255);
+
+struct Shell {
+    options: Options,
+    server: Mutex<Server>,
+    /// The next number for the name of a window.
+    windows: AtomicUsize,
+}
+
+impl Shell {
+    fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.options.port)
+    }
+
+    fn is_own(&self, url: &Url) -> bool {
+        url.origin().ascii_serialization() == self.origin()
+    }
+
+    fn arguments(&self) -> String {
+        with_debugging(BROWSER_ARGUMENTS, self.options.debug_port)
+    }
+}
+
+/// The debugging port is only for programs on this computer, and closed without the option.
+pub fn with_debugging(arguments: &str, port: Option<u16>) -> String {
+    match port {
+        Some(port) => format!(
+            "{arguments} --remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+        ),
+        None => arguments.to_owned(),
+    }
+}
+
+/// Does something with a web page of the browser panel. It does not wait for the result.
+#[tauri::command]
+fn page(window: WebviewWindow, tab: String, action: wire::Action) -> Result<(), String> {
+    let (app, label) = (window.app_handle().clone(), window.label().to_owned());
+    window
+        .run_on_main_thread(move || pages::act(&app, &label, &tab, action))
+        .map_err(|error| error.to_string())
+}
+
+/// A picture of the page as it is on the screen now, as PNG.
+#[tauri::command]
+async fn page_picture(window: WebviewWindow, tab: String) -> Result<tauri::ipc::Response, String> {
+    let (send, mut picture) = tauri::async_runtime::channel(1);
+    let label = window.label().to_owned();
+    window
+        .run_on_main_thread(move || {
+            pages::picture(&label, &tab, move |png| {
+                let _ = send.try_send(png);
+            });
+        })
+        .map_err(|error| error.to_string())?;
+    let png = picture.recv().await.ok_or("There is no picture.")?;
+    Ok(tauri::ipc::Response::new(png))
+}
+
+/// The app starts to listen. Pages that a reload of the app left behind go away.
+#[tauri::command]
+fn pages_ready(window: WebviewWindow) -> Result<Overlay, String> {
+    let label = window.label().to_owned();
+    window
+        .run_on_main_thread(move || pages::close_all(&label))
+        .map_err(|error| error.to_string())?;
+    Ok(window.state::<Shell>().options.overlay)
+}
+
+/// Another window like this one, or the system's browser for everything that is not the app.
+fn new_window(
+    app: &AppHandle,
+    url: &Url,
+    features: &NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    let shell = app.state::<Shell>();
+    if shell.is_own(url) && url.path() == "/" {
+        let (app, url, size) = (app.clone(), url.clone(), features.size());
+        // Making a window waits for the one that asks, so it cannot happen in here.
+        std::thread::spawn(move || {
+            if let Err(error) =
+                open_window(&app, Some(url), size.map(|size| (size.width, size.height)))
+            {
+                eprintln!("A window could not be opened: {error}");
+            }
+        });
+    } else {
+        system::open(url);
+    }
+    NewWindowResponse::Deny
+}
+
+fn open_window(
+    app: &AppHandle,
+    page: Option<Url>,
+    size: Option<(f64, f64)>,
+) -> tauri::Result<WebviewWindow> {
+    let shell = app.state::<Shell>();
+    let label = format!("app-{}", shell.windows.fetch_add(1, Ordering::Relaxed));
+    let page = match page {
+        Some(url) => WebviewUrl::External(url),
+        None => WebviewUrl::App(PathBuf::from("index.html")),
+    };
+    let (width, height) = size.unwrap_or((1440.0, 900.0));
+    let (asked, going) = (app.clone(), app.clone());
+    let window = WebviewWindowBuilder::new(app, label, page)
+        .title("Slop Factory")
+        .inner_size(width, height)
+        .min_inner_size(480.0, 360.0)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(BACKGROUND)
+        .data_directory(shell.options.data_dir.join("window"))
+        .additional_browser_args(&shell.arguments())
+        .devtools(false)
+        // Without this the app never hears of files that are dropped on it.
+        .disable_drag_drop_handler()
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_new_window(move |url, features| new_window(&asked, &url, &features))
+        .on_navigation(move |url| {
+            let start =
+                matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost");
+            let stays = start || going.state::<Shell>().is_own(url);
+            if !stays {
+                system::open(url);
+            }
+            stays
+        })
+        .build()?;
+    Ok(window)
+}
+
+/// Goes to the app, and signs the window in when it is not yet.
+fn enter(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    let home: Url = format!("{}/", shell.origin())
+        .parse()
+        .map_err(|error| format!("{error}"))?;
+    let cookies = window.cookies_for_url(home.clone()).unwrap_or_default();
+    let signed_in = cookies
+        .iter()
+        .filter(|cookie| cookie.name().starts_with("t3_session"))
+        .any(|cookie| {
+            let pair = format!("{}={}", cookie.name(), cookie.value());
+            server::knows(shell.options.port, &pair)
+        });
+    let address = if signed_in {
+        home
+    } else {
+        let server = shell.server.lock().map_err(|error| error.to_string())?;
+        server
+            .pairing_url
+            .parse()
+            .map_err(|_| "The server gave no pairing link.")?
+    };
+    window.navigate(address).map_err(|error| error.to_string())
+}
+
+/// Without the server the window is only a picture, so the program ends with it.
+fn watch_server(app: AppHandle) {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let ended = match app.state::<Shell>().server.lock() {
+            Ok(mut server) => server.has_ended(),
+            Err(_) => return,
+        };
+        if ended {
+            let folder = app.state::<Shell>().options.data_dir.clone();
+            system::say(&format!(
+                "The server of Slop Factory has stopped. The reason may be in {}.",
+                folder.join("server-errors.log").display()
+            ));
+            app.exit(1);
+            return;
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let home = std::env::home_dir().ok_or("No home folder was found.")?;
+    let options = options::parse(std::env::args().skip(1), &home)?;
+    let server = server::start(&options.data_dir, options.port)?;
+    let shell = Shell {
+        options,
+        server: Mutex::new(server),
+        windows: AtomicUsize::new(1),
+    };
+    let origin = shell.origin();
+    let app = tauri::Builder::default()
+        .manage(shell)
+        .invoke_handler(tauri::generate_handler![page, page_picture, pages_ready])
+        .setup(move |app| {
+            // Only the app itself, on its own port, in its own windows. The panel's web pages are
+            // made without Tauri and have no way to reach these commands at all.
+            let capability = CapabilityBuilder::new("app")
+                .local(false)
+                .remote(format!("{origin}/*"))
+                .window("app-*")
+                .permission("allow-page")
+                .permission("allow-page-picture")
+                .permission("allow-pages-ready");
+            app.add_capability(capability)?;
+            let window = open_window(app.handle(), None, None)?;
+            let handle = app.handle().clone();
+            // Reading cookies waits for this thread, so it has to happen on another.
+            std::thread::spawn(move || {
+                if let Err(error) = enter(&handle, &window) {
+                    system::say(&format!("The app could not be opened: {error}"));
+                    handle.exit(1);
+                    return;
+                }
+                watch_server(handle);
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    let app = app.map_err(|error| {
+        format!("The window could not be opened: {error}\n\nIt needs the WebView2 Runtime of Microsoft, which Windows 11 has.")
+    })?;
+    app.run(|app, event| match event {
+        RunEvent::WindowEvent { label, event, .. } => match event {
+            WindowEvent::Moved(_) => pages::moved(&label),
+            WindowEvent::Destroyed => pages::close_all(&label),
+            _ => {}
+        },
+        RunEvent::Exit => {
+            if let Ok(mut server) = app.state::<Shell>().server.lock() {
+                server.stop();
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            system::say(&error);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
