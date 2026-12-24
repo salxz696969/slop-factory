@@ -3151,6 +3151,7 @@ dependencies = [
  "nucleo-matcher",
  "portable-pty",
  "process-wrap",
+ "pulldown-cmark",
  "regex",
  "rusqlite",
  "serde",

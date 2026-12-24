@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::bar::{icon_button, square};
+use crate::client;
 use crate::clock;
 use crate::markdown::{self, Document};
 use crate::model::{Conversation, Item, Run};
@@ -10,6 +11,7 @@ use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
 
 /// The widest a conversation gets.
 pub const COLUMN: f32 = 736.0;
@@ -77,6 +79,13 @@ pub struct Timeline {
     heights: HashMap<String, f32>,
     /// Where the pointer was in the last picture, to show the buttons of that message.
     near: Option<usize>,
+    /// An older page of the conversation that is on its way.
+    older: Option<mpsc::Receiver<Result<Value, String>>>,
+    /// The server could not give older messages, so it is not asked again.
+    no_older: bool,
+    /// How far the person scrolled and how high everything was in the last picture.
+    offset: f32,
+    total: f32,
 }
 
 fn is_tool(item: &Item) -> bool {
@@ -435,22 +444,66 @@ impl App {
     }
 
     /// The conversation in `area`. Only what is visible is drawn.
+    /// Asks for older messages when the person comes near the first one that is here, or looks for
+    /// words in the whole thread. Gives whether an older page was added.
+    fn load_older(&mut self) -> bool {
+        if let Some(outcome) = self.timeline.older.as_ref().and_then(|older| older.try_recv().ok()) {
+            self.timeline.older = None;
+            match outcome {
+                Ok(page) => {
+                    self.conversation.add_older(page);
+                    self.timeline.near = None;
+                    return true;
+                }
+                Err(problem) => {
+                    self.timeline.no_older = true;
+                    self.say(format!("Older messages could not be loaded. {problem}"));
+                }
+            }
+        }
+        let wanted = self.timeline.offset < 1500.0 || self.find.is_some();
+        let waits = self.timeline.older.is_some() || self.timeline.no_older || !self.conversation.loaded;
+        if let (Some(cursor), Some(thread), true) = (&self.conversation.history, &self.open, wanted && !waits) {
+            let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
+            let path = format!("/api/orchestration/threads/{thread}/history?cursor={cursor}");
+            let (address, ctx) = (self.address.clone(), self.ctx.clone());
+            let (send, older) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(client::get(&address, &cookie, &path));
+                ctx.request_repaint();
+            });
+            self.timeline.older = Some(older);
+        }
+        false
+    }
+
     pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
+        let grew = self.load_older();
         let rows = rows(&self.conversation, &self.timeline.opened);
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let scroll =
+        let mut sizes = Vec::with_capacity(rows.len());
+        for (place, row) in rows.iter().enumerate() {
+            let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
+            sizes.push((gap, self.height(&mut inside, row, width)));
+        }
+        let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
+        let mut scroll =
             egui::ScrollArea::vertical().id_salt(("conversation", &id)).auto_shrink(false).stick_to_bottom(true);
-        scroll.show_viewport(&mut inside, |ui, _| {
+        if grew {
+            // What the person reads stays where it is.
+            scroll = scroll.vertical_scroll_offset(self.timeline.offset + total - self.timeline.total);
+        }
+        self.timeline.total = total;
+        let shown = scroll.show_viewport(&mut inside, |ui, _| {
             let top = ui.max_rect().top();
             let mut y = top;
             let mut near = None;
             let mut message = None;
             for (place, row) in rows.iter().enumerate() {
-                let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
+                let (gap, height) = sizes[place];
                 y += gap;
-                let height = self.height(ui, row, width);
                 let rect = Rect::from_min_size(pos2(left, y), vec2(width, height));
                 match row {
                     Row::Person(item) => message = Some(*item),
@@ -481,6 +534,11 @@ impl App {
             self.timeline.near = near;
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 34.0)), Sense::hover());
         });
+        self.timeline.offset = shown.state.clamped_offset().y;
+        if self.timeline.older.is_some() && self.timeline.offset < 60.0 {
+            let text = xs(MUTED).lay(ui.painter(), "Loading older messages…", 200.0);
+            ui.painter().galley(pos2(area.center().x - text.size().x / 2.0, area.top() + 4.0), text, MUTED);
+        }
         if !self.conversation.loaded && self.open.is_some() {
             let text = sm(MUTED).lay(ui.painter(), "Loading…", 200.0);
             ui.painter().galley(area.center() - text.size() / 2.0, text, MUTED);

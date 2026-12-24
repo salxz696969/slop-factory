@@ -485,6 +485,23 @@ impl Conversation {
         }
     }
 
+    /// Puts an older page before what is shown.
+    pub fn add_older(&mut self, mut page: Value) {
+        self.history = match page["hasMoreHistory"].as_bool() {
+            Some(true) => page["nextCursor"].as_str().map(str::to_owned),
+            _ => None,
+        };
+        let known_ids: std::collections::HashSet<String> = self.items.iter().map(|item| item.id.clone()).collect();
+        let Value::Array(shown) = page["items"].take() else { return };
+        let older = shown.into_iter().filter_map(|mut entry| known::<Item>(entry["item"].take()));
+        let mut older: Vec<Item> = older.filter(|item| !known_ids.contains(&item.id)).collect();
+        for item in &mut older {
+            self.versions += 1;
+            item.version = self.versions;
+        }
+        self.items.splice(0..0, older);
+    }
+
     fn hold(&mut self, message: &Value) {
         if message["role"] == "user"
             && let (Some(id), Some(text)) = (message["id"].as_str(), message["text"].as_str())

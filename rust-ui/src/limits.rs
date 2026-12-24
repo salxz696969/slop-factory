@@ -171,7 +171,7 @@ impl App {
                 let card = Rect::from_min_size(pos2(left, y), vec2(width, 146.0));
                 theme::outline(&painter, card, 12.0, theme::BORDER);
                 let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
-                icon.at(&painter, card.min + vec2(20.0, 22.0), 16.0, tone);
+                icon.brand_or_icon(&painter, card.min + vec2(28.0, 30.0), 16.0, tone);
                 let end = sm(TEXT).weight(500.0).within(&painter, card.min + vec2(44.0, 20.0), name, width / 2.0);
                 sm(MUTED).within(&painter, card.min + vec2(52.0 + end, 20.0), plan, width / 2.0 - 60.0);
                 let half = (width - 80.0) / 2.0;

@@ -285,6 +285,15 @@ pub fn post(address: &str, cookie: &str, path: &str, body: &Value) -> Result<Val
     serde_json::from_str(&text).map_err(|_| "The answer of the server could not be read.".into())
 }
 
+/// Reads something from the server that is too large for the connection of the window.
+pub fn get(address: &str, cookie: &str, path: &str) -> Result<Value, String> {
+    let request = ureq::get(format!("{address}{path}")).header("x-t3-orchestration-protocol", "2");
+    let sent = request.header("cookie", cookie).call();
+    let text = sent.and_then(|mut answer| answer.body_mut().with_config().limit(256 << 20).read_to_string());
+    let text = text.map_err(|error| format!("The server did not answer: {error}"))?;
+    serde_json::from_str(&text).map_err(|_| "The answer of the server could not be read.".into())
+}
+
 /// The address and the code in a pairing link.
 pub fn read_link(link: &str) -> Option<(String, String)> {
     let (address, rest) = link.trim().split_once("/pair")?;
