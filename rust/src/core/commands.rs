@@ -5,7 +5,7 @@ use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
-use super::{Core, ids, prompt, titles};
+use super::{Core, fork, ids, prompt, titles};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
@@ -82,7 +82,12 @@ fn refused(command: &Value, message: &str) -> Value {
 async fn dispatch(call: Call) -> Outcome {
     let (app, mut command) = (call.app, call.payload);
     let (thread, id, kind) = (
-        text(&command, "threadId").to_owned(),
+        // A fork belongs to the thread that it makes.
+        command["threadId"]
+            .as_str()
+            .or(command["targetThreadId"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
         text(&command, "commandId").to_owned(),
         text(&command, "type").to_owned(),
     );
@@ -108,6 +113,9 @@ async fn dispatch(call: Call) -> Outcome {
         .await?;
         match claimed {
             Ok(claimed) => {
+                let before = command["attachments"].take();
+                let before = before.as_array().cloned().unwrap_or_default();
+                crate::attachments::follow_ids(&mut command, &before, &claimed.attachments);
                 command["attachments"] = claimed.attachments.into();
                 files = claimed.files;
             }
@@ -118,11 +126,21 @@ async fn dispatch(call: Call) -> Outcome {
     let accounts = super::accounts::all(&app.settings.get());
     let result = app
         .db
-        .write(move |tx| run_command(tx, &asked, &accounts))
+        .write(move |tx| {
+            let stored = run_command(tx, &asked, &accounts)?;
+            let beside = match &stored {
+                Ok(_) => side_chats(tx, &asked, &accounts)?,
+                Err(_) => Vec::new(),
+            };
+            Ok(stored.map(|(sequence, then)| (sequence, then, beside)))
+        })
         .await?;
     match result {
-        Ok((sequence, then)) => {
+        Ok((sequence, then, beside)) => {
             carry_out(&app, &thread, then).await;
+            for (thread, then) in beside {
+                carry_out(&app, &thread, then).await;
+            }
             Ok(Ok(json!({ "sequence": sequence }).to_string()))
         }
         Err(message) => {
@@ -130,6 +148,38 @@ async fn dispatch(call: Call) -> Outcome {
             Ok(Err(refused(&command, &message)))
         }
     }
+}
+
+/// Side chats are deleted, archived and brought back with the thread they stand beside.
+fn side_chats(
+    tx: &Transaction,
+    command: &Value,
+    accounts: &[Account],
+) -> Result<Vec<(String, Vec<Then>)>, Failure> {
+    let kind = text(command, "type");
+    let state = match kind {
+        "thread.delete" => "deleted_at IS NULL",
+        "thread.archive" => "deleted_at IS NULL AND archived_at IS NULL",
+        "thread.unarchive" => "deleted_at IS NULL AND archived_at IS NOT NULL",
+        _ => return Ok(Vec::new()),
+    };
+    let mut statement = tx.prepare(&format!(
+        "SELECT thread_id FROM orchestration_v2_projection_threads WHERE {state}
+           AND json_extract(payload_json, '$.lineage.sideChat') = 1
+           AND json_extract(payload_json, '$.lineage.parentThreadId') = ?1"
+    ))?;
+    let beside = statement
+        .query_map([text(command, "threadId")], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    let mut out = Vec::new();
+    for thread in beside {
+        let id = format!("{}:side-chat:{thread}", text(command, "commandId"));
+        let command = json!({ "type": kind, "commandId": id, "threadId": thread });
+        if let Ok((_, then)) = run_command(tx, &command, accounts)? {
+            out.push((thread, then));
+        }
+    }
+    Ok(out)
 }
 
 type Stored = Result<(i64, Vec<Then>), String>;
@@ -147,6 +197,9 @@ pub fn run_command(
         Some(Receipt::Accepted(sequence)) => return Ok(Ok((sequence, Vec::new()))),
         Some(Receipt::Rejected(message)) => return Ok(Err(message)),
         None => {}
+    }
+    if matches!(kind, "thread.fork" | "thread.merge_back") {
+        return fork::run(tx, command);
     }
     let Some(thread) = get(tx, Table::Threads, thread_id)? else {
         return Ok(Err(format!(
@@ -206,7 +259,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                     close_agent(&app, &thread).await;
                     app.shared::<Core>().forget(&thread);
                     let id = thread.clone();
-                    if let Err(error) = app.db.write(move |tx| purge(tx, &id)).await {
+                    if let Err(error) = app.db.write(move |tx| purge_unless_shown(tx, &id)).await {
                         eprintln!("a deleted thread could not be emptied: {error}");
                     }
                 });
@@ -358,6 +411,19 @@ pub async fn closed(app: &App, thread: &str) {
     if let Err(error) = stored {
         eprintln!("the end of an agent could not be stored: {error}");
     }
+}
+
+/// A fork shows what was said in its source, so that stays as long as one is there.
+fn purge_unless_shown(tx: &Transaction, thread: &str) -> Result<(), Failure> {
+    let mut next = Some(thread.to_owned());
+    while let Some(thread) = next {
+        if fork::has_live_forks(tx, &thread)? {
+            return Ok(());
+        }
+        next = fork::left_behind(tx, &thread)?;
+        purge(tx, &thread)?;
+    }
+    Ok(())
 }
 
 /// Removes what was said in a deleted thread. Its entry stays, without its title.
@@ -568,7 +634,9 @@ pub fn new_conversation(
     })
 }
 
-const KNOWN: [&str; 31] = [
+const KNOWN: [&str; 33] = [
+    "thread.fork",
+    "thread.merge_back",
     "thread.user-input.dismiss",
     "thread.stop",
     "thread.archive",

@@ -290,6 +290,35 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
             }
             store_thread(tx, &found)
         }
+        "context-transfer.created" | "context-transfer.updated" => upsert(
+            tx,
+            "context_transfers",
+            "context_transfer_id",
+            &[
+                ("context_transfer_id", of("id")),
+                ("source_thread_id", of("sourceThreadId")),
+                ("target_thread_id", of("targetThreadId")),
+                ("target_run_id", of("targetRunId")),
+                ("type", of("type")),
+                ("status", of("status")),
+                ("updated_at", of("updatedAt")),
+                ("payload_json", json.into()),
+            ],
+        ),
+        "thread.created" if value["forkedFrom"]["type"] == "run" => {
+            store_thread(tx, value)?;
+            // The runs it shows of its source. Later ones, and those that are taken back, do not count.
+            let from = &value["forkedFrom"];
+            tx.execute(
+                "UPDATE orchestration_v2_projection_threads SET fork_run_ids_json = (
+                   SELECT json_group_array(run_id) FROM orchestration_v2_projection_runs
+                   WHERE thread_id = ?1 AND status <> 'rolled_back' AND ordinal <= (
+                     SELECT ordinal FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND run_id = ?2))
+                 WHERE thread_id = ?3 AND fork_run_ids_json IS NULL",
+                params![column(&from["threadId"]), column(&from["runId"]), thread],
+            )?;
+            Ok(())
+        }
         kind if kind.starts_with("thread.") => store_thread(tx, value),
         "run.created" | "run.updated" => upsert(
             tx,

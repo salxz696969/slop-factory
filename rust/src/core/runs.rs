@@ -251,6 +251,12 @@ pub async fn store_running(
             let (attempt, node) = follow(tx, &turn, &modes, &fields)?;
             events.extend(attempt);
             events.extend(node);
+            events.extend(super::fork::told(
+                tx,
+                &turn.thread,
+                &turn.run,
+                &turn.instance,
+            )?);
             events::append(tx, &turn.thread, None, events).map(|_| ())
         })
         .await
@@ -682,6 +688,9 @@ fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failur
         &mut run,
         &json!({ "status": "starting", "queuePosition": null }),
     );
+    if let Some(run) = run.as_object_mut() {
+        run.shift_remove("explicitQueue");
+    }
     let id = text(&run, "id").to_owned();
     // The ordinal decides where its rows go, so the run is stored first.
     events.insert(0, Event::new("run.updated", run, meta));
