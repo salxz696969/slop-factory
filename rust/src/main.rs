@@ -5,6 +5,7 @@ mod config;
 mod db;
 mod files;
 mod live;
+mod review;
 mod rpc;
 mod shell;
 mod thread;

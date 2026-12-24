@@ -19,6 +19,14 @@ pub fn git(cwd: &Path) -> Command {
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        // A project's own settings must not start a program just because its files are read.
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ])
         .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
@@ -74,6 +82,13 @@ fn inside(root: &Path, relative: &str) -> Option<PathBuf> {
     let root = root.canonicalize().ok()?;
     let found = root.join(relative).canonicalize().ok()?;
     found.starts_with(&root).then_some(found)
+}
+
+/// A path inside the project that is not in this app's own data folder.
+pub fn readable(data_dir: &Path, root: &Path, relative: &str) -> Option<PathBuf> {
+    let path = inside(root, relative)?;
+    let data = data_dir.canonicalize();
+    (!data.is_ok_and(|data| path.starts_with(data))).then_some(path)
 }
 
 /// Which of these names Git ignores. Without Git, none.
@@ -180,13 +195,8 @@ pub async fn read_file(
         });
         return Ok(empty.to_string());
     }
-    let path = inside(root, relative).ok_or_else(|| error("resolved_path_outside_root"))?;
-    if data_dir
-        .canonicalize()
-        .is_ok_and(|data| path.starts_with(data))
-    {
-        return Err(error("resolved_path_outside_root"));
-    }
+    let path =
+        readable(data_dir, root, relative).ok_or_else(|| error("resolved_path_outside_root"))?;
     let info = tokio::fs::metadata(&path)
         .await
         .map_err(|_| error("operation_failed"))?;

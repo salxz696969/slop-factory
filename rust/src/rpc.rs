@@ -2,7 +2,7 @@
 
 use crate::auth::Session;
 use crate::db::Failure;
-use crate::{App, files, shell, thread};
+use crate::{App, files, review, shell, thread};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -19,6 +19,7 @@ const PART_PREFIX: char = '\u{1e}';
 const REPLAY_LIMIT: usize = 128;
 const LIVE_BATCH: usize = 500;
 const SESSION_CHECK: Duration = Duration::from_secs(15);
+const STATUS_EVERY: Duration = Duration::from_secs(3);
 const MAX_OPEN_REQUESTS: usize = 256;
 
 /// Every message has some of these.
@@ -221,7 +222,11 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
 /// What a method needs, as `RpcAuthorization.ts` says. A method missing here is not offered.
 fn required_scope(method: &str) -> Option<&'static str> {
     Some(match method {
-        "projects.listEntries" | "projects.readFile" => "filesystem:read",
+        "projects.listEntries"
+        | "projects.readFile"
+        | "review.getBranchCommits"
+        | "review.getDiffFileContents"
+        | "review.getDiffPreview" => "filesystem:read",
         "subscribeAuthAccess" => "access:read",
         "subscribeTerminalMetadata" => "terminal:read",
         "preview.list" | "preview.reportProfiles" | "subscribePreviewEvents" => "preview:operate",
@@ -230,6 +235,7 @@ fn required_scope(method: &str) -> Option<&'static str> {
         | "subscribeServerLifecycle"
         | "subscribeProjectClones"
         | "subscribeVcsBranch"
+        | "subscribeVcsStatus"
         | "subscribeHtmlPreviewTheme"
         | "server.probe"
         | "server.refreshProviders"
@@ -330,6 +336,14 @@ async fn run(app: &App, session: &Session, method: &str, payload: Value, reply: 
             stream(reply, managed.to_string()).await
         }
         "subscribeVcsBranch" => stream(reply, files::branch(&text("cwd")).await.to_string()).await,
+        "subscribeVcsStatus" => return subscribe_status(app, &text("cwd"), &payload, reply).await,
+        "review.getBranchCommits" => return Ok(review::commits(&app.db, &payload).await),
+        "review.getDiffFileContents" => {
+            return Ok(review::contents(&app.db, &app.identity.data_dir, &payload).await);
+        }
+        "review.getDiffPreview" => {
+            return Ok(review::preview(&app.db, &payload, app.now().await?).await);
+        }
         "subscribePreviewEvents" | "subscribeAuthAccess" => std::future::pending().await,
         "preview.list" => r#"{"sessions":[],"serverEpoch":"rust","revision":0}"#.to_owned(),
         "peerLinks.names" => r#"{"links":[]}"#.to_owned(),
@@ -359,6 +373,36 @@ async fn run(app: &App, session: &Session, method: &str, payload: Value, reply: 
 async fn stream(reply: &Reply, values: String) -> String {
     reply.chunk(&values).await;
     std::future::pending().await
+}
+
+/// Looks again every few seconds, but only while someone watches this project.
+async fn subscribe_status(app: &App, cwd: &str, payload: &Value, reply: &Reply) -> Outcome {
+    let mut last = Value::Null;
+    let mut tag = "snapshot";
+    loop {
+        let mut status = match review::status(&app.db, cwd).await {
+            Ok(status) => status,
+            Err(cause) if tag == "snapshot" => return Ok(Err(cause)),
+            // Git can fail for a moment while something else changes the repository.
+            Err(_) => last.clone(),
+        };
+        if status != last {
+            last = status.clone();
+            if payload["omitWorkingTreeFiles"] == true {
+                status["workingTree"]["files"] = json!([]);
+                status["workingTree"]["filesOmitted"] = true.into();
+            }
+            let mut event = json!({ "_tag": tag, "local": status });
+            if tag == "snapshot" {
+                event["remote"] = Value::Null;
+            }
+            if !reply.chunk(&event.to_string()).await {
+                return Ok(Ok("null".into()));
+            }
+            tag = "localUpdated";
+        }
+        tokio::time::sleep(STATUS_EVERY).await;
+    }
 }
 
 fn synchronized(app: &App, payload: &Value) -> String {
