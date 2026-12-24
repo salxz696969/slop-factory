@@ -2,7 +2,7 @@
 //! terminal. Each part has a module that registers the methods it answers.
 
 pub mod agent_tools;
-mod checkpoints;
+pub mod checkpoints;
 mod paths;
 mod permissions;
 mod process;
@@ -40,4 +40,20 @@ fn invalid() -> Value {
 /// The input as its type. Everything the original refuses must be refused here too.
 fn input<T: DeserializeOwned>(payload: &Value) -> Result<T, Value> {
     T::deserialize(payload).map_err(|_| invalid())
+}
+
+/// Runs Git in a folder. `Err` is what Git said, for the person.
+pub async fn run_git(cwd: &std::path::Path, arguments: &[&str]) -> Result<String, String> {
+    let mut command = process::command("git", cwd);
+    command.args(arguments).env("GIT_TERMINAL_PROMPT", "0");
+    let limits = process::Limits {
+        time: std::time::Duration::from_secs(120),
+        bytes: 1024 * 1024,
+    };
+    match process::run(command, None, limits).await {
+        Ok(Some(done)) if done.code == Some(0) => Ok(done.text().trim().to_owned()),
+        Ok(Some(done)) => Err(done.error_text().trim().to_owned()),
+        Ok(None) => Err("Git took too long.".to_owned()),
+        Err(error) => Err(format!("Git could not run: {error}")),
+    }
 }

@@ -292,7 +292,7 @@ const content = (message) =>
     ? message.content
     : message.content.map((part) => part.text ?? `[${part.type}]`).join("\n");
 
-async function turn(message) {
+async function turn(message, uuid) {
   const text = content(message);
   const scenario = choose(text.split("\n").at(-1));
   stopped = false;
@@ -326,6 +326,8 @@ async function turn(message) {
     usage,
     modelUsage: modelUsage(),
     permission_denials: [],
+    terminal_reason: "completed",
+    user_message_uuids: uuid ? [uuid] : [],
   };
   if (scenario.name === "error" || scenario.name === "limit") {
     const reason =
@@ -347,7 +349,13 @@ async function turn(message) {
         content: [{ type: "text", text: reason }],
       },
     });
-    event({ ...result, is_error: true, result: reason });
+    event({
+      ...result,
+      is_error: true,
+      result: reason,
+      terminal_reason: "api_error",
+      api_error_status: scenario.name === "error" ? 500 : 429,
+    });
     return;
   }
   await (scenarios[scenario.name]?.(scenario) ??
@@ -365,13 +373,17 @@ async function turn(message) {
       stop_reason: null,
       errors: [],
       result: undefined,
+      terminal_reason: "aborted_streaming",
     });
   } else event(result);
 }
 async function work() {
   if (busy) return;
   busy = true;
-  while (queue.length) await turn(queue.shift());
+  while (queue.length) {
+    const next = queue.shift();
+    await turn(next.message, next.uuid);
+  }
   busy = false;
   if (ended) process.exit(0);
 }
@@ -384,7 +396,7 @@ lines(
     if (message.type === "user") {
       if (args.includes("--replay-user-messages"))
         send({ ...message, session_id: session, isReplay: true });
-      queue.push(message.message);
+      queue.push(message);
       void work();
     } else if (message.type === "control_response") {
       const { request_id, response } = message.response;

@@ -5,6 +5,7 @@ mod attachments;
 mod auth;
 mod branches;
 mod config;
+mod core;
 mod db;
 mod extra;
 mod files;
@@ -74,7 +75,7 @@ fn modules(
     terminal::register(registry, data_dir)?;
     assets::register(registry, data_dir)?;
     attachments::register(registry);
-    let _ = config;
+    core::register(registry, config);
     Ok(())
 }
 
@@ -371,6 +372,10 @@ async fn serve(options: Options) -> Result<(), Failure> {
     };
     print_pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
+    core::recover(&app).await?;
+    let looking = app.clone();
+    tokio::spawn(async move { core::refresh_providers(&looking).await });
+    let closing = app.clone();
     let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
@@ -383,6 +388,8 @@ async fn serve(options: Options) -> Result<(), Failure> {
     axum::serve(listener, routes)
         .with_graceful_shutdown(stop_asked())
         .await?;
+    core::stop(&closing).await?;
+    closing.shared::<core::Core>().close().await;
     tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
 }
@@ -403,5 +410,18 @@ async fn main() -> std::process::ExitCode {
             eprintln!("{error}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn no_two_modules_answer_the_same_question() {
+        let (mut registry, mut config) = Default::default();
+        let folder = std::env::temp_dir().join(format!("slop-modules-{}", crate::time::uuid()));
+        std::fs::create_dir(&folder).unwrap();
+        // It panics on a name that is taken.
+        super::modules(&mut registry, &mut config, &folder).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

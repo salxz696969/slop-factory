@@ -2,52 +2,22 @@
 //! going back. The originals are `CheckpointService.ts`, `GitVcsDriver.ts` and
 //! `CheckpointDiffQuery.ts`.
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core calls it around a turn, and when a thread goes back"
-    )
-)]
 mod capture;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core calls it around a turn, and when a thread goes back"
-    )
-)]
 mod diff;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core calls it around a turn, and when a thread goes back"
-    )
-)]
 mod git;
 mod order;
 mod query;
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "the core calls it around a turn, and when a thread goes back"
-    )
+    expect(dead_code, reason = "for going back, which has no command yet")
 )]
 mod restore;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core calls it around a turn, and when a thread goes back"
-    )
-)]
 pub mod service;
 
 use crate::registry::Registry;
 
 pub fn register(registry: &mut Registry) {
+    registry.share(std::sync::Arc::new(service::Checkpoints::default()));
     query::register(registry);
 }
 

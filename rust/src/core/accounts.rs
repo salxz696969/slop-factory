@@ -1,0 +1,205 @@
+//! The agents' accounts from the settings: which program to run, with which home and environment.
+
+use super::program;
+use crate::App;
+use serde_json::Value;
+use std::path::PathBuf;
+use tokio::process::Command;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Account {
+    pub id: String,
+    pub driver: &'static str,
+    pub name: String,
+    pub enabled: bool,
+    pub binary: String,
+    /// The agent's own home folder when it is not the usual one.
+    pub home: Option<PathBuf>,
+    pub arguments: Vec<String>,
+    pub custom_models: Vec<Value>,
+    environment: Vec<(String, Option<String>)>,
+}
+
+/// For a thread whose account was removed.
+pub const GONE: &str = "This account is not in the settings any more. Choose another one.";
+
+pub const CLAUDE: &str = "claudeAgent";
+pub const CODEX: &str = "codex";
+
+/// What a Claude that started this server leaves in the environment. With it, the Claude started
+/// here would act as part of that one. The list is that of `ClaudeHome.ts`.
+const OF_ANOTHER_CLAUDE: [&str; 14] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_DESKTOP_APP_VERSION",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "CLAUDE_PID",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "ELECTRON_RUN_AS_NODE",
+];
+
+fn read(id: &str, driver: &'static str, value: &Value) -> Account {
+    let config = &value["config"];
+    let words = |name: &str| {
+        config[name]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let environment = value["environment"].as_array().into_iter().flatten();
+    Account {
+        id: id.to_owned(),
+        driver,
+        name: value["displayName"]
+            .as_str()
+            .unwrap_or(if driver == CLAUDE { "Claude" } else { "Codex" })
+            .to_owned(),
+        enabled: value["enabled"]
+            .as_bool()
+            .or(config["enabled"].as_bool())
+            .unwrap_or(true),
+        binary: words("binaryPath")
+            .unwrap_or(if driver == CLAUDE { "claude" } else { "codex" })
+            .to_owned(),
+        home: words("homePath").map(expand),
+        arguments: words("launchArgs")
+            .and_then(|words| shell_words::split(words).ok())
+            .unwrap_or_default(),
+        custom_models: config["customModels"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        environment: environment
+            .filter_map(|entry| {
+                let name = entry["name"].as_str()?.to_owned();
+                Some((name, entry["value"].as_str().map(str::to_owned)))
+            })
+            .collect(),
+    }
+}
+
+/// The kind of agent behind an account. Other agents are not here yet.
+pub fn driver_of(accounts: &[Account], id: &str) -> Option<&'static str> {
+    accounts
+        .iter()
+        .find(|account| account.id == id)
+        .map(|account| account.driver)
+}
+
+/// All Claude and Codex accounts, the standard ones first. Other agents are not here yet.
+pub fn all(settings: &Value) -> Vec<Account> {
+    let instances = &settings["providerInstances"];
+    let mut out = vec![
+        read(CODEX, CODEX, &instances[CODEX]),
+        read(CLAUDE, CLAUDE, &instances[CLAUDE]),
+    ];
+    for (id, value) in instances.as_object().into_iter().flatten() {
+        let driver = match value["driver"].as_str() {
+            Some(CLAUDE) => CLAUDE,
+            Some(CODEX) => CODEX,
+            _ => continue,
+        };
+        if id != CLAUDE && id != CODEX {
+            out.push(read(id, driver, value));
+        }
+    }
+    out
+}
+
+pub fn find(app: &App, id: &str) -> Option<Account> {
+    all(&app.settings.get())
+        .into_iter()
+        .find(|account| account.id == id)
+}
+
+/// `~` is the home folder of the person.
+fn expand(path: &str) -> PathBuf {
+    let rest = path
+        .strip_prefix('~')
+        .map(|rest| rest.trim_start_matches(['/', '\\']));
+    match (rest, std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+impl Account {
+    /// Where its program is, or what to tell the person.
+    pub fn program(&self) -> Result<PathBuf, String> {
+        let what = if self.driver == CLAUDE {
+            "Claude Code"
+        } else {
+            "Codex"
+        };
+        program::find(&self.binary).ok_or_else(|| {
+            format!(
+                "{what} was not found ({}). Install it, or set its path in Settings.",
+                self.binary
+            )
+        })
+    }
+
+    /// Gives the program the environment of this account: this server's own, without what does not
+    /// belong there.
+    pub fn prepare(&self, command: &mut Command) {
+        if self.driver == CLAUDE {
+            for name in OF_ANOTHER_CLAUDE {
+                command.env_remove(name);
+            }
+            command.env("CLAUDE_CODE_ENTRYPOINT", "t3-code");
+        }
+        for (name, value) in &self.environment {
+            match value {
+                Some(value) => command.env(name, value),
+                // A secret that is kept elsewhere has no value here, and an inherited one of the
+                // same name must not stand in for it.
+                None => command.env_remove(name),
+            };
+        }
+        if let Some(home) = &self.home {
+            let name = if self.driver == CLAUDE {
+                "CLAUDE_CONFIG_DIR"
+            } else {
+                "CODEX_HOME"
+            };
+            command.env(name, home);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_accounts_and_their_environment() {
+        let accounts = all(&json!({ "providerInstances": {
+            "codex": { "driver": "codex", "enabled": false },
+            "work": { "driver": "claudeAgent", "displayName": "Work",
+                "config": { "homePath": "/w", "launchArgs": "--a 'b c' \"\"" },
+                "environment": [{ "name": "KEY", "value": "v" }, { "name": "PATH" }] },
+            "other": { "driver": "cursor" },
+        }}));
+        let ids: Vec<_> = accounts.iter().map(|account| account.id.as_str()).collect();
+        assert_eq!(ids, ["codex", "claudeAgent", "work"]);
+        assert!(!accounts[0].enabled && accounts[1].enabled);
+        assert_eq!(accounts[2].arguments, ["--a", "b c", ""]);
+        let mut command = Command::new("x");
+        accounts[2].prepare(&mut command);
+        let set: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        let of = |name: &str| set[std::ffi::OsStr::new(name)].and_then(|value| value.to_str());
+        assert_eq!(
+            (of("KEY"), of("CLAUDE_CONFIG_DIR")),
+            (Some("v"), Some("/w"))
+        );
+        assert_eq!((of("PATH"), of("CLAUDECODE")), (None, None));
+    }
+}

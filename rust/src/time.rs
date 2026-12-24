@@ -39,6 +39,19 @@ pub fn iso(ms: i64) -> String {
     )
 }
 
+/// Milliseconds since 1970 of a time in the form that `iso` writes.
+pub fn millis(text: &str) -> Option<i64> {
+    let part = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let shifted = year - i64::from(month <= 2);
+    let era = shifted.div_euclid(400);
+    let of_era = shifted.rem_euclid(400);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + day_of_year - 719_468;
+    let seconds = part(11, 13)? * 3600 + part(14, 16)? * 60 + part(17, 19)?;
+    Some((days * 86_400 + seconds) * 1000 + part(20, 23).unwrap_or(0))
+}
+
 pub fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     // Without randomness from the system no secret here would be one, so there is nothing to do.
@@ -46,10 +59,7 @@ pub fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-pub fn uuid() -> String {
-    let mut bytes: [u8; 16] = random();
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
+fn dashed(bytes: &[u8; 16]) -> String {
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!(
         "{}-{}-{}-{}-{}",
@@ -59,6 +69,23 @@ pub fn uuid() -> String {
         &hex[16..20],
         &hex[20..]
     )
+}
+
+pub fn uuid() -> String {
+    let mut bytes: [u8; 16] = random();
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    dashed(&bytes)
+}
+
+/// An id that sorts by time, as the original gives to events.
+pub fn event_id() -> String {
+    let mut bytes: [u8; 16] = random();
+    let millis = u64::try_from(now_ms()).unwrap_or(0).to_be_bytes();
+    bytes[..6].copy_from_slice(&millis[2..]);
+    bytes[6] = bytes[6] & 0x0f | 0x70;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    format!("event:{}", dashed(&bytes))
 }
 
 #[cfg(test)]
@@ -71,6 +98,9 @@ mod tests {
         assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00.000Z");
         assert_eq!(iso(1_798_120_350_123), "2026-12-24T13:52:30.123Z");
         assert_eq!(iso(253_402_300_799_999), "9999-12-31T23:59:59.999Z");
+        for ms in [0, 951_782_400_000, 1_798_120_350_123] {
+            assert_eq!(millis(&iso(ms)), Some(ms));
+        }
     }
 
     #[test]
