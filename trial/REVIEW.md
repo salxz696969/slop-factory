@@ -2,6 +2,8 @@
 
 Three reviews, numbered on. The first looked at commit b6bad8ff, the second at `rust/src/core` in 04e7c4f2, the third at everything the web app needs in 2be7dd42. Check each finding against the source, because it can be wrong or fixed already.
 
+Every finding was checked against both sources in the night of 24 December, and **State** under it says what came out: 59 are fixed or were fixed already, 9 and 34 mostly, and 45 is open. `rust/standins/check.mjs` tries 27 cases on a running server; the program from before this night passes 2 of the first 22.
+
 ## Fix first
 
 #### 62. Critical — On Windows the thread list stays empty
@@ -11,7 +13,7 @@ Three reviews, numbered on. The first looked at commit b6bad8ff, the second at `
 
 Seen in the Windows program built from `a084ba42`, and the cause is still there in `80419328`. `home::real` keeps the `\\?\` mark that Windows puts before a real path, so the server reports `scratchWorkspaceRoot` as `\\?\C:\...\scratch`. The database of the original holds the project as `C:\...\scratch`. The app compares the two, does not recognise the project of the "My laptop" tab, and shows "No threads in My laptop yet", although the server sends every thread. The same comparison fails in `launch.rs` and `projects.rs`, so a second project can be made beside the first.
 
-**State:** Fixed in the source of `e4b2fafa`, both in `home::real` and in `import`. Not yet seen working in a Windows program, because the newest one is still built from `a084ba42`. Put a new build on `cloud/rust-build`, and keep the check of the other paths below.
+**State:** Fixed in the source of `e4b2fafa`, both in `home::real` and in `import`. Seen working in Wine with the Windows program built from `079932d2`: the app gets the same folder for "My laptop" as the thread list, also after an import. Not yet seen on real Windows.
 
 **Confidence:** Confirmed by running it.  
 **Smallest fix:** Pass the path that `home::real` finds through `crate::paths::plain`, and do the same with `from` in `import`: its check that one folder is not inside the other needs both paths in the same spelling. Add a test that runs on Windows paths, and check every other path that is sent to the app or compared with one from the database.
@@ -30,6 +32,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High, conditional on filesystem permissions.
 - **Fix:** Create and restrict the data directory to mode `0700` before creating the database or importing data.
 
+**State:** Fixed in `3942c7f9`. The data folder gets mode 0700 before anything is made in it, also on import.
+
 #### 2. High — Asset requests can bypass `filesystem:read`
 
 - **Rust:** `rust/src/assets/mod.rs:260–273`, `321–330`, `465–478`, `521–535`
@@ -37,6 +41,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** Authorization examines the raw resource tag, while the handler trims it. A session holding only `orchestration:read` can request `"media-file "` with an absolute file path and attachment disposition. Authorization accepts the weaker scope, and the handler creates a signed download URL.
 - **Confidence:** High.
 - **Fix:** Validate and decode the resource once, then use that decoded value for authorization and execution.
+
+**State:** Fixed in `8e2b02c4`. The permission check and the handler decide on the same tag, exactly as it was sent.
 
 #### 3. High — Relocated secrets directories bypass protected-file checks
 
@@ -46,6 +52,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High, conditional on a relocated secrets directory.
 - **Fix:** Canonicalize the secrets directory independently and compare canonical paths using Windows-aware containment.
 
+**State:** Fixed in `8e2b02c4`. The real place of `secrets` is checked as well as its name.
+
 #### 4. High — Windows UNC paths can trigger unintended network authentication
 
 - **Rust:** `rust/src/paths.rs:13–20`, `rust/src/files.rs:449–466`, `rust/src/assets/mod.rs:840–856`, `rust/src/assets/pages.rs:47–49`, `90–101`
@@ -53,6 +61,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** Rust checks the original path for a network prefix. Home expansion can subsequently turn a path such as `~/\\server\share\file.txt` into a UNC path. A second route exists through an encoded UNC dependency in a signed HTML preview URL. Revision tracking resolves and opens the dependency before containment is checked. Both can cause Windows to authenticate to an unintended network host.
 - **Confidence:** Medium-high from Windows path semantics.
 - **Fix:** Check expanded paths for network prefixes and validate preview dependency containment before revision tracking touches the filesystem.
+
+**State:** Fixed in `8e2b02c4`. The path is checked again after `~` is replaced, and a file outside the project is never looked at. Not tried on a real Windows.
 
 #### 5. Medium — Revoked WebSocket sessions retain their permissions
 
@@ -62,6 +72,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Publish revocation notifications and cancel affected sockets independently of their request-processing loops.
 
+**State:** Mostly fixed before: the server already listened for revoked sessions. Since `c0702d29` that runs beside the requests, so a slow window cannot delay it.
+
 #### 6. Medium — Invalid requests can put sensitive text into server logs
 
 - **Rust:** `rust/src/terminal/mod.rs:182–183`, `1063`, `rust/src/registry.rs:163–168`
@@ -69,6 +81,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** A malformed terminal request containing a string in a numeric field produces a Serde deserialization error containing that string. Rust prints the complete error. The original RPC decoder returns the validation failure to the requesting client.
 - **Confidence:** High.
 - **Fix:** Return a sanitized validation error without logging the offending value.
+
+**State:** Fixed in `3942c7f9`. A wrong request gets a plain answer, and the log never repeats a value.
 
 ### Data integrity and recovery
 
@@ -80,6 +94,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Remove inherited repository selectors centrally in `files::git`, preserving explicit selectors supplied by the checkpoint implementation.
 
+**State:** Fixed in `da7c2b3a`, in both places that start Git.
+
 #### 8. High — Failed checkpoint restores can destroy submodule staging
 
 - **Rust:** `rust/src/extra/checkpoints/restore.rs:122–133`, `142–169`, `203–235`
@@ -87,6 +103,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** Rust backs up only the parent repository's index. If a rewind fails and recovery restores the saved checkpoint recursively, a submodule containing staged changes and additional unstaged edits can lose its original staging state. TypeScript recursively saves and restores submodule indexes.
 - **Confidence:** High.
 - **Fix:** Save and restore the indexes of populated submodules alongside the parent index.
+
+**State:** Fixed in `bb28169d`. What is staged in submodules is saved and put back.
 
 #### 9. High — Branch switching can disrupt a shared task-folder checkout
 
@@ -96,6 +114,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Include the task folder's repositories and tracked project folders in the checkout-idle check.
 
+**State:** Mostly fixed in `ecb04186`: task folders, tracked folders and repositories inside a project count too. Still open: folders that only a `.code-workspace` file lists, and repositories whose `.git` is a file.
+
 #### 10. Medium — Large uploads can exhaust disk space
 
 - **Rust:** `rust/src/attachments.rs:191–203`, `299–338`
@@ -103,6 +123,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** With 1.5 GB of free space, Rust accepts an upload declaring a 2 GB file and starts writing it. Concurrent uploads can exhaust the disk used by SQLite and terminal histories. The original reserves space for large uploads and preserves a 1 GB reserve.
 - **Confidence:** High.
 - **Fix:** Check available disk space and atomically reserve the required capacity before accepting each large upload.
+
+**State:** Fixed in `f2e9badd`. A large upload reserves its room and leaves 1 GB free. This needs one more package, `fs4`.
 
 #### 11. Medium — Import discards existing terminal histories
 
@@ -112,6 +134,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Include the persistent terminal-history directory in the import.
 
+**State:** Fixed in `a06d69ba`.
+
 #### 12. Medium — Import does not acquire the destination ownership lock
 
 - **Rust:** `rust/src/home.rs:121–165`, `rust/src/main.rs:349–353`
@@ -120,6 +144,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High for the race, with concurrent startup as a precondition.
 - **Fix:** Acquire the destination ownership lock before checking and populating the destination. Publish the imported data only after copying succeeds.
 
+**State:** Fixed in `a06d69ba`. Import holds the lock of the new folder and names the database last, and the server refuses a folder whose import was cut short.
+
 #### 13. Medium — Closing a thread leaves some terminal history files behind
 
 - **Rust:** `rust/src/terminal/mod.rs:561–576`, `881–904`
@@ -127,6 +153,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** A short thread ID can have a normal filename for its first terminal and hashed filenames for terminals with long IDs. Rust's thread-wide deletion searches only the prefix derived from the first terminal. The hashed histories remain on disk.
 - **Confidence:** High.
 - **Fix:** Match both encoded and hashed thread prefixes, including supported legacy filenames.
+
+**State:** Fixed in `a06d69ba`.
 
 ### Behaviour differences
 
@@ -138,6 +166,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Check `deleted_at IS NULL` for the requested thread before loading its snapshot or history.
 
+**State:** Fixed in `1f7df746`.
+
 #### 15. Medium — History requests ignore the target entry and selected view
 
 - **Rust:** `rust/src/main.rs:280–284`, `rust/src/thread.rs:650–675`
@@ -145,6 +175,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** The original history endpoint accepts a target entry, conversation-only view, deferred work and detached work options. Rust reads only the cursor. Jumping to an older search result can return an ordinary page that does not contain the requested entry.
 - **Confidence:** High.
 - **Fix:** Pass the history query options through to page selection and honour the requested target and view.
+
+**State:** Fixed in `1f7df746`. The view that shows only folded work is refused, because this server never folds work away.
 
 #### 16. Medium — Thread updates are coalesced across important state transitions
 
@@ -154,6 +186,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Use the original eligibility rules and clear coalescing state at the same event boundaries.
 
+**State:** Fixed in `1f7df746`, with the rules of the original.
+
 #### 17. Medium — Initial file and directory search excludes valid symbolic links
 
 - **Rust:** `rust/src/search.rs:68–96`
@@ -161,6 +195,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** An in-project link such as `shared → src/shared` can appear in TypeScript's file-name search. Rust filters out symbolic links altogether. Searching for the linked file or directory by its visible name fails.
 - **Confidence:** High.
 - **Fix:** Include links whose resolved targets remain within the search root and satisfy the original visibility rules.
+
+**State:** Fixed in `5770fb75`.
 
 #### 18. Medium — Content search silently hides results beyond the per-file cap
 
@@ -170,6 +206,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Detect one additional match per file and propagate the resulting truncation flag.
 
+**State:** Fixed in `5770fb75`.
+
 #### 19. Medium — One MCP agent can invalidate every other agent's session
 
 - **Rust:** `rust/src/extra/agent_tools/transport.rs:177–185`
@@ -177,6 +215,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** At 1,000 initialized sessions, Rust clears the entire session map. One agent repeatedly initializing connections can make every other agent's next tool request fail with HTTP 404. The original evicts individual idle sessions.
 - **Confidence:** High for the endpoint implementation.
 - **Fix:** Evict only the oldest idle session as needed and retain sessions with active requests.
+
+**State:** Fixed in `a6c2f678`. Only the session that rests longest is ended.
 
 ### Resource lifetime
 
@@ -188,6 +228,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High.
 - **Fix:** Reject an already-active request ID before starting another task.
 
+**State:** Fixed in `c0702d29`.
+
 #### 21. Medium — Terminal eviction can remove a newly restarted session
 
 - **Rust:** `rust/src/terminal/mod.rs:690–709`, `831–853`, `rust/src/terminal/pty.rs:339–361`, `393–402`
@@ -196,6 +238,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Confidence:** High for the race, medium-high for the resulting process lifetime across platforms.
 - **Fix:** Recheck the session's generation and inactive status under its lock before eviction.
 
+**State:** Fixed in `a06d69ba`.
+
 #### 22. Medium — Review Git processes have no execution timeout
 
 - **Rust:** `rust/src/review.rs:166–209`, `rust/src/files.rs:95–114`
@@ -203,6 +247,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Failure:** A Git process waiting indefinitely on a disconnected Windows network drive can occupy a review request and its process handles until the request is cancelled. The original applies a process timeout and bounded cleanup.
 - **Confidence:** High.
 - **Fix:** Apply the existing Rust process runner's time limits and process-tree cleanup to review Git operations.
+
+**State:** Fixed in `da7c2b3a` with a limit of 30 seconds. Checking out a branch has no limit, as in the original.
 
 #### 23. Low — Search caches remain allocated indefinitely while idle
 
@@ -213,6 +259,8 @@ Seen in the Windows program built from `a084ba42`, and the cause is still there 
 - **Fix:** Expire inactive cache entries independently of subsequent searches.
 
 A second reader compared findings 2, 7, 8, 11, 12, 14, 15, 16, 19 and 20 with the code and agreed. Of 9 only the Rust side was checked. The others were not checked a second time.
+
+**State:** Fixed in `5770fb75`.
 
 ## Rust server review
 
@@ -238,6 +286,8 @@ A dangerous recursive deletion that the original refuses could execute without a
 **Confidence:** High.  
 **Smallest fix:** Preserve tool requests that reach the permission callback, including Claude's removal safety restrictions.
 
+**State:** Fixed in `26e20a27`. Only partly right: the original asks the person about such a call, and refuses by itself only when Claude warns about a dangerous removal. Now it is the same here.
+
 #### 25. High — Codex resumes conversations before applying their access restrictions
 
 **Rust:** `rust/src/core/codex.rs:300`, `:321`, `:384`  
@@ -249,6 +299,8 @@ A conversation previously using full access could resume an active goal with tho
 
 **Confidence:** High.  
 **Smallest fix:** Supply the appropriate approval policy and sandbox mode to the thread loading request.
+
+**State:** Fixed in `26e20a27`. The original does this only when it goes on after a restart; here it happens each time, which is never less strict.
 
 #### 26. High — Codex network permission checks are incomplete
 
@@ -262,6 +314,8 @@ The user could approve a command without knowing which external host it requests
 **Confidence:** High.  
 **Smallest fix:** Include both network restriction checks and display the requested destination.
 
+**State:** Fixed in `26e20a27`.
+
 #### 27. High — Codex retains standing approvals after access mode changes
 
 **Rust:** `rust/src/core/codex.rs:212`, `:425`, `:708`, `:753`  
@@ -274,6 +328,8 @@ After allowing commands for a session in auto-accept-edits mode, switching to ap
 **Confidence:** High.  
 **Smallest fix:** Associate standing approvals with their granting runtime mode and invalidate them when that mode changes.
 
+**State:** Fixed in `26e20a27`.
+
 #### 28. High — Invalid access modes grant full access
 
 **Rust:** `rust/src/core/commands.rs:821`, `rust/src/core/launch.rs:305`, `rust/src/core/claude.rs:184`, `rust/src/core/codex.rs:249`  
@@ -285,6 +341,8 @@ A malformed client request containing an empty or misspelled access mode can sta
 
 **Confidence:** High.  
 **Smallest fix:** Validate access and interaction modes before storing commands, and refuse unknown modes inside both adapters.
+
+**State:** Fixed in `26e20a27`. Unknown modes are refused in the commands, at the launch and in both agents.
 
 ### Lost or damaged data
 
@@ -300,6 +358,8 @@ If run A finishes and run B begins before the Stop handler executes, clicking St
 **Confidence:** High.  
 **Smallest fix:** Serialize these operations per thread and verify the active run identity immediately before interruption.
 
+**State:** Fixed in `26e20a27`. The run is checked while the thread is held, so no newer one can start in between.
+
 #### 30. High — Failed provider starts leave threads permanently working
 
 **Rust:** `rust/src/core/codex.rs:419`, `:448`, `rust/src/core/claude.rs:409`, `rust/src/core/runs.rs:69`, `:658`  
@@ -311,6 +371,8 @@ A rejected Codex `turn/start` request therefore leaves the database reporting a 
 
 **Confidence:** High.  
 **Smallest fix:** Finalize the specific failed attempt even if it has already entered the running state.
+
+**State:** Fixed in `26e20a27`. A program that was started for it is ended as well.
 
 #### 31. High — Following runs can corrupt checkpoint boundaries
 
@@ -324,6 +386,8 @@ If the user sends another message immediately after completion, the first run's 
 **Confidence:** High for the race.  
 **Smallest fix:** Prevent a new run from starting until the previous run's pending checkpoint capture has settled.
 
+**State:** Fixed in `26e20a27`. The next run takes an open snapshot first. The check for it passed on the old program too, because the race is rare, so this rests on the source.
+
 #### 32. High — Unread steering messages can disappear from the agent's context
 
 **Rust:** `rust/src/core/claude.rs:852`, `rust/src/core/codex.rs:760`, `rust/src/core/runs.rs:291`  
@@ -335,6 +399,8 @@ A steer sent just as the agent finishes can appear as delivered in the timeline 
 
 **Confidence:** High.  
 **Smallest fix:** Track provider acknowledgement and move unread steers into the next run according to the original's queue rules.
+
+**State:** Fixed in `26e20a27`. An unread message gets a run of its own. After a stop it is dropped and the thread says so, as in the original.
 
 #### 33. High — Approval responses can move records between threads
 
@@ -348,6 +414,8 @@ A response containing thread A's ID and thread B's pending request ID can resolv
 **Confidence:** High.  
 **Smallest fix:** Require the request and its associated node to belong to the supplied thread before recording the answer.
 
+**State:** Fixed in `26e20a27`.
+
 #### 34. High — Accepted commands can lose their intended effects
 
 **Rust:** `rust/src/core/commands.rs:132`, `:199–219`, `:1178`, `:1445`  
@@ -360,6 +428,8 @@ For example, an accepted approval can disappear from the interface while the pro
 **Confidence:** High.  
 **Smallest fix:** Store these pending effects in the same transaction as their receipts and record delivery failures.
 
+**State:** Mostly fixed in `26e20a27`: an answer that did not arrive is shown in the thread. The rest is not stored in the outbox. After a crash the agents are gone, and the recovery already closes a stopped run and puts an unread message back in the queue.
+
 #### 35. Medium — Retried thread launches can return nonexistent threads
 
 **Rust:** `rust/src/core/launch.rs:162`, `:191`, `:273`  
@@ -371,6 +441,8 @@ If a successful launch response is lost, retrying the same command can return a 
 
 **Confidence:** High.  
 **Smallest fix:** Recover the original thread ID from the accepted launch receipt before allocating another one.
+
+**State:** Fixed in `26e20a27`.
 
 ### User-visible behaviour
 
@@ -386,6 +458,8 @@ A long-running shell command can continue changing files after the interface rep
 **Confidence:** High.  
 **Smallest fix:** Track command process IDs, terminate outstanding commands and require confirmed interruption or display the failure. This applies on Windows too.
 
+**State:** Fixed in `26e20a27`. Commands that Codex left running are ended. When Codex does not confirm a stop, the run stays open and can be ended with Force stop, as in the original. Never tried with the real Codex.
+
 #### 37. Medium — Archiving preserves unwanted queued work
 
 **Rust:** `rust/src/core/commands.rs:672–688`  
@@ -398,6 +472,8 @@ A user who archives a busy thread and subsequently opens it again can unexpected
 **Confidence:** High.  
 **Smallest fix:** Cancel queued work during archive using the same rules as the original.
 
+**State:** Fixed in `26e20a27`.
+
 #### 38. Medium — A disabled provider can still receive new work
 
 **Rust:** `rust/src/core/providers.rs:96`, `rust/src/core/launch.rs:201`, `rust/src/core/commands.rs:1136`  
@@ -409,6 +485,8 @@ Sending a message in an existing conversation after disabling its provider can s
 
 **Confidence:** High.  
 **Smallest fix:** Check the selected provider's enabled state for the project before accepting new work.
+
+**State:** Fixed in `26e20a27`, also for a choice that a project has of its own.
 
 ### Memory, handles and processes
 
@@ -424,6 +502,8 @@ The old process can remain waiting for input indefinitely. Its Windows Job Objec
 **Confidence:** High for the retained process and task.  
 **Smallest fix:** Terminate and await the replaced process before removing its entry from the process map.
 
+**State:** Fixed in `26e20a27`.
+
 #### 40. Medium — Failed Codex RPCs leave pending request entries in memory
 
 **Rust:** `rust/src/core/codex.rs:180–195`
@@ -434,6 +514,8 @@ Repeated requests that time out, including interrupt requests cancelled by the o
 
 **Confidence:** High.  
 **Smallest fix:** Remove each pending request entry on timeout, cancellation and send failure.
+
+**State:** Fixed in `26e20a27`.
 
 ## What the web app needs and the Rust server lacks
 
@@ -503,6 +585,8 @@ The original dispatches a new message containing the answer when the previous pr
 
 **Smallest fix:** Handle message-based responses by dispatching a new run or steering the current run, as appropriate.
 
+**State:** Was fixed already in the version this list was checked against.
+
 #### 42. High — Question attachments never reach the provider
 
 Rust advertises question attachment support, but its command intake claims only top-level `attachments`. It copies `attachmentsByQuestionId` into the question record and omits those files from the actual provider answer.
@@ -516,6 +600,8 @@ Rust advertises question attachment support, but its command intake claims only 
 **Confidence:** High.
 
 **Smallest fix:** Claim question attachments, resolve their stored paths and include them in the delivered response.
+
+**State:** Fixed in `26e20a27` for both agents.
 
 #### 43. High — Force stop can kill a newer reply
 
@@ -531,6 +617,8 @@ Rust advertises question attachment support, but its command intake claims only 
 
 **Smallest fix:** Validate the target run while holding the same lock used to start runs, and return `OrchestrationV2ForceStopThreadError` when superseded.
 
+**State:** Fixed in `26e20a27`.
+
 #### 44. High — Deleting a thread leaves running terminal processes behind
 
 Thread deletion calls `close_on_settle`, whose purpose is to preserve busy terminals. The original closes every terminal belonging to the deleted thread and deletes its history.
@@ -544,6 +632,8 @@ Thread deletion calls `close_on_settle`, whose purpose is to preserve busy termi
 **Confidence:** High.
 
 **Smallest fix:** Give thread deletion a dedicated cleanup operation that closes all terminals with history deletion.
+
+**State:** Fixed in `26e20a27`.
 
 #### 45. High — Worktree creation ignores selected repositories
 
@@ -559,6 +649,8 @@ The web client sends `repositories` and `plainProjectBaseRef` in the worktree st
 
 **Smallest fix:** Implement the repository selection and task-folder preparation represented by the existing workspace strategy.
 
+**State:** Still open. Such a launch is now refused with a clear message instead of making an incomplete folder. The original does this with its task folders, a large part of their own.
+
 #### 46. High — Marking a thread done ignores queued messages
 
 The original refuses settlement when a user message remains queued, a blocking question awaits an answer or relevant work is still running. Rust checks only active runs. Its queue starter also omits a settled-state check.
@@ -572,6 +664,8 @@ The original refuses settlement when a user message remains queued, a blocking q
 **Confidence:** High.
 
 **Smallest fix:** Enforce the original settlement conditions and prevent queued runs from starting while their thread is settled.
+
+**State:** Fixed in `26e20a27`.
 
 #### 47. Medium — Editing a queued message cannot switch accounts
 
@@ -587,6 +681,8 @@ The original permits updating both the queued run's model selection and provider
 
 **Smallest fix:** Update the queued run's provider selection and choose its corresponding provider conversation when the run starts.
 
+**State:** Fixed in `26e20a27`.
+
 #### 48. Medium — Queued messages lose their model-following behavior
 
 The original stores `followsThreadSelection` and resolves the selected model again when the queued run starts. Rust captures the model at enqueue time.
@@ -600,6 +696,8 @@ The original stores `followsThreadSelection` and resolves the selected model aga
 **Confidence:** High.
 
 **Smallest fix:** Persist `followsThreadSelection` and resolve inherited selections immediately before starting queued runs.
+
+**State:** Fixed in `26e20a27`.
 
 #### 49. Medium — Steering during startup becomes an ordinary queued message
 
@@ -615,6 +713,8 @@ The original records `steerWhenReadyRunId` when a steer arrives before the provi
 
 **Smallest fix:** Preserve the intended steer target and deliver the parked message once that provider turn starts.
 
+**State:** Fixed in `26e20a27`.
+
 #### 50. Medium — Attachment references retain their temporary upload IDs
 
 The original remaps inline composer context records after claiming pending attachments. Rust replaces the attachment IDs in the attachment array but leaves the context records untouched.
@@ -628,6 +728,8 @@ The original remaps inline composer context records after claiming pending attac
 **Confidence:** High for the inconsistent IDs, medium for the rendering impact.
 
 **Smallest fix:** Remap context attachment IDs during the same operation that claims the uploaded files.
+
+**State:** Was fixed already in `79897aeb`.
 
 #### 51. Medium — Retrying an accepted message unnecessarily claims attachments again
 
@@ -643,6 +745,8 @@ Rust claims uploads before checking the command receipt. An accepted retry then 
 
 **Smallest fix:** Check the receipt before claiming uploads and release unused claims after replaying an accepted command.
 
+**State:** Fixed in `26e20a27`.
+
 #### 52. Medium — Settling a thread retains its pin and snooze state
 
 The original clears `pinnedAt`, `pinOrderKey`, `snoozedUntil` and `snoozedAt` when settling. Rust leaves those fields intact.
@@ -656,6 +760,8 @@ The original clears `pinnedAt`, `pinOrderKey`, `snoozedUntil` and `snoozedAt` wh
 **Confidence:** High.
 
 **Smallest fix:** Apply the same field changes as the original settlement event.
+
+**State:** Fixed in `26e20a27`.
 
 #### 53. Medium — Reconnected threads can report synchronization prematurely
 
@@ -674,6 +780,8 @@ The original determines the replay range using the persisted event count and hig
 
 **Smallest fix:** Check the raw replay range before coalescing and send the completion marker only after reaching its high-water sequence.
 
+**State:** Fixed in `1f7df746`.
+
 #### 54. Medium — The thread list is downloaded in full after reconnect
 
 `subscribeShell` ignores `afterSequence`, always reads a new snapshot and includes every archived thread. The original can replay missed changes and honor the client's shell filtering options.
@@ -687,6 +795,8 @@ The original determines the replay range using the persisted event count and hig
 **Confidence:** High.
 
 **Smallest fix:** Implement cursor-based shell replay and the requested snapshot filters.
+
+**State:** Fixed in `1f7df746`. The list goes on from where the window was, and archived threads are left out as in the original.
 
 #### 55. Medium — Find within a conversation has no server implementation
 
@@ -702,6 +812,8 @@ Neither `orchestration.searchThread` nor `orchestration.searchThreadStream` is r
 
 **Smallest fix:** Implement the unary and progressive search methods with the original match positions and entry IDs.
 
+**State:** Was fixed already in `79897aeb`. Tried in the web app.
+
 #### 56. Medium — Global conversation search misses older messages
 
 Rust searches only the newest 20,000 messages before applying its query. The original applies search filtering before limiting candidates and ranks matches using thread activity and previous selections.
@@ -715,6 +827,8 @@ Rust searches only the newest 20,000 messages before applying its query. The ori
 **Confidence:** High.
 
 **Smallest fix:** Filter using indexed message search before limiting results, then apply the original ranking.
+
+**State:** Fixed in `cc9358ad`, with the index and the order of the original. Unusual Markdown in a result is cleaned up less.
 
 #### 57. Medium — Git commit, push, pull and worktree removal are unavailable
 
@@ -730,6 +844,8 @@ The rewrite registers branch selection and status methods, but the RPCs for `git
 
 **Smallest fix:** Register these operations with their original source-control permissions and return the expected action results and status refreshes.
 
+**State:** Fixed in `7f1fe1d6`, except pull requests, which say that they are missing. This version of the web app has no button for commit, push and pull; it only removes worktrees.
+
 #### 58. Medium — Full provider refresh requires excessive permissions
 
 The Rust implementation requires `providers:manage`. The original requires `orchestration:read`, which is also the permission the web client checks.
@@ -743,6 +859,8 @@ The Rust implementation requires `providers:manage`. The original requires `orch
 **Confidence:** High.
 
 **Smallest fix:** Use the original `orchestration:read` scope for `server.refreshProviders`.
+
+**State:** Fixed in `26e20a27`.
 
 #### 59. Medium — Model speed choices are missing from the catalog
 
@@ -758,6 +876,8 @@ The Rust Codex model catalog generates only reasoning-effort descriptors. The or
 
 **Smallest fix:** Populate the `serviceTier` option descriptor using the provider's advertised tiers.
 
+**State:** Fixed in `26e20a27`. Not tried with a Codex that has more than one speed.
+
 #### 60. Low — Proposed plans do not stream as they are written
 
 The original handles `item/plan/delta` notifications and projects the accumulating plan. Rust creates proposed-plan records from the completed plan item.
@@ -772,6 +892,8 @@ The original handles `item/plan/delta` notifications and projects the accumulati
 
 **Smallest fix:** Accumulate plan deltas and emit incremental plan and turn-item updates.
 
+**State:** Fixed in `26e20a27`.
+
 #### 61. Low — Launch collision errors omit the client's recovery flag
 
 The original launch error includes `threadIdTaken: true` when a requested ID belongs to an existing thread. Rust returns a generic launch refusal in that situation.
@@ -785,3 +907,5 @@ The original launch error includes `threadIdTaken: true` when a requested ID bel
 **Confidence:** High.
 
 **Smallest fix:** Include `threadIdTaken: true` for confirmed thread-ID collisions.
+
+**State:** Fixed in `26e20a27`.

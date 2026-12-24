@@ -39,6 +39,9 @@ pub enum Table {
     Requests,
     Messages,
     Items,
+    Checkpoints,
+    Scopes,
+    Plans,
 }
 
 impl Table {
@@ -53,6 +56,9 @@ impl Table {
             Table::Requests => ("runtime_requests", "runtime_request_id"),
             Table::Messages => ("messages", "message_id"),
             Table::Items => ("turn_items", "turn_item_id"),
+            Table::Checkpoints => ("checkpoints", "checkpoint_id"),
+            Table::Scopes => ("checkpoint_scopes", "scope_id"),
+            Table::Plans => ("plans", "plan_id"),
         }
     }
 }
@@ -585,6 +591,8 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
                 ("payload_json", json.into()),
             ],
         ),
+        // The thread and its runs say what comes of it.
+        "checkpoint.rollback-requested" => Ok(()),
         other => Err(format!("the writer does not know the event {other}").into()),
     }
 }
