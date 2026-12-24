@@ -24,7 +24,7 @@ const ALL_PROJECTS = "";
 
 /** What only this window knows. Every window shares the server, and each shows its own projects. */
 export const useAppWindowStore = create<{
-  /** A new window asks which project it is for. */
+  /** A new window or tab asks which project it is for. */
   readonly choosingProject: boolean;
   /** The projects open as tabs. The one on screen is the sidebar's project scope. */
   readonly projectTabs: readonly string[];
@@ -136,6 +136,10 @@ export async function startAppWindow(): Promise<void> {
 
 /** Notes the page a tab shows, so the tab opens there next time. */
 export function rememberProjectPath(projectKey: string | null, path: string): void {
+  // Opening a thread instead of picking a project ends the choice.
+  if (useAppWindowStore.getState().choosingProject) {
+    useAppWindowStore.setState({ choosingProject: false });
+  }
   const key = projectKey ?? ALL_PROJECTS;
   if (pathByProjectKey.get(key) === path) return;
   pathByProjectKey.set(key, path);
@@ -145,7 +149,18 @@ export function rememberProjectPath(projectKey: string | null, path: string): vo
 /** Shows a project's tab and returns the page to open for it. */
 export function showProjectTab(projectKey: string): string {
   useUiStateStore.getState().setSidebarProjectScopeKeys([projectKey]);
+  // Leaving a new tab for the one it covered changes no scope, so this ends the choice.
+  useAppWindowStore.setState({ choosingProject: false });
   return pathByProjectKey.get(projectKey) ?? "/";
+}
+
+/** Closes the new tab and returns the page it covered: a project's tab, or every project. */
+export function closeNewTab(): string {
+  const [coveredKey] = useUiStateStore.getState().sidebarProjectScopeKeys;
+  const key = coveredKey ?? useAppWindowStore.getState().projectTabs.at(-1);
+  if (key !== undefined) return showProjectTab(key);
+  useAppWindowStore.setState({ choosingProject: false });
+  return pathByProjectKey.get(ALL_PROJECTS) ?? "/";
 }
 
 export function setProjectTabs(projectTabs: readonly string[]): void {
@@ -186,5 +201,14 @@ export function isNewWindowShortcut(
 ): boolean {
   return (
     event.code === "KeyN" && event.shiftKey && event.ctrlKey && !event.altKey && !event.metaKey
+  );
+}
+
+/** Ctrl+T opens a tab, matched by position too. */
+export function isNewTabShortcut(
+  event: Pick<KeyboardEvent, "code" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
+): boolean {
+  return (
+    event.code === "KeyT" && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
   );
 }

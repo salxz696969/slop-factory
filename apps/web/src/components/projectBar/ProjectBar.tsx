@@ -21,6 +21,8 @@ import {
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
+  closeNewTab,
+  isNewTabShortcut,
   isNewWindowShortcut,
   openAppWindow,
   setProjectTabs,
@@ -119,7 +121,11 @@ export function ProjectBar() {
       : groups.length === 1
         ? (tabKeys[0] ?? null)
         : null;
-  const main = tabs.find((group) => group.projectKey === activeKey);
+  const choosingProject = useAppWindowStore((state) => state.choosingProject);
+  // A new tab covers the active one until it has a project.
+  const newTab = choosingProject && groups.length > 1 && tabs.length > 0;
+  const shownKey = newTab ? null : activeKey;
+  const main = tabs.find((group) => group.projectKey === shownKey);
   const waitingIn = (group: SidebarProjectSnapshot) =>
     threads.filter(
       (thread) =>
@@ -140,21 +146,30 @@ export function ProjectBar() {
     useThreadSelectionStore.getState().clearSelection();
     void navigate({ to: showProjectTab(key) });
   };
+  const chooseProject = () => {
+    useAppWindowStore.setState({ choosingProject: true });
+    void navigate({ to: "/" });
+  };
+  const openNewTab = useStableCallback(() => {
+    if (groups.length > 1) chooseProject();
+    else openCommandPalette({ open: "add-project" });
+  });
   const close = (key: string) => {
     const next = closeProjectTab({ tabs: tabKeys, activeKey, key });
     setProjectTabs(next.tabs);
     if (next.activeKey === activeKey) return;
-    if (next.activeKey !== null) {
+    if (next.activeKey !== null && !newTab) {
       show(next.activeKey);
       return;
     }
-    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
-    useAppWindowStore.setState({ choosingProject: true });
-    void navigate({ to: "/" });
+    useUiStateStore
+      .getState()
+      .setSidebarProjectScopeKeys(next.activeKey === null ? [] : [next.activeKey]);
+    chooseProject();
   };
   const step = useStableCallback((direction: 1 | -1): boolean => {
-    if (tabKeys.length === 0 || (tabKeys.length === 1 && activeKey !== null)) return false;
-    const from = activeKey === null ? (direction === 1 ? -1 : 0) : tabKeys.indexOf(activeKey);
+    if (tabKeys.length === 0 || (tabKeys.length === 1 && shownKey !== null)) return false;
+    const from = shownKey === null ? (direction === 1 ? -1 : 0) : tabKeys.indexOf(shownKey);
     show(tabKeys[(from + direction + tabKeys.length) % tabKeys.length]!);
     return true;
   });
@@ -164,7 +179,7 @@ export function ProjectBar() {
     barColors[group.projectKey] ??
     deriveProjectIdentity(group.displayName).color;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for the new window and project tab shortcuts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for the new window, new tab and project tab shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -173,6 +188,8 @@ export function ProjectBar() {
       }
       if (isNewWindowShortcut(event)) {
         if (!event.repeat) openAppWindow();
+      } else if (isNewTabShortcut(event)) {
+        if (!event.repeat) openNewTab();
       } else {
         const direction = resolveProjectTabShortcut(event);
         if (direction === null || isInsideFilledField(event.target) || !step(direction)) return;
@@ -182,7 +199,7 @@ export function ProjectBar() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [step]);
+  }, [openNewTab, step]);
 
   return (
     <header
@@ -204,7 +221,7 @@ export function ProjectBar() {
             key={group.projectKey}
             group={group}
             color={colorOf(group)}
-            active={group.projectKey === activeKey}
+            active={group.projectKey === shownKey}
             waiting={waitingCounts[index] ?? 0}
             alone={tabs.length === 1}
             closable={groups.length > 1}
@@ -216,6 +233,27 @@ export function ProjectBar() {
             onCloseOthers={() => setProjectTabs([group.projectKey])}
           />
         ))}
+        {newTab ? (
+          <div className="flex min-w-0 items-center rounded-lg bg-background/60">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-w-0"
+              aria-current="true"
+              onClick={chooseProject}
+            >
+              <span className="truncate font-semibold">{gt`New tab`}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Close new tab`}
+              onClick={() => void navigate({ to: closeNewTab() })}
+            >
+              <XIcon className="size-3.5 opacity-60" />
+            </Button>
+          </div>
+        ) : null}
         <AddProjectMenu empty={tabs.length === 0} projects={others} onAdd={show} />
       </div>
       {stage ? (
@@ -430,7 +468,7 @@ function AddProjectMenu({
               variant="ghost"
               size="icon-sm"
               aria-label={gt`Add a project to this window`}
-              title={gt`Add a project to this window`}
+              title={gt`Add a project to this window (Ctrl+T)`}
             />
           )
         }

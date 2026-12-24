@@ -149,6 +149,11 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     match: { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
     replaceWith: defaultKeybinding("chat.newLocal", "mod+alt+shift+n"),
   },
+  {
+    id: "rightPanel.new:mod+alt+t",
+    match: { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
+    replaceWith: defaultKeybinding("rightPanel.new", "mod+alt+t"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
