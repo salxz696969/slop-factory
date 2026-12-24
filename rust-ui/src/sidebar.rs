@@ -194,14 +194,12 @@ impl App {
         let status = thread.status();
         let unread = thread.is_unread() && !open;
         let busy = matches!(status, Status::Preparing | Status::Working | Status::Waiting);
-        let weight = if open {
-            600.0
-        } else if busy {
-            400.0
-        } else {
-            500.0
+        let weight = match (open, unread) {
+            (true, _) => 600.0,
+            (_, true) => 500.0,
+            _ => 400.0,
         };
-        let width = if unread || hovered { 195.0 } else { 209.0 };
+        let width = if unread || hovered { 195.0 } else { 203.0 };
         let width = if hovered && !busy { width - 50.0 } else { width };
         if self.rename_field(ui, rect, &thread.id) {
             return;

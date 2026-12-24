@@ -311,6 +311,8 @@ pub mod icons {
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
         REPLY '\u{e22a}'
+        ROWS_2 '\u{e439}'
+        COLUMNS_2 '\u{e098}'
         MESSAGES_SQUARE '\u{e40d}'
         APP_WINDOW '\u{e426}'
         MAIL_OPEN '\u{e363}'

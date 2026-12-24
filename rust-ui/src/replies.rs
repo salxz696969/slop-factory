@@ -210,14 +210,14 @@ impl App {
         let entry = &self.conversation.items[item];
         let (Some(thread), Some(message)) = (&self.open, &entry.message_id) else { return };
         let record = record(&self.config.environment, thread, message, &entry.id, &entry.text);
-        self.composer.replies.insert(self.draft_key(), record);
+        self.stored.replies.insert(self.draft_key(), record);
         self.composer.focus = true;
     }
 
     /// What the next message answers, in a strip on top of the message box. Gives its height.
     pub fn reply_strip(&mut self, ui: &mut Ui, frame: Rect) -> f32 {
         let key = self.draft_key();
-        let Some(record) = self.composer.replies.get(&key) else { return 0.0 };
+        let Some(record) = self.stored.replies.get(&key) else { return 0.0 };
         let label = record["label"].as_str().unwrap_or_default().to_owned();
         let item = record["itemId"].as_str().unwrap_or_default().to_owned();
         let strip = Rect::from_min_max(frame.min + vec2(22.0, -34.0), pos2(frame.right() - 22.0, frame.top()));
@@ -240,7 +240,7 @@ impl App {
         }
         let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
         if icon_button(ui, cross, "Cancel reply", icons::X, 14.0, MUTED).clicked() {
-            self.composer.replies.remove(&key);
+            self.stored.replies.remove(&key);
         }
         strip.height()
     }

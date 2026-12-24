@@ -165,11 +165,17 @@ impl App {
             "version": 1, "kind": "thread", "contextId": id, "label": label, "title": label,
             "environmentId": self.config.environment, "threadId": thread,
         });
-        self.composer.records.insert(id.clone(), record);
-        let draft = self.stored.drafts.entry(self.open.clone().unwrap_or_default()).or_default();
-        if !draft.contains(&id) {
+        self.stored.records.insert(id.clone(), record);
+        self.add_reference("thread", &id, &label);
+    }
+
+    /// Puts the name of something into the message box, as one piece. Its record is known already.
+    pub fn add_reference(&mut self, kind: &str, id: &str, label: &str) {
+        let key = self.draft_key();
+        let draft = self.stored.drafts.entry(key).or_default();
+        if !draft.contains(id) {
             let space = if draft.is_empty() || draft.ends_with(char::is_whitespace) { "" } else { " " };
-            draft.push_str(&format!("{space}[{label}](t3-context://v1/thread/{id}) "));
+            draft.push_str(&format!("{space}[{label}](t3-context://v1/{kind}/{id}) "));
         }
         self.composer.focus = true;
     }

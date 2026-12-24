@@ -434,6 +434,7 @@ impl<'a> Builder<'a> {
                 Event::InlineHtml(text) | Event::Html(text) if self.keep_tags => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => words.code(&text, look),
+                Event::SoftBreak if !self.keep_tags && words.job.text.ends_with(' ') => {}
                 Event::SoftBreak => words.push(" ", look),
                 Event::HardBreak => words.push("\n", look),
                 Event::Start(tag) => {

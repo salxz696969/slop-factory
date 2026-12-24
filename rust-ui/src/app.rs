@@ -536,7 +536,7 @@ impl App {
             },
             (Some(Topic::Sent { draft, text, files, launch, reply }), outcome) => {
                 if let (Some(reply), true) = (reply, outcome.is_err()) {
-                    self.composer.replies.entry(draft.clone()).or_insert(reply);
+                    self.stored.replies.entry(draft.clone()).or_insert(reply);
                 }
                 self.message_sent(&draft, text, files, launch, outcome);
             }

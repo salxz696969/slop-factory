@@ -26,6 +26,7 @@ mod palette;
 mod pdf;
 mod pictures;
 mod replies;
+mod review;
 mod search;
 mod side;
 mod sidebar;
