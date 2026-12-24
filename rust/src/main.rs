@@ -187,7 +187,7 @@ pub fn unauthorized() -> Response {
 }
 
 pub fn broken(error: Failure) -> Response {
-    eprintln!("request failed: {error}");
+    eprintln!("request failed: {}", db::reason(&error));
     json_response(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({ "_tag": "EnvironmentInternalError", "code": "internal_error", "reason": "internal_error", "traceId": "" })
@@ -374,7 +374,7 @@ async fn stop_asked() {
 }
 
 async fn serve(options: Options) -> Result<(), Failure> {
-    std::fs::create_dir_all(&options.data_dir)?;
+    home::make_private(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
     let _lock = home::lock(&options.data_dir)?;
     home::prepare(&options.data_dir)?;

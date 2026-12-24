@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::db::Failure;
-use crate::files::git;
+use crate::files::{ask, git};
 use crate::paths::{self, real};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -117,11 +117,12 @@ pub async fn knows(app: &App, folder: &str) -> bool {
 
 /// The worktrees that Git lists for a repository, as real paths.
 pub async fn worktrees(root: &Path) -> Vec<PathBuf> {
-    let args = ["worktree", "list", "--porcelain"];
-    let Ok(output) = git(root).args(args).output().await else {
+    let mut command = git(root);
+    command.args(["worktree", "list", "--porcelain"]);
+    let Ok(output) = ask(command, None).await else {
         return Vec::new();
     };
-    let list = String::from_utf8_lossy(&output.stdout);
+    let list = output.text();
     let paths = list
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "));

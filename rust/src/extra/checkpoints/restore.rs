@@ -133,6 +133,23 @@ async fn files(cwd: &Path, reference: &str, exclude: &[String]) -> Result<bool, 
     Ok(true)
 }
 
+/// What is staged in a repository and in the submodules inside it.
+async fn save_staged(cwd: &Path) -> Vec<Staged> {
+    let mut saved = match Staged::save(cwd).await {
+        Ok(staged) => vec![staged],
+        Err(error) => {
+            eprintln!("What is staged could not be kept before going back: {error}");
+            Vec::new()
+        }
+    };
+    if has_gitlinks(cwd).await {
+        for submodule in submodules(cwd).await.unwrap_or_default() {
+            saved.extend(Box::pin(save_staged(&submodule)).await);
+        }
+    }
+    saved
+}
+
 /// A copy of what is staged, which a snapshot does not hold: conflicts and marks on entries.
 struct Staged {
     index: PathBuf,
@@ -201,16 +218,13 @@ pub async fn restore(
     }
     let kept = commit_of(cwd, keep).await?.is_some();
     let staged = if kept {
-        None
+        Vec::new()
     } else {
-        let staged = Staged::save(cwd).await;
-        if let Err(error) = &staged {
-            eprintln!("What is staged could not be kept before going back: {error}");
-        }
+        let staged = save_staged(cwd).await;
         if !matches!(capture(cwd, keep, None, exclude).await?, Captured::Ready(_)) {
             return Err("The present state of the folder could not be kept".into());
         }
-        staged.ok()
+        staged
     };
     let failure = match files(cwd, reference, exclude).await {
         Ok(true) => None,
@@ -220,10 +234,10 @@ pub async fn restore(
     if let Some(failure) = failure {
         match files(cwd, keep, exclude).await {
             Ok(true) => {
-                if let Some(staged) = staged
-                    && let Err(error) = staged.put_back()
-                {
-                    eprintln!("What was staged could not be put back: {error}");
+                for staged in &staged {
+                    if let Err(error) = staged.put_back() {
+                        eprintln!("What was staged could not be put back: {error}");
+                    }
                 }
             }
             // The ref stays: it is the only copy of how the folder was.
@@ -239,4 +253,48 @@ pub async fn restore(
         eprintln!("The state from before going back is still kept: {error}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn what_is_staged_in_a_submodule_comes_back_too() {
+        let base = std::env::temp_dir().join(crate::time::uuid());
+        let (inner, outer) = (base.join("inner"), base.join("outer"));
+        let git = async |cwd: &Path, args: &[&str]| {
+            let git = Git::new(cwd).args(["-c", "protocol.file.allow=always"]);
+            git.identity().args(args).run().await.unwrap().text()
+        };
+        for folder in [&inner, &outer] {
+            std::fs::create_dir_all(folder).unwrap();
+            git(folder, &["init", "-q"]).await;
+            std::fs::write(folder.join("a"), "one\n").unwrap();
+            git(folder, &["add", "."]).await;
+            git(folder, &["commit", "-qm", "first"]).await;
+        }
+        let from = inner.to_string_lossy();
+        git(&outer, &["submodule", "--quiet", "add", &from, "sub"]).await;
+        let submodule = outer.join("sub");
+        let mut before = Vec::new();
+        for folder in [&outer, &submodule] {
+            std::fs::write(folder.join("a"), "staged\n").unwrap();
+            git(folder, &["add", "a"]).await;
+            std::fs::write(folder.join("a"), "not staged\n").unwrap();
+            before.push(git(folder, &["diff", "--cached"]).await);
+        }
+        let saved = save_staged(&outer).await;
+        for folder in [&outer, &submodule] {
+            git(folder, &["reset", "--quiet"]).await;
+        }
+        for staged in &saved {
+            staged.put_back().unwrap();
+        }
+        for (folder, before) in [&outer, &submodule].into_iter().zip(before) {
+            assert!(before.contains("+staged"));
+            assert_eq!(git(folder, &["diff", "--cached"]).await, before);
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

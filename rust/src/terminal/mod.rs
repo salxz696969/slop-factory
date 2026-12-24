@@ -10,6 +10,7 @@ use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
 use crate::rpc::{Reply, failed};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pty::{Launch, Output, Process};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 use text::{History, Sanitizer};
 use tokio::sync::{Notify, broadcast};
@@ -179,8 +180,10 @@ fn present<'de, D: serde::Deserializer<'de>>(
 
 impl Input {
     /// The limits that the contract sets.
-    fn read(payload: Value, method: &str) -> Result<Self, Failure> {
-        let mut input: Input = serde_json::from_value(payload)?;
+    fn read(payload: Value, method: &str) -> Result<Self, Value> {
+        // Without the reason: it repeats what was sent, which can be typed text.
+        let invalid = || crate::rpc::defect("The terminal request is not valid.");
+        let mut input: Input = serde_json::from_value(payload).map_err(|_| invalid())?;
         input.thread_id = input.thread_id.trim().to_owned();
         let id = input.terminal_id.take().map(|id| id.trim().to_owned());
         let names_one = id
@@ -225,11 +228,7 @@ impl Input {
             && phase(&input.bracketed_paste)
             && phase(&input.plain_write)
             && input.data.encode_utf16().count() <= MAX_WRITE;
-        if good {
-            Ok(input)
-        } else {
-            Err("the terminal request is not valid".into())
-        }
+        if good { Ok(input) } else { Err(invalid()) }
     }
 
     fn key(&self) -> Key {
@@ -430,6 +429,49 @@ fn merge(mut value: Value, more: Value) -> Value {
     value
 }
 
+fn plain(text: &str) -> String {
+    URL_SAFE_NO_PAD.encode(text)
+}
+
+fn hash(text: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(text))
+}
+
+fn joined(thread: &str, key: &Key, encode: fn(&str) -> String) -> String {
+    if key.1 == "term-1" {
+        format!("terminal_{thread}.log")
+    } else {
+        format!("terminal_{thread}_{}.log", encode(&key.1))
+    }
+}
+
+fn long_name(key: &Key) -> String {
+    joined(&plain(&key.0), key, plain)
+}
+
+fn file_name(key: &Key) -> String {
+    let name = long_name(key);
+    if name.len() <= MAX_FILE_NAME {
+        return name;
+    }
+    joined(&format!("sha256.{}", hash(&key.0)), key, hash)
+}
+
+/// The name that the first versions of the original gave the only terminal of a thread. One that
+/// looks like a name of now could belong to another thread.
+fn first_name(thread: &str) -> Option<String> {
+    let safe = |sign: char| {
+        if sign.is_ascii_alphanumeric() || "._-".contains(sign) {
+            sign.to_string()
+        } else {
+            "_".repeat(sign.len_utf16())
+        }
+    };
+    let name: String = thread.chars().map(safe).collect();
+    let taken = name.to_ascii_lowercase().starts_with("terminal_");
+    (!taken).then(|| name + ".log")
+}
+
 /// Takes the shell out of a session. The caller ends it after letting go of the lock.
 fn detach(state: &mut State, slot: &Slot) -> Option<Process> {
     state.paste = None;
@@ -559,26 +601,26 @@ impl Terminals {
     }
 
     fn file(&self, key: &Key) -> PathBuf {
-        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-        let name = |thread: String, encode: &dyn Fn(&str) -> String| {
-            if key.1 == "term-1" {
-                format!("terminal_{thread}.log")
-            } else {
-                format!("terminal_{thread}_{}.log", encode(&key.1))
-            }
-        };
-        let encode = |text: &str| URL_SAFE_NO_PAD.encode(text);
-        let hash = |text: &str| URL_SAFE_NO_PAD.encode(Sha256::digest(text));
-        let mut file = name(encode(&key.0), &encode);
-        if file.len() > MAX_FILE_NAME {
-            file = name(format!("sha256.{}", hash(&key.0)), &hash);
-        }
-        self.0.folder.join(file)
+        self.0.folder.join(file_name(key))
+    }
+
+    /// The file of a terminal, first under the name it has now and then under earlier ones.
+    fn files(&self, key: &Key) -> Vec<PathBuf> {
+        let mut names = vec![file_name(key), long_name(key)];
+        names.extend(first_name(&key.0).filter(|_| key.1 == "term-1"));
+        names.dedup();
+        names.iter().map(|name| self.0.folder.join(name)).collect()
     }
 
     fn read_history(&self, key: &Key) -> Result<String, Value> {
         let read = || -> std::io::Result<String> {
-            let mut file = std::fs::File::open(self.file(key))?;
+            let path = self.file(key);
+            if !path.exists()
+                && let Some(earlier) = self.files(key).iter().find(|path| path.exists())
+            {
+                std::fs::rename(earlier, &path)?;
+            }
+            let mut file = std::fs::File::open(path)?;
             let length = file.metadata()?.len();
             file.seek(SeekFrom::Start(
                 length.saturating_sub(text::MAX_BYTES as u64),
@@ -701,9 +743,25 @@ impl Terminals {
             .collect();
         ended.sort_by(|one, other| (&one.0, &one.1.key).cmp(&(&other.0, &other.1.key)));
         let extra = ended.len().saturating_sub(MAX_INACTIVE);
-        for (_, slot) in &ended[..extra] {
+        for (updated, slot) in &ended[..extra] {
+            // Whoever opens or ends terminals of this thread now goes first, and may be waiting for
+            // this very shell to end.
+            let turn = self.turn(&slot.key.0);
+            let _turn = match turn.try_lock() {
+                Ok(turn) => turn,
+                Err(TryLockError::Poisoned(turn)) => turn.into_inner(),
+                Err(TryLockError::WouldBlock) => continue,
+            };
             self.save(slot);
-            lock(&slot.state).session = None;
+            let mut state = lock(&slot.state);
+            let rests = state.session.as_ref().is_some_and(|session| {
+                session.status != Status::Running && session.updated == *updated
+            });
+            if !rests {
+                continue;
+            }
+            state.session = None;
+            drop(state);
             lock(&self.0.closed).insert(slot.key.clone());
             self.changed(&slot.key);
             self.forget_unused(slot);
@@ -744,6 +802,10 @@ impl Terminals {
         let result = Process::start(&launch, move |output| terminals.hear(&heard, run, output));
         let generation = self.generation();
         let Some(session) = &mut state.session else {
+            drop(state);
+            if let Ok(process) = result {
+                process.stop();
+            }
             return;
         };
         session.generation = generation;
@@ -874,7 +936,7 @@ impl Terminals {
             drop(lock(&slot.file));
         }
         if delete_history {
-            remove(&self.file(key));
+            self.files(key).iter().for_each(|path| remove(path));
         }
     }
 
@@ -889,15 +951,21 @@ impl Terminals {
         }
         if input.delete_history {
             // Every terminal the thread had, also those from before this server started.
-            let first = self.file(&(input.thread_id.clone(), "term-1".into()));
-            let stem = first.file_stem().unwrap_or_default().to_string_lossy();
+            // Names that were too long are hashed, for each terminal by itself.
+            let (whole, hashed) = (plain(&input.thread_id), hash(&input.thread_id));
+            let threads = [whole, format!("sha256.{hashed}")].map(|id| format!("terminal_{id}"));
+            let first = first_name(&input.thread_id);
             for entry in std::fs::read_dir(&self.0.folder)
                 .into_iter()
                 .flatten()
                 .flatten()
             {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name == format!("{stem}.log") || name.starts_with(&format!("{stem}_")) {
+                let of_thread = threads.iter().any(|thread| {
+                    let rest = name.strip_prefix(thread);
+                    rest.is_some_and(|rest| rest == ".log" || rest.starts_with('_'))
+                });
+                if of_thread || first.as_ref() == Some(&name) {
                     remove(&entry.path());
                 }
             }
@@ -1069,7 +1137,10 @@ impl Terminals {
         payload: Value,
         reply: &Reply,
     ) -> Result<Result<String, Value>, Failure> {
-        let input = Input::read(payload, method)?;
+        let input = match Input::read(payload, method) {
+            Ok(input) => input,
+            Err(invalid) => return Ok(Err(invalid)),
+        };
         let done = Ok(Ok("null".to_owned()));
         match method {
             "terminal.open" => {
