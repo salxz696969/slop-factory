@@ -11,6 +11,7 @@ mod core;
 mod db;
 mod extra;
 mod files;
+mod git_actions;
 mod home;
 mod media;
 mod paths;
@@ -76,6 +77,7 @@ fn modules(
     search::register(registry);
     review::register(registry);
     branches::register(registry);
+    git_actions::register(registry);
     extra::register(registry);
     register(registry);
     terminal::register(registry, data_dir)?;

@@ -174,6 +174,29 @@ const heard = (test) =>
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter(test);
+/** A project with a repository of one commit. */
+async function project(name) {
+  const folder = NodePath.join(work, name);
+  NodeFS.mkdirSync(folder);
+  const git = (...args) =>
+    NodeChildProcess.execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "a");
+  git("config", "user.email", "a@example.invalid");
+  NodeFS.writeFileSync(NodePath.join(folder, "a.txt"), "a\n");
+  git("add", ".");
+  git("commit", "-qm", "first");
+  const projectId = uuid();
+  await client.call("projects.mutate", {
+    type: "project.create",
+    commandId: uuid(),
+    projectId,
+    title: name,
+    workspaceRoot: folder,
+    createdAt: new Date().toISOString(),
+  });
+  return { folder, git, projectId };
+}
 const both = (check) => async () => {
   await Promise.all([check("claudeAgent"), check("codex")]);
 };
@@ -407,22 +430,7 @@ const checks = {
     NodeAssert.equal(runs[1].modelSelection.model, "gpt-6-sol");
   },
   async snapshotHoldsOneTurn() {
-    const folder = NodePath.join(work, "project");
-    NodeFS.mkdirSync(folder);
-    const git = (...args) => NodeChildProcess.execFileSync("git", ["-C", folder, ...args]);
-    git("init", "-q");
-    NodeFS.writeFileSync(NodePath.join(folder, "a.txt"), "a\n");
-    git("add", ".");
-    git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "a");
-    const projectId = uuid();
-    await client.call("projects.mutate", {
-      type: "project.create",
-      commandId: uuid(),
-      projectId,
-      title: "project",
-      workspaceRoot: folder,
-      createdAt: new Date().toISOString(),
-    });
+    const { projectId } = await project("project");
     const thread = new Thread("codex", "full-access", projectId);
     await thread.launch("hello");
     await until("the first reply", () => thread.runs()[0]?.status === "completed");
@@ -472,6 +480,57 @@ const checks = {
     const [, path] = /notes\.txt\\?": \\?"([^"\\]+)/.exec(reply) ?? [];
     NodeAssert.equal(NodeFS.readFileSync(path, "utf8"), "some notes");
   }),
+  async worktreeGoesAfterItsThread() {
+    const { folder, git, projectId } = await project("trees");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("tools", { workspaceStrategy: { type: "worktree", baseRef: "main" } });
+    await thread.finished(1);
+    const path = thread.rows("threads")[0].worktreePath;
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(path, "standin.txt")));
+    // What a link in it leads to belongs to someone else.
+    const outside = NodePath.join(work, "outside");
+    NodeFS.mkdirSync(outside);
+    NodeFS.writeFileSync(NodePath.join(outside, "keep.txt"), "keep");
+    NodeFS.symlinkSync(outside, NodePath.join(path, "link"));
+    const remove = (more) =>
+      client.call("vcs.removeWorktree", { cwd: folder, path, force: true, ...more });
+    await refused(remove(), /still used by a thread/);
+    await thread.command({ type: "thread.delete" });
+    await refused(remove({ force: false }), /modified or untracked/);
+    await refused(remove({ path: folder }), /still used by the project/);
+    await refused(remove({ path: outside }), /not a working tree/);
+    await remove();
+    NodeAssert.ok(!NodeFS.existsSync(path));
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(outside, "keep.txt"), "utf8"), "keep");
+    NodeAssert.equal(git("worktree", "list").split("\n").length, 1);
+    await remove();
+  },
+  async commitsAndPushes() {
+    const { folder, git } = await project("commits");
+    git("init", "-q", "--bare", NodePath.join(work, "commits.git"));
+    git("remote", "add", "origin", NodePath.join(work, "commits.git"));
+    NodeFS.writeFileSync(NodePath.join(folder, "b.txt"), "b\n");
+    const run = async (action, more) => {
+      const events = [];
+      const input = { actionId: uuid(), cwd: folder, action, ...more };
+      await client.call("git.runStackedAction", input, (event) => events.push(event));
+      return events;
+    };
+    const events = await run("commit_push", { featureBranch: true, expectedBranch: "main" });
+    NodeAssert.deepEqual(events[0].phases, ["branch", "commit", "push"]);
+    const { result } = events.at(-1);
+    NodeAssert.equal(result.branch.name, "feature/new-things");
+    NodeAssert.equal(result.commit.subject, "Add what is new");
+    NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
+    NodeAssert.equal(
+      git("log", "--format=%s", "origin/feature/new-things"),
+      "Add what is new\nfirst",
+    );
+    const again = (await run("commit", { commitMessage: "x" })).at(-1).result;
+    NodeAssert.equal(again.commit.status, "skipped_no_changes");
+    await refused(run("create_pr"), /cannot make pull requests yet/);
+    await refused(run("push", { expectedBranch: "main" }), /no longer checked out/);
+  },
   async deletedThreadLeavesNoTerminal() {
     const thread = new Thread("codex");
     await thread.launch("hello");

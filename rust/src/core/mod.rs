@@ -41,6 +41,7 @@ pub use idle::close_idle_agents;
 pub use providers::refresh as refresh_providers;
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
+pub use titles::small_text;
 pub use turn::{merge as merge_fields, merge_deep};
 
 /// The agent of a thread.

@@ -60,5 +60,7 @@ export async function title(prompt) {
   await sleep(300);
   const said = /(?:User message|USER):\n(.*)/.exec(prompt)?.[1] ?? "";
   if (/\bnotitle\b/.test(prompt)) return undefined;
+  if (prompt.startsWith("You write concise git commit messages."))
+    return { subject: "Add what is new.", body: "- one thing", branch: "new things" };
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

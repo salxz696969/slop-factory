@@ -96,7 +96,7 @@ pub fn register(registry: &mut Registry) {
 type Refused = std::borrow::Cow<'static, str>;
 
 /// Runs something that changes a repository of a known project, and tells the open windows.
-async fn change<T>(
+pub async fn change<T>(
     call: &Call,
     operation: &str,
     work: impl AsyncFnOnce(&Path) -> Result<T, Failure>,
@@ -334,7 +334,7 @@ fn split_remote<'a>(name: &'a str, remotes: &[&str]) -> Option<(String, &'a str)
 
 /// Changes to a branch. For a remote's branch that is the local one which follows it, made first
 /// when there is none.
-async fn switch(cwd: &Path, name: &str) -> Result<Option<String>, Failure> {
+pub async fn switch(cwd: &Path, name: &str) -> Result<Option<String>, Failure> {
     // `git checkout -` is the branch before; anything else with a dash would be an option.
     if name.starts_with('-') && name != "-" {
         return Err("Ref names cannot start with '-'.".into());
