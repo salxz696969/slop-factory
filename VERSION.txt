@@ -1,4 +1,4 @@
 slop-factory.exe for Windows (x86_64)
 
-SHA-256: 855d6af17923c93ac071ae7ea09623e339d256940967aab5d2bb25f0dfb071f8
-Commit:  8c9a5203745f482731b3764b02290024c7a90735 of cloud/rust-full
+SHA-256: f644a90ceefcc6e321533d9776c04141b25aec366d255d2f3cf17b887c293f85
+Commit:  a73eba4abb43d0e9e071e01116bb0b1a25f138bd of cloud/rust-full
