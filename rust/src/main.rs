@@ -5,6 +5,7 @@ mod attachments;
 mod auth;
 mod branches;
 mod config;
+mod core;
 mod db;
 mod extra;
 mod files;
@@ -74,7 +75,7 @@ fn modules(
     terminal::register(registry, data_dir)?;
     assets::register(registry, data_dir)?;
     attachments::register(registry);
-    let _ = config;
+    core::register(registry, config);
     Ok(())
 }
 
@@ -371,6 +372,10 @@ async fn serve(options: Options) -> Result<(), Failure> {
     };
     print_pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
+    core::recover(&app).await?;
+    let looking = app.clone();
+    tokio::spawn(async move { core::refresh_providers(&looking).await });
+    let closing = app.clone();
     let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
@@ -383,6 +388,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
     axum::serve(listener, routes)
         .with_graceful_shutdown(stop_asked())
         .await?;
+    closing.shared::<core::Core>().close().await;
     tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
 }

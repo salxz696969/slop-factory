@@ -1,0 +1,388 @@
+//! Starting a thread with its first message, which the app asks for in one request. The original
+//! is `ThreadLaunchService.ts`.
+
+use super::commands::{NewRun, Then, carry_out, message_row, new_conversation};
+use super::events::{self, Event, Receipt, Table, get, leave_work, list};
+use super::ids;
+use super::runs::text;
+use super::turn::merge;
+use crate::App;
+use crate::db::Failure;
+use crate::registry::{Call, Outcome, Registry};
+use crate::rpc::failed;
+use crate::time;
+use rusqlite::{Connection, OptionalExtension, Transaction};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+pub fn register(registry: &mut Registry) {
+    registry.method(
+        "orchestration.launchThread",
+        "orchestration:operate",
+        |call| async move { launch(call).await },
+    );
+    registry.method(
+        "orchestration.getThreadProjection",
+        "orchestration:read",
+        |call| async move {
+            let id = call.text("threadId");
+            let asked = id.clone();
+            match call.app.db.read(move |tx| projection(tx, &asked)).await? {
+                Some(projection) => Ok(Ok(projection.to_string())),
+                None => Ok(Err(failed(json!({
+                    "_tag": "OrchestrationV2GetThreadProjectionError",
+                    "threadId": id,
+                    "message": format!("Failed to load orchestration V2 thread {id}"),
+                })))),
+            }
+        },
+    );
+}
+
+/// Everything about a thread, in the shape of its opening snapshot.
+fn projection(tx: &Connection, thread: &str) -> Result<Option<Value>, Failure> {
+    let Some((_, snapshot)) = crate::thread::snapshot(tx, thread, false)? else {
+        return Ok(None);
+    };
+    let mut snapshot: Value = serde_json::from_str(&snapshot)?;
+    Ok(Some(snapshot["projection"].take()))
+}
+
+fn refused(input: &Value, message: &str) -> Value {
+    failed(json!({
+        "_tag": "OrchestrationV2ThreadLaunchError",
+        "commandId": input["commandId"],
+        "projectId": input["projectId"],
+        "message": message,
+    }))
+}
+
+/// The first words of a message, for the name of a folder.
+fn words(message: &str) -> String {
+    let lower = message.to_lowercase();
+    let mut out = String::new();
+    for word in lower
+        .split(|letter: char| !letter.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if out.len() + word.len() > 40 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// A folder of its own for a thread that belongs to no project.
+async fn scratch_folder(root: &Path, message: &str, thread: &str) -> Result<PathBuf, Failure> {
+    let id: String = thread
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let (date, words) = (time::now()[..10].to_owned(), words(message));
+    for end in [&id[id.len().saturating_sub(8)..], &id, &time::uuid()] {
+        let parts = [date.as_str(), &words, end];
+        let name = parts
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let folder = root.join(name);
+        match tokio::fs::create_dir(&folder).await {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("no free name for the folder of the thread".into())
+}
+
+/// A copy of the project on a branch of its own, made by Git.
+async fn worktree(
+    app: &App,
+    project_root: &str,
+    strategy: &Value,
+    thread: &str,
+) -> Result<(PathBuf, String), String> {
+    use crate::extra::run_git;
+    let id: String = thread
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .collect();
+    let branch = strategy["branch"]
+        .as_str()
+        .map_or_else(|| format!("t3/{id}"), str::to_owned);
+    let root = Path::new(project_root);
+    let base_folder = app
+        .identity
+        .data_dir
+        .parent()
+        .unwrap_or(&app.identity.data_dir)
+        .join("worktrees");
+    let name = root.file_name().unwrap_or_default();
+    let folder = base_folder
+        .join(name)
+        .join(branch.replace(['/', '\\', ':'], "-"));
+    tokio::fs::create_dir_all(folder.parent().unwrap_or(&base_folder))
+        .await
+        .map_err(|error| format!("The folder for the worktree could not be made: {error}"))?;
+    let mut base = strategy["baseRef"].as_str().unwrap_or("HEAD").to_owned();
+    if strategy["startFromOrigin"] == true && base != "HEAD" && !base.starts_with("origin/") {
+        // Without a network it starts from what is known here.
+        let _ = run_git(root, &["fetch", "origin", &base]).await;
+        let remote = format!("origin/{base}");
+        if run_git(root, &["rev-parse", "--verify", "--quiet", &remote])
+            .await
+            .is_ok()
+        {
+            base = remote;
+        }
+    }
+    let path = folder.to_string_lossy().into_owned();
+    run_git(root, &["worktree", "add", "-b", &branch, &path, &base]).await?;
+    Ok((folder, branch))
+}
+
+async fn launch(call: Call) -> Outcome {
+    let (app, mut input) = (call.app, call.payload);
+    let (thread, project) = (
+        text(&input, "threadId").to_owned(),
+        text(&input, "projectId").to_owned(),
+    );
+    let command = text(&input, "commandId").to_owned();
+    if [&thread, &project, &command]
+        .iter()
+        .any(|text| text.is_empty())
+        || !input["initialMessage"].is_object()
+    {
+        return Ok(Err(crate::rpc::defect("Invalid input.")));
+    }
+    let (asked, id) = (command.clone(), project.clone());
+    let (known, root) = app
+        .db
+        .write(move |tx| {
+            let root: Option<String> = tx
+                .query_row(
+                    "SELECT workspace_root FROM projection_projects WHERE project_id = ?1 AND deleted_at IS NULL",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok((events::receipt(tx, &asked)?, root))
+        })
+        .await?;
+    match known {
+        // The app asks again when it did not get the answer.
+        Some(Receipt::Accepted(_)) => return answer(&app, &thread).await,
+        Some(Receipt::Rejected(message)) => return Ok(Err(refused(&input, &message))),
+        None => {}
+    }
+    let Some(root) = root else {
+        return Ok(Err(refused(
+            &input,
+            &format!("Project {project} was not found."),
+        )));
+    };
+    let instance = text(&input["modelSelection"], "instanceId").to_owned();
+    let Some(driver) = super::providers::driver_of(&instance) else {
+        let message = format!("The Rust server cannot run {instance} yet, only Claude and Codex.");
+        return Ok(Err(refused(&input, &message)));
+    };
+    let strategy = input["workspaceStrategy"].clone();
+    let said = text(&input["initialMessage"], "text").to_owned();
+    let mut branch = strategy["branch"].clone();
+    let (folder, preparation) = match text(&strategy, "type") {
+        "worktree" => match worktree(&app, &root, &strategy, &thread).await {
+            Ok((folder, name)) => {
+                branch = json!(name);
+                (
+                    Some(folder.to_string_lossy().into_owned()),
+                    strategy.clone(),
+                )
+            }
+            Err(message) => return Ok(Err(refused(&input, &message))),
+        },
+        "existing_worktree" => (
+            strategy["worktreePath"].as_str().map(str::to_owned),
+            strategy.clone(),
+        ),
+        _ if root == *app.identity.scratch => {
+            let folder = scratch_folder(Path::new(&root), &said, &thread).await?;
+            let folder = folder.to_string_lossy().into_owned();
+            let preparation = json!({ "type": "existing_worktree", "worktreePath": folder });
+            (Some(folder), preparation)
+        }
+        _ => (None, strategy.clone()),
+    };
+    let attachments = input["initialMessage"]["attachments"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut files = Vec::new();
+    if !attachments.is_empty() {
+        let (data_dir, owner) = (app.identity.data_dir.clone(), thread.clone());
+        let claimed = tokio::task::spawn_blocking(move || {
+            crate::attachments::claim(&data_dir, &owner, &attachments)
+        })
+        .await?;
+        match claimed {
+            Ok(claimed) => {
+                input["initialMessage"]["attachments"] = claimed.attachments.into();
+                files = claimed.files;
+            }
+            Err(message) => return Ok(Err(refused(&input, &message))),
+        }
+    }
+    let place = Place {
+        cwd: folder.clone().unwrap_or(root),
+        worktree: folder,
+        branch,
+        preparation,
+        driver,
+    };
+    let asked = input.clone();
+    let stored = app.db.write(move |tx| store(tx, &asked, &place)).await?;
+    match stored {
+        Ok(run) => {
+            carry_out(&app, &thread, vec![Then::Start(run)]).await;
+            answer(&app, &thread).await
+        }
+        Err(message) => {
+            crate::attachments::release(&files);
+            Ok(Err(refused(&input, &message)))
+        }
+    }
+}
+
+async fn answer(app: &App, thread: &str) -> Outcome {
+    let id = thread.to_owned();
+    let projection = app.db.read(move |tx| projection(tx, &id)).await?;
+    Ok(Ok(
+        json!({ "threadId": thread, "projection": projection }).to_string()
+    ))
+}
+
+struct Place {
+    cwd: String,
+    worktree: Option<String>,
+    branch: Value,
+    preparation: Value,
+    driver: &'static str,
+}
+
+fn store(
+    tx: &Transaction,
+    input: &Value,
+    place: &Place,
+) -> Result<Result<String, String>, Failure> {
+    let (id, command, now) = (
+        text(input, "threadId"),
+        text(input, "commandId"),
+        time::now(),
+    );
+    let selection = &input["modelSelection"];
+    let instance = text(selection, "instanceId");
+    let meta = json!({ "providerInstanceId": instance });
+    let mut events = Vec::new();
+    let fields = json!({
+        "title": input["title"], "projectId": input["projectId"], "providerInstanceId": instance,
+        "modelSelection": selection, "runtimeMode": input["runtimeMode"],
+        "interactionMode": input["interactionMode"], "branch": place.branch,
+        "worktreePath": place.worktree, "updatedAt": now,
+    });
+    let mut thread = match get(tx, Table::Threads, id)? {
+        Some(known) if input["reuseExistingThread"] == true && known["deletedAt"].is_null() => {
+            if !list(tx, Table::Runs, id, "LIMIT 1")?.is_empty() {
+                return Ok(Err(format!("Thread {id} already has messages.")));
+            }
+            known
+        }
+        Some(_) => return Ok(Err(format!("Thread {id} already exists."))),
+        None => json!({
+            "id": id, "createdBy": "user", "creationSource": input["creationSource"].as_str().unwrap_or("web"),
+            "pullRequests": [], "activeProviderThreadId": null,
+            "lineage": { "parentThreadId": null, "relationshipToParent": null, "rootThreadId": id },
+            "forkedFrom": null, "createdAt": now, "archivedAt": null, "settledOverride": null,
+            "settledAt": null, "snoozedUntil": null, "snoozedAt": null, "lastVisitedAt": null,
+            "deletedAt": null,
+        }),
+    };
+    let is_new = thread["title"].is_null();
+    merge(&mut thread, &fields);
+    if input["group"].is_object() {
+        thread["group"] = input["group"].clone();
+    }
+    if is_new {
+        events.push(Event::new("thread.created", thread.clone(), meta.clone()));
+    }
+    thread["lastVisitedAt"] = json!(now);
+    events.push(Event::new("thread.metadata-updated", thread, meta.clone()));
+    let conversation = new_conversation(id, instance, place.driver, 1, &now);
+    let conversation_id = text(&conversation, "id").to_owned();
+    events.push(Event::new(
+        "provider-thread.updated",
+        conversation,
+        json!({ "driver": place.driver, "providerInstanceId": instance }),
+    ));
+    let first = &input["initialMessage"];
+    let new = NewRun {
+        thread: id,
+        ordinal: 1,
+        selection,
+        instance,
+        conversation: &conversation_id,
+        message: text(first, "messageId"),
+        status: "starting",
+        queue_position: None,
+        now: &now,
+    };
+    let (mut run_events, run_id, name) = new.events(tx, &place.cwd)?;
+    run_events[0].payload["workspacePreparation"] = place.preparation.clone();
+    let (run, meta) = (run_events[0].payload.clone(), run_events[0].meta.clone());
+    events.append(&mut run_events);
+    let mut message = json!({
+        "id": first["messageId"], "threadId": id, "runId": run_id, "nodeId": format!("node:run:{name}"),
+        "role": "user", "text": first["text"], "streaming": false, "createdBy": "user",
+        "attachments": first["attachments"].as_array().cloned().unwrap_or_default(),
+        "creationSource": input["creationSource"].as_str().unwrap_or("web"), "createdAt": now, "updatedAt": now,
+    });
+    if first["context"].is_object() {
+        message["context"] = first["context"].clone();
+    }
+    let row = message_row(&message, &run, "turn_start", "completed", None);
+    events.push(Event::new("message.updated", message, meta.clone()));
+    events.push(Event::new("turn-item.updated", row, meta.clone()));
+    let preparing = format!("workspace-preparation:{run_id}");
+    events.push(Event::new(
+        "turn-item.updated",
+        json!({
+            "id": ids::item("turn-item", place.driver, &preparing), "threadId": id, "runId": run_id,
+            "nodeId": run["rootNodeId"], "providerThreadId": conversation_id, "providerTurnId": null,
+            "nativeItemRef": null, "parentItemId": null, "ordinal": 0, "status": "completed",
+            "title": "Workspace ready", "startedAt": now, "completedAt": now, "updatedAt": now,
+            "type": "command_execution", "input": "Preparing workspace", "exitCode": 0,
+            "output": "Workspace preparation completed.",
+        }),
+        meta,
+    ));
+    let last = events::append(tx, id, Some(command), events)?;
+    events::write_receipt(tx, (command, "thread.create"), ("thread", id), Ok(last))?;
+    leave_work(tx, id, command, "provider-turn.start", &run_id, &[])?;
+    Ok(Ok(run_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn names_a_folder_after_the_message() {
+        assert_eq!(words("Hello there, friend!"), "hello-there-friend");
+        assert_eq!(words("ü"), "");
+    }
+}

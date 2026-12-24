@@ -1,0 +1,126 @@
+//! Threads that do something: commands from the app, runs, and the agents that carry them out.
+//!
+//! A command only decides and stores (`commands.rs`). What it leads to outside the database, such
+//! as starting an agent, happens afterwards, for one thread in one order (`runs.rs`). What an
+//! agent reports comes back through the same writer (`events.rs`).
+
+mod claude;
+mod codex;
+mod commands;
+pub mod events;
+mod ids;
+mod launch;
+mod program;
+mod projects;
+mod prompt;
+mod providers;
+mod recovery;
+mod runs;
+mod turn;
+
+use crate::App;
+use crate::config::ConfigParts;
+use crate::db::Failure;
+use crate::registry::Registry;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+pub use providers::refresh as refresh_providers;
+pub use recovery::recover;
+
+/// The agent of a thread.
+#[derive(Clone)]
+enum Agent {
+    Claude(Arc<claude::Session>),
+    Codex(Arc<codex::Conversation>),
+}
+
+impl Agent {
+    /// Hands over a message while a turn runs. `false` when there is no turn any more.
+    async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
+        match self {
+            Agent::Claude(session) => session.steer(app, message).await,
+            Agent::Codex(conversation) => conversation.steer(app, message).await,
+        }
+    }
+
+    async fn stop(&self, app: &App) {
+        match self {
+            Agent::Claude(session) => session.stop(app).await,
+            Agent::Codex(conversation) => conversation.stop().await,
+        }
+    }
+
+    /// Answers something the agent asked. `false` when it no longer waits for it.
+    async fn answer(&self, request: &str, answer: &Value) -> bool {
+        match self {
+            Agent::Claude(session) => session.answer(request, answer).await,
+            Agent::Codex(conversation) => conversation.answer(request, answer).await,
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Agent::Claude(session) => session.close().await,
+            Agent::Codex(conversation) => conversation.close().await,
+        }
+    }
+}
+
+/// The agent of a thread. Whoever starts, steers, stops or ends it holds this, so for one thread
+/// these never overlap.
+type Slot = Arc<tokio::sync::Mutex<Option<Agent>>>;
+
+#[derive(Default)]
+pub struct Core {
+    slots: Mutex<HashMap<String, Slot>>,
+    codex: codex::Programs,
+    providers: providers::Providers,
+}
+
+impl Core {
+    fn slot(&self, thread: &str) -> Slot {
+        let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+        slots.entry(thread.to_owned()).or_default().clone()
+    }
+
+    fn forget(&self, thread: &str) {
+        let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+        slots.remove(thread);
+    }
+
+    /// Ends every agent, for when the server stops.
+    pub async fn close(&self) {
+        let slots: Vec<Slot> = {
+            let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+            slots.drain().map(|(_, slot)| slot).collect()
+        };
+        let closing = slots.into_iter().map(|slot| async move {
+            if let Some(agent) = slot.lock().await.take() {
+                agent.close().await;
+            }
+        });
+        futures_util::future::join_all(closing).await;
+        self.codex.close().await;
+    }
+}
+
+pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
+    registry.share(Arc::new(Core::default()));
+    commands::register(registry);
+    launch::register(registry);
+    projects::register(registry);
+    providers::register(registry, config);
+}
+
+/// Stores events of a thread that no command asked for.
+async fn store(app: &App, thread: &str, events: Vec<events::Event>) -> Result<(), Failure> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let thread = thread.to_owned();
+    app.db
+        .write(move |tx| events::append(tx, &thread, None, events).map(|_| ()))
+        .await
+}

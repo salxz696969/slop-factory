@@ -8,7 +8,7 @@ description = "The Slop Factory server in Rust, made to compare with the TypeScr
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gethostname = "1"
 getrandom = "0.3"
 globset = "0.4"
@@ -34,11 +34,14 @@ tokio = { version = "1", features = [
   "sync",
   "time",
 ] }
+process-wrap = { version = "8", default-features = false, features = ["tokio1", "job-object", "process-group", "kill-on-drop"] }
+shell-words = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", default-features = false, features = ["Win32_System_Threading"] }
 winapi-util = "0.1"
 
 [profile.release]

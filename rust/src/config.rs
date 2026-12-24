@@ -20,6 +20,7 @@ pub struct Identity {
     pub data_dir: Arc<PathBuf>,
     /// Where projects without a folder of their own live.
     pub scratch: Arc<str>,
+    pub port: u16,
     hostname: Arc<str>,
     cookie_name: Arc<str>,
 }
@@ -34,6 +35,7 @@ impl Identity {
             runs,
             data_dir: Arc::new(data_dir.to_owned()),
             scratch: scratch.to_string_lossy().into(),
+            port,
             hostname: gethostname::gethostname().to_string_lossy().into(),
             cookie_name: cookie_name(data_dir, port).into(),
         })
