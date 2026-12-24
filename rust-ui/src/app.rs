@@ -141,6 +141,40 @@ pub struct Host {
     pub cpu: Option<f64>,
 }
 
+/// The way back through the threads, as in a browser.
+#[derive(Default)]
+pub struct Visited {
+    threads: Vec<String>,
+    place: usize,
+}
+
+impl Visited {
+    fn add(&mut self, thread: &str) {
+        if self.threads.get(self.place).is_some_and(|known| known == thread) {
+            return;
+        }
+        self.threads.truncate(self.place + 1);
+        self.threads.push(thread.to_owned());
+        if self.threads.len() > 100 {
+            self.threads.remove(0);
+        }
+        self.place = self.threads.len() - 1;
+    }
+
+    /// The next thread that way which is still there.
+    pub fn step(&mut self, back: bool, there: impl Fn(&str) -> bool) -> Option<String> {
+        let mut place = self.place;
+        loop {
+            place = if back { place.checked_sub(1)? } else { place + 1 };
+            let thread = self.threads.get(place)?;
+            if there(thread) {
+                self.place = place;
+                return Some(thread.clone());
+            }
+        }
+    }
+}
+
 pub enum Page {
     /// The server inside this program is not ready yet.
     Starting(Option<String>),
@@ -225,6 +259,8 @@ pub struct App {
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
+    /// The threads that were on screen, and which of them is.
+    pub visited: Visited,
     /// When the person did something last.
     used: i64,
     /// What a measuring program may know, if one was announced.
@@ -312,6 +348,7 @@ impl App {
             question: None,
             notice: None,
             stored,
+            visited: Visited::default(),
             used: clock::now(),
             status: Status::default(),
             text_scale: None,
@@ -643,6 +680,8 @@ impl App {
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
         if let Some(project) = project.filter(|project| Some(project) != self.project_id().as_ref()) {
             let laptop = self.is_laptop(&project);
+            // The tab opens at this thread, and not at the one it showed last.
+            self.stored.open.insert(project.clone(), id.to_owned());
             self.show_project((!laptop).then_some(project));
         }
         self.show_thread(id);
@@ -653,6 +692,7 @@ impl App {
         if self.open.as_deref() == Some(id) {
             return;
         }
+        self.visited.add(id);
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
         self.conversation = Conversation::default();
@@ -1004,4 +1044,22 @@ pub fn new_id() -> String {
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_and_forward_skip_what_is_gone() {
+        let mut visited = Visited::default();
+        ["a", "b", "b", "c"].iter().for_each(|thread| visited.add(thread));
+        assert_eq!(visited.step(true, |thread| thread != "b").as_deref(), Some("a"));
+        assert_eq!(visited.step(true, |_| true), None);
+        assert_eq!(visited.step(false, |_| true).as_deref(), Some("b"));
+        visited.add("b");
+        visited.add("d");
+        assert_eq!(visited.step(false, |_| true), None);
+        assert_eq!(visited.step(true, |_| true).as_deref(), Some("b"));
+    }
 }
