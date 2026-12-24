@@ -59,6 +59,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `text_size.rs`     | The text size of Windows                                                    |
 | `minimap.rs`       | The map of the turns at the left edge                                       |
 | `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them         |
+| `emoji.rs`         | Emoji from the font of the computer that has them in color                  |
 | `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table            |
 | `replies.rs`       | Answering one reply, going back to an earlier message                       |
 | `chips.rs`         | Files and threads in the message box as chips                               |
@@ -118,7 +119,6 @@ deleted. The tool above was written after that; it refuses to start when it find
   the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - No "Copy link" of a thread.
-- Emoji have one color, because egui draws all letters so.
 - No in-app browser: its tab says so.
 
 ## Speed
@@ -173,7 +173,7 @@ draws in a part of itself through `chat_only`; it must not take global keys, fil
 
 ## At work on `cloud/rust-full-more`
 
-25 December, from 23:10 UTC: a second session takes, from the list above, **emoji in color, the keys from
+25 December, from 23:10 UTC: a second session takes, from the list above, **the keys from
 `keybindings.json`, "Copy link" of a thread and the details of a model on the usage page**. Please leave
 these to it.
 
@@ -181,8 +181,8 @@ Done there and not yet on `cloud/rust-full`: costs and tokens on the usage page 
 the Rust server still has to count), terminals side by side (`panes.rs`), the mouse in terminals (`mouse.rs`),
 windows that come back at the next start, the "Thinking" line and the moving light
 (`light.rs`), the icons of projects with their chooser (`project_icons.rs`; the
-color of a project was not saved by the TypeScript server before), colored icons of files (`file_icons.rs`), the
-branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
+color of a project was not saved by the TypeScript server before), colored icons of files (`file_icons.rs`), emoji in
+color, the branch below the box of a new thread and changing it there, Find on a found message, "Scroll to end", and no loading of older
 messages each time a thread is opened.
 
 ## Next

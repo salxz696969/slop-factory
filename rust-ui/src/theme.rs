@@ -107,6 +107,7 @@ pub fn install(ctx: &egui::Context) {
     let italic = std::iter::once("inter-italic".to_owned()).chain(sans);
     fonts.families.insert(FontFamily::Name("italic".into()), italic.collect());
     ctx.set_fonts(fonts);
+    crate::emoji::install(ctx);
 
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {

@@ -11,12 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-eframe = { version = "0.38", default-features = false, features = [
-  "clipboard",
-  "glow",
-  "system_fonts",
-  "x11",
-] }
+egui_system_font_provider = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "glow", "x11"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 iana-time-zone = "0.1"
