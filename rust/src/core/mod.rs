@@ -22,6 +22,7 @@ mod prompt;
 mod providers;
 mod questions;
 mod recovery;
+mod rewind;
 mod runs;
 mod settle;
 mod streaming;
