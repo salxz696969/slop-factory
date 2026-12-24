@@ -1,13 +1,13 @@
 //! Runs `codex app-server`, as `CodexAdapter.ts` does. One program serves all threads of an
 //! account and speaks JSON-RPC. It ends after two minutes without a turn.
 
-use crate::App;
 use crate::accounts::{Account, CODEX};
 use crate::db::Failure;
 use crate::engine::{self, Control, Start};
 use crate::process::{self, Program, Said};
 use crate::time;
 use crate::turn::{Outcome, Turn, clip};
+use crate::{App, attachments, queries};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -565,18 +565,15 @@ impl Session {
         Ok(true)
     }
 
-    fn input(&self, text: String, attachments: &[Value]) -> Value {
+    fn input(&self, text: String, list: &[Value]) -> Value {
         let mut parts = vec![json!({ "type": "text", "text": text })];
         let mut files = Vec::new();
-        for attachment in attachments {
-            let Some(path) = engine::attachment_path(&self.app, attachment) else {
+        for attachment in list {
+            let Some(path) = attachments::path_of(&self.app.identity.data_dir, attachment) else {
                 continue;
             };
             let path = process::plain(&path);
-            if attachment["mimeType"]
-                .as_str()
-                .is_some_and(|kind| kind.starts_with("image/"))
-            {
+            if attachments::is_picture(attachment) {
                 parts.push(json!({ "type": "localImage", "path": path }));
             } else {
                 files.push(path);
@@ -659,6 +656,14 @@ impl Session {
                     "assistant_message",
                     json!({ "phase": "final_answer" }),
                     text,
+                );
+            }
+            "item/commandExecution/outputDelta" => {
+                let item = turn.item_id(params["itemId"].as_str().unwrap_or_default());
+                queries::print(
+                    &self.app,
+                    &item,
+                    params["delta"].as_str().unwrap_or_default(),
                 );
             }
             "item/reasoning/summaryTextDelta" => {

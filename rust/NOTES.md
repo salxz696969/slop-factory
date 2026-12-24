@@ -2,17 +2,24 @@
 
 ## Where things are
 
-| File          | What                                                                     |
-| ------------- | ------------------------------------------------------------------------ |
-| `main.rs`     | Commands, start-up, sign-in. `modules()` lists every module in one place |
-| `registry.rs` | WebSocket methods, HTTP routes and shared state of the modules           |
-| `db.rs`       | `read` and `write`, each one transaction                                 |
-| `home.rs`     | The data folder: which are allowed, the lock, a new one, `import`        |
-| `settings.rs` | Reads `settings.json`                                                    |
-| `config.rs`   | What the app gets when it opens (`subscribeServerConfig`)                |
-| `rpc.rs`      | The WebSocket protocol, the thread list and thread streams               |
-| `time.rs`     | Times, random bytes and ids                                              |
-| `schema.sql`  | The empty database of migration 179. Made from the TypeScript server     |
+| File             | What                                                                          |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `main.rs`        | Commands, start-up, sign-in. `modules()` lists every module in one place      |
+| `registry.rs`    | WebSocket methods, HTTP routes and shared state of the modules                |
+| `db.rs`          | `read` and `write`, each one transaction                                      |
+| `home.rs`        | The data folder: which are allowed, the lock, a new one, `import`             |
+| `settings.rs`    | Reads `settings.json`                                                         |
+| `config.rs`      | What the app gets when it opens (`subscribeServerConfig`)                     |
+| `rpc.rs`         | The WebSocket protocol, the thread list and thread streams                    |
+| `paths.rs`       | Reading paths from a client, links, and the files that are never shown        |
+| `assets/`        | Signed addresses for pictures, PDFs and pages; `media.rs` knows types         |
+| `attachments.rs` | Uploads, and copying them to a thread                                         |
+| `files.rs`       | Folders and files of a project; `workspaces.rs` knows which folders are known |
+| `search.rs`      | Finding files by name and by what is in them                                  |
+| `review.rs`      | What changed; `checkpoints.rs` per turn; `branches.rs` choosing a branch      |
+| `terminal/`      | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions           |
+| `time.rs`        | Times, random bytes and ids                                                   |
+| `schema.sql`     | The empty database of migration 179. Made from the TypeScript server          |
 
 ## How to add a module
 
@@ -71,6 +78,32 @@ A module fills in its part of the configuration with
 `config.add(|app, session, config| { config["keybindings"] = …; })`, and tells open windows about a
 change with `app.config.send(&json!({ "version": 1, "type": "settingsUpdated", "payload": … }))`.
 
+## Terminals and threads
+
+`app.shared::<terminal::Terminals>()` has what thread actions need. Both block, so call them in
+`spawn_blocking`: `close_on_settle(thread)` when a thread is marked as done, and `is_busy(thread)` to
+ask whether a command still runs in it.
+
+## Attachments and messages
+
+`message.dispatch` names uploads by id. Before the message is stored, in `spawn_blocking` and
+outside the write transaction, call `attachments::claim(data_dir, thread_id, &attachments)`. It
+copies the uploads to the thread and gives back the attachments to store; an `Err` is text for the
+person. If storing then fails, call `attachments::release(&claimed.files)`. For an agent,
+`attachments::path_of(data_dir, &attachment)` is the file and `is_picture` says if it can be shown.
+
+## Checkpoints, for the changes of a turn
+
+`checkpoints::capture(cwd, scope_id, ordinal)` stores the project folder in a hidden Git ref and
+gives back `reference`, `status` and `files` for a `checkpoint.captured` event. Call it with ordinal 0
+before the first run of a thread (unless `checkpoints::has` finds it), and with the run's ordinal
+after each run, also a stopped one. The scope is the one of kind `root_run`, with the id
+`checkpoint-scope:thread:<thread id>:name:root` as the original makes it. It runs Git, so keep it out of
+`write`. After a run or anything else that changes a project's files, call
+`app.shared::<branches::Changed>().tell()` so that open windows look at once.
+
+`workspaces::knows(app, folder)` says whether a folder is in a project or a worktree of a thread.
+
 ## Trying it
 
 ```sh
@@ -80,3 +113,9 @@ cargo run --release -- --data-dir <new folder> --port 13773 --web-origin http://
 
 Checks before each push: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, and `cargo build --release --target x86_64-pc-windows-gnu` (needs `mingw-w64`).
+
+Part of the Windows build can be tried on Linux with Wine: `cargo test --no-run --target
+x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
+Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
+the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
+that opens `CONIN$` and `CONOUT$` for `cmd.exe`.

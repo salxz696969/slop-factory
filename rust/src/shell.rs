@@ -273,6 +273,23 @@ pub fn snapshot(connection: &Connection, event_log_id: &str) -> Result<(i64, Str
     Ok((sequence, item))
 }
 
+/// The archived threads by themselves, with all projects.
+pub fn archive(connection: &Connection) -> Result<String, Failure> {
+    let sequence = thread::snapshot_sequence(connection)?;
+    let sql = threads_sql() + " AND t.archived_at IS NOT NULL ORDER BY t.updated_at, t.thread_id";
+    let mut statement = connection.prepare_cached(&sql)?;
+    let mut rows = statement.query([])?;
+    let mut threads = Vec::new();
+    while let Some(row) = rows.next()? {
+        threads.push(thread_shell(row)?.json);
+    }
+    Ok(format!(
+        r#"{{"schemaVersion":2,"snapshotSequence":{sequence},"projects":[{}],"threads":[{}]}}"#,
+        projects(connection)?.join(","),
+        threads.join(",")
+    ))
+}
+
 /// What changed in the list after a sequence, with the newest sequence.
 pub fn changes_after(connection: &Connection, after: i64) -> Result<(i64, Vec<String>), Failure> {
     let last = thread::snapshot_sequence(connection)?;

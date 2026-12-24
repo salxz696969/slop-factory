@@ -12,7 +12,7 @@ use crate::turn::merge;
 use crate::{process, thread};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn register(registry: &mut Registry) {
     let operate = "orchestration:operate";
@@ -24,9 +24,6 @@ pub fn register(registry: &mut Registry) {
     });
     registry.method("projects.mutate", operate, mutate);
     registry.method("projects.createNew", operate, create_new);
-    registry.method("filesystem.browse", "filesystem:read", |call| async move {
-        Ok(browse(&call.text("partialPath"), call.payload["cwd"].as_str()).await)
-    });
 }
 
 async fn dispatch(call: Call) -> Outcome {
@@ -464,103 +461,6 @@ async fn create_new(call: Call) -> Outcome {
     })
 }
 
-/// Folders that begin with what the person typed, to choose a project's folder from.
-async fn browse(partial: &str, cwd: Option<&str>) -> Result<String, Value> {
-    let problem = |why: String, parent: Option<&Path>, missing: bool| {
-        let mut error = json!({ "_tag": "FilesystemBrowseError", "partialPath": partial, "message": why, "failure": "read_directory_failed", "pathMissing": missing });
-        if let Some(parent) = parent {
-            error["parentPath"] = process::plain(parent).into();
-        }
-        failed(error)
-    };
-    let mut path = process::expand(partial);
-    if path.is_relative() {
-        let Some(cwd) = cwd else {
-            return Err(problem(
-                format!(
-                    "A current project is required to browse relative workspace path '{partial}'."
-                ),
-                None,
-                false,
-            ));
-        };
-        path = Path::new(cwd).join(path);
-    }
-    let whole = partial.ends_with(['/', '\\']) || partial == "~";
-    let (parent, prefix) = if whole {
-        (path.clone(), String::new())
-    } else {
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        (path.parent().unwrap_or(&path).to_owned(), name)
-    };
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
-    match tokio::fs::read_dir(&parent).await {
-        Ok(mut folder) => {
-            let wanted = prefix.to_lowercase();
-            while let Ok(Some(entry)) = folder.next_entry().await {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let hidden = name.starts_with('.') && !(whole || prefix.starts_with('.'));
-                if hidden || !name.to_lowercase().starts_with(&wanted) || name.trim_end() != name {
-                    continue;
-                }
-                // Follows a link, so a link to a folder counts as one.
-                if tokio::fs::metadata(entry.path())
-                    .await
-                    .is_ok_and(|kind| kind.is_dir())
-                {
-                    entries.push((name, entry.path()));
-                }
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
-        Err(error) => {
-            let missing = error.kind() == std::io::ErrorKind::NotFound;
-            return Err(problem(
-                format!("Unable to browse '{}'.", process::plain(&parent)),
-                Some(&parent),
-                missing,
-            ));
-        }
-    }
-    entries.sort_by_key(|(name, _)| natural(name));
-    let entries: Vec<Value> = entries
-        .into_iter()
-        .map(|(name, path)| json!({ "name": name, "fullPath": process::plain(&path) }))
-        .collect();
-    Ok(json!({ "parentPath": process::plain(&parent), "entries": entries }).to_string())
-}
-
-/// A key that sorts `a2` before `a10` and does not mind capitals.
-fn natural(name: &str) -> Vec<(u64, String)> {
-    let mut out = Vec::new();
-    let (mut number, mut word) = (String::new(), String::new());
-    for letter in name.to_lowercase().chars() {
-        if letter.is_ascii_digit() {
-            if !word.is_empty() {
-                out.push((u64::MAX, std::mem::take(&mut word)));
-            }
-            number.push(letter);
-        } else {
-            if !number.is_empty() {
-                out.push((number.parse().unwrap_or(u64::MAX - 1), String::new()));
-                number.clear();
-            }
-            word.push(letter);
-        }
-    }
-    if !number.is_empty() {
-        out.push((number.parse().unwrap_or(u64::MAX - 1), String::new()));
-    }
-    if !word.is_empty() {
-        out.push((u64::MAX, word));
-    }
-    out
-}
-
 /// Words of a text joined by dashes, for the name of a folder.
 fn slug(text: &str, longest: usize) -> String {
     let mut out = String::new();
@@ -598,7 +498,7 @@ async fn launch(call: Call) -> Outcome {
             .await?
     };
     match known {
-        Some(Ok(_)) => return answer(&app, &thread_id).await,
+        Some(Ok(_)) => return answer(&app, &thread_id, true).await,
         Some(Err(why)) => return Ok(Err(refused(why))),
         None => {}
     }
@@ -672,6 +572,16 @@ async fn launch(call: Call) -> Outcome {
             "The Rust server runs only Claude and Codex so far. Choose one of them.".into(),
         )));
     }
+    let mut input = input;
+    let files = if input["initialMessage"]["attachments"].is_array() {
+        let list = &mut input["initialMessage"]["attachments"];
+        match commands::claim(&app, &command, &thread_id, list).await? {
+            Ok(files) => files,
+            Err(why) => return Ok(Err(refused(why))),
+        }
+    } else {
+        Vec::new()
+    };
     let outcome = {
         let (command, preparation) = (command.clone(), preparation.clone());
         app.db
@@ -681,13 +591,14 @@ async fn launch(call: Call) -> Outcome {
             .await?
     };
     if let Err(why) = outcome {
+        crate::attachments::release(&files);
         return Ok(Err(refused(why)));
     }
     if !words.is_empty() {
         release(&app, &command, &thread_id, &root).await?;
         crate::engine::wake(&app);
     }
-    answer(&app, &thread_id).await
+    answer(&app, &thread_id, false).await
 }
 
 fn begin(
@@ -852,8 +763,8 @@ async fn release(app: &App, command: &str, thread_id: &str, root: &str) -> Resul
         .await
 }
 
-/// What a launch answers: the thread as a window would load it.
-async fn answer(app: &App, thread_id: &str) -> Outcome {
+/// What a launch answers: the thread as a window would load it, and whether it was there already.
+async fn answer(app: &App, thread_id: &str, resumed: bool) -> Outcome {
     let id = thread_id.to_owned();
     let found = app
         .db
@@ -861,7 +772,7 @@ async fn answer(app: &App, thread_id: &str) -> Outcome {
         .await?;
     Ok(match found {
         Some(projection) => Ok(format!(
-            r#"{{"threadId":{},"projection":{projection}}}"#,
+            r#"{{"threadId":{},"projection":{projection},"resumed":{resumed}}}"#,
             Value::from(thread_id)
         )),
         None => Err(crate::rpc::defect("The new thread is gone.")),
@@ -882,42 +793,5 @@ mod tests {
         assert_eq!(slug("a-very-long-name", 7), "a-very");
         assert_eq!(plain_root(Path::new("/a/b/")), "/a/b");
         assert_eq!(plain_root(Path::new("/")), "/");
-    }
-
-    #[test]
-    fn sorts_numbers_by_value() {
-        let mut names = vec!["b", "a10", "A2", "a"];
-        names.sort_by_key(|name| natural(name));
-        assert_eq!(names, ["a", "A2", "a10", "b"]);
-    }
-
-    #[tokio::test]
-    async fn offers_folders_only() {
-        let base = std::env::temp_dir().join(time::uuid());
-        for name in ["one", "One2", ".hidden", "two"] {
-            std::fs::create_dir_all(base.join(name)).unwrap();
-        }
-        std::fs::write(base.join("only-a-file"), "").unwrap();
-        let ask = |text: String| async move {
-            let answer: Value = serde_json::from_str(&browse(&text, None).await.unwrap()).unwrap();
-            let names = answer["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|entry| entry["name"].as_str().unwrap().to_owned());
-            names.collect::<Vec<_>>()
-        };
-        assert_eq!(ask(format!("{}/on", base.display())).await, ["one", "One2"]);
-        assert_eq!(
-            ask(format!("{}/", base.display())).await,
-            [".hidden", "one", "One2", "two"]
-        );
-        assert!(
-            browse(&format!("{}/gone/", base.display()), None)
-                .await
-                .is_err()
-        );
-        assert!(browse("relative", None).await.is_err());
-        std::fs::remove_dir_all(base).unwrap();
     }
 }

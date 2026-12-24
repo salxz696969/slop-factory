@@ -1,12 +1,12 @@
 //! Decides what a command changes, as `Orchestrator.ts` does: it reads the thread, and gives the
 //! events to store and the work to do afterwards. Nothing here talks to a program or the disk.
 
-use crate::App;
 use crate::accounts;
 use crate::db::Failure;
 use crate::events::{self, Event, record, records, text};
 use crate::time::{self, part};
 use crate::turn::{Scope, Write, merge};
+use crate::{App, attachments};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1382,10 +1382,62 @@ pub fn commit(
 /// Runs a command that a client sent, or this server itself.
 pub async fn dispatch(app: &App, command: Value) -> Result<Result<i64, String>, Failure> {
     let drivers = drivers(app);
+    let mut command = command;
+    let kind = text(&command, "type").to_owned();
+    let thread = text(&command, "threadId").to_owned();
+    let mut files = Vec::new();
+    if kind == "message.dispatch" {
+        let id = text(&command, "commandId").to_owned();
+        match claim(app, &id, &thread, &mut command["attachments"]).await? {
+            Ok(copies) => files = copies,
+            Err(why) => return Ok(Err(why)),
+        }
+    }
     let outcome = app
         .db
         .write(move |transaction| commit(transaction, &drivers, &command))
-        .await?;
+        .await;
+    if !matches!(outcome, Ok(Ok(_))) {
+        attachments::release(&files);
+    }
+    let outcome = outcome?;
     crate::engine::wake(app);
+    if outcome.is_ok()
+        && matches!(
+            kind.as_str(),
+            "thread.settle" | "thread.archive" | "thread.delete"
+        )
+    {
+        let terminals = app.shared::<crate::terminal::Terminals>();
+        tokio::task::spawn_blocking(move || terminals.close_on_settle(&thread));
+    }
     Ok(outcome)
+}
+
+/// Makes the uploads of a message the thread's own. A command that was sent twice did that before.
+pub async fn claim(
+    app: &App,
+    command: &str,
+    thread: &str,
+    list: &mut Value,
+) -> Result<Result<Vec<std::path::PathBuf>, String>, Failure> {
+    let uploads = match list.as_array() {
+        Some(uploads) if !uploads.is_empty() => uploads.clone(),
+        _ => return Ok(Ok(Vec::new())),
+    };
+    let id = command.to_owned();
+    let again = app
+        .db
+        .read(move |connection| events::receipt(connection, &id))
+        .await?;
+    if again.is_some() {
+        return Ok(Ok(Vec::new()));
+    }
+    let (folder, thread) = (app.identity.data_dir.clone(), thread.to_owned());
+    let claimed =
+        tokio::task::spawn_blocking(move || attachments::claim(&folder, &thread, &uploads)).await?;
+    Ok(claimed.map(|claimed| {
+        *list = claimed.attachments.into();
+        claimed.files
+    }))
 }

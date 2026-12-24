@@ -541,6 +541,11 @@ impl Turn {
         ));
     }
 
+    /// Our id of a step, by the agent's.
+    pub fn item_id(&self, native: &str) -> String {
+        self.local("turn-item", native)
+    }
+
     /// The open tool's record, to build on.
     pub fn tool_item(&self, native: &str) -> Option<&Value> {
         Some(&self.open[self.position(native)?].1.item)
@@ -553,6 +558,7 @@ impl Turn {
         let mut open = self.open.remove(index).1;
         let now = time::now();
         merge(&mut open.item, &fields);
+        crate::queries::printed(&self.app, text(&open.item, "id"));
         merge(
             &mut open.item,
             &json!({ "status": status, "completedAt": now, "updatedAt": now }),

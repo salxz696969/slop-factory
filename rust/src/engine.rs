@@ -15,7 +15,6 @@ use crate::{checkpoint, claude, codex, recovery};
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -142,26 +141,6 @@ pub fn wake(app: &App) {
 
 pub fn failure(class: &str, code: &str, message: &str) -> Value {
     json!({ "class": class, "message": message, "code": code, "retryable": null })
-}
-
-/// The file of an attachment. Its id names it, so an id with a path in it is refused.
-pub fn attachment_path(app: &App, attachment: &Value) -> Option<PathBuf> {
-    let id = attachment["id"].as_str()?;
-    let plain = id
-        .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_'));
-    if !plain || id.is_empty() {
-        return None;
-    }
-    let folder = app.identity.data_dir.join("attachments");
-    std::fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
-        let name = entry.file_name().into_string().ok()?;
-        (name == id
-            || name
-                .strip_prefix(id)
-                .is_some_and(|rest| rest.starts_with('.')))
-        .then(|| entry.path())
-    })
 }
 
 /// Starts looking for work. Call it once, after the clean-up of the last run.
@@ -713,7 +692,7 @@ async fn start_turn(app: &App, run: &str) -> Result<(), Failure> {
         Ok(send) => send,
         Err(problem) => return refuse(app, start.scope, problem).await,
     };
-    checkpoint::baseline(app, &thread, &start.cwd).await;
+    checkpoint::baseline(&thread, &start.cwd).await;
     if let Ok(mut live) = engine.live.lock() {
         live.insert(thread.clone(), Live { send, key });
     }

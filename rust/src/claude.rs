@@ -2,13 +2,13 @@
 //! thread has a program of its own. It ends after two quiet minutes, and the next message starts
 //! it again where it stopped.
 
-use crate::App;
 use crate::accounts::Account;
 use crate::db::Failure;
 use crate::engine::{self, Control, Start};
 use crate::process::{self, Program, Said};
 use crate::time;
 use crate::turn::{self, Outcome, Turn, clip};
+use crate::{App, attachments};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -1331,18 +1331,15 @@ fn todo_steps(input: &Value) -> Vec<Value> {
 }
 
 /// A message with its images. Files that are not images are named, so the agent can read them.
-async fn message_content(app: &App, text: String, attachments: &[Value]) -> Value {
+async fn message_content(app: &App, text: String, list: &[Value]) -> Value {
     let mut parts = Vec::new();
     let mut files = Vec::new();
-    for attachment in attachments {
-        let Some(path) = engine::attachment_path(app, attachment) else {
+    for attachment in list {
+        let Some(path) = attachments::path_of(&app.identity.data_dir, attachment) else {
             continue;
         };
         let kind = attachment["mimeType"].as_str().unwrap_or_default();
-        let shown = matches!(
-            kind,
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        );
+        let shown = attachments::is_picture(attachment);
         match tokio::fs::read(&path).await {
             Ok(bytes) if shown && bytes.len() <= 5 * 1024 * 1024 => {
                 use base64::Engine;

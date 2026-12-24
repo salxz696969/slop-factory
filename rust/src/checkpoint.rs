@@ -1,16 +1,13 @@
-//! Keeps the state of a project's files after each run, as hidden Git commits that belong to no
-//! branch. The names are those of `CheckpointService.ts`, so both servers find them.
+//! Writes down the checkpoint of each run: the state of the project's files, which `checkpoints.rs`
+//! keeps in hidden Git commits.
 
 use crate::App;
-use crate::commands;
 use crate::db::Failure;
 use crate::events::{self, Event, record, text};
-use crate::files::git;
 use crate::time::{self, part};
 use crate::turn::{Write, merge};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::{branches, checkpoints, commands};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,100 +15,6 @@ use std::time::Duration;
 const LIMIT: Duration = Duration::from_secs(60);
 /// The agent waits for the first one, so it may not take long.
 const FIRST_LIMIT: Duration = Duration::from_secs(5);
-
-/// The hidden Git name of a thread's checkpoint.
-pub fn reference(scope: &str, ordinal: i64) -> String {
-    let digest: String = Sha256::digest(scope)
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!(
-        "refs/t3/orchestration-v2/checkpoints/{}/ordinal/{ordinal}",
-        URL_SAFE_NO_PAD.encode(digest)
-    )
-}
-
-async fn run(cwd: &Path, index: Option<&Path>, arguments: &[&str]) -> Option<String> {
-    let mut command = git(cwd);
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-    }
-    for who in ["AUTHOR", "COMMITTER"] {
-        command.env(format!("GIT_{who}_NAME"), "Slop Factory");
-        command.env(
-            format!("GIT_{who}_EMAIL"),
-            "t3code@users.noreply.github.com",
-        );
-    }
-    let output = command.args(arguments).output().await.ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-struct Index(PathBuf);
-
-impl Drop for Index {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let mut lock = self.0.clone().into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(lock);
-    }
-}
-
-/// Stores all files that Git does not ignore. `None` where there is no Git, or it failed.
-async fn snapshot(cwd: &Path, name: &str) -> Option<()> {
-    run(cwd, None, &["rev-parse", "--is-inside-work-tree"])
-        .await
-        .filter(|answer| answer == "true")?;
-    let index = Index(std::env::temp_dir().join(format!("slop-factory-{}.index", time::uuid())));
-    // The project's own index says which files did not change, so Git need not read them again.
-    if let Some(own) = run(
-        cwd,
-        None,
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    )
-    .await
-    {
-        let _ = tokio::fs::copy(own, &index.0).await;
-    }
-    let own = Some(index.0.as_path());
-    run(cwd, own, &["add", "-A", "--", "."]).await?;
-    let tree = run(cwd, own, &["write-tree"]).await?;
-    let message = format!("t3 checkpoint ref={name}");
-    let mut arguments = vec!["commit-tree", &tree, "-m", &message];
-    let head = run(cwd, None, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await;
-    if let Some(head) = &head {
-        arguments.extend(["-p", head]);
-    }
-    let commit = run(cwd, None, &arguments).await?;
-    run(cwd, None, &["update-ref", name, &commit])
-        .await
-        .map(drop)
-}
-
-/// The files that changed between two checkpoints and how much.
-async fn changed(cwd: &Path, before: &str, after: &str) -> Vec<Value> {
-    let list = run(
-        cwd,
-        None,
-        &["diff", "--numstat", "-z", "--no-renames", before, after],
-    )
-    .await
-    .unwrap_or_default();
-    list.split('\0')
-        .filter_map(|entry| {
-            let mut parts = entry.splitn(3, '\t');
-            let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
-            // Git writes `-` for a file that is not text.
-            let count = |text: &str| text.trim().parse::<i64>().unwrap_or(0);
-            Some(json!({ "path": path, "kind": "modified", "additions": count(added), "deletions": count(removed) }))
-        })
-        .collect()
-}
 
 async fn folder(app: &App, scope_id: &str) -> Result<Option<String>, Failure> {
     let id = scope_id.to_owned();
@@ -149,21 +52,16 @@ fn checkpoint(
         "runId": if ordinal == 0 { Value::Null } else { scope.run.as_str().into() }, "nodeId": scope.node,
         "parentCheckpointId": if ordinal == 0 { Value::Null } else { id(ordinal - 1).into() },
         "ordinalWithinScope": ordinal, "appRunOrdinal": if ordinal == 0 { Value::Null } else { ordinal.into() },
-        "ref": reference(&scope.id, ordinal), "status": status, "files": files, "capturedAt": now,
+        "ref": checkpoints::reference(&scope.id, ordinal), "status": status, "files": files, "capturedAt": now,
     })
 }
 
 /// Before the first turn: what the files were before the agent touched them.
-pub async fn baseline(app: &App, thread: &str, cwd: &str) {
+pub async fn baseline(thread: &str, cwd: &str) {
     let scope = format!("checkpoint-scope:thread:{thread}:name:root");
-    let name = reference(&scope, 0);
     let path = Path::new(cwd);
-    let _ = app;
-    if run(path, None, &["rev-parse", "--verify", "-q", &name])
-        .await
-        .is_none()
-    {
-        let _ = tokio::time::timeout(FIRST_LIMIT, snapshot(path, &name)).await;
+    if !checkpoints::has(path, &scope, 0).await {
+        let _ = tokio::time::timeout(FIRST_LIMIT, checkpoints::capture(path, &scope, 0)).await;
     }
 }
 
@@ -181,28 +79,24 @@ pub async fn capture(app: &App, thread: &str, run_id: &str) -> Result<(), Failur
     let ordinal = stored["ordinal"].as_i64().unwrap_or_default();
     let cwd = folder(app, &scope_id).await?.unwrap_or_default();
     let path = PathBuf::from(&cwd);
-    let (before, name) = (
-        reference(&scope_id, ordinal - 1),
-        reference(&scope_id, ordinal),
-    );
-    let kept = path.is_dir()
-        && matches!(
-            tokio::time::timeout(LIMIT, snapshot(&path, &name)).await,
-            Ok(Some(()))
-        );
-    let files = if kept {
-        changed(&path, &before, &name).await
+    let taken = if path.is_dir() {
+        tokio::time::timeout(LIMIT, checkpoints::capture(&path, &scope_id, ordinal)).await
     } else {
-        Vec::new()
+        Ok(Err("The folder is gone".into()))
     };
-    let first = kept
-        && run(
-            &path,
-            None,
-            &["rev-parse", "--verify", "-q", &reference(&scope_id, 0)],
-        )
-        .await
-        .is_some();
+    let (kept, files) = match taken {
+        Ok(Ok(taken)) => (taken.status == "ready", taken.files),
+        Ok(Err(error)) => {
+            eprintln!("A checkpoint could not be taken: {error}");
+            (false, Vec::new())
+        }
+        Err(_) => {
+            eprintln!("A checkpoint took too long, so this turn has none.");
+            (false, Vec::new())
+        }
+    };
+    let first = kept && checkpoints::has(&path, &scope_id, 0).await;
+    app.shared::<branches::Changed>().tell();
     let (thread, run_id) = (thread.to_owned(), run_id.to_owned());
     app.db
         .write(move |transaction| {
@@ -247,60 +141,4 @@ pub async fn capture(app: &App, thread: &str, run_id: &str) -> Result<(), Failur
             events::accept(transaction, &command, "checkpoint.capture", ("thread", &thread), Ok(sequence))
         })
         .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_match_the_original() {
-        assert_eq!(
-            reference(
-                "checkpoint-scope:thread:bdea842a-91f3-4179-9a04-44c7b4e4f38c:name:root",
-                0
-            ),
-            "refs/t3/orchestration-v2/checkpoints/NzU3ZTI4MzcxNzNmOGMxMGMxODIzNGJhMGFlNmZhZjg/ordinal/0"
-        );
-    }
-
-    #[tokio::test]
-    async fn keeps_files_without_touching_the_project() {
-        let folder = std::env::temp_dir().join(time::uuid());
-        std::fs::create_dir_all(&folder).unwrap();
-        assert!(run(&folder, None, &["init", "-q"]).await.is_some());
-        std::fs::write(folder.join(".gitignore"), "secret\n").unwrap();
-        std::fs::write(folder.join("secret"), "x").unwrap();
-        std::fs::write(folder.join("a"), "one\n").unwrap();
-        // Also without any commit yet.
-        assert!(snapshot(&folder, "refs/t3/test/0").await.is_some());
-        std::fs::write(folder.join("a"), "one\ntwo\n").unwrap();
-        std::fs::write(folder.join("ä b"), "new\n").unwrap();
-        assert!(snapshot(&folder, "refs/t3/test/1").await.is_some());
-        let files = changed(&folder, "refs/t3/test/0", "refs/t3/test/1").await;
-        let paths: Vec<_> = files
-            .iter()
-            .map(|file| file["path"].as_str().unwrap())
-            .collect();
-        assert_eq!(paths, ["a", "ä b"]);
-        assert_eq!(files[0]["additions"], 1);
-        // Nothing is staged, and no branch was made.
-        assert_eq!(
-            run(&folder, None, &["diff", "--cached", "--name-only"])
-                .await
-                .unwrap(),
-            ""
-        );
-        assert!(
-            run(&folder, None, &["rev-parse", "--verify", "-q", "HEAD"])
-                .await
-                .is_none()
-        );
-        std::fs::remove_dir_all(folder).unwrap();
-        assert!(
-            snapshot(&std::env::temp_dir(), "refs/t3/test/2")
-                .await
-                .is_none()
-        );
-    }
 }
