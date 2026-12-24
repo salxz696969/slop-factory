@@ -26,4 +26,6 @@ pub fn picture(_label: &str, _tab: &str, _done: impl FnOnce(Vec<u8>) + 'static) 
 
 pub fn moved(_label: &str) {}
 
+pub fn minimized(_label: &str, _away: bool) {}
+
 pub fn close_all(_label: &str) {}

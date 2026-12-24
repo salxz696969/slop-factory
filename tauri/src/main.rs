@@ -250,6 +250,8 @@ fn run() -> Result<(), String> {
     app.run(|app, event| match event {
         RunEvent::WindowEvent { label, event, .. } => match event {
             WindowEvent::Moved(_) => pages::moved(&label),
+            // Windows gives a minimized window no size at all.
+            WindowEvent::Resized(size) => pages::minimized(&label, size.width == 0),
             WindowEvent::Destroyed => pages::close_all(&label),
             _ => {}
         },

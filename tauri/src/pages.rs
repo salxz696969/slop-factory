@@ -32,6 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
+/// The app knows this number: the page behind the tab is gone (`apps/web/src/browser/tauriPages.ts`).
+const GONE: i32 = -1000;
+
 /// The window of the app and the tab.
 type Key = (String, String);
 
@@ -330,7 +333,8 @@ fn open(
     match next {
         Next::Make => make_environment(app).inspect_err(|error| no_browser(app, error)),
         Next::Wait => Ok(()),
-        Next::Use(environment) => make_page(app, key, &environment),
+        Next::Use(environment) => make_page(app, key, &environment)
+            .inspect_err(|error| give_up(app, key, &error.message())),
     }
 }
 
@@ -339,15 +343,16 @@ fn no_browser(app: &AppHandle, error: &windows::core::Error) {
     let waiting = HOST.with_borrow_mut(|host| std::mem::take(&mut host.environment));
     if let Environment::Coming(waiting) = waiting {
         for key in waiting {
-            fail(
-                app,
-                &key,
-                -2,
-                &format!("WebView2 did not start: {}", error.message()),
-            );
-            close(&key);
+            let reason = format!("WebView2 did not start: {}", error.message());
+            give_up(app, &key, &reason);
         }
     }
+}
+
+/// Takes a page away and says why. The app makes a new one when it is loaded again.
+fn give_up(app: &AppHandle, key: &Key, reason: &str) {
+    fail(app, key, GONE, reason);
+    close(key);
 }
 
 fn make_environment(app: &AppHandle) -> Result<()> {
@@ -373,7 +378,9 @@ fn make_environment(app: &AppHandle) -> Result<()> {
                 HOST.with_borrow_mut(|host| std::mem::replace(&mut host.environment, there));
             if let Environment::Coming(waiting) = before {
                 for key in waiting {
-                    blame("a new page", make_page(&app, &key, &environment));
+                    if let Err(error) = make_page(&app, &key, &environment) {
+                        give_up(&app, &key, &error.message());
+                    }
                 }
             }
             Ok(())
@@ -424,12 +431,8 @@ fn make_page(app: &AppHandle, key: &Key, environment: &ICoreWebView2Environment)
                 unsafe { welcome(&made_app, &made_key, controller) }
             });
             if let Err(error) = made {
-                fail(
-                    &made_app,
-                    &made_key,
-                    -2,
-                    &format!("The page could not be made: {}", error.message()),
-                );
+                let reason = format!("The page could not be made: {}", error.message());
+                give_up(&made_app, &made_key, &reason);
             }
             Ok(())
         },
@@ -728,13 +731,12 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
             arguments.ProcessFailedKind(&mut kind)?;
             match kind {
                 COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
-                    fail(&app, &key, -1000, "The browser stopped");
-                    // Nothing of it is left to talk to. Loading the page again makes a new one.
+                    // Nothing of it is left to talk to.
                     HOST.with_borrow_mut(|host| host.environment = Environment::None);
-                    close(&key);
+                    give_up(&app, &key, "The browser stopped");
                 }
                 COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
-                    fail(&app, &key, -1000, "The page stopped");
+                    fail(&app, &key, -2, "The page stopped");
                 }
                 _ => {}
             }
@@ -929,18 +931,35 @@ fn read(stream: &IStream) -> Result<Vec<u8>> {
     }
 }
 
+fn of_window(label: &str) -> Vec<(Live, bool)> {
+    HOST.with_borrow(|host| {
+        let own = host.pages.iter().filter(|((window, _), _)| window == label);
+        own.filter_map(|(_, page)| Some((page.live.clone()?, page.place.shown)))
+            .collect()
+    })
+}
+
 /// Lists and messages of a page are windows of their own, which have to hear that they moved.
 pub fn moved(label: &str) {
-    let pages: Vec<Live> = HOST.with_borrow(|host| {
-        let own = host.pages.iter().filter(|((window, _), _)| window == label);
-        own.filter_map(|(_, page)| page.live.clone()).collect()
-    });
-    for page in pages {
+    for (page, _) in of_window(label) {
         // SAFETY: the page is alive, and this is the thread it was made on.
         unsafe {
             blame(
                 "a moved window",
                 page.controller.NotifyParentWindowPositionChanged(),
+            );
+        }
+    }
+}
+
+/// Nobody sees a page of a minimized window, so it stops drawing.
+pub fn minimized(label: &str, away: bool) {
+    for (page, shown) in of_window(label) {
+        // SAFETY: the page is alive, and this is the thread it was made on.
+        unsafe {
+            blame(
+                "a minimized window",
+                page.controller.SetIsVisible(shown && !away),
             )
         };
     }
