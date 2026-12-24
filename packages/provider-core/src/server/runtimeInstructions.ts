@@ -24,7 +24,7 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
+  /** Adds the folder list of a multi-folder thread, or the projects of a whole-computer one. */
   readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
@@ -76,24 +76,12 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
-/** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
-export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
+/** Fills a block with as many entries as fit, and counts the ones left out. */
+function listWithinBudget(
+  head: ReadonlyArray<string>,
+  entries: ReadonlyArray<string>,
+  tail: ReadonlyArray<string>,
 ): string {
-  const workspace = runtimePolicy.workspace;
-  if (workspace === undefined || workspace.folders.length === 0) return "";
-  const head = [
-    "<workspace_folders>",
-    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
-    ...(runtimePolicy.cwd === null
-      ? []
-      : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
-  ];
-  const tail = ["</workspace_folders>"];
-  const entries = workspace.folders.map(
-    (folder) =>
-      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
-  );
   // Reserve room for the line that counts folders left out.
   let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
   const shown: Array<string> = [];
@@ -106,4 +94,48 @@ export function buildWorkspaceInstructions(
   return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
     "\n",
   );
+}
+
+function buildComputerInstructions(
+  computer: NonNullable<NonNullable<ProviderAdapterRuntimePolicy["workspace"]>["computer"]>,
+  cwd: string | null,
+): string {
+  return listWithinBudget(
+    [
+      "<whole_computer>",
+      "This thread belongs to no single project. The user asks general questions here, and works across their whole computer. Answer a simple question directly, without searching the computer when the answer does not depend on it. Otherwise any file can matter, on every drive. When a request names a project, app or file, find it yourself before you ask where it is: check the projects below, then the home folder, then the other drives. Use absolute paths. Before you change a project, read its own instruction files, such as AGENTS.md or CLAUDE.md, and run Git commands inside that project. If you have Slop Factory's thread tools, `t3_thread_list` with `allProjects` lists the threads of every project.",
+      ...(cwd === null
+        ? []
+        : [`- Your working directory, a folder for this thread's own files: ${folderPath(cwd)}`]),
+      `- Home folder: ${folderPath(computer.homeDirectory)}`,
+      "Projects open in Slop Factory:",
+    ],
+    computer.projects.map(
+      (project) => `- ${folderLabel(project.name)}: ${folderPath(project.path)}`,
+    ),
+    ["</whole_computer>"],
+  );
+}
+
+/** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
+export function buildWorkspaceInstructions(
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
+): string {
+  const workspace = runtimePolicy.workspace;
+  if (workspace?.computer !== undefined) {
+    return buildComputerInstructions(workspace.computer, runtimePolicy.cwd);
+  }
+  if (workspace === undefined || workspace.folders.length === 0) return "";
+  const head = [
+    "<workspace_folders>",
+    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
+    ...(runtimePolicy.cwd === null
+      ? []
+      : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
+  ];
+  const entries = workspace.folders.map(
+    (folder) =>
+      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
+  );
+  return listWithinBudget(head, entries, ["</workspace_folders>"]);
 }

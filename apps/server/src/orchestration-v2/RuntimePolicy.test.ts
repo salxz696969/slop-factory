@@ -15,6 +15,7 @@ import {
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Layer from "effect/Layer";
@@ -118,8 +119,13 @@ const layerWorkspaceFoldersTest = (onLookup?: () => void) =>
     }),
   );
 
+const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "runtime-policy-" }).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
 function seededProjectStoreLayer(
   trackedFolders: ReadonlyArray<{ readonly name: string; readonly path: string }> = [],
+  options?: { readonly noProject?: boolean },
 ) {
   const database = SqlitePersistence.layerMemory;
   const store = ProjectStore.layer.pipe(Layer.provide(database));
@@ -127,31 +133,54 @@ function seededProjectStoreLayer(
     ProjectStore.ProjectStoreV2,
     Effect.gen(function* () {
       const projects = yield* ProjectStore.ProjectStoreV2;
-      yield* projects.apply({
-        sequence: 1,
-        eventId: EventId.make("event:runtime-policy:project"),
-        type: "project.created",
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: "2026-06-21T00:00:00.000Z",
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        payload: {
-          projectId,
+      const path = yield* Path.Path;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const seeds = [
+        {
+          id: projectId,
           title: "Project",
-          workspaceRoot: "/project-root",
-          defaultModelSelection: null,
-          scripts: [],
-          trackedFolders: [...trackedFolders],
-          createdAt: "2026-06-21T00:00:00.000Z",
-          updatedAt: "2026-06-21T00:00:00.000Z",
+          workspaceRoot: options?.noProject ? path.join(baseDir, "scratch") : "/project-root",
+          folders: trackedFolders,
         },
-      });
+        {
+          id: ProjectId.make("project:app"),
+          title: "app",
+          workspaceRoot: "/work/app",
+          folders: [],
+        },
+      ];
+      yield* Effect.forEach(seeds, (seed, index) =>
+        projects.apply({
+          sequence: index + 1,
+          eventId: EventId.make(`event:runtime-policy:${seed.id}`),
+          type: "project.created",
+          aggregateKind: "project",
+          aggregateId: seed.id,
+          occurredAt: "2026-06-21T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: {
+            projectId: seed.id,
+            title: seed.title,
+            workspaceRoot: seed.workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            trackedFolders: [...seed.folders],
+            createdAt: "2026-06-21T00:00:00.000Z",
+            updatedAt: "2026-06-21T00:00:00.000Z",
+          },
+        }),
+      );
       return projects;
     }),
-  ).pipe(Layer.provide(store), Layer.provideMerge(database), Layer.orDie);
+  ).pipe(
+    Layer.provide(store),
+    Layer.provide(layerConfig),
+    Layer.provideMerge(database),
+    Layer.orDie,
+  );
 }
 
 const layerWithPolicy = (
@@ -161,6 +190,7 @@ const layerWithPolicy = (
     readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly trackedFolders?: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+    readonly noProject?: boolean;
   },
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
@@ -176,7 +206,11 @@ const layerWithPolicy = (
         subscribeChanges: Effect.never,
       }),
     ),
-    Layer.provide(seededProjectStoreLayer(options?.trackedFolders)),
+    Layer.provide(
+      seededProjectStoreLayer(options?.trackedFolders, { noProject: options?.noProject === true }),
+    ),
+    Layer.provide(layerConfig),
+    Layer.orDie,
   );
 
 const layerTest = layerWithPolicy();
@@ -189,11 +223,7 @@ const layerTaskFolderStore = TaskFolderStore.layer.pipe(
 );
 const layerRealGitDriver = GitVcsDriver.layer.pipe(
   Layer.provide(VcsProcess.layer),
-  Layer.provide(
-    ServerConfig.layerTest(process.cwd(), { prefix: "runtime-policy-" }).pipe(
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  ),
+  Layer.provide(layerConfig),
 );
 const layerTaskFolderPolicy = layerWithPolicy(undefined, {
   trackedFolders: [{ name: "api", path: "/tracked/api" }],
@@ -278,6 +308,23 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
       }),
     ),
   ),
+);
+
+it.effect("tells a thread without a project about every project on the computer", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({
+      now: yield* DateTime.now,
+      worktreePath: "/scratch/2026-06-21-question",
+    });
+    const turn = yield* policy.resolve({ thread, modelSelection });
+    assert.deepEqual(turn.workspace?.computer?.projects, [{ name: "app", path: "/work/app" }]);
+    // Granted and checkpointed folders stay the thread's own.
+    assert.deepEqual(turn.workspace?.folders, []);
+    assert.deepEqual(turn.workspace?.extraRoots, []);
+    const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+    assert.isUndefined(checkpoint.workspace);
+  }).pipe(Effect.provide(layerWithPolicy(undefined, { noProject: true }))),
 );
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {

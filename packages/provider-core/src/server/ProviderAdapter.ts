@@ -64,6 +64,13 @@ export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
   ),
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */
   extraRoots: Schema.Array(Schema.String),
+  /** Set for a thread that belongs to no project and works across the whole computer. */
+  computer: Schema.optional(
+    Schema.Struct({
+      homeDirectory: Schema.String,
+      projects: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String })),
+    }),
+  ),
 });
 export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorkspace.Type;
 

@@ -121,7 +121,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   projectGroupsSpanEnvironments,
-  resolveSidebarProjectScope,
+  resolveTabProjectScope,
   filterSidebarProjectScopeKeysByEnvironment,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
@@ -247,6 +247,7 @@ import { Button } from "./ui/button";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { outlineGroupId, outlineSection, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { rememberProjectPath } from "../appWindow";
+import { LAPTOP_TAB_KEY } from "../appWindow.logic";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1140,12 +1141,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
-  // A scope whose project is gone reads as all projects once every snapshot has
-  // loaded. The stored keys are left alone, so the scope returns with its project.
-  // An archived project's scope reads as all projects, matching the menu.
+  // A scope whose project is gone or archived reads as the laptop tab once every snapshot
+  // has loaded. The stored keys are left alone, so the scope returns with its project.
   const scopeGroups = pickableProjectGroups(projectGroups);
   const resolveProjectScope = (keys: readonly string[]) =>
-    resolveSidebarProjectScope({
+    resolveTabProjectScope({
       groups: projectGroups,
       keys,
       settings: projectGroupingSettings,
@@ -1232,7 +1232,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups: scopedProjectGroups,
     scopedProjectKeys,
   } = revealWidensScope
-    ? resolveProjectScope(revealedGroup ? [revealedGroup.projectKey] : [])
+    ? resolveProjectScope([revealedGroup?.projectKey ?? LAPTOP_TAB_KEY])
     : chosenProjectScope;
   const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
@@ -3649,13 +3649,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       ? gt`No threads in these projects yet`
                       : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectScopeKeys([])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <T>Show all projects</T>
-                  </button>
                 </>
               ) : hasEnvironmentFilter ? (
                 <>

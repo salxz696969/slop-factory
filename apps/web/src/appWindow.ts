@@ -3,8 +3,10 @@ import { create } from "zustand";
 import {
   claimAppWindow,
   emptyAppWindow,
+  LAPTOP_TAB_KEY,
   type SavedAppWindow,
   SavedAppWindows,
+  withLaptopTab,
 } from "./appWindow.logic";
 import { isElectron } from "./env";
 import { readLocalStorageValue, writeLocalStorageValue } from "./hooks/useLocalStorage";
@@ -19,18 +21,16 @@ const CLAIM_TIMEOUT_MS = 3_000;
 const RELOAD_WAIT_MS = 700;
 const NEW_WINDOW_WAIT_MS = 60_000;
 const NO_WINDOWS: SavedAppWindows = {};
-/** Stands in for a project key while the window shows every project. */
-const ALL_PROJECTS = "";
 
 /** What only this window knows. Every window shares the server, and each shows its own projects. */
 export const useAppWindowStore = create<{
   /** A new window or tab asks which project it is for. */
   readonly choosingProject: boolean;
-  /** The projects open as tabs. The one on screen is the sidebar's project scope. */
+  /** The open tabs, the laptop's first. The one on screen is the sidebar's project scope. */
   readonly projectTabs: readonly string[];
   /** Threads in this window's projects that wait for the user. */
   readonly waitingThreads: number;
-}>(() => ({ choosingProject: false, projectTabs: [], waitingThreads: 0 }));
+}>(() => ({ choosingProject: false, projectTabs: [LAPTOP_TAB_KEY], waitingThreads: 0 }));
 
 let windowId: string | null = null;
 let restoredPath: string | null = null;
@@ -91,18 +91,26 @@ async function claim(): Promise<void> {
 
   const entry = claimed.windows[claimed.id] ?? emptyAppWindow();
   const firstEverKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
-  const tabs = firstEver ? firstEverKeys : entry.projectKeys;
-  const activeKey = firstEver ? (tabs[0] ?? null) : entry.activeKey;
+  const opened = firstEver ? firstEverKeys : entry.projectKeys;
+  const tabs = withLaptopTab(opened);
+  const activeKey = (firstEver ? opened[0] : entry.activeKey) ?? LAPTOP_TAB_KEY;
   for (const [key, path] of Object.entries(entry.paths)) pathByProjectKey.set(key, path);
   useAppWindowStore.setState({
     projectTabs: tabs,
-    choosingProject: claimed.isNew && tabs.length === 0,
+    choosingProject: claimed.isNew && opened.length === 0,
   });
-  useUiStateStore.getState().setSidebarProjectScopeKeys(activeKey === null ? [] : [activeKey]);
+  useUiStateStore.getState().setSidebarProjectScopeKeys([activeKey]);
   saveWindow({ projectKeys: tabs, activeKey });
   if (["/", "/pair"].includes(window.location.pathname)) {
-    restoredPath = entry.paths[activeKey ?? ALL_PROJECTS] ?? null;
+    restoredPath = entry.paths[activeKey] ?? null;
   }
+}
+
+/** Tabs never mix projects, so a choice of none or several becomes one tab. Returns whether it did. */
+function showOneTab(keys: readonly string[]): boolean {
+  if (keys.length === 1) return false;
+  useUiStateStore.getState().setSidebarProjectScopeKeys([keys.at(-1) ?? LAPTOP_TAB_KEY]);
+  return true;
 }
 
 /** Finds out which window this page is, before the first route loads. */
@@ -114,18 +122,19 @@ export async function startAppWindow(): Promise<void> {
       .catch((error: unknown) => console.error("Could not tell the app windows apart.", error));
   }
   const { sidebarProjectScopeKeys } = useUiStateStore.getState();
-  if (useAppWindowStore.getState().projectTabs.length === 0) {
-    useAppWindowStore.setState({ projectTabs: sidebarProjectScopeKeys });
-  }
+  useAppWindowStore.setState((state) => ({
+    projectTabs: withLaptopTab([...state.projectTabs, ...sidebarProjectScopeKeys]),
+  }));
+  showOneTab(sidebarProjectScopeKeys);
   // Whatever picks a project, such as a link or the palette, opens it as a tab.
   useUiStateStore.subscribe((state, previous) => {
     const keys = state.sidebarProjectScopeKeys;
-    if (keys === previous.sidebarProjectScopeKeys) return;
-    const projectTabs = [...new Set([...useAppWindowStore.getState().projectTabs, ...keys])];
+    if (keys === previous.sidebarProjectScopeKeys || showOneTab(keys)) return;
+    const projectTabs = withLaptopTab([...useAppWindowStore.getState().projectTabs, ...keys]);
     useAppWindowStore.setState({ projectTabs, choosingProject: false });
     saveWindow({
       projectKeys: projectTabs,
-      activeKey: keys.length === 1 ? (keys[0] ?? null) : null,
+      activeKey: keys[0] ?? LAPTOP_TAB_KEY,
     });
   });
   window.addEventListener("pagehide", () => saveWindow({ closedAt: Date.now() }));
@@ -140,7 +149,7 @@ export function rememberProjectPath(projectKey: string | null, path: string): vo
   if (useAppWindowStore.getState().choosingProject) {
     useAppWindowStore.setState({ choosingProject: false });
   }
-  const key = projectKey ?? ALL_PROJECTS;
+  const key = projectKey ?? LAPTOP_TAB_KEY;
   if (pathByProjectKey.get(key) === path) return;
   pathByProjectKey.set(key, path);
   saveWindow({ paths: Object.fromEntries(pathByProjectKey) });
@@ -154,16 +163,14 @@ export function showProjectTab(projectKey: string): string {
   return pathByProjectKey.get(projectKey) ?? "/";
 }
 
-/** Closes the new tab and returns the page it covered: a project's tab, or every project. */
+/** Closes the new tab and returns the page of the tab it covered. */
 export function closeNewTab(): string {
   const [coveredKey] = useUiStateStore.getState().sidebarProjectScopeKeys;
-  const key = coveredKey ?? useAppWindowStore.getState().projectTabs.at(-1);
-  if (key !== undefined) return showProjectTab(key);
-  useAppWindowStore.setState({ choosingProject: false });
-  return pathByProjectKey.get(ALL_PROJECTS) ?? "/";
+  return showProjectTab(coveredKey ?? LAPTOP_TAB_KEY);
 }
 
-export function setProjectTabs(projectTabs: readonly string[]): void {
+export function setProjectTabs(tabs: readonly string[]): void {
+  const projectTabs = withLaptopTab(tabs);
   useAppWindowStore.setState({ projectTabs });
   saveWindow({ projectKeys: projectTabs });
 }

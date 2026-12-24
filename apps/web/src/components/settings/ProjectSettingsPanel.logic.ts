@@ -9,7 +9,7 @@ import type { Project } from "../../types";
 
 const SCRATCH_PROJECT_ICON = {
   kind: "lucide",
-  name: "message-square-dashed",
+  name: "laptop",
   color: "gray",
 } as const satisfies ProjectIconOverride;
 

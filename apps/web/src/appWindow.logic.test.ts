@@ -4,7 +4,9 @@ import {
   claimAppWindow,
   closeProjectTab,
   emptyAppWindow,
+  LAPTOP_TAB_KEY,
   type SavedAppWindows,
+  withLaptopTab,
 } from "./appWindow.logic";
 
 const NOW = 1_000_000_000;
@@ -48,6 +50,13 @@ describe("claimAppWindow", () => {
     const copy = claim({ a: emptyAppWindow(["shop"]) }, ["a"], "a");
     expect(copy).toMatchObject({ id: "new", isNew: false });
     expect(copy.windows["new"]?.projectKeys).toEqual(["shop"]);
+  });
+});
+
+describe("withLaptopTab", () => {
+  it("keeps the laptop tab first, once, in every window", () => {
+    expect(withLaptopTab([])).toEqual([LAPTOP_TAB_KEY]);
+    expect(withLaptopTab(["a", LAPTOP_TAB_KEY, "b", "a"])).toEqual([LAPTOP_TAB_KEY, "a", "b"]);
   });
 });
 

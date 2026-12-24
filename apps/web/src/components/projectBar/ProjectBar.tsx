@@ -3,7 +3,7 @@ import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { ProjectIconColor } from "@t3tools/contracts";
+import { type EnvironmentId, ProjectIconColor } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
@@ -14,6 +14,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   ImageIcon,
+  LaptopIcon,
   PlusIcon,
   SettingsIcon,
   Trash2Icon,
@@ -30,13 +31,14 @@ import {
   showProjectTab,
   useAppWindowStore,
 } from "../../appWindow";
-import { closeProjectTab, resolveProjectTabShortcut } from "../../appWindow.logic";
+import { closeProjectTab, LAPTOP_TAB_KEY, resolveProjectTabShortcut } from "../../appWindow.logic";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { isFeatureHidden } from "../../hiddenFeatures";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProject } from "../../hooks/useRemoveProject";
+import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import { cn } from "../../lib/utils";
@@ -51,7 +53,11 @@ import {
   resolveSidebarProjectScope,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useProjects, useVisibleThreadShells } from "../../state/entities";
+import {
+  useAllEnvironmentShellsBootstrapped,
+  useProjects,
+  useVisibleThreadShells,
+} from "../../state/entities";
 import { textDirection } from "../../textDirection";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useUiStateStore } from "../../uiStateStore";
@@ -96,7 +102,7 @@ function isInsideFilledField(target: EventTarget | null): boolean {
   );
 }
 
-/** The strip along the top of the window, one tab per project, in the colour of the open one. */
+/** The strip along the top of the window: the laptop's tab, then one per project, in the colour of the open one. */
 export function ProjectBar() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -109,24 +115,22 @@ export function ProjectBar() {
     ProjectBarColors,
   );
   const stage = resolveEnvironmentIdentificationPillLabel(useEnvironmentStageLabel());
-  const groups = pickableProjectGroups(allGroups);
+  const pickable = pickableProjectGroups(allGroups);
+  const laptop = pickable.find((group) => group.projectKey === LAPTOP_TAB_KEY);
+  const groups = pickable.filter((group) => group !== laptop);
   const { projectScopeKeys } = resolveSidebarProjectScope({ groups: allGroups, keys, settings });
   const openTabs = useAppWindowStore((state) => state.projectTabs);
   const threads = useVisibleThreadShells();
-  const opened = openTabs.flatMap((key) => groups.find((group) => group.projectKey === key) ?? []);
-  // With one project there is nothing to choose, so it needs no tab of its own to be saved.
-  const tabs = opened.length === 0 && groups.length === 1 ? groups : opened;
-  const tabKeys = tabs.map((group) => group.projectKey);
+  const tabs = openTabs.flatMap((key) => groups.find((group) => group.projectKey === key) ?? []);
+  const tabKeys = [LAPTOP_TAB_KEY, ...tabs.map((group) => group.projectKey)];
   const others = groups.filter((group) => !tabKeys.includes(group.projectKey));
-  const activeKey =
-    projectScopeKeys.length === 1
-      ? (projectScopeKeys[0] ?? null)
-      : groups.length === 1
-        ? (tabKeys[0] ?? null)
-        : null;
+  const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const scopeKey = projectScopeKeys[0] ?? LAPTOP_TAB_KEY;
+  // A tab whose project was removed elsewhere shows the laptop's threads.
+  const activeKey = !bootstrapped || tabKeys.includes(scopeKey) ? scopeKey : LAPTOP_TAB_KEY;
   const choosingProject = useAppWindowStore((state) => state.choosingProject);
   // A new tab covers the active one until it has a project.
-  const newTab = choosingProject && groups.length > 1 && tabs.length > 0;
+  const newTab = choosingProject && groups.length > 0;
   const shownKey = newTab ? null : activeKey;
   const main = tabs.find((group) => group.projectKey === shownKey);
   const waitingIn = (group: SidebarProjectSnapshot) =>
@@ -140,9 +144,20 @@ export function ProjectBar() {
         resolveSidebarStatusGroupId(thread) === "input",
     ).length;
   const waitingCounts = tabs.map(waitingIn);
-  const waitingThreads = waitingCounts.reduce((total, count) => total + count, 0);
+  const laptopWaiting = laptop ? waitingIn(laptop) : 0;
+  const waitingThreads = waitingCounts.reduce((total, count) => total + count, laptopWaiting);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the count to the window title, which is written outside React
   useEffect(() => useAppWindowStore.setState({ waitingThreads }), [waitingThreads]);
+
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const laptopToCreate = bootstrapped && !laptop ? scratchEnvironmentId(null) : null;
+  const createLaptop = useStableCallback((environmentId: EnvironmentId) =>
+    openScratchProject(environmentId, gt`Could not open My laptop`),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the laptop tab is always open, so the server makes its project once, when it has none
+  useEffect(() => {
+    if (laptopToCreate !== null) void createLaptop(laptopToCreate);
+  }, [createLaptop, laptopToCreate]);
 
   const show = (key: string) => {
     // A selection can hold threads of the project that leaves the screen.
@@ -154,24 +169,23 @@ export function ProjectBar() {
     void navigate({ to: "/" });
   };
   const openNewTab = useStableCallback(() => {
-    if (groups.length > 1) chooseProject();
+    if (groups.length > 0) chooseProject();
     else openCommandPalette({ open: "add-project" });
   });
   const close = (key: string) => {
     const next = closeProjectTab({ tabs: tabKeys, activeKey, key });
     setProjectTabs(next.tabs);
     if (next.activeKey === activeKey) return;
-    if (next.activeKey !== null && !newTab) {
-      show(next.activeKey);
+    const nextKey = next.activeKey ?? LAPTOP_TAB_KEY;
+    if (!newTab) {
+      show(nextKey);
       return;
     }
-    useUiStateStore
-      .getState()
-      .setSidebarProjectScopeKeys(next.activeKey === null ? [] : [next.activeKey]);
+    useUiStateStore.getState().setSidebarProjectScopeKeys([nextKey]);
     chooseProject();
   };
   const step = useStableCallback((direction: 1 | -1): boolean => {
-    if (tabKeys.length === 0 || (tabKeys.length === 1 && shownKey !== null)) return false;
+    if (tabKeys.length === 1 && shownKey !== null) return false;
     const from = shownKey === null ? (direction === 1 ? -1 : 0) : tabKeys.indexOf(shownKey);
     show(tabKeys[(from + direction + tabKeys.length) % tabKeys.length]!);
     return true;
@@ -219,6 +233,11 @@ export function ProjectBar() {
       }
     >
       <div className="flex min-w-0 flex-1 items-center gap-1 text-foreground">
+        <LaptopTab
+          active={shownKey === LAPTOP_TAB_KEY}
+          waiting={laptopWaiting}
+          onShow={() => show(LAPTOP_TAB_KEY)}
+        />
         {tabs.map((group, index) => (
           <ProjectTab
             key={group.projectKey}
@@ -227,7 +246,6 @@ export function ProjectBar() {
             active={group.projectKey === shownKey}
             waiting={waitingCounts[index] ?? 0}
             alone={tabs.length === 1}
-            closable={groups.length > 1}
             onPickBarColor={(color) =>
               setBarColors((colors) => ({ ...colors, [group.projectKey]: color }))
             }
@@ -257,7 +275,7 @@ export function ProjectBar() {
             </Button>
           </div>
         ) : null}
-        <AddProjectMenu empty={tabs.length === 0} projects={others} onAdd={show} />
+        <AddProjectMenu projects={others} onAdd={show} />
       </div>
       {stage ? (
         <Badge size="sm" variant="secondary">
@@ -284,13 +302,49 @@ function ProjectIcon({
   );
 }
 
+/** Threads here belong to no project and can work on anything on the computer. */
+function LaptopTab({
+  active,
+  waiting,
+  onShow,
+}: {
+  readonly active: boolean;
+  readonly waiting: number;
+  readonly onShow: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center rounded-lg",
+        active ? "bg-background/60" : "opacity-75 hover:opacity-100",
+      )}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-current={active ? "true" : undefined}
+        title={gt`Threads that can work on anything on this laptop`}
+        onClick={onShow}
+      >
+        <LaptopIcon className="size-4" />
+        <span className="font-semibold">{gt`My laptop`}</span>
+        {waiting > 0 ? (
+          <Badge size="sm" variant="warning" aria-label={gt`${{ waiting }} need your input`}>
+            {waiting}
+          </Badge>
+        ) : null}
+      </Button>
+    </div>
+  );
+}
+
 function ProjectTab({
   group,
   color,
   active,
   waiting,
   alone,
-  closable,
   onPickBarColor,
   onShow,
   onClose,
@@ -302,7 +356,6 @@ function ProjectTab({
   /** Threads of this project that need the user. */
   readonly waiting: number;
   readonly alone: boolean;
-  readonly closable: boolean;
   readonly onPickBarColor: (color: ProjectIconColor) => void;
   readonly onShow: () => void;
   readonly onClose: () => void;
@@ -340,7 +393,7 @@ function ProjectTab({
         active ? "bg-background/60" : "opacity-75 hover:opacity-100",
       )}
       onAuxClick={(event) => {
-        if (event.button === 1 && closable) onClose();
+        if (event.button === 1) onClose();
       }}
     >
       <Button
@@ -348,7 +401,7 @@ function ProjectTab({
         size="sm"
         className="min-w-0"
         aria-current={active ? "true" : undefined}
-        title={alone ? undefined : gt`Ctrl+← and Ctrl+→ switch projects`}
+        title={gt`Ctrl+← and Ctrl+→ switch projects`}
         onClick={onShow}
       >
         <ProjectIcon group={group} className="size-5" />
@@ -432,26 +485,22 @@ function ProjectTab({
               {gt`Project settings`}
             </MenuItem>
           )}
-          {closable ? (
-            <>
-              <MenuSeparator />
-              <MenuItem onClick={onClose}>
-                <XIcon />
-                {gt`Close tab`}
-              </MenuItem>
-              {alone ? null : (
-                <MenuItem
-                  onClick={() => {
-                    onCloseOthers();
-                    onShow();
-                  }}
-                >
-                  <FolderIcon />
-                  {gt`Close other tabs`}
-                </MenuItem>
-              )}
-            </>
-          ) : null}
+          <MenuSeparator />
+          <MenuItem onClick={onClose}>
+            <XIcon />
+            {gt`Close tab`}
+          </MenuItem>
+          {alone ? null : (
+            <MenuItem
+              onClick={() => {
+                onCloseOthers();
+                onShow();
+              }}
+            >
+              <FolderIcon />
+              {gt`Close other tabs`}
+            </MenuItem>
+          )}
         </MenuPopup>
       </Menu>
       {pickingIcon ? (
@@ -470,11 +519,9 @@ function ProjectTab({
 }
 
 function AddProjectMenu({
-  empty,
   projects,
   onAdd,
 }: {
-  readonly empty: boolean;
   readonly projects: readonly SidebarProjectSnapshot[];
   readonly onAdd: (projectKey: string) => void;
 }) {
@@ -483,27 +530,15 @@ function AddProjectMenu({
     <Menu>
       <MenuTrigger
         render={
-          empty ? (
-            <Button variant="ghost" size="sm" />
-          ) : (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={gt`Add a project to this window`}
-              title={gt`Add a project to this window (Ctrl+T)`}
-            />
-          )
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt`Add a project to this window`}
+            title={gt`Add a project to this window (Ctrl+T)`}
+          />
         }
       >
-        {empty ? (
-          <>
-            <FolderIcon className="size-4" />
-            {gt`All projects`}
-            <ChevronDownIcon className="size-3.5 opacity-60" />
-          </>
-        ) : (
-          <PlusIcon className="size-4" />
-        )}
+        <PlusIcon className="size-4" />
       </MenuTrigger>
       <MenuPopup align="start" className="w-64">
         {projects.length > 0 ? (

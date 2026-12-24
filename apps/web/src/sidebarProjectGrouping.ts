@@ -9,6 +9,7 @@ import {
   isPickableProjectMember,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
+  SCRATCH_PROJECT_SCOPE_KEY,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -102,7 +103,8 @@ export function resolveSidebarProjectScopeKey(input: {
   readonly settings?: ProjectGroupingSettings;
   readonly canClearMissingScope?: boolean;
 }): string | null {
-  if (input.key === null) return null;
+  // The laptop tab stays chosen while its project is still being created.
+  if (input.key === null || input.key === SCRATCH_PROJECT_SCOPE_KEY) return input.key;
   const group =
     input.groups.find((candidate) => candidate.projectKey === input.key) ??
     input.groups.find(
@@ -160,13 +162,23 @@ export function resolveSidebarProjectScope(
         );
   const scopedProjectKeys =
     projectGroups.length === 0
-      ? null
+      ? projectScopeKeys.includes(SCRATCH_PROJECT_SCOPE_KEY)
+        ? new Set<string>()
+        : null
       : new Set(
           projectGroups.flatMap((group) =>
             group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
           ),
         );
   return { projectScopeKeys, projectGroups, scopedProjectKeys };
+}
+
+/** Like `resolveSidebarProjectScope`, but a tab whose project is gone shows the laptop tab. */
+export function resolveTabProjectScope(input: Parameters<typeof resolveSidebarProjectScope>[0]) {
+  const scope = resolveSidebarProjectScope(input);
+  return input.keys.length > 0 && scope.projectScopeKeys.length === 0
+    ? resolveSidebarProjectScope({ ...input, keys: [SCRATCH_PROJECT_SCOPE_KEY] })
+    : scope;
 }
 
 // Browser history, thread menus and pull-request actions can all ask for the same

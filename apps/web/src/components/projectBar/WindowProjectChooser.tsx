@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 
-/** The first page of a new window or tab: the project it is for. */
+/** The page of a new tab: the project it is for. A new window starts with one. */
 export function WindowProjectChooser({
   projects,
 }: {
@@ -25,7 +25,6 @@ export function WindowProjectChooser({
   const navigate = useNavigate();
   const openTabs = useAppWindowStore((state) => state.projectTabs);
   const choices = projects.filter((project) => !openTabs.includes(project.projectKey));
-  const isNewTab = choices.length < projects.length;
   const choose = (projectKey: string) => {
     useThreadSelectionStore.getState().clearSelection();
     void navigate({ to: showProjectTab(projectKey) });
@@ -55,17 +54,11 @@ export function WindowProjectChooser({
       <Empty size="hero" className="flex-1">
         <div className="w-full max-w-sm py-12" onKeyDown={onKeyDown}>
           <EmptyHeader className="max-w-none">
-            <EmptyTitle>
-              {isNewTab
-                ? gt`Which project is this tab for?`
-                : gt`Which project is this window for?`}
-            </EmptyTitle>
+            <EmptyTitle>{gt`Which project is this tab for?`}</EmptyTitle>
             <EmptyDescription>
-              {!isNewTab
-                ? gt`You can add more projects later with the + at the top.`
-                : choices.length > 0
-                  ? gt`Press Esc to go back.`
-                  : gt`Every project is already open in this window. Press Esc to go back.`}
+              {choices.length > 0
+                ? gt`Press Esc to go back.`
+                : gt`Every project is already open in this window. Press Esc to go back.`}
             </EmptyDescription>
           </EmptyHeader>
           <div className="mt-6 flex flex-col gap-1.5">
@@ -88,7 +81,7 @@ export function WindowProjectChooser({
                 </span>
               </Button>
             ))}
-            <div className="mt-2 flex justify-between gap-2">
+            <div className="mt-2 flex">
               <Button
                 variant="ghost"
                 size="sm"
@@ -98,11 +91,6 @@ export function WindowProjectChooser({
                 <FolderPlusIcon className="size-4" />
                 {gt`New project…`}
               </Button>
-              {isNewTab ? null : (
-                <Button variant="ghost" size="sm" onClick={goBack}>
-                  {gt`Show all projects`}
-                </Button>
-              )}
             </div>
           </div>
         </div>

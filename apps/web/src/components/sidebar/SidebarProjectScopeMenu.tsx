@@ -6,7 +6,7 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
+import { CheckIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -40,8 +40,6 @@ import {
 } from "../ui/combobox";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-
-const ALL_PROJECTS_SCOPE_VALUE = "all";
 
 const EMPTY_PROJECT_GROUP_MAP: ReadonlyMap<string, SidebarProjectSnapshot> = new Map();
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -143,7 +141,6 @@ export function SidebarProjectScopeMenu({
   // without allocating row maps or search sets.
   const baseKeys: readonly string[] = [
     ADD_PROJECT_SCOPE_ITEM_VALUE,
-    ALL_PROJECTS_SCOPE_VALUE,
     ...scopeGroups.map((project) => project.projectKey),
   ];
   const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = hasPopupContent
@@ -160,8 +157,7 @@ export function SidebarProjectScopeMenu({
   const selectedKey =
     projectScopeKeys.length > 1
       ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
-        ALL_PROJECTS_SCOPE_VALUE);
+      : (orderedKeys.find((key) => key === projectScopeKeys[0]) ?? null);
 
   const initialSelectedIndex =
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
@@ -171,9 +167,7 @@ export function SidebarProjectScopeMenu({
     !hasPopupContent || normalizedQuery.length === 0
       ? orderedKeys
       : orderedKeys.filter((key) => {
-          if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-            return false;
-          }
+          if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return false;
           const project = projectGroupByScopeKey.get(key);
           return (
             project !== undefined &&
@@ -183,7 +177,6 @@ export function SidebarProjectScopeMenu({
 
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
-    if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
@@ -210,11 +203,7 @@ export function SidebarProjectScopeMenu({
       onOpenAddProject();
       return;
     }
-    if (key === ALL_PROJECTS_SCOPE_VALUE) {
-      onSetProjectScopeKeys([]);
-    } else {
-      onSetProjectScopeKeys([key]);
-    }
+    onSetProjectScopeKeys([key]);
   };
 
   const listExtraData = {
@@ -258,7 +247,6 @@ export function SidebarProjectScopeMenu({
         if (!key) return;
         if (
           key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
-          key !== ALL_PROJECTS_SCOPE_VALUE &&
           eventDetails.event instanceof MouseEvent &&
           eventDetails.event.shiftKey
         ) {
@@ -401,10 +389,9 @@ export function SidebarProjectScopeMenu({
                 </ComboboxItem>
               );
             }
-            const project = projectGroupByScopeKey.get(key) ?? null;
-            const isSelected = project
-              ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
+            const project = projectGroupByScopeKey.get(key);
+            if (!project) return null;
+            const isSelected = projectScopeKeySet.has(key);
             return (
               <ComboboxItem
                 key={key}
@@ -417,68 +404,56 @@ export function SidebarProjectScopeMenu({
                 // The icon badge marks selection; Base UI's single value would shade one row.
                 data-selected={undefined}
                 onContextMenu={(event) => {
-                  if (project) handleProjectSettings(event, project);
+                  handleProjectSettings(event, project);
                 }}
               >
                 <ProjectScopeRowIcon isSelected={isSelected}>
-                  {project ? (
-                    <ProjectFavicon
-                      project={project}
-                      fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
-                      defer
-                    />
-                  ) : (
-                    <FolderIcon className="size-4 shrink-0" />
-                  )}
+                  <ProjectFavicon
+                    project={project}
+                    fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                    className="size-4 shrink-0"
+                    defer
+                  />
                 </ProjectScopeRowIcon>
-                <span
-                  className="min-w-0 truncate text-sm"
-                  dir={project ? textDirection(label) : undefined}
-                >
+                <span className="min-w-0 truncate text-sm" dir={textDirection(label)}>
                   {label}
                 </span>
-                {project && showProjectEnvironments ? (
+                {showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}
                     primaryEnvironmentId={primaryEnvironmentId}
                     machineByEnvironmentId={environmentMachineById}
                   />
                 ) : null}
-                {project ? (
-                  <ProjectRowActions
-                    pin={
-                      canPinProjectGroup(project) ? (
-                        <ProjectPinButton
-                          name={project.displayName}
-                          pinned={project.pinned}
-                          shortcutLabel={pinShortcutLabel}
-                          onToggle={() => toggleProjectGroupPin(project)}
-                        />
-                      ) : null
-                    }
-                    settings={
-                      isFeatureHidden("settingsPages") ? null : (
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-muted"
-                          tabIndex={-1}
-                          aria-hidden="true"
-                          title={gt`Project settings for ${{ project: project.displayName }}`}
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            handleProjectSettings(event, project);
-                          }}
-                        >
-                          <SettingsIcon className="size-3.5" />
-                        </Button>
-                      )
-                    }
-                  />
-                ) : (
-                  // Keeps "All projects" as tall as the project rows.
-                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                )}
+                <ProjectRowActions
+                  pin={
+                    canPinProjectGroup(project) ? (
+                      <ProjectPinButton
+                        name={project.displayName}
+                        pinned={project.pinned}
+                        shortcutLabel={pinShortcutLabel}
+                        onToggle={() => toggleProjectGroupPin(project)}
+                      />
+                    ) : null
+                  }
+                  settings={
+                    isFeatureHidden("settingsPages") ? null : (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        title={gt`Project settings for ${{ project: project.displayName }}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          handleProjectSettings(event, project);
+                        }}
+                      >
+                        <SettingsIcon className="size-3.5" />
+                      </Button>
+                    )
+                  }
+                />
               </ComboboxItem>
             );
           }}

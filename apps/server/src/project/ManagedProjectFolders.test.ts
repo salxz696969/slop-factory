@@ -214,7 +214,7 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       assert.equal(scratchProjects[0]?.title, "No project");
       assert.deepEqual(scratchProjects[0]?.projectIcon, {
         kind: "lucide",
-        name: "message-square-dashed",
+        name: "laptop",
         color: "gray",
       });
     }),

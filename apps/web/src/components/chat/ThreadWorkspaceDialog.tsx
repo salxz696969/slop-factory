@@ -271,7 +271,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                         aria-hidden="true"
                         className="size-4 shrink-0 text-icon-muted"
                       />
-                      <T>No project</T>
+                      <T>My laptop</T>
                     </span>
                   </label>
                 ) : null}

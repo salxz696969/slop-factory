@@ -1,9 +1,17 @@
+import { SCRATCH_PROJECT_SCOPE_KEY } from "@t3tools/client-runtime/state/project-grouping";
 import * as Schema from "effect/Schema";
+
+/** The first tab of every window: threads that work across the whole computer. It never closes. */
+export const LAPTOP_TAB_KEY = SCRATCH_PROJECT_SCOPE_KEY;
+
+export function withLaptopTab(tabs: readonly string[]): readonly string[] {
+  return [...new Set([LAPTOP_TAB_KEY, ...tabs])];
+}
 
 const SavedAppWindow = Schema.Struct({
   /** The project tabs, in order. */
   projectKeys: Schema.Array(Schema.String),
-  /** The tab on screen, or null when the window shows every project. */
+  /** The tab on screen. Null, which older versions saved for every project, opens the laptop tab. */
   activeKey: Schema.NullOr(Schema.String),
   /** The thread or draft page each tab last showed. */
   paths: Schema.Record(Schema.String, Schema.String),

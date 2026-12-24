@@ -21,6 +21,7 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 
+import { LAPTOP_TAB_KEY } from "../appWindow.logic";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
@@ -557,7 +558,10 @@ export function startThreadNotifications(
       keys: useUiStateStore.getState().sidebarProjectScopeKeys,
       settings,
     });
-    scopedProjectKeys = scope.scopedProjectKeys;
+    // The laptop tab is the one to leave open, so it hears from every project.
+    scopedProjectKeys = scope.projectScopeKeys.includes(LAPTOP_TAB_KEY)
+      ? null
+      : scope.scopedProjectKeys;
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {

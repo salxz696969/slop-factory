@@ -12,9 +12,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
+import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
@@ -138,6 +142,8 @@ export const layerFromProjectStore: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
   | AgentSourceControlEnvironment.AgentSourceControlEnvironment
+  | ServerConfig.ServerConfig
+  | Path.Path
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
@@ -149,6 +155,30 @@ export const layerFromProjectStore: Layer.Layer<
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const path = yield* Path.Path;
+    const { baseDir } = yield* ServerConfig.ServerConfig;
+    const scratchRoot = scratchFolderRoot(baseDir, path);
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    // Only the agent hears of these projects. `WorkspaceFolders` would also checkpoint them all.
+    const readComputer = (projectId: ProjectId) =>
+      projects.list().pipe(
+        Effect.map((rows) => {
+          const own = rows.find((row) => row.projectId === projectId);
+          if (own === undefined || path.resolve(own.workspaceRoot) !== scratchRoot)
+            return undefined;
+          return {
+            homeDirectory,
+            projects: rows
+              .filter((row) => row !== own && row.archivedAt === null)
+              .map((row) => ({ name: row.title, path: row.workspaceRoot })),
+          };
+        }),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not list the computer's projects.", cause).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -215,12 +245,17 @@ export const layerFromProjectStore: Layer.Layer<
             instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
           ),
         );
-        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
-          concurrency: 2,
-        });
+        const [tracked, computer, environment] = yield* Effect.all(
+          [readWorkspace, readComputer(input.thread.projectId), readEnvironment],
+          { concurrency: 3 },
+        );
+        const workspace =
+          computer === undefined ? tracked : { folders: [], extraRoots: [], ...tracked, computer };
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(workspace === undefined || (workspace.folders.length === 0 && computer === undefined)
+            ? {}
+            : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),

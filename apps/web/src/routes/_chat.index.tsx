@@ -12,6 +12,7 @@ import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { takeRestoredPath, useAppWindowStore } from "../appWindow";
+import { LAPTOP_TAB_KEY } from "../appWindow.logic";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WindowProjectChooser } from "../components/projectBar/WindowProjectChooser";
@@ -25,7 +26,7 @@ import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useClientSettings } from "../hooks/useSettings";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { resolveSidebarProjectScope } from "../sidebarProjectGrouping";
+import { resolveTabProjectScope } from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import {
   readProject,
@@ -84,9 +85,11 @@ function IndexDraftLanding() {
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const windowKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
   const choosingProject = useAppWindowStore((state) => state.choosingProject);
-  const groups = pickableProjectGroups(allGroups);
+  const choices = pickableProjectGroups(allGroups).filter(
+    (group) => group.projectKey !== LAPTOP_TAB_KEY,
+  );
   const projectsLoaded = bootstrapped || primaryHasSnapshot;
-  const { projectScopeKeys, scopedProjectKeys } = resolveSidebarProjectScope({
+  const { projectScopeKeys, scopedProjectKeys } = resolveTabProjectScope({
     groups: allGroups,
     keys: windowKeys,
     settings: groupingSettings,
@@ -94,7 +97,7 @@ function IndexDraftLanding() {
   });
   // This window's project can still be loading while others are already here.
   const waitingForWindow = choosingProject
-    ? groups.length > 1 || !projectsLoaded
+    ? choices.length > 0 || !projectsLoaded
     : scopedProjectKeys === null && projectScopeKeys.length > 0;
   const homeProject = pickHomeProject({
     projects:
@@ -133,7 +136,7 @@ function IndexDraftLanding() {
       });
   }, [attempt, handleNewThread, mostRecentProject]);
 
-  if (choosingProject && groups.length > 1) return <WindowProjectChooser projects={groups} />;
+  if (choosingProject && choices.length > 0) return <WindowProjectChooser projects={choices} />;
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError

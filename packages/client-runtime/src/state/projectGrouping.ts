@@ -15,7 +15,7 @@ import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
+export const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
@@ -563,7 +563,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       key,
       label:
         (input.groupScratchProjects && representative.isScratch
-          ? resolve(msg("No project"))
+          ? resolve(msg("My laptop"))
           : scratchProjectDefaultLabel(representative, resolve)) ??
         (members.length > 1
           ? deriveProjectGroupLabel({
