@@ -38,7 +38,7 @@ struct Command {
     icon: Icon,
     text: String,
     detail: String,
-    keys: &'static str,
+    keys: String,
     run: Run,
 }
 
@@ -80,31 +80,39 @@ impl App {
 
     fn commands(&self) -> Vec<Command> {
         let mut all = Vec::new();
-        let mut add = |icon, text: &str, detail: String, keys, run| {
-            all.push(Command { icon, text: text.to_owned(), detail, keys, run });
+        // `keys` names a command whose keys the person can change, or keys that never change.
+        let mut add = |icon, text: &str, detail: String, keys: &str, run| {
+            let keys = if keys.contains('.') { self.shortcuts.label(keys) } else { keys.to_owned() };
+            all.push(Command { icon, text: text.to_owned(), detail, keys: keys.replace('+', " "), run });
         };
         let none = String::new;
         let project = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
-        add(icons::SQUARE_PEN, &format!("New thread in {project}"), none(), "Ctrl N", Run::NewThread);
-        add(icons::MESSAGE_SQUARE_DASHED, "New thread without a project", none(), "Ctrl Alt N", Run::NewLaptopThread);
+        add(icons::SQUARE_PEN, &format!("New thread in {project}"), none(), "chat.new", Run::NewThread);
+        add(
+            icons::MESSAGE_SQUARE_DASHED,
+            "New thread without a project",
+            none(),
+            "chat.newWithoutProject",
+            Run::NewLaptopThread,
+        );
         if let Some(thread) = self.open_thread() {
-            add(icons::TEXT_SEARCH, "Find in current thread", none(), "Ctrl F", Run::Find);
+            add(icons::TEXT_SEARCH, "Find in current thread", none(), "chat.find", Run::Find);
             add(icons::LINK, "Copy folder path", self.view_folder(), "", Run::CopyFolder);
-            add(icons::LINK, "Copy thread", thread.title.clone(), "", Run::CopyThread);
+            add(icons::LINK, "Copy thread", thread.title.clone(), "thread.copyReference", Run::CopyThread);
             let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
-            add(icons::PIN, pin, none(), "Ctrl Alt P", Run::Pin);
+            add(icons::PIN, pin, none(), "thread.pin", Run::Pin);
             let settle = if thread.settled_at.is_some() { "Move out of Archive" } else { "Move to Archive" };
-            add(icons::ARCHIVE, settle, none(), "Ctrl Shift S", Run::Settle);
+            add(icons::ARCHIVE, settle, none(), "thread.settle", Run::Settle);
             add(icons::REFRESH_CW, "Regenerate title", none(), "", Run::Regenerate);
             add(icons::PENCIL, "Rename…", none(), "", Run::Rename);
             if self.ui_busy() {
-                add(icons::CIRCLE_STOP, "Stop the reply", none(), "Esc", Run::Stop);
+                add(icons::CIRCLE_STOP, "Stop the reply", none(), "thread.stop", Run::Stop);
             }
         }
         add(icons::FILES, "Files", none(), "Alt 3", Run::Show(View::Files));
         add(icons::FILE_DIFF, "Changes", none(), "Alt 4", Run::Show(View::Changes));
-        add(icons::TERMINAL, "Terminal", none(), "Ctrl J", Run::Terminal);
-        add(icons::PANEL_LEFT_CLOSE, "Show or hide the thread list", none(), "Ctrl B", Run::Sidebar);
+        add(icons::TERMINAL, "Terminal", none(), "terminal.toggle", Run::Terminal);
+        add(icons::PANEL_LEFT_CLOSE, "Show or hide the thread list", none(), "sidebar.toggle", Run::Sidebar);
         add(icons::LIGHTBULB, "Write down an idea", none(), "Alt N", Run::Idea);
         add(icons::FOLDER_PLUS, "Add a project…", none(), "", Run::AddProject);
         add(icons::SETTINGS, "Settings", none(), "", Run::Sheet(Sheet::Settings));
@@ -128,7 +136,7 @@ impl App {
             icon: icons::FOLDER,
             text: it.title.clone(),
             detail: it.workspace_root.clone(),
-            keys: "",
+            keys: String::new(),
             run: Run::Project(it.id.clone()),
         });
         let threads = self.shell.threads.values().filter(|it| it.deleted_at.is_none() && it.archived_at.is_none());
@@ -139,7 +147,7 @@ impl App {
             icon: icons::MESSAGE_CIRCLE,
             text: it.title.clone(),
             detail: self.project_name(&it.project_id),
-            keys: "",
+            keys: String::new(),
             run: Run::Thread(it.id.clone()),
         });
         let in_title = |id: &str| {
@@ -153,7 +161,7 @@ impl App {
                 icon: icons::MESSAGE_SQUARE,
                 text: thread.title.clone(),
                 detail: self.project_name(&thread.project_id),
-                keys: "",
+                keys: String::new(),
                 run: Run::Hit(hit.clone()),
             })
         });
@@ -265,7 +273,7 @@ impl App {
             }
             Run::Find => self.open_find(),
             Run::CopyFolder => self.ctx.copy_text(self.view_folder()),
-            Run::CopyThread => self.ctx.copy_text(id.unwrap_or_default()),
+            Run::CopyThread => self.ctx.copy_text(self.thread_link(&id.unwrap_or_default())),
             Run::Pin => self.toggle_pin(),
             Run::Settle => self.settle_open(),
             Run::Regenerate => {

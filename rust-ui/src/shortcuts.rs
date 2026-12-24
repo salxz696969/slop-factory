@@ -161,7 +161,12 @@ impl Rule {
     fn label(&self) -> String {
         let held = [(self.modifiers.ctrl, "Ctrl+"), (self.modifiers.alt, "Alt+"), (self.modifiers.shift, "Shift+")];
         let mut text: String = held.iter().filter(|(held, _)| *held).map(|(_, name)| *name).collect();
-        let mut letters = self.key.chars();
+        let key = match &*self.key {
+            "escape" => "esc",
+            " " => "space",
+            key => key.trim_start_matches("arrow"),
+        };
+        let mut letters = key.chars();
         if let Some(first) = letters.next() {
             text.extend(first.to_uppercase());
             text.push_str(letters.as_str());
