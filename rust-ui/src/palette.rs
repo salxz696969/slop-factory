@@ -28,6 +28,8 @@ enum Run {
     Stop,
     Project(String),
     Thread(String),
+    /// A thread where these words were said in this message.
+    Hit(String, Option<String>),
     AddProject,
 }
 
@@ -45,6 +47,7 @@ pub struct Palette {
     text: String,
     place: usize,
     fresh: bool,
+    pub messages: crate::search::Messages,
 }
 
 #[derive(Default)]
@@ -138,13 +141,31 @@ impl App {
             keys: "",
             run: Run::Thread(it.id.clone()),
         });
-        vec![("Actions", commands), ("Projects", projects.collect()), ("Threads", threads.collect())]
+        let in_title = |id: &str| {
+            let title = self.shell.threads.get(id).map(|thread| thread.title.as_str());
+            title.is_some_and(|title| crate::search::in_title(title, &words))
+        };
+        let hits = self.palette.messages.hits.iter().filter(|hit| !in_title(&hit.thread));
+        let hits = hits.filter_map(|hit| {
+            let thread = self.shell.threads.get(&hit.thread)?;
+            Some(Command {
+                icon: icons::TEXT_SEARCH,
+                text: thread.title.clone(),
+                detail: hit.snippet.clone(),
+                keys: "",
+                run: Run::Hit(hit.thread.clone(), hit.message.clone()),
+            })
+        });
+        let (projects, threads, hits) = (projects.collect(), threads.collect(), hits.take(20).collect());
+        vec![("Actions", commands), ("Projects", projects), ("Threads", threads), ("Messages", hits)]
     }
 
     pub fn palette_window(&mut self, ui: &mut Ui) {
         if !self.palette.open {
             return;
         }
+        let words = self.palette.text.clone();
+        self.look_for(&words, None);
         let groups = self.found();
         let count: usize = groups.iter().map(|(_, commands)| commands.len()).sum();
         let down = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowDown));
@@ -256,6 +277,7 @@ impl App {
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
             Run::Thread(id) => self.go_to_thread(&id),
+            Run::Hit(id, message) => self.go_to_hit(&id, message.as_deref()),
         }
     }
 

@@ -34,6 +34,8 @@ pub struct Composer {
     shown_provider: Option<String>,
     search: String,
     all_models: bool,
+    /// The reply that the next message of a thread answers.
+    pub replies: BTreeMap<String, Value>,
     pub focus: bool,
     pub height: f32,
     /// The queued message that is being changed in the box.
@@ -141,6 +143,8 @@ impl App {
         let mut taken = area.bottom() - frame.top();
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
+        } else {
+            taken += self.reply_strip(ui, frame);
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -209,8 +213,6 @@ impl App {
             right -= 53.0;
         }
         let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
-        icon_button(ui, square(right - 28.0, line, 28.0), "Speak", icons::MIC, 16.0, TEXT);
-        right -= 36.0;
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             right = self.mode_button(ui, right, line, sm(TEXT).weight(500.0), 16.0);
         }
@@ -230,7 +232,7 @@ impl App {
     /// The text itself. Gives whether Enter was pressed to send it.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> bool {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
-        let id = message_box();
+        let id = message_box(ui.ctx());
         let mut sends = false;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
@@ -349,9 +351,15 @@ impl App {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
+        let reply = self.composer.replies.remove(&thread);
+        if let Some(record) = &reply {
+            command["text"] = crate::replies::with_reference(record, &text).into();
+            command["context"] = json!({ "version": 1, "records": [record] });
+        }
         self.log_message(model);
         let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
-        self.ask("orchestration.dispatchCommand", command, Topic::Sent { draft: thread, text, files, launch: false });
+        let topic = Topic::Sent { draft: thread, text, files, launch: false, reply };
+        self.ask("orchestration.dispatchCommand", command, topic);
     }
 
     /// Sends the output of a command to the page it was started on.
@@ -394,7 +402,7 @@ impl App {
         self.log_message(model);
         let draft = self.draft_key();
         let files = if files_sent { self.take_attached() } else { Vec::new() };
-        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true };
+        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true, reply: None };
         self.ask("orchestration.launchThread", payload, topic);
     }
 
@@ -960,16 +968,17 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
 }
 
-fn message_box() -> egui::Id {
-    egui::Id::unique("message box")
+/// Each window has a message box of its own.
+fn message_box(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("message box", ctx.viewport_id()))
 }
 
 /// Puts the cursor of the message box after this many letters.
 fn set_cursor(ui: &Ui, letters: usize) {
-    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box()) {
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box(ui.ctx())) {
         let cursor = egui::text::CCursor::new(letters);
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-        state.store(ui.ctx(), message_box());
+        state.store(ui.ctx(), message_box(ui.ctx()));
     }
 }
 

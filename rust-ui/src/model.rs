@@ -239,7 +239,7 @@ impl Thread {
     }
 
     /// Helpers of a thread have rows of their own nowhere in the list.
-    fn is_listed(&self) -> bool {
+    pub fn is_listed(&self) -> bool {
         self.deleted_at.is_none()
             && self.archived_at.is_none()
             && self.lineage.relationship_to_parent.as_deref() != Some("subagent")
@@ -441,6 +441,9 @@ pub struct Conversation {
     pub messages: HashMap<String, String>,
     pub usage: Option<(i64, i64)>,
     pub history: Option<String>,
+    /// Snapshots of the folder and the conversation after each turn, and of what they are parts of.
+    checkpoints: Vec<Value>,
+    scopes: Vec<Value>,
     versions: u64,
 }
 
@@ -488,6 +491,9 @@ impl Conversation {
             self.versions += 1;
             item.version = self.versions;
         }
+        let list = |value: Value| if let Value::Array(all) = value { all } else { Vec::new() };
+        self.checkpoints = list(projection["checkpoints"].take());
+        self.scopes = list(projection["checkpointScopes"].take());
         self.usage = None;
         self.messages.clear();
         if let Value::Array(messages) = projection["messages"].take() {
@@ -542,6 +548,8 @@ impl Conversation {
                     self.runs.insert(run.id.clone(), run);
                 }
             }
+            "checkpoint.captured" => replace(&mut self.checkpoints, payload),
+            "checkpoint-scope.created" => replace(&mut self.scopes, payload),
             "provider-turn.updated" => self.count(&payload),
             "message.updated" | "message.created" => self.hold(&payload),
             kind if kind.starts_with("runtime-request.") => {
@@ -600,6 +608,27 @@ impl Conversation {
         Ok(())
     }
 
+    /// The snapshot of the thread after its turn with this number. Number 0 is its beginning.
+    pub fn snapshot_after(&self, turn: i64) -> Option<&Value> {
+        let elsewhere = |scope: &Value| {
+            let known = self.scopes.iter().find(|known| known["id"] == *scope);
+            known.is_some_and(|known| known["repositoryPath"].is_string())
+        };
+        self.checkpoints.iter().rev().find(|it| {
+            let fits = match it["appRunOrdinal"].as_i64() {
+                Some(ordinal) => ordinal == turn,
+                None => it["ordinalWithinScope"] == turn && (turn == 0 || it["conversationOnly"] == true),
+            };
+            fits && it["status"] != "stale" && !elsewhere(&it["scopeId"])
+        })
+    }
+
+    /// Turns that were taken back stay in the records and are not shown.
+    pub fn is_taken_back(&self, item: &Item) -> bool {
+        let run = item.run_id.as_ref().and_then(|run| self.runs.get(run));
+        run.is_some_and(|run| run.status == "rolled_back")
+    }
+
     pub fn live_run(&self) -> Option<&Run> {
         self.runs.values().filter(|run| run.is_live()).max_by_key(|run| run.ordinal)
     }
@@ -612,6 +641,14 @@ impl Conversation {
 
     pub fn open_request(&self) -> Option<&Request> {
         self.requests.iter().find(|request| request.status == "pending")
+    }
+}
+
+/// Puts something in the place of its older version.
+fn replace(all: &mut Vec<Value>, new: Value) {
+    match all.iter_mut().find(|known| known["id"] == new["id"]) {
+        Some(known) => *known = new,
+        None => all.push(new),
     }
 }
 

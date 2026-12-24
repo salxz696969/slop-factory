@@ -1,7 +1,6 @@
 //! The strip along the top with a tab for each project, the heading above a thread, and the
 //! strip along the bottom.
 
-use crate::actions::Question;
 use crate::app::App;
 use crate::model::Project;
 use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
@@ -113,7 +112,7 @@ impl App {
             let more = square(left + width - 24.0, 10.5, 24.0);
             let dim = tint(MUTED, 0.6);
             let menu = icon_button(ui, more, &format!("Options for {name}"), icons::CHEVRON_DOWN, 14.0, dim);
-            egui::Popup::menu(&menu).show(|ui| self.tab_menu(ui, &project));
+            egui::Popup::menu(&menu).frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
             left += width + 4.0;
         }
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Add a project to this window", icons::PLUS, 16.0, MUTED);
@@ -173,26 +172,8 @@ impl App {
         }
     }
 
-    fn tab_menu(&mut self, ui: &mut Ui, project: &str) {
-        ui.set_width(248.0);
-        if menu_item(ui, Some(icons::X), "Close tab").clicked() {
-            self.close_tab(project);
-        }
-        if self.stored.tabs.len() > 1 && menu_item(ui, Some(icons::FOLDER), "Close other tabs").clicked() {
-            self.stored.tabs = vec![project.to_owned()];
-            self.show_project(Some(project.to_owned()));
-        }
-        if menu_item(ui, Some(icons::TRASH_2), "Remove project").clicked() {
-            let title = self.project_name(project);
-            self.question = Some(Question::RemoveProject { id: project.to_owned(), title });
-        }
-    }
-
     fn project_menu(&mut self, ui: &mut Ui) {
         ui.set_width(248.0);
-        if menu_item(ui, Some(icons::FOLDER_PLUS), "New project…").clicked() {
-            self.open_add_project();
-        }
         let shown = |id: &str| self.is_laptop(id) || self.stored.tabs.iter().any(|tab| tab == id);
         let others: Vec<_> = self
             .shell
@@ -201,16 +182,24 @@ impl App {
             .filter(|project| project.archived_at.is_none() && !shown(&project.id))
             .map(|project| (project.id.clone(), project.title.clone()))
             .collect();
-        if others.is_empty() {
-            return;
+        if !others.is_empty() {
+            menu_label(ui, "Open a project in this window");
         }
-        menu_label(ui, "Open a project in this window");
         for (id, title) in others {
             let response = menu_item(ui, None, &title);
             self.project_icon(ui, square(response.rect.left() + 8.0, response.rect.center().y - 8.0, 16.0), &id);
             if response.clicked() {
                 self.show_project(Some(id));
             }
+        }
+        if menu_item(ui, Some(icons::FOLDER_PLUS), "New project…").clicked() {
+            self.open_add_project();
+        }
+        let new = menu_item(ui, Some(icons::APP_WINDOW), "New window");
+        let keys = xs(MUTED).lay(ui.painter(), "Ctrl+Shift+N", 100.0);
+        ui.painter().galley(new.rect.right_top() + vec2(-8.0 - keys.size().x, 7.0), keys, MUTED);
+        if new.clicked() {
+            self.open_window(None);
         }
     }
 
@@ -223,11 +212,7 @@ impl App {
         let name = self.project_name(&project);
         x += sm(MUTED).weight(500.0).within(ui.painter(), pos2(x, line), &name, 240.0) + 12.0;
         x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
-        let title = match self.open_thread() {
-            Some(thread) => thread.title.clone(),
-            None => "New thread".into(),
-        };
-        sm(TEXT).weight(500.0).within(ui.painter(), pos2(x, line), &title, area.right() - x - 60.0);
+        self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
     }
 
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {

@@ -1,0 +1,310 @@
+//! Looking for threads by their titles and by what was said in them: in the list for the project on
+//! screen, and in Ctrl+K for all of them. The server looks through the messages.
+
+use crate::app::{App, Topic};
+use crate::bar::{icon_button, square};
+use crate::clock;
+use crate::theme::{self, ICON, INFO_TEXT, MUTED, TEXT, icons, sm, tint, xs};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// So long the typing must rest before the server is asked.
+const REST: i64 = 150;
+const MOST: usize = 50;
+
+/// A thread in which the words were said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub thread: String,
+    /// The message with the words, to go there.
+    pub message: Option<String>,
+    pub snippet: String,
+    pub by_person: bool,
+}
+
+/// The messages that fit a query. A new query keeps the old ones until its answer is there.
+#[derive(Default)]
+pub struct Messages {
+    /// What was typed last, with the project to look in, and since when.
+    typed: (String, Option<String>),
+    since: i64,
+    asked: bool,
+    pub hits: Vec<Hit>,
+    /// The query the hits are from.
+    pub query: String,
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub open: bool,
+    pub text: String,
+    fresh: bool,
+    place: usize,
+    messages: Messages,
+}
+
+fn hits(answer: &Value) -> Vec<Hit> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let matches = answer["matches"].as_array().into_iter().flatten();
+    let hit = |one: &Value| Hit {
+        thread: text(&one["threadId"]),
+        message: one["messageId"].as_str().map(str::to_owned),
+        snippet: text(&one["snippet"]).split_whitespace().collect::<Vec<_>>().join(" "),
+        by_person: one["source"] == "user",
+    };
+    matches.map(hit).take(MOST).collect()
+}
+
+/// The title holds every word of the query.
+pub fn in_title(title: &str, query: &str) -> bool {
+    let title = title.to_lowercase();
+    query.split_whitespace().all(|word| title.contains(word))
+}
+
+/// The pieces of a text, and which of them are words that were looked for.
+pub fn marked<'a>(text: &'a str, query: &str) -> Vec<(&'a str, bool)> {
+    let lower = text.to_lowercase();
+    // Where lower case has another length the places would not fit, so nothing is marked.
+    let mut places: Vec<(usize, usize)> = Vec::new();
+    if lower.len() == text.len() {
+        for word in query.to_lowercase().split_whitespace() {
+            places.extend(lower.match_indices(word).map(|(at, word)| (at, at + word.len())));
+        }
+    }
+    places.sort();
+    let mut pieces = Vec::new();
+    let mut end = 0;
+    for (from, to) in places {
+        if to <= end || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+            continue;
+        }
+        let from = from.max(end);
+        pieces.push((&text[end..from], false));
+        pieces.push((&text[from..to], true));
+        end = to;
+    }
+    pieces.push((&text[end..], false));
+    pieces.retain(|(piece, _)| !piece.is_empty());
+    pieces
+}
+
+impl App {
+    /// Asks the server for messages with these words once the typing rests. `everywhere` is Ctrl+K.
+    pub fn look_for(&mut self, text: &str, project: Option<String>) {
+        let everywhere = project.is_none();
+        let now = self.now;
+        let state = if everywhere { &mut self.palette.messages } else { &mut self.search.messages };
+        let typed = (text.trim().to_owned(), project);
+        if state.typed != typed {
+            state.typed = typed;
+            state.since = now;
+            state.asked = false;
+            if state.typed.0.is_empty() {
+                *state = Messages::default();
+                return;
+            }
+        }
+        if state.asked {
+            return;
+        }
+        let rest = REST - (now - state.since);
+        if rest > 0 {
+            self.ctx.request_repaint_after(Duration::from_millis(rest.unsigned_abs()));
+            return;
+        }
+        state.asked = true;
+        let (query, project) = state.typed.clone();
+        let mut payload = json!({ "query": query });
+        if let Some(project) = project {
+            payload["projectIds"] = json!([project]);
+        }
+        self.ask("orchestration.searchThreads", payload, Topic::Search { query, everywhere });
+    }
+
+    pub fn hear_search(&mut self, query: String, everywhere: bool, outcome: Result<Value, String>) {
+        let state = if everywhere { &mut self.palette.messages } else { &mut self.search.messages };
+        if state.typed.0 != query {
+            return;
+        }
+        match outcome {
+            Ok(answer) => (state.hits, state.query) = (hits(&answer), query),
+            // Titles still work, so the list says nothing about it.
+            Err(_) => state.hits.clear(),
+        }
+    }
+
+    /// Opens the thread of a hit where the words were said.
+    pub fn go_to_hit(&mut self, thread: &str, message: Option<&str>) {
+        self.go_to_thread(thread);
+        self.timeline.goto = message.map(str::to_owned);
+    }
+
+    /// The field over the list, or its name while it is not used.
+    pub fn search_field(&mut self, ui: &mut Ui, area: Rect, project: &str) {
+        let top = area.top() + 8.0;
+        let field = Rect::from_min_size(pos2(8.0, top), vec2(179.0, 32.0));
+        let icon = pos2(16.0, top + 8.0);
+        if !self.search.open {
+            let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
+            let color = if response.hovered() { TEXT } else { MUTED };
+            icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
+            sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            if response.on_hover_cursor(egui::CursorIcon::Text).clicked() {
+                self.search = Search { open: true, fresh: true, ..Search::default() };
+            }
+            return;
+        }
+        theme::fill(ui.painter(), field, 6.0, theme::CONTROL);
+        icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
+        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(115.0, 20.0));
+        let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
+        let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
+        if self.search.text.is_empty() {
+            sm(MUTED).weight(500.0).at(ui.painter(), place.min, "Search");
+        }
+        if std::mem::take(&mut self.search.fresh) {
+            edit.request_focus();
+        }
+        if edit.has_focus() {
+            theme::outline(ui.painter(), field, 6.0, theme::FOCUS);
+        }
+        if edit.changed() {
+            self.search.place = 0;
+        }
+        let shut = square(159.0, top + 6.0, 20.0);
+        let cleared =
+            !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
+        let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        // Only the field with the focus takes Escape, because it also stops a reply.
+        let escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
+        let left = edit.lost_focus() && self.search.text.is_empty();
+        if cleared || escape || left {
+            self.search = Search::default();
+            self.composer.focus = escape || cleared;
+            return;
+        }
+        let text = self.search.text.clone();
+        self.look_for(&text, Some(project.to_owned()));
+        if edit.has_focus() {
+            let steps = ui.input_mut(|input| {
+                input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as isize
+                    - input.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as isize
+            });
+            let count = self.search_results(project).len().max(1) as isize;
+            self.search.place = (self.search.place as isize + steps).rem_euclid(count) as usize;
+        }
+        if enter && let Some((thread, hit)) = self.search_results(project).into_iter().nth(self.search.place) {
+            self.go_to_hit(&thread, hit.and_then(|hit| hit.message).as_deref());
+            self.search = Search::default();
+        }
+    }
+
+    /// The threads that fit, those with the words in their title first.
+    fn search_results(&self, project: &str) -> Vec<(String, Option<Hit>)> {
+        let query = self.search.text.trim().to_lowercase();
+        let hits = &self.search.messages.hits;
+        let hit_of = |thread: &str| hits.iter().find(|hit| hit.thread == thread).cloned();
+        let there = self.shell.threads.values().filter(|it| it.project_id == project && it.is_listed());
+        let mut titled: Vec<_> = there.filter(|it| in_title(&it.title, &query)).collect();
+        titled.sort_by_key(|it| (-it.active_at(), it.id.clone()));
+        let mut found: Vec<_> = titled.into_iter().map(|it| (it.id.clone(), hit_of(&it.id))).collect();
+        for hit in hits {
+            let known = found.iter().any(|(thread, _)| *thread == hit.thread);
+            if !known && self.shell.threads.contains_key(&hit.thread) {
+                found.push((hit.thread.clone(), Some(hit.clone())));
+            }
+        }
+        found.truncate(MOST);
+        found
+    }
+
+    /// The threads that fit, instead of the groups. Gives whether something is looked for.
+    pub fn search_list(&mut self, ui: &mut Ui, project: &str) -> bool {
+        if !self.search.open || self.search.text.trim().is_empty() {
+            return false;
+        }
+        let results = self.search_results(project);
+        if results.is_empty() {
+            let (row, _) = ui.allocate_exact_size(vec2(255.0, 48.0), Sense::hover());
+            let words = xs(tint(MUTED, 0.6)).lay(ui.painter(), "No threads found", 220.0);
+            ui.painter().galley(row.center() - words.size() / 2.0, words, MUTED);
+        }
+        let query = self.search.messages.query.clone();
+        for (place, (id, hit)) in results.into_iter().enumerate() {
+            let Some(thread) = self.shell.threads.get(&id).cloned() else { continue };
+            let height = if hit.is_some() { 44.0 } else { 36.0 };
+            let (space, response) = ui.allocate_exact_size(vec2(255.0, height + 1.0), Sense::click());
+            let row = Rect::from_min_size(space.min + vec2(8.0, 0.0), vec2(239.0, height));
+            let painter = ui.painter().clone();
+            if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+                self.search.place = place;
+            }
+            if place == self.search.place {
+                theme::fill(&painter, row, 6.0, theme::HOVER);
+                ui.scroll_to_rect(row, None);
+            }
+            self.project_icon(ui, square(row.left() + 10.0, row.center().y - 8.0, 16.0), &thread.project_id);
+            let line = if hit.is_some() { row.top() + 4.0 } else { row.top() + 8.0 };
+            let ago = xs(tint(MUTED, 0.55)).lay(&painter, &clock::ago(thread.active_at(), self.now), 40.0);
+            sm(TEXT).weight(500.0).within(&painter, pos2(row.left() + 36.0, line), &thread.title, 151.0);
+            painter.galley(pos2(row.right() - 10.0 - ago.size().x, line + 2.0), ago, MUTED);
+            if let Some(hit) = &hit {
+                let mut x = row.left() + 36.0;
+                if hit.by_person {
+                    x += xs(INFO_TEXT).at(&painter, pos2(x, line + 20.0), "You:") + 4.0;
+                }
+                snippet(&painter, pos2(x, line + 20.0), &hit.snippet, &query, row.right() - 10.0 - x);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.go_to_hit(&id, hit.and_then(|hit| hit.message).as_deref());
+            }
+        }
+        true
+    }
+}
+
+/// A line of a message with the words that were looked for in bold.
+pub fn snippet(painter: &egui::Painter, at: egui::Pos2, text: &str, query: &str, width: f32) {
+    let mut job = egui::text::LayoutJob::default();
+    for (piece, found) in marked(text, query) {
+        let look = if found { xs(TEXT).weight(600.0) } else { xs(tint(MUTED, 0.85)) };
+        job.append(piece, 0.0, look.format());
+    }
+    job.wrap =
+        egui::text::TextWrapping {
+            max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…')
+        };
+    let words = painter.layout_job(job);
+    painter.galley(at, words, MUTED);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_are_marked_where_they_stand() {
+        let pieces = marked("The Total of totals", "total the");
+        assert_eq!(
+            pieces,
+            [("The", true), (" ", false), ("Total", true), (" of ", false), ("total", true), ("s", false)]
+        );
+        assert_eq!(marked("ខ្មែរ word", "word"), [("ខ្មែរ ", false), ("word", true)]);
+        assert_eq!(marked("abc", ""), [("abc", false)]);
+    }
+
+    #[test]
+    fn a_title_fits_with_all_words() {
+        assert!(in_title("Look at the cart", "cart look"));
+        assert!(!in_title("Look at the cart", "cart page"));
+    }
+
+    #[test]
+    fn hits_say_who_wrote_and_where() {
+        let answer =
+            json!({ "matches": [{ "threadId": "t", "messageId": "m", "source": "user", "snippet": "a\n  b" }] });
+        let wanted = Hit { thread: "t".into(), message: Some("m".into()), snippet: "a b".into(), by_person: true };
+        assert_eq!(hits(&answer), [wanted]);
+    }
+}

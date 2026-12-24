@@ -243,7 +243,7 @@ impl App {
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
         let covered = self.palette.open || self.idea.open || self.new_project.is_some();
-        if self.question.is_some() || self.renaming.is_some() || covered {
+        if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered {
             return;
         }
         let (ctrl, shift, alt) = (Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT);
@@ -310,6 +310,9 @@ impl App {
         }
         if pressed(ctrl, Key::N) || pressed(ctrl | shift, Key::O) {
             self.show_draft();
+        }
+        if pressed(ctrl | shift, Key::N) {
+            self.open_window(None);
         }
         if pressed(ctrl | alt, Key::N) {
             self.show_project(None);

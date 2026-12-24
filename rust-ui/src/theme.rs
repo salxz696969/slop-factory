@@ -286,7 +286,6 @@ pub mod icons {
         COPY '\u{e09e}'
         GIT_FORK '\u{e28d}'
         PAPERCLIP '\u{e12d}'
-        MIC '\u{e118}'
         ARROW_UP '\u{e04a}'
         ELLIPSIS '\u{e0b6}'
         MEMORY_STICK '\u{e445}'
@@ -311,6 +310,9 @@ pub mod icons {
         PANEL_RIGHT '\u{e431}'
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
+        REPLY '\u{e22a}'
+        APP_WINDOW '\u{e426}'
+        MAIL_OPEN '\u{e363}'
     }
 }
 

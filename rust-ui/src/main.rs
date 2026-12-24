@@ -18,11 +18,14 @@ mod limits;
 mod log;
 mod markdown;
 mod menu;
+mod minimap;
 mod model;
 mod pages;
 mod palette;
 mod pdf;
 mod pictures;
+mod replies;
+mod search;
 mod sidebar;
 mod status;
 mod stored;
@@ -30,7 +33,9 @@ mod terminal;
 mod text_size;
 mod theme;
 mod timeline;
+mod title_menu;
 mod viewers;
+mod windows;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -184,7 +189,7 @@ fn main() -> std::process::ExitCode {
         Box::new(move |context| {
             context.egui_ctx.set_zoom_factor(scale);
             let status = status::Status::listen(options.status_port, &context.egui_ctx)?;
-            Ok(Box::new(app::App::new(&context.egui_ctx, options, status)))
+            Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
         }),
     );
     match started {

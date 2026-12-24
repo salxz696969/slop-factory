@@ -1,0 +1,149 @@
+//! What can be done with the open thread, behind its title, and with a project, behind its tab.
+
+use crate::actions::{Question, Renaming};
+use crate::app::{App, new_id};
+use crate::bar::{identity, menu_label};
+use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
+use serde_json::json;
+
+/// The frame of a menu in the web app.
+pub fn frame() -> egui::Frame {
+    let line = egui::Stroke::new(1.0, tint(TEXT, 0.1));
+    egui::Frame::NONE.fill(theme::rgb(0x0b0809)).stroke(line).corner_radius(8).inner_margin(4)
+}
+
+/// A line of a menu with an icon and perhaps the keys that do the same.
+fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if response.hovered() {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    let (mark, color) = if danger { (ERROR_TEXT, ERROR_TEXT) } else { (tint(MUTED, 0.8), TEXT) };
+    icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
+    sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 40.0);
+    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::BORDER);
+}
+
+impl App {
+    /// The title of the open thread in the heading, with its menu.
+    pub fn thread_title(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
+        let Some(thread) = self.open_thread().cloned() else {
+            sm(TEXT).weight(500.0).within(ui.painter(), at, "New thread", width);
+            return;
+        };
+        let words = sm(TEXT).weight(500.0).lay(ui.painter(), &thread.title, width);
+        let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
+        let response = ui.interact(place, ui.scope_id().with("title"), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        if response.hovered() || open {
+            theme::fill(ui.painter(), place, 6.0, theme::HOVER);
+        }
+        ui.painter().galley(at, words, TEXT);
+        egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+
+    fn title_menu(&mut self, ui: &mut Ui) {
+        let Some(thread) = self.open_thread().cloned() else { return };
+        ui.set_width(240.7);
+        if line(ui, icons::TEXT_SEARCH, "Find in thread", "Ctrl+F", false) {
+            self.open_find();
+        }
+        if line(ui, icons::SQUARE_PEN, "New thread", "Ctrl+N", false) {
+            self.show_draft();
+        }
+        let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
+        if line(ui, icons::PIN, pin, "Ctrl+Alt+P", false) {
+            self.toggle_pin();
+        }
+        let settled = thread.settled_at.is_some();
+        let settle = if settled { "Move out of Archive" } else { "Move to Archive" };
+        if line(ui, icons::ARCHIVE, settle, "Ctrl+Shift+S", false) {
+            self.settle_open();
+        }
+        divider(ui);
+        if line(ui, icons::PENCIL, "Rename thread", "", false) {
+            self.stored.sidebar_hidden = false;
+            self.renaming = Some(Renaming { thread: thread.id.clone(), text: thread.title.clone(), started: false });
+        }
+        if line(ui, icons::REFRESH_CW, "Regenerate title", "", false) {
+            let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });
+            self.command("The title was not made again", command);
+        }
+        if line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
+            let command = json!({ "type": "thread.mark-unread", "threadId": thread.id });
+            self.command("The thread was not marked as unread", command);
+        }
+        divider(ui);
+        if line(ui, icons::COPY, "Copy thread ID", "", false) {
+            ui.copy_text(thread.id.clone());
+        }
+        if let Some(branch) = &thread.branch
+            && line(ui, icons::COPY, "Copy branch", "", false)
+        {
+            ui.copy_text(branch.clone());
+        }
+        if line(ui, icons::COPY, "Copy path", "", false) {
+            ui.copy_text(self.view_folder());
+        }
+        divider(ui);
+        if line(ui, icons::TRASH_2, "Delete", "", true) {
+            self.question = Some(Question::DeleteThread { id: thread.id.clone(), title: thread.title });
+        }
+    }
+
+    /// The menu of a project tab: its color, another window, removing and closing it.
+    pub fn tab_menu(&mut self, ui: &mut Ui, project: &str) {
+        ui.set_width(246.0);
+        let Some(known) = self.shell.project(project).cloned() else { return };
+        menu_label(ui, "Colour");
+        let (colors, _) = ui.allocate_exact_size(vec2(246.0, 88.0), Sense::hover());
+        let now = identity(&known).0;
+        for (place, (name, light, color)) in theme::PROJECT_COLORS.into_iter().enumerate() {
+            let middle = vec2(21.0 + (place % 7) as f32 * 34.0, 14.0 + (place / 7) as f32 * 28.0);
+            let hit = Rect::from_center_size(colors.min + middle, vec2(34.0, 28.0));
+            let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
+            if response.hovered() {
+                theme::fill(ui.painter(), hit, 4.0, tint(TEXT, 0.09));
+            }
+            ui.painter().circle_filled(hit.center(), 9.0, color);
+            if light == now {
+                icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+                self.color_project(project, name);
+            }
+        }
+        divider(ui);
+        if line(ui, icons::APP_WINDOW, "Open in a new window", "", false) {
+            self.open_window(Some(project.to_owned()));
+        }
+        if line(ui, icons::TRASH_2, "Remove project", "", true) {
+            self.question = Some(Question::RemoveProject { id: project.to_owned(), title: known.title });
+        }
+        divider(ui);
+        if line(ui, icons::X, "Close tab", "", false) {
+            self.close_tab(project);
+        }
+    }
+
+    fn color_project(&mut self, project: &str, color: &str) {
+        let Some(known) = self.shell.project(project) else { return };
+        let mut icon = known.project_icon.clone().filter(|icon| icon["kind"] == "lucide" || icon["kind"] == "monogram");
+        let letters = identity(known).1;
+        let icon = icon.get_or_insert_with(|| json!({ "kind": "monogram", "text": letters }));
+        icon["color"] = color.into();
+        let change = json!({
+            "type": "project.meta.update", "commandId": new_id(), "projectId": project, "projectIcon": icon,
+        });
+        self.ask("projects.mutate", change, crate::app::Topic::Action("The color was not changed"));
+    }
+}
