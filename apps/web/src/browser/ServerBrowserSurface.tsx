@@ -45,6 +45,8 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isAppKeyOverPage } from "~/components/chat/workspaceLayoutKeys";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -879,6 +881,13 @@ export function ServerBrowserSurface(props: {
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (controlRef.current?.controller !== "you") return;
     keySentRef.current = false;
+    if (action === "down" && isAppKeyOverPage(event, isMacPlatform(navigator.platform))) {
+      // The app did not use this one, so keep the textarea and the browser from using it.
+      event.preventDefault();
+      return;
+    }
+    // The page never saw this key pressed: the app took the press.
+    if (action === "up" && event.code && !pressedKeysRef.current.has(event.code)) return;
     if (
       event.nativeEvent.isComposing ||
       event.keyCode === 229 ||
@@ -978,6 +987,7 @@ export function ServerBrowserSurface(props: {
           <Button
             variant="outline"
             size="xs"
+            data-browser-focus={control.controller === "you" ? undefined : ""}
             disabled={control.controller === "another-viewer"}
             onClick={() =>
               send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
@@ -1016,6 +1026,7 @@ export function ServerBrowserSurface(props: {
         <textarea
           ref={inputRef}
           aria-label={gt`Browser page`}
+          data-browser-focus
           aria-description={gt`Press Shift+Escape to leave the browser page.`}
           autoCapitalize="off"
           autoComplete="off"

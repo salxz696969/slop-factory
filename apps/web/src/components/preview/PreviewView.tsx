@@ -217,6 +217,8 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
   const refreshDisabled = navStatus._tag === "Idle";
+  const pdfUrl =
+    navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
@@ -605,6 +607,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
+        addressTakesFocus={showEmptyState || isUnreachable || pdfUrl !== null || !isServerTab}
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}
@@ -679,11 +682,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={pdfUrl}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}

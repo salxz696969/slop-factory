@@ -21,6 +21,8 @@ interface Props {
   canGoForward: boolean;
   refreshDisabled: boolean;
   inputDisabled?: boolean | undefined;
+  /** No page can take the keyboard, so opening the browser focuses the address bar. */
+  addressTakesFocus: boolean;
   /** Owned by the caller so its shortcut handler can focus the address bar directly. */
   urlInputRef: RefObject<HTMLInputElement | null>;
   onBack: () => void;
@@ -42,6 +44,7 @@ export function PreviewChromeRow({
   canGoForward,
   refreshDisabled,
   inputDisabled,
+  addressTakesFocus,
   urlInputRef: inputRef,
   onBack,
   onForward,
@@ -161,6 +164,7 @@ export function PreviewChromeRow({
                   placeholder={gt`Search or enter URL`}
                   aria-label={gt`Search or enter URL`}
                   data-workspace-focus-default
+                  data-browser-focus={addressTakesFocus ? "" : undefined}
                   spellCheck={false}
                   disabled={inputDisabled}
                   data-preview-url-input
