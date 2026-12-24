@@ -6,8 +6,9 @@ mod pty;
 mod text;
 mod watch;
 
-use crate::clock;
+use crate::App;
 use crate::db::Failure;
+use crate::registry::{Call, Outcome, Registry};
 use crate::rpc::{Reply, failed};
 use pty::{Launch, Output, Process};
 use serde::Deserialize;
@@ -310,7 +311,7 @@ impl Session {
 
     fn step(&mut self) -> u64 {
         self.sequence += 1;
-        self.updated = clock::now();
+        self.updated = crate::time::now();
         self.sequence
     }
 
@@ -439,7 +440,7 @@ fn detach(state: &mut State, slot: &Slot) -> Option<Process> {
     session.running = Running::default();
     session.status = Status::Exited;
     session.sanitizer.reset();
-    session.updated = clock::now();
+    session.updated = crate::time::now();
     Some(process)
 }
 
@@ -469,11 +470,8 @@ impl Terminals {
     pub fn new(data_dir: &Path) -> Result<Self, Failure> {
         let folder = data_dir.join("logs").join("terminals");
         std::fs::create_dir_all(&folder)?;
-        let seed = format!("{}-{:?}", std::process::id(), std::time::SystemTime::now());
-        let id = Sha256::digest(seed);
-        let id: String = id[..16].iter().map(|byte| format!("{byte:02x}")).collect();
         let terminals = Terminals(Arc::new(Inner {
-            id,
+            id: crate::time::uuid(),
             folder,
             slots: Mutex::default(),
             closed: Mutex::default(),
@@ -806,7 +804,7 @@ impl Terminals {
                 sanitizer: Sanitizer::default(),
                 generation: self.generation(),
                 exit: (None, None),
-                updated: clock::now(),
+                updated: crate::time::now(),
                 sequence: 0,
                 typed: 0,
                 cols: 0,
@@ -1537,6 +1535,53 @@ fn remove(path: &Path) {
     {
         eprintln!("A terminal's history was not deleted: {error}");
     }
+}
+
+pub fn register(registry: &mut Registry, data_dir: &Path) -> Result<(), Failure> {
+    registry.share(Arc::new(Terminals::new(data_dir)?));
+    let follow = |call: Call| async move {
+        let terminals = call.app.shared::<Terminals>();
+        Ok(terminals.follow_list(&call.reply).await)
+    };
+    registry.method("subscribeTerminalMetadata", "terminal:read", follow);
+    for (method, scope) in [
+        ("terminal.open", "terminal:operate"),
+        ("terminal.attach", "terminal:operate"),
+        ("terminal.observe", "terminal:read"),
+        ("terminal.write", "terminal:operate"),
+        ("terminal.resize", "terminal:operate"),
+        ("terminal.clear", "terminal:operate"),
+        ("terminal.close", "terminal:operate"),
+    ] {
+        registry.method(method, scope, move |call| handle(method, call));
+    }
+    Ok(())
+}
+
+async fn handle(method: &'static str, call: Call) -> Outcome {
+    let payload = match method {
+        "terminal.open" | "terminal.attach" => with_worktree(&call.app, call.payload).await?,
+        _ => call.payload,
+    };
+    let terminals = call.app.shared::<Terminals>();
+    terminals.handle(method, payload, &call.reply).await
+}
+
+/// A terminal inside a thread's own worktree belongs to that worktree, whatever the client says.
+async fn with_worktree(app: &App, mut payload: Value) -> Result<Value, Failure> {
+    let thread = payload["threadId"].as_str().unwrap_or_default().to_owned();
+    let worktree = app
+        .db
+        .read(move |connection| crate::thread::worktree(connection, &thread))
+        .await?;
+    if let Some(worktree) = worktree
+        && payload["cwd"]
+            .as_str()
+            .is_none_or(|cwd| Path::new(cwd).starts_with(&worktree))
+    {
+        payload["worktreePath"] = worktree.into();
+    }
+    Ok(payload)
 }
 
 #[cfg(test)]

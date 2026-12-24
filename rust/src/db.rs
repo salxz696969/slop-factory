@@ -1,10 +1,10 @@
-//! Read-only access to the TypeScript server's SQLite database.
+//! The SQLite database that the TypeScript server also uses: many readers and one writer.
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 /// The newest migration these queries were written against.
 pub const KNOWN_MIGRATION: i64 = 179;
@@ -18,18 +18,19 @@ pub struct Db {
     /// Reads at one time. More would only wait for a processor, and each needs a connection,
     /// which is slow to open because SQLite then reads the whole schema.
     turns: Arc<Semaphore>,
+    writer: Arc<Mutex<Connection>>,
+    /// The newest event. Whoever shows a list or a thread waits for it to move.
+    newest: Arc<watch::Sender<i64>>,
 }
 
 impl Db {
     pub fn open(data_dir: &Path) -> Result<Self, Failure> {
-        let db = Db {
-            path: Arc::new(data_dir.join("statev2.sqlite")),
-            idle: Arc::default(),
-            turns: Arc::new(Semaphore::new(
-                std::thread::available_parallelism().map_or(4, |cpus| cpus.get().clamp(2, 8)),
-            )),
-        };
-        let migration: i64 = db.connect()?.query_row(
+        let path = data_dir.join("statev2.sqlite");
+        let writer = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let migration: i64 = writer.query_row(
             "SELECT max(migration_id) FROM effect_sql_migrations",
             [],
             |row| row.get(0),
@@ -40,11 +41,28 @@ impl Db {
             )
             .into());
         }
-        Ok(db)
+        // The same choices as `persistence/Sqlite.ts`.
+        writer.busy_timeout(Duration::from_secs(5))?;
+        writer.pragma_update(None, "journal_mode", "WAL")?;
+        writer.pragma_update(None, "foreign_keys", true)?;
+        writer.pragma_update(None, "synchronous", "NORMAL")?;
+        writer.pragma_update(None, "temp_store", "MEMORY")?;
+        writer.pragma_update(None, "journal_size_limit", 64_i64 << 20)?;
+        writer.set_prepared_statement_cache_capacity(128);
+        let newest = crate::thread::snapshot_sequence(&writer)?;
+        Ok(Db {
+            path: Arc::new(path),
+            idle: Arc::default(),
+            turns: Arc::new(Semaphore::new(
+                std::thread::available_parallelism().map_or(4, |cpus| cpus.get().clamp(2, 8)),
+            )),
+            writer: Arc::new(Mutex::new(writer)),
+            newest: Arc::new(watch::Sender::new(newest)),
+        })
     }
 
     /// Nothing here can write: SQLite refuses it twice, by how the file is opened and by `query_only`.
-    pub fn connect(&self) -> Result<Connection, Failure> {
+    fn connect(&self) -> Result<Connection, Failure> {
         let connection = Connection::open_with_flags(
             self.path.as_path(),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -83,5 +101,34 @@ impl Db {
             result
         })
         .await?
+    }
+
+    /// Runs `work` in one write transaction. All of it is stored, or on an error none of it.
+    /// Keep files, programs and the network out of `work`: every other write waits for it.
+    /// Dropping the future does not stop a write that has started.
+    pub async fn write<T, F>(&self, work: F) -> Result<T, Failure>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction) -> Result<T, Failure> + Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || {
+            // A panic in `work` rolled its transaction back, so the connection is still good.
+            let mut writer = db.writer.lock().unwrap_or_else(|held| held.into_inner());
+            let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let result = work(&transaction)?;
+            let newest = crate::thread::snapshot_sequence(&transaction)?;
+            transaction.commit()?;
+            // Told while the writer is still held, so the number never goes back.
+            db.newest
+                .send_if_modified(|last| std::mem::replace(last, newest) != newest);
+            Ok(result)
+        })
+        .await?
+    }
+
+    /// The newest event's sequence, and a way to wait for the next one.
+    pub fn events(&self) -> watch::Receiver<i64> {
+        self.newest.subscribe()
     }
 }

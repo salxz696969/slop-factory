@@ -1,14 +1,13 @@
 //! The WebSocket protocol: JSON requests, answered once (`Exit`) or as a stream (`Chunk`s).
 
 use crate::auth::Session;
-use crate::db::Failure;
-use crate::{App, files, review, shell, thread};
+use crate::registry::{Call, Outcome, Registry};
+use crate::{App, shell, thread};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -21,7 +20,6 @@ const PART_PREFIX: char = '\u{1e}';
 const REPLAY_LIMIT: usize = 128;
 const LIVE_BATCH: usize = 500;
 const SESSION_CHECK: Duration = Duration::from_secs(15);
-const STATUS_EVERY: Duration = Duration::from_secs(3);
 const MAX_OPEN_REQUESTS: usize = 256;
 
 /// Every message has some of these.
@@ -118,7 +116,7 @@ pub fn failed(error: Value) -> Value {
     json!({ "_tag": "Fail", "error": error })
 }
 
-fn defect(message: &str) -> Value {
+pub fn defect(message: &str) -> Value {
     json!({ "_tag": "Die", "defect": { "name": "Error", "message": message } })
 }
 
@@ -168,8 +166,7 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
         let (app, session) = (app.clone(), session.clone());
         async move {
             while let Some((frame, reply)) = in_order.recv().await {
-                let outcome = handle(&app, &session, &frame.tag, frame.payload, &reply).await;
-                reply.exit(outcome).await;
+                answer(app.clone(), session.clone(), frame, reply).await;
             }
         }
     });
@@ -221,12 +218,8 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
                             continue;
                         }
                     }
-                    let (app, session, answer) = (app.clone(), session.clone(), reply.clone());
-                    let task = tokio::spawn(async move {
-                        let outcome =
-                            handle(&app, &session, &frame.tag, frame.payload, &answer).await;
-                        answer.exit(outcome).await;
-                    });
+                    let task = answer(app.clone(), session.clone(), frame, reply.clone());
+                    let task = tokio::spawn(task);
                     open.insert(reply.id.clone(), (reply, task.abort_handle()));
                 }
                 "Ack" => {
@@ -256,219 +249,105 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
     writer.abort();
 }
 
-/// What a method needs, as `RpcAuthorization.ts` says. A method missing here is not offered.
-fn required_scope(method: &str) -> Option<&'static str> {
-    Some(match method {
-        "projects.listEntries"
-        | "projects.readFile"
-        | "review.getBranchCommits"
-        | "review.getDiffFileContents"
-        | "review.getDiffPreview" => "filesystem:read",
-        "subscribeAuthAccess" => "access:read",
-        "subscribeTerminalMetadata" | "terminal.observe" => "terminal:read",
-        "terminal.open" | "terminal.attach" | "terminal.write" | "terminal.resize"
-        | "terminal.clear" | "terminal.close" => "terminal:operate",
-        "preview.list" | "preview.reportProfiles" | "subscribePreviewEvents" => "preview:operate",
-        "orchestration.dispatchCommand" => "orchestration:operate",
-        "subscribeServerConfig"
-        | "subscribeServerLifecycle"
-        | "subscribeProjectClones"
-        | "subscribeVcsBranch"
-        | "subscribeVcsStatus"
-        | "subscribeHtmlPreviewTheme"
-        | "server.probe"
-        | "server.refreshProviders"
-        | "server.getHostResources"
-        | "server.getProviderRuntimeModeLimits"
-        | "server.reportClientActivity"
-        | "peerLinks.names"
-        | "orchestration.getOlderSettledThreads"
-        | "orchestration.getTurnItem"
-        | "orchestration.subscribePromptSuggestion"
-        | "orchestration.subscribeShell"
-        | "orchestration.subscribeThread" => "orchestration:read",
-        _ => return None,
-    })
-}
-
-async fn handle(
-    app: &App,
-    session: &Session,
-    method: &str,
-    payload: Value,
-    reply: &Reply,
-) -> Result<String, Value> {
-    let Some(scope) = required_scope(method) else {
-        return Err(defect("The Rust server does not do this yet."));
+async fn answer(app: App, session: Arc<Session>, frame: Frame, reply: Reply) {
+    let modules = app.modules.clone();
+    let call = Call {
+        app,
+        session,
+        payload: frame.payload,
+        reply: reply.clone(),
     };
-    if !session.allows(scope) {
-        return Err(failed(json!({
-            "_tag": "EnvironmentAuthorizationError",
-            "message": format!("The authenticated token is missing required scope: {scope}."),
-            "requiredScope": scope,
-            "requiredPermission": scope,
-        })));
-    }
-    run(app, session, method, payload, reply)
-        .await
-        .unwrap_or_else(|error| {
-            // The reason stays here: it can name files or repeat stored text.
-            eprintln!("{method} failed: {error}");
-            Err(defect("The Rust server could not answer this request."))
-        })
+    reply.exit(modules.run(&frame.tag, call).await).await;
 }
 
-type Outcome = Result<Result<String, Value>, Failure>;
-
-async fn run(app: &App, session: &Session, method: &str, payload: Value, reply: &Reply) -> Outcome {
-    let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
-    let answer = match method {
-        "orchestration.subscribeShell" => return subscribe_shell(app, &payload, reply).await,
-        "orchestration.subscribeThread" => return subscribe_thread(app, &payload, reply).await,
-        "orchestration.getTurnItem" => {
-            let (thread_id, item_id) = (text("threadId"), text("itemId"));
-            let item = app
-                .db
-                .read(move |connection| thread::turn_item(connection, &thread_id, &item_id))
-                .await?;
-            item.unwrap_or_else(|| "null".to_owned())
-        }
-        "orchestration.getOlderSettledThreads" => {
-            let sequence = app.db.read(thread::snapshot_sequence).await?;
-            json!({ "snapshotSequence": sequence, "threads": [], "counts": [] }).to_string()
-        }
-        "orchestration.dispatchCommand" => {
-            return Ok(Err(failed(json!({
-                "_tag": "OrchestrationV2DispatchCommandError",
-                "commandId": payload["commandId"],
-                "commandType": payload["type"],
-                "message": "The Rust server only reads. Use the normal server to change things.",
-            }))));
-        }
-        "subscribeServerConfig" => {
-            stream(
-                reply,
-                app.identity
-                    .server_config(session, app.now().await?)
-                    .to_string(),
-            )
-            .await
-        }
-        "subscribeServerLifecycle" => {
-            let events = app.identity.lifecycle(app.now().await?);
-            let events: Vec<_> = events
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(Value::to_string)
-                .collect();
-            stream(reply, events.join(",")).await
-        }
-        // Nothing here ever changes on this server, so each says so once and stays open.
-        "subscribeProjectClones" => stream(reply, "[]".into()).await,
-        "subscribePromptSuggestion" | "orchestration.subscribePromptSuggestion" => {
-            stream(reply, "null".into()).await
-        }
-        "subscribeHtmlPreviewTheme" => stream(reply, "true".into()).await,
-        "subscribeTerminalMetadata" => return Ok(app.terminals.follow_list(reply).await),
-        "terminal.open" | "terminal.attach" => {
-            let payload = with_worktree(app, payload).await?;
-            return app.terminals.handle(method, payload, reply).await;
-        }
-        "terminal.observe" | "terminal.write" | "terminal.resize" | "terminal.clear"
-        | "terminal.close" => return app.terminals.handle(method, payload, reply).await,
-        "subscribeVcsBranch" => stream(reply, files::branch(&text("cwd")).await.to_string()).await,
-        "subscribeVcsStatus" => return subscribe_status(app, &text("cwd"), &payload, reply).await,
-        "review.getBranchCommits" => return Ok(review::commits(&app.db, &payload).await),
-        "review.getDiffFileContents" => {
-            return Ok(review::contents(&app.db, &app.identity.data_dir, &payload).await);
-        }
-        "review.getDiffPreview" => {
-            return Ok(review::preview(&app.db, &payload, app.now().await?).await);
-        }
-        "subscribePreviewEvents" | "subscribeAuthAccess" => std::future::pending().await,
-        "preview.list" => r#"{"sessions":[],"serverEpoch":"rust","revision":0}"#.to_owned(),
-        "peerLinks.names" => r#"{"links":[]}"#.to_owned(),
-        "server.getProviderRuntimeModeLimits" => r#"{"limits":[]}"#.to_owned(),
-        "server.refreshProviders" => r#"{"providers":[]}"#.to_owned(),
-        "server.getHostResources" => files::host_resources().await?.to_string(),
-        "projects.listEntries" => {
-            return Ok(files::list_entries(&text("cwd"), &text("directoryPath")).await);
-        }
-        "projects.readFile" => {
-            let missing_is_fine = payload["allowMissing"] == true;
-            let data_dir = app.identity.data_dir.clone();
-            return Ok(files::read_file(
-                &data_dir,
-                &text("cwd"),
-                &text("relativePath"),
-                missing_is_fine,
-            )
-            .await);
-        }
-        _ => "null".to_owned(),
-    };
-    Ok(Ok(answer))
-}
-
-/// A terminal inside a thread's own worktree belongs to that worktree, whatever the client says.
-async fn with_worktree(app: &App, mut payload: Value) -> Result<Value, Failure> {
-    let thread = payload["threadId"].as_str().unwrap_or_default().to_owned();
-    let worktree = app
-        .db
-        .read(move |connection| thread::worktree(connection, &thread))
-        .await?;
-    if let Some(worktree) = worktree
-        && payload["cwd"]
-            .as_str()
-            .is_none_or(|cwd| Path::new(cwd).starts_with(&worktree))
-    {
-        payload["worktreePath"] = worktree.into();
+/// The methods of the server itself and of the thread list and threads.
+pub fn register(registry: &mut Registry) {
+    let read = "orchestration:read";
+    registry.method("orchestration.subscribeShell", read, |call| async move {
+        subscribe_shell(&call.app, &call.payload, &call.reply).await
+    });
+    registry.method("orchestration.subscribeThread", read, |call| async move {
+        subscribe_thread(&call.app, &call.payload, &call.reply).await
+    });
+    registry.method("orchestration.getTurnItem", read, |call| async move {
+        let (thread_id, item_id) = (call.text("threadId"), call.text("itemId"));
+        let item = call
+            .app
+            .db
+            .read(move |connection| thread::turn_item(connection, &thread_id, &item_id))
+            .await?;
+        Ok(Ok(item.unwrap_or_else(|| "null".to_owned())))
+    });
+    registry.method(
+        "orchestration.getOlderSettledThreads",
+        read,
+        |call| async move {
+            let sequence = call.app.db.read(thread::snapshot_sequence).await?;
+            let nothing = json!({ "snapshotSequence": sequence, "threads": [], "counts": [] });
+            Ok(Ok(nothing.to_string()))
+        },
+    );
+    registry.method("subscribeServerLifecycle", read, |call| async move {
+        let events = call.app.identity.lifecycle(crate::time::now());
+        let events: Vec<_> = events
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(Value::to_string)
+            .collect();
+        Ok(Ok(stream(&call.reply, events.join(",")).await))
+    });
+    // Nothing here ever changes on this server, so each says so once and stays open.
+    for (name, first) in [
+        ("subscribeProjectClones", "[]"),
+        ("orchestration.subscribePromptSuggestion", "null"),
+        ("subscribeHtmlPreviewTheme", "true"),
+    ] {
+        registry.method(name, read, move |call| async move {
+            Ok(Ok(stream(&call.reply, first.to_owned()).await))
+        });
     }
-    Ok(payload)
+    for (name, scope) in [
+        ("subscribePreviewEvents", read),
+        ("subscribeAuthAccess", "access:read"),
+    ] {
+        registry.method(name, scope, |_| std::future::pending());
+    }
+    for (name, scope, answer) in [
+        (
+            "preview.list",
+            read,
+            r#"{"sessions":[],"serverEpoch":"rust","revision":0}"#,
+        ),
+        ("preview.reportProfiles", "preview:operate", "null"),
+        ("peerLinks.names", read, r#"{"links":[]}"#),
+        (
+            "server.getProviderRuntimeModeLimits",
+            read,
+            r#"{"limits":[]}"#,
+        ),
+        ("server.probe", read, "null"),
+        ("server.reportClientActivity", read, "null"),
+    ] {
+        registry.method(
+            name,
+            scope,
+            move |_| async move { Ok(Ok(answer.to_owned())) },
+        );
+    }
 }
 
 /// Sends one value and holds the stream open until the client ends it.
-async fn stream(reply: &Reply, values: String) -> String {
+pub async fn stream(reply: &Reply, values: String) -> String {
     reply.chunk(&values).await;
     std::future::pending().await
-}
-
-/// Looks again every few seconds, but only while someone watches this project.
-async fn subscribe_status(app: &App, cwd: &str, payload: &Value, reply: &Reply) -> Outcome {
-    let mut last = Value::Null;
-    let mut tag = "snapshot";
-    loop {
-        let mut status = match review::status(&app.db, cwd).await {
-            Ok(status) => status,
-            Err(cause) if tag == "snapshot" => return Ok(Err(cause)),
-            // Git can fail for a moment while something else changes the repository.
-            Err(_) => last.clone(),
-        };
-        if status != last {
-            last = status.clone();
-            if payload["omitWorkingTreeFiles"] == true {
-                status["workingTree"]["files"] = json!([]);
-                status["workingTree"]["filesOmitted"] = true.into();
-            }
-            let mut event = json!({ "_tag": tag, "local": status });
-            if tag == "snapshot" {
-                event["remote"] = Value::Null;
-            }
-            if !reply.chunk(&event.to_string()).await {
-                return Ok(Ok("null".into()));
-            }
-            tag = "localUpdated";
-        }
-        tokio::time::sleep(STATUS_EVERY).await;
-    }
 }
 
 fn synchronized(app: &App, payload: &Value) -> String {
     if payload["requestCompletionMarker"] != true {
         return String::new();
     }
-    let id = &*app.identity.event_log_id;
+    let id = app.identity.runs.newest();
     if payload["eventLogId"] == id {
         r#",{"kind":"synchronized"}"#.to_owned()
     } else {
@@ -476,20 +355,20 @@ fn synchronized(app: &App, payload: &Value) -> String {
     }
 }
 
-/// A cursor holds only within the log it is from, and never past its end.
+/// The place to go on from, if this log really holds it.
 fn cursor(app: &App, payload: &Value) -> Option<i64> {
-    let same_log = payload["eventLogId"] == *app.identity.event_log_id;
+    let log = payload["eventLogId"].as_str();
     payload["afterSequence"]
         .as_i64()
-        .filter(|after| same_log && *after <= *app.live.borrow())
+        .filter(|after| app.identity.runs.holds(log, *after) && *after <= *app.db.events().borrow())
 }
 
 async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
-    let mut live = app.live.clone();
-    let log = app.identity.event_log_id.clone();
+    let mut live = app.db.events();
+    let runs = app.identity.runs.clone();
     let (mut last, first) = app
         .db
-        .read(move |connection| shell::snapshot(connection, &log))
+        .read(move |connection| shell::snapshot(connection, runs.newest()))
         .await?;
     if !reply.chunk(&(first + &synchronized(app, payload))).await {
         return Ok(Ok("null".to_owned()));
@@ -509,7 +388,7 @@ async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
 }
 
 async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome {
-    let mut live = app.live.clone();
+    let mut live = app.db.events();
     let thread_id: Arc<str> = payload["threadId"].as_str().unwrap_or_default().into();
     let bounded = payload["acceptBoundedSnapshot"] == true;
     let id = thread_id.clone();
@@ -564,13 +443,11 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
 #[cfg(test)]
 pub fn test_reply(connection: u64) -> (Reply, mpsc::Receiver<String>) {
     let (out, answers) = mpsc::channel(1);
-    let window = Window::of(1, Semaphore::MAX_PERMITS);
-    let id = "1".into();
     let reply = Reply {
         connection,
-        id,
+        id: "1".into(),
         out,
-        window,
+        window: Window::of(1, Semaphore::MAX_PERMITS),
     };
     (reply, answers)
 }

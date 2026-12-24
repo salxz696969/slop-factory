@@ -2,6 +2,7 @@
 //! original accepts and never more: whatever needs a check it cannot make is refused.
 
 use crate::db::{Db, Failure};
+use crate::time;
 use axum::http::{HeaderMap, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
@@ -10,7 +11,6 @@ use serde::Deserialize;
 use sha2::Sha256;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const COOKIE_PREFIX: &str = "t3_session";
 
@@ -48,10 +48,103 @@ struct Claims {
     plk: Option<serde_json::Value>,
 }
 
+/// What a normal client may do, and what the first one may, as in `packages/contracts`.
+const CLIENT_SCOPES: [&str; 16] = [
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "source-control:write",
+    "filesystem:read",
+    "filesystem:write",
+    "relay:read",
+    "access:read",
+    "access:write",
+    "relay:write",
+];
+const OWNER_SCOPE: &str = "relay:configure";
+/// No letters or digits that look alike.
+const CODE_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CODE_LENGTH: usize = 12;
+const CODE_LIFE_MS: i64 = 5 * 60 * 1000;
+const SESSION_LIFE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// The scopes older clients know, which answers list apart from the full `permissions`.
+pub fn legacy_scopes(scopes: &[String]) -> Vec<&String> {
+    let known = |scope: &str| {
+        matches!(
+            scope,
+            "orchestration:read"
+                | "orchestration:operate"
+                | "terminal:operate"
+                | "access:read"
+                | "access:write"
+                | "relay:read"
+                | "relay:write"
+        )
+    };
+    scopes.iter().filter(|scope| known(scope)).collect()
+}
+
+/// A refusal names the old scope that covers the missing one, for clients that know only those.
+pub fn scope_required(scope: &str) -> serde_json::Value {
+    let old = match scope {
+        "filesystem:read" | "diagnostics:read" => "orchestration:read",
+        "settings:write"
+        | "providers:manage"
+        | "environment:maintain"
+        | "preview:operate"
+        | "source-control:write"
+        | "filesystem:write" => "orchestration:operate",
+        "terminal:read" => "terminal:operate",
+        "relay:configure" => "relay:write",
+        other => other,
+    };
+    serde_json::json!({ "requiredScope": old, "requiredPermission": scope })
+}
+
 fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(f64::MAX, |elapsed| elapsed.as_millis() as f64)
+    time::now_ms() as f64
+}
+
+/// A code for one new browser, valid for five minutes. It gives every right the owner has.
+pub async fn pairing_code(db: &Db) -> Result<String, Failure> {
+    // 32 letters divide 256 evenly, so every letter is as likely as any other.
+    let code: String = time::random::<CODE_LENGTH>()
+        .iter()
+        .map(|byte| char::from(CODE_ALPHABET[usize::from(byte % 32)]))
+        .collect();
+    let scopes: Vec<_> = CLIENT_SCOPES.iter().chain([&OWNER_SCOPE]).collect();
+    let (stored, scopes) = (code.clone(), serde_json::to_string(&scopes)?);
+    db.write(move |transaction| {
+        let now = time::now_ms();
+        transaction.execute(
+            "INSERT INTO auth_pairing_links (id, credential, method, scopes, subject, label,
+               proof_key_thumbprint, requires_connect_approval, created_at, expires_at)
+             VALUES (?1, ?2, 'one-time-token', ?3, 'administrative-bootstrap', NULL, NULL, 0, ?4, ?5)",
+            [
+                &time::uuid(),
+                &stored,
+                &scopes,
+                &time::iso(now),
+                &time::iso(now + CODE_LIFE_MS),
+            ],
+        )?;
+        Ok(())
+    })
+    .await?;
+    Ok(code)
+}
+
+pub struct NewSession {
+    pub token: String,
+    pub scopes: Vec<String>,
+    pub expires_at: String,
 }
 
 impl Auth {
@@ -156,10 +249,135 @@ impl Auth {
         Ok(None)
     }
 
+    /// Trades a pairing code for a session. `None` when the code is unknown, used or too old.
+    pub async fn pair(
+        &self,
+        db: &Db,
+        headers: &HeaderMap,
+        code: &str,
+    ) -> Result<Option<NewSession>, Failure> {
+        if !self.origin_allowed(headers) {
+            return Ok(None);
+        }
+        // People type codes in groups, and in small letters.
+        let compact: String = code
+            .chars()
+            .filter(|letter| !letter.is_whitespace() && *letter != '-')
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let replaced = self.session(db, headers).await?.map(|session| session.id);
+        let agent = headers
+            .get(header::USER_AGENT)
+            .and_then(|agent| agent.to_str().ok())
+            .map(str::to_owned);
+        let key = self.key.clone();
+        db.write(move |transaction| {
+            let now = time::now_ms();
+            // Only links that need nothing this server cannot check: no device key, no approval.
+            let grant: Option<(String, String)> = transaction
+                .prepare_cached(
+                    "UPDATE auth_pairing_links SET consumed_at = ?1
+                     WHERE credential = ?2 AND revoked_at IS NULL AND consumed_at IS NULL
+                       AND expires_at > ?1 AND subject NOT LIKE 'mcp-approval:%'
+                       AND proof_key_thumbprint IS NULL AND requires_connect_approval = 0
+                     RETURNING scopes, subject",
+                )?
+                .query_row([&time::iso(now), &compact], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .optional()?;
+            let Some((scopes, subject)) = grant else {
+                return Ok(None);
+            };
+            let scopes: Vec<String> = serde_json::from_str(&scopes)?;
+            let (id, expires) = (time::uuid(), now + SESSION_LIFE_MS);
+            let claims = serde_json::json!({
+                "v": 1, "kind": "session", "sid": id, "sub": subject, "scopes": scopes,
+                "method": "browser-session-cookie", "iat": now, "exp": expires,
+            });
+            if let Some(replaced) = replaced {
+                transaction.execute(
+                    "UPDATE auth_sessions SET revoked_at = ?1 WHERE session_id = ?2 AND revoked_at IS NULL",
+                    [&time::iso(now), &replaced],
+                )?;
+            }
+            let (device, os, browser) = client(agent.as_deref().unwrap_or_default());
+            transaction.execute(
+                "INSERT INTO auth_sessions (session_id, subject, scopes, method, client_ip_address,
+                   client_user_agent, client_device_type, client_os, client_browser, issued_at, expires_at)
+                 VALUES (?1, ?2, ?3, 'browser-session-cookie', '127.0.0.1', ?4, ?5, ?6, ?7, ?8, ?9)",
+                rusqlite::params![
+                    id,
+                    subject,
+                    serde_json::to_string(&scopes)?,
+                    agent,
+                    device,
+                    os,
+                    browser,
+                    time::iso(now),
+                    time::iso(expires),
+                ],
+            )?;
+            Ok(Some(NewSession {
+                token: sign(&key, &claims.to_string())?,
+                scopes,
+                expires_at: time::iso(expires),
+            }))
+        })
+        .await
+    }
+
     /// Whether an open connection's session still holds: it can be revoked at any time.
     pub async fn still_active(&self, db: &Db, session: &Session) -> bool {
         matches!(active_row(db, session.id.clone()).await, Ok(Some((scopes, _))) if scopes == session.scopes)
     }
+}
+
+fn sign(key: &[u8], claims: &str) -> Result<String, Failure> {
+    let payload = URL_SAFE_NO_PAD.encode(claims);
+    let mut mac = Hmac::<Sha256>::new_from_slice(key)?;
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    Ok(format!("{payload}.{tag}"))
+}
+
+/// The kind of device, the system and the browser, for the list of signed-in devices.
+fn client(agent: &str) -> (&'static str, Option<&'static str>, Option<&'static str>) {
+    let agent = agent.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| agent.contains(word));
+    let device = if agent.is_empty() {
+        "unknown"
+    } else if has(&["bot", "crawler", "spider", "slurp", "curl", "wget"]) {
+        "bot"
+    } else if has(&["ipad", "tablet"]) {
+        "tablet"
+    } else if has(&["iphone", "mobile"]) {
+        "mobile"
+    } else {
+        "desktop"
+    };
+    let first = |names: &[(&[&str], &'static str)]| {
+        names
+            .iter()
+            .find(|(words, _)| has(words))
+            .map(|(_, name)| *name)
+    };
+    let os = first(&[
+        (&["iphone", "ipad", "ipod"], "iOS"),
+        (&["android"], "Android"),
+        (&["mac os x", "macintosh"], "macOS"),
+        (&["windows nt"], "Windows"),
+        (&["linux"], "Linux"),
+    ]);
+    let browser = first(&[
+        (&["edg/", "edge/", "edga/", "edgios/"], "Edge"),
+        (&["opr/", "opios/"], "Opera"),
+        (&["firefox/", "fxios/"], "Firefox"),
+        (&["electron/"], "Electron"),
+        (&["chrome/", "crios/", "chromium/"], "Chrome"),
+        (&["safari/"], "Safari"),
+    ]);
+    (device, os, browser)
 }
 
 async fn active_row(db: &Db, id: String) -> Result<Option<(Vec<String>, String)>, Failure> {
@@ -185,11 +403,7 @@ mod tests {
     use super::*;
 
     fn token(key: &[u8], claims: &str) -> String {
-        let payload = URL_SAFE_NO_PAD.encode(claims);
-        let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-        mac.update(payload.as_bytes());
-        let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-        format!("{payload}.{tag}")
+        sign(key, claims).unwrap()
     }
 
     fn claims(extra: &str, exp: f64) -> String {
