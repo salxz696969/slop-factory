@@ -20,7 +20,9 @@ Xvfb :77 -screen 0 1280x800x24 >/dev/null 2>&1 &
 screen=$!
 export DISPLAY=:77
 wineboot -i >/dev/null 2>&1
-wine "$1/Slop Factory.exe" "--data-dir=Z:$HOME/data" --port=14973 --no-sandbox --disable-gpu \
+# The compiled code names the files it came from, so give the app a neutral path.
+ln -s "$1" "$WINEPREFIX/dosdevices/s:"
+wine "S:/Slop Factory.exe" "--data-dir=Z:$HOME/data" --port=14973 --no-sandbox --disable-gpu \
   >"$HOME/app.log" 2>&1 </dev/null &
 # The server writes its part when it is ready, the window 15 seconds after its start.
 for _ in $(seq 60); do
