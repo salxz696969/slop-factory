@@ -50,6 +50,8 @@ mod tests {
             data_dir: variable("TRIAL_DATA").into(),
             port: variable("TRIAL_PORT").parse().unwrap(),
             trusted_origins: Vec::new(),
+            web_dir: None,
+            stop_with_input: false,
         };
         let server = tokio::spawn(crate::serve(options));
         while CREDENTIALS.get().is_none() {

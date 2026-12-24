@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod paths;
 mod preferences;
+mod previews;
 mod registry;
 mod review;
 mod rpc;
@@ -27,6 +28,7 @@ mod shortcuts;
 mod terminal;
 mod thread;
 mod time;
+mod web;
 mod wire;
 mod workspaces;
 
@@ -74,6 +76,7 @@ fn modules(
     data_dir: &Path,
 ) -> Result<(), Failure> {
     rpc::register(registry);
+    previews::register(registry);
     activity::register(registry);
     clients::register(registry);
     config::register(registry);
@@ -116,6 +119,8 @@ struct Options {
     data_dir: PathBuf,
     port: u16,
     trusted_origins: Vec<String>,
+    web_dir: Option<PathBuf>,
+    stop_with_input: bool,
 }
 
 enum Command {
@@ -133,7 +138,9 @@ Usage:
 Options:
   --data-dir <folder>    Where the data is kept. Default: .slop-factory-rust/userdata in your home folder
   --port <number>        Default: 13773
-  --web-origin <address> The address of the web app when another program serves it, such as http://127.0.0.1:5733";
+  --web-origin <address> The address of the web app when another program serves it, such as http://127.0.0.1:5733
+  --web-dir <folder>     Serve the built web app from this folder (apps/web/dist)
+  --stop-with-input yes  Stop when the input of this program is closed, for a program that starts it";
 
 fn command() -> Result<Command, Failure> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -151,6 +158,8 @@ fn command() -> Result<Command, Failure> {
     let mut data_dir = None;
     let mut port = 13773;
     let mut trusted_origins = Vec::new();
+    let mut web_dir = None;
+    let mut stop_with_input = false;
     let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
@@ -158,6 +167,8 @@ fn command() -> Result<Command, Failure> {
             "--data-dir" => data_dir = Some(PathBuf::from(value)),
             "--port" => port = value.parse().map_err(|_| USAGE)?,
             "--web-origin" => trusted_origins.push(value.trim_end_matches('/').to_owned()),
+            "--web-dir" => web_dir = Some(PathBuf::from(value)),
+            "--stop-with-input" => stop_with_input = value == "yes",
             _ => return Err(USAGE.into()),
         }
     }
@@ -172,6 +183,8 @@ fn command() -> Result<Command, Failure> {
         data_dir: home::check_allowed(&data_dir)?,
         port,
         trusted_origins,
+        web_dir,
+        stop_with_input,
     };
     match name.as_str() {
         "serve" => Ok(Command::Serve(options)),
@@ -329,9 +342,13 @@ async fn bounded(http: Http) -> Response {
     }
 }
 
+pub fn hash(content: impl AsRef<[u8]>) -> [u8; 32] {
+    Sha256::digest(content).into()
+}
+
 /// The tag leaves out the server's run, so the app keeps an unchanged thread after a restart.
 fn opened(body: &str, run: &str, request: &HeaderMap) -> Response {
-    let hash = assets::hex(&Sha256::digest(body));
+    let hash = assets::hex(&hash(body));
     let tag = format!("W/\"tbs-{}\"", &hash[..32]);
     let mut response = if serve::has(request, &tag) {
         StatusCode::NOT_MODIFIED.into_response()
@@ -419,10 +436,19 @@ async fn socket(
         .on_upgrade(move |socket| rpc::serve(app, session, socket, window, parts))
 }
 
-async fn missing(request: Request) -> Response {
+async fn missing(web_dir: Option<Arc<Path>>, request: Request) -> Response {
+    let path = request.uri().path();
     // The app sends its traces here. Nothing keeps them, so it need not try again.
-    if request.uri().path() == "/api/observability/v1/traces" {
+    if path == "/api/observability/v1/traces" {
         return StatusCode::NO_CONTENT.into_response();
+    }
+    let own = ["/api/", "/ws/", "/oauth/", "/.well-known/", "/mcp/"];
+    if let Some(folder) = web_dir
+        && !own
+            .iter()
+            .any(|start| format!("{path}/").starts_with(start))
+    {
+        return web::page(&folder, request.method(), path, request.headers()).await;
     }
     json_response(
         StatusCode::NOT_FOUND,
@@ -459,6 +485,17 @@ async fn stop_asked() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// The other end closes with the program that started this one, however that ends.
+async fn input_closed() {
+    let (done, closed) = tokio::sync::oneshot::channel::<()>();
+    // A thread of its own: the runtime would wait for a read that never returns.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        drop(done);
+    });
+    let _ = closed.await;
+}
+
 async fn serve(options: Options) -> Result<(), Failure> {
     home::make_private(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
@@ -493,17 +530,23 @@ async fn serve(options: Options) -> Result<(), Failure> {
     let looking = app.clone();
     tokio::spawn(async move { core::refresh_providers(&looking).await });
     let closing = app.clone();
+    let web_dir = options.web_dir.as_deref().map(Arc::from);
     let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
             get(history),
         )
         .route("/ws", get(socket))
-        .fallback(missing)
+        .fallback(move |request| missing(web_dir.clone(), request))
         .with_state(app);
     println!("Listening on http://{address}");
     axum::serve(Listener(listener), routes)
-        .with_graceful_shutdown(stop_asked())
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                () = stop_asked() => {}
+                () = input_closed(), if options.stop_with_input => {}
+            }
+        })
         .await?;
     core::stop(&closing).await?;
     closing.shared::<core::Core>().close().await;

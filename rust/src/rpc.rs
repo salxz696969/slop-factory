@@ -332,13 +332,7 @@ pub fn register(registry: &mut Registry) {
             Ok(Ok(stream(&call.reply, first.to_owned()).await))
         });
     }
-    registry.method("subscribePreviewEvents", read, |_| std::future::pending());
     for (name, scope, answer) in [
-        (
-            "preview.list",
-            read,
-            r#"{"sessions":[],"serverEpoch":"rust","revision":0}"#,
-        ),
         ("preview.reportProfiles", "preview:operate", "null"),
         ("peerLinks.names", read, r#"{"links":[]}"#),
         (
