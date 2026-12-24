@@ -330,6 +330,8 @@ export const make = Effect.gen(function* () {
             ? { label: m(msg("Close Window")), click: (_item, window) => window?.close() }
             : {
                 role: "quit",
+                // Ctrl+Q does nothing in the browser version, and here it would stop the server too.
+                registerAccelerator: false,
                 label:
                   environment.platform === "win32"
                     ? m(msg({ context: "File menu item, quits the app" })`Exit`)

@@ -8,15 +8,21 @@ import {
 import * as Schema from "effect/Schema";
 
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
+import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 
 const decodeIdeas = Schema.decodeUnknownPromise(Ideas);
 const decodeEvents = Schema.decodeUnknownPromise(ActivityEvents);
 
 /** Always the server on this computer, so nothing here can reach another machine. */
 export async function requestActivity(request: ActivityRequest): Promise<unknown> {
+  // Electron's page has another origin than the server, so it sends a token instead of the cookie.
+  const token = await readDesktopPrimaryBearerToken();
   const response = await fetch(resolvePrimaryEnvironmentHttpUrl(ACTIVITY_PATH), {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+    },
     body: JSON.stringify(request),
     // The last events are sent while the window closes.
     keepalive: request.op === "log",
