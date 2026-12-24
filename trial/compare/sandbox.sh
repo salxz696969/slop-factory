@@ -7,7 +7,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export SANDBOX_STANDINS=$here/../../rust/standins
 exec env -i PATH="$PATH" SANDBOX_STANDINS="$SANDBOX_STANDINS" COMPARE_ROOT="${COMPARE_ROOT:-}" \
-  COMPARE_WITH="${COMPARE_WITH:-}" ELECTRON_APP="${ELECTRON_APP:-}" \
+  COMPARE_WITH="${COMPARE_WITH:-}" COMPARE_WORKERS="${COMPARE_WORKERS:-}" ELECTRON_APP="${ELECTRON_APP:-}" \
   PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" LANG=C.UTF-8 \
   unshare --mount --net bash -c '
     python3 - <<P

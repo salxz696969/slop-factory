@@ -4,6 +4,7 @@ export default async ({ it, look, page, sleep, log, reload }) => {
   const settings = page.getByRole("dialog", { name: "Settings" });
   const name = settings.getByRole("textbox", { name: "Display name" });
   await page.getByRole("button", { name: "Settings" }).first().click();
+  await name.waitFor();
   await look("settings");
   await name.fill("My Codex");
   await page.keyboard.press("Tab");

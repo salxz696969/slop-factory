@@ -43,7 +43,8 @@ try {
   // Steps that only ask the servers would compare the same server twice.
   const useful = scripts.filter(([, script]) => second !== "el" || !script.options?.servers);
   const together = useful.filter(([, script]) => !script.options?.alone);
-  await Promise.all(second === "el" ? [work(together)] : [1, 2, 3].map(() => work(together)));
+  const workers = second === "el" ? 1 : Number(process.env.COMPARE_WORKERS || 3);
+  await Promise.all(Array.from({ length: workers }, () => work(together)));
   await work(useful.filter(([, script]) => script.options?.alone));
 } finally {
   await stage.close();
