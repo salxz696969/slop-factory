@@ -1,0 +1,426 @@
+//! What a call needs, as `RpcAuthorization.ts` decides it: a permission per method, and for some
+//! methods more of them depending on what the call asks for.
+
+use serde_json::Value;
+
+/// The permission each method needs, copied from `RPC_REQUIRED_SCOPES` in `RpcAuthorization.ts`.
+/// `bench/permissions.mjs` compares the two. Methods that this server lacks are listed as well.
+pub const METHODS: &[(&str, &[&str])] = &[
+    ("access:read", &["peerLinks.list", "subscribeAuthAccess"]),
+    (
+        "access:write",
+        &[
+            "guestShare.create",
+            "peerLinks.answerRequest",
+            "peerLinks.link",
+            "peerLinks.pairClient",
+            "peerLinks.pairLink",
+            "peerLinks.unlink",
+        ],
+    ),
+    (
+        "diagnostics:read",
+        &[
+            "server.getProcessDiagnostics",
+            "server.getProcessResourceHistory",
+            "server.getResourceTelemetryHistory",
+            "server.getTraceDiagnostics",
+            "server.getUsageSummary",
+            "server.refreshUsageRates",
+            "server.retryResourceTelemetry",
+            "subscribeResourceTelemetry",
+        ],
+    ),
+    (
+        "environment:maintain",
+        &[
+            "server.commitDesktopUpdate",
+            "server.reclaimDatabaseSpace",
+            "server.signalProcess",
+            "server.updateServer",
+            "server.updateServerWithProgress",
+        ],
+    ),
+    (
+        "filesystem:read",
+        &[
+            "filesystem.browse",
+            "filesystem.getMetadata",
+            "projects.listEntries",
+            "projects.listIgnoredFiles",
+            "projects.readFile",
+            "projects.searchContents",
+            "projects.searchEntries",
+            "review.getBranchCommits",
+            "review.getDiffFileContents",
+            "review.getDiffPreview",
+            "workflows.getDefinition",
+            "workspace.layoutCommands",
+            "workspace.listFolders",
+            "workspace.scanFolders",
+            "workspace.taskFolder",
+        ],
+    ),
+    ("filesystem:write", &["projects.writeFile"]),
+    (
+        "orchestration:operate",
+        &[
+            "agentFeedback.answerRequest",
+            "agentSessions.import",
+            "assets.persistChatAttachments",
+            "attachments.createUploadUrl",
+            "attachments.delete",
+            "device.action",
+            "device.close",
+            "device.open",
+            "device.shutdown",
+            "homeWidgets.applyEdits",
+            "homeWidgets.delete",
+            "mcpApps.callTool",
+            "mcpApps.updateModelContext",
+            "orchestration.dispatchCommand",
+            "orchestration.forceStopThread",
+            "orchestration.launchThread",
+            "orchestration.stopWorkflow",
+            "projects.createFromThread",
+            "projects.createNew",
+            "projects.ensureScratch",
+            "projects.mutate",
+            "provider.uploadFeedback",
+            "pullRequests.generateReviewGuide",
+            "scheduledTasks.delete",
+            "scheduledTasks.getWebhookDelivery",
+            "scheduledTasks.listWebhookDeliveries",
+            "scheduledTasks.rotateWebhookToken",
+            "scheduledTasks.runNow",
+            "scheduledTasks.setEnabled",
+            "scheduledTasks.upsert",
+            "secrets.answerRequest",
+            "secrets.storePasted",
+            "server.deleteAcpRegistrySession",
+            "server.importAcpRegistrySession",
+            "server.prepareTriage",
+            "shell.openInEditor",
+            "threadHandoff.adopt",
+            "threadHandoff.cancel",
+            "threadHandoff.start",
+            "threads.moveWorkspace",
+            "workflows.answer",
+            "workflows.cancel",
+            "workflows.resume",
+            "worktreeSetup.cancel",
+        ],
+    ),
+    (
+        "orchestration:read",
+        &[
+            "agentSessions.scan",
+            "assets.createUrl",
+            "device.detail",
+            "device.list",
+            "git.resolvePullRequest",
+            "homeWidgets.subscribe",
+            "issueTrackers.list",
+            "issues.candidates",
+            "issues.comments",
+            "issues.detail",
+            "issues.linkedThreads",
+            "issues.list",
+            "issues.summaries",
+            "issues.templates",
+            "mcpApps.readResource",
+            "mcpApps.toolInfo",
+            "mcpGateway.serverIcons",
+            "mcpGateway.servers",
+            "orchestration.getArchivedShellSnapshot",
+            "orchestration.getFullThreadDiff",
+            "orchestration.getNativeChildWork",
+            "orchestration.getOlderSettledThreads",
+            "orchestration.getThreadFamily",
+            "orchestration.getThreadLinkMetadata",
+            "orchestration.getThreadProjection",
+            "orchestration.getThreadTitles",
+            "orchestration.getTurnDiff",
+            "orchestration.getTurnItem",
+            "orchestration.getWorkflowScript",
+            "orchestration.getWorktreeThreadIds",
+            "orchestration.searchThread",
+            "orchestration.searchThreadStream",
+            "orchestration.searchThreads",
+            "orchestration.subscribeCommandOutput",
+            "orchestration.subscribePromptSuggestion",
+            "orchestration.subscribeShell",
+            "orchestration.subscribeThread",
+            "peerLinks.names",
+            "peerLinks.subscribeThread",
+            "peerLinks.threadHistoryPage",
+            "peerLinks.threadItem",
+            "preview.list",
+            "provider.install.subscribe",
+            "pullRequests.activity",
+            "pullRequests.artifacts",
+            "pullRequests.changeBreakdown",
+            "pullRequests.checks",
+            "pullRequests.detail",
+            "pullRequests.diffFileContents",
+            "pullRequests.filesViewed",
+            "pullRequests.filterOptions",
+            "pullRequests.invalidate",
+            "pullRequests.labelCandidates",
+            "pullRequests.linkedThreads",
+            "pullRequests.list",
+            "pullRequests.listStats",
+            "pullRequests.preview",
+            "pullRequests.reportState",
+            "pullRequests.reviewGuide",
+            "pullRequests.reviewerCandidates",
+            "pullRequests.routing",
+            "pullRequests.routingIdentity",
+            "pullRequests.stack",
+            "pullRequests.subscribeLinkedThreadRefreshes",
+            "pullRequests.subscribeRefreshes",
+            "pullRequests.summary",
+            "pullRequests.threadComments",
+            "scheduledTasks.subscribe",
+            "server.discoverSourceControl",
+            "server.getConfig",
+            "server.getDatabaseStorage",
+            "server.getHostResources",
+            "server.getNpmRelease",
+            "server.getProviderRuntimeModeLimits",
+            "server.getSettings",
+            "server.getStorageCleanupReport",
+            "server.listAcpRegistryProviders",
+            "server.listAcpRegistrySessions",
+            "server.probe",
+            "server.refreshProviders",
+            "server.reportClientActivity",
+            "server.reportClientError",
+            "server.searchAcpRegistry",
+            "sourceControl.appAccess",
+            "sourceControl.lookupRepository",
+            "sourceControl.publishHost",
+            "sourceControl.starred",
+            "subscribeDeviceState",
+            "subscribeDiscoveredLocalServers",
+            "subscribeHtmlPreviewTheme",
+            "subscribePreviewEvents",
+            "subscribeProjectClones",
+            "subscribeServerConfig",
+            "subscribeServerLifecycle",
+            "subscribeVcsBranch",
+            "subscribeVcsStatus",
+            "subscribeWorktreeSetup",
+            "threadHandoff.options",
+            "tools.list",
+            "vcs.listRefs",
+            "vcs.refreshBranch",
+            "vcs.refreshStatus",
+            "workflows.about",
+            "workflows.counts",
+            "workflows.get",
+            "workflows.subscribe",
+        ],
+    ),
+    (
+        "preview:operate",
+        &[
+            "preview.adjust",
+            "preview.clearProfile",
+            "preview.close",
+            "preview.open",
+            "preview.reportProfiles",
+            "preview.reportStatus",
+            "preview.resize",
+        ],
+    ),
+    (
+        "providers:manage",
+        &[
+            "mcpGateway.signIn.complete",
+            "mcpGateway.signIn.start",
+            "mcpGateway.signOut",
+            "provider.auth.cancel",
+            "provider.auth.complete",
+            "provider.auth.logout",
+            "provider.auth.removeMethod",
+            "provider.auth.respond",
+            "provider.auth.start",
+            "provider.auth.subscribe",
+            "provider.chatgpt.handoff.subscribe",
+            "provider.chatgpt.import-profile",
+            "provider.chatgpt.reconnect-profile",
+            "provider.consumeResetCredit",
+            "provider.install.cancel",
+            "provider.install.remove",
+            "provider.install.start",
+            "provider.mcpSignIn.complete",
+            "provider.mcpSignIn.start",
+            "server.acceptAcpRegistryUrlAuth",
+            "server.disableAcpRegistryProvider",
+            "server.logoutAcpRegistry",
+            "server.prepareAcpRegistryAgent",
+            "server.setAcpRegistryProvider",
+            "server.uninstallAcpRegistryManagedBinary",
+            "server.updateProvider",
+            "tools.agentMcpServers",
+        ],
+    ),
+    ("relay:read", &["cloud.getRelayClientStatus"]),
+    ("relay:write", &["cloud.installRelayClient"]),
+    (
+        "settings:write",
+        &[
+            "device.configure",
+            "device.easAccount",
+            "device.simlockIdentity",
+            "device.testHost",
+            "issueTrackers.bindProject",
+            "issueTrackers.connect",
+            "server.checkOtlpEndpoint",
+            "server.checkSecretSource",
+            "server.listTextGeneratorModels",
+            "server.removeKeybinding",
+            "server.runStorageCleanup",
+            "server.setTelemetryTier",
+            "server.updateSettings",
+            "server.upsertKeybinding",
+            "sourceControl.signInCancel",
+            "sourceControl.signInStart",
+            "sourceControl.signInWait",
+        ],
+    ),
+    (
+        "source-control:write",
+        &[
+            "git.preparePullRequestThread",
+            "git.runStackedAction",
+            "issues.comment",
+            "issues.create",
+            "issues.react",
+            "issues.setState",
+            "issues.update",
+            "projectClone.cancel",
+            "projectClone.retry",
+            "projectClone.start",
+            "pullRequests.comment",
+            "pullRequests.replyToThread",
+            "pullRequests.requestReviewers",
+            "pullRequests.runAction",
+            "pullRequests.setFilesViewed",
+            "pullRequests.setLabels",
+            "pullRequests.setReaction",
+            "pullRequests.setThreadResolution",
+            "pullRequests.submitReview",
+            "pullRequests.update",
+            "pullRequests.updateComment",
+            "sourceControl.cloneRepository",
+            "sourceControl.publishRepository",
+            "sourceControl.star",
+            "vcs.createRef",
+            "vcs.createWorktree",
+            "vcs.init",
+            "vcs.pull",
+            "vcs.removeWorktree",
+            "vcs.switchRef",
+            "workspace.addTaskFolderRepository",
+        ],
+    ),
+    (
+        "terminal:operate",
+        &[
+            "preview.stopLocalServer",
+            "terminal.attach",
+            "terminal.clear",
+            "terminal.close",
+            "terminal.open",
+            "terminal.resize",
+            "terminal.write",
+            "workflows.deleteDefinition",
+            "workflows.saveDefinition",
+            "workspace.approveLayoutCommands",
+        ],
+    ),
+    (
+        "terminal:read",
+        &["subscribeTerminalMetadata", "terminal.observe"],
+    ),
+];
+
+pub fn of_method(method: &str) -> Option<&'static str> {
+    METHODS
+        .iter()
+        .find(|(_, methods)| methods.contains(&method))
+        .map(|(scope, _)| *scope)
+}
+
+/// Every permission a call needs, given the one its method needs.
+pub fn of_call(method: &str, scope: &'static str, payload: &Value) -> Vec<&'static str> {
+    let mut scopes = vec![scope];
+    let for_thread = payload.get("threadId").is_some_and(|id| !id.is_null());
+    match method {
+        "git.preparePullRequestThread" if for_thread && payload["mode"] == "worktree" => {
+            scopes.push("orchestration:operate");
+        }
+        "git.runStackedAction"
+            if for_thread
+                && matches!(
+                    payload["action"].as_str(),
+                    Some("create_pr" | "commit_push_pr")
+                ) =>
+        {
+            scopes.push("orchestration:read");
+        }
+        // A reference makes the server read a secret that the caller names.
+        "secrets.answerRequest" if payload["answer"]["type"] == "reference" => {
+            scopes.push("providers:manage");
+        }
+        "secrets.storePasted" if payload.get("reference").is_some() => {
+            scopes.push("providers:manage");
+        }
+        "server.checkSecretSource" => scopes.push("providers:manage"),
+        _ => {}
+    }
+    scopes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn needed(method: &str, payload: Value) -> Vec<&'static str> {
+        of_call(method, of_method(method).unwrap(), &payload)
+    }
+
+    #[test]
+    fn a_call_can_need_more_than_its_method() {
+        let git = |payload| needed("git.runStackedAction", payload);
+        let write = "source-control:write";
+        assert_eq!(git(json!({ "action": "commit", "threadId": "t" })), [write]);
+        assert_eq!(git(json!({ "action": "create_pr" })), [write]);
+        for action in ["create_pr", "commit_push_pr"] {
+            let asked = json!({ "action": action, "threadId": "t" });
+            assert_eq!(git(asked), [write, "orchestration:read"]);
+        }
+        let answer = |kind| {
+            let payload = json!({ "answer": { "type": kind } });
+            needed("secrets.answerRequest", payload)
+        };
+        assert_eq!(answer("values"), ["orchestration:operate"]);
+        assert_eq!(
+            answer("reference"),
+            ["orchestration:operate", "providers:manage"]
+        );
+        assert_eq!(of_method("made.up"), None);
+    }
+
+    #[test]
+    fn every_method_is_listed_once() {
+        let mut all: Vec<_> = METHODS.iter().flat_map(|(_, methods)| *methods).collect();
+        let count = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!((all.len(), count), (283, 283));
+    }
+}

@@ -1,51 +1,93 @@
-//! A read-only server for the Slop Factory web app, written to compare with the original.
+//! The Slop Factory server in Rust, written to compare with the original in `apps/server`.
 
+mod assets;
+mod attachments;
 mod auth;
+mod branches;
 mod config;
+mod core;
 mod db;
+mod extra;
 mod files;
-mod live;
+mod home;
+mod media;
+mod paths;
+mod registry;
 mod review;
 mod rpc;
+mod search;
+mod settings;
 mod shell;
+mod terminal;
 mod thread;
+mod time;
 mod wire;
+mod workspaces;
 
 use auth::{Auth, Session};
-use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, Request, State, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use config::{Identity, ORCHESTRATION_PROTOCOL};
+use axum::routing::{MethodFilter, get};
+use config::{Config, ConfigParts, Identity, ORCHESTRATION_PROTOCOL};
 use db::{Db, Failure};
-use serde_json::json;
+use registry::{Http, Modules, Registry};
+use serde_json::{Value, json};
+use settings::Settings;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
-use tokio::sync::watch;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+/// Everything a module can reach. Cloning it is cheap.
 #[derive(Clone)]
 pub struct App {
     pub db: Db,
     pub auth: Auth,
     pub identity: Identity,
-    pub live: watch::Receiver<i64>,
+    pub settings: Settings,
+    pub config: Config,
+    pub modules: Modules,
 }
 
 impl App {
-    /// The time as the client reads it, from SQLite, which this server has anyway.
-    pub async fn now(&self) -> Result<String, Failure> {
-        self.db
-            .read(|connection| {
-                Ok(connection.query_row(
-                    "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-                    [],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
+    /// The state a module put in the registry with `share`.
+    pub fn shared<T: Send + Sync + 'static>(&self) -> Arc<T> {
+        self.modules.shared()
     }
+}
+
+/// Every module adds its methods, routes and state here, in one line each.
+fn modules(
+    registry: &mut Registry,
+    config: &mut ConfigParts,
+    data_dir: &Path,
+) -> Result<(), Failure> {
+    rpc::register(registry);
+    config::register(registry);
+    files::register(registry);
+    search::register(registry);
+    review::register(registry);
+    branches::register(registry);
+    extra::register(registry);
+    register(registry);
+    terminal::register(registry, data_dir)?;
+    assets::register(registry, data_dir)?;
+    attachments::register(registry);
+    core::register(registry, config);
+    Ok(())
+}
+
+fn register(registry: &mut Registry) {
+    registry.route(
+        MethodFilter::GET,
+        "/.well-known/t3/environment",
+        None,
+        environment,
+    );
+    registry.route(MethodFilter::GET, "/api/auth/session", None, session);
+    registry.route(MethodFilter::POST, "/api/auth/browser-session", None, pair);
 }
 
 struct Options {
@@ -54,34 +96,81 @@ struct Options {
     trusted_origins: Vec<String>,
 }
 
-const USAGE: &str = "Usage: slop-factory-server --data-dir <folder with statev2.sqlite> [--port 13773] [--web-origin http://127.0.0.1:5733]";
+enum Command {
+    Serve(Options),
+    Pair(Options),
+    Import { from: PathBuf, to: PathBuf },
+}
 
-fn options() -> Result<Options, Failure> {
+const USAGE: &str = "\
+Usage:
+  slop-factory-server [serve] [options]   Start the server and print a pairing link
+  slop-factory-server pair [options]      Print a new pairing link for a server that is running
+  slop-factory-server import <from> <to>  Copy a data folder; the original is only read
+
+Options:
+  --data-dir <folder>    Where the data is kept. Default: .slop-factory-rust/userdata in your home folder
+  --port <number>        Default: 13773
+  --web-origin <address> The address of the web app when another program serves it, such as http://127.0.0.1:5733";
+
+fn command() -> Result<Command, Failure> {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    let name = match arguments.first() {
+        Some(first) if !first.starts_with("--") => arguments.remove(0),
+        _ => "serve".to_owned(),
+    };
+    if name == "import" {
+        let [from, to] = <[String; 2]>::try_from(arguments).map_err(|_| USAGE)?;
+        return Ok(Command::Import {
+            from: from.into(),
+            to: to.into(),
+        });
+    }
     let mut data_dir = None;
     let mut port = 13773;
     let mut trusted_origins = Vec::new();
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
         match name.as_str() {
             "--data-dir" => data_dir = Some(PathBuf::from(value)),
-            "--port" => port = value.parse()?,
-            "--web-origin" => trusted_origins.push(value),
+            "--port" => port = value.parse().map_err(|_| USAGE)?,
+            "--web-origin" => trusted_origins.push(value.trim_end_matches('/').to_owned()),
             _ => return Err(USAGE.into()),
         }
     }
-    Ok(Options {
-        data_dir: data_dir.ok_or(USAGE)?,
+    let data_dir = match data_dir {
+        Some(folder) => folder,
+        None => std::env::home_dir()
+            .ok_or("No home folder was found, so name a folder with --data-dir.")?
+            .join(".slop-factory-rust")
+            .join("userdata"),
+    };
+    let options = Options {
+        data_dir: home::check_allowed(&data_dir)?,
         port,
         trusted_origins,
-    })
+    };
+    match name.as_str() {
+        "serve" => Ok(Command::Serve(options)),
+        "pair" => Ok(Command::Pair(options)),
+        _ => Err(USAGE.into()),
+    }
 }
 
-fn json_response(status: StatusCode, body: String) -> Response {
+async fn print_pairing_link(db: &Db, options: &Options) -> Result<(), Failure> {
+    let code = auth::pairing_code(db).await?;
+    let own = format!("http://127.0.0.1:{}", options.port);
+    let origin = options.trusted_origins.first().unwrap_or(&own);
+    println!("pairingUrl: {origin}/pair#token={code}");
+    Ok(())
+}
+
+pub fn json_response(status: StatusCode, body: String) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
-fn unauthorized() -> Response {
+pub fn unauthorized() -> Response {
     json_response(
         StatusCode::UNAUTHORIZED,
         json!({ "_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": "invalid_credential", "traceId": "" })
@@ -89,7 +178,7 @@ fn unauthorized() -> Response {
     )
 }
 
-fn broken(error: Failure) -> Response {
+pub fn broken(error: Failure) -> Response {
     eprintln!("request failed: {error}");
     json_response(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -98,7 +187,7 @@ fn broken(error: Failure) -> Response {
     )
 }
 
-async fn sign_in(app: &App, headers: &HeaderMap) -> Result<Session, Response> {
+pub async fn sign_in(app: &App, headers: &HeaderMap) -> Result<Session, Response> {
     match app.auth.session(&app.db, headers).await {
         Ok(Some(session)) => Ok(session),
         Ok(None) => Err(unauthorized()),
@@ -106,18 +195,74 @@ async fn sign_in(app: &App, headers: &HeaderMap) -> Result<Session, Response> {
     }
 }
 
-async fn environment(State(app): State<App>) -> Response {
-    json_response(StatusCode::OK, app.identity.environment().to_string())
+pub fn scope_missing(scope: &str) -> Response {
+    let mut body = auth::scope_required(scope);
+    body["_tag"] = "EnvironmentScopeRequiredError".into();
+    body["code"] = "insufficient_scope".into();
+    body["traceId"] = "".into();
+    json_response(StatusCode::FORBIDDEN, body.to_string())
 }
 
-async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
-    match app.auth.session(&app.db, &headers).await {
+/// The body of a request as JSON, up to a size.
+pub async fn read_json(request: Request<Body>, limit: usize) -> Option<Value> {
+    let body = axum::body::to_bytes(request.into_body(), limit)
+        .await
+        .ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+async fn environment(http: Http) -> Response {
+    json_response(StatusCode::OK, http.app.identity.environment().to_string())
+}
+
+async fn session(http: Http) -> Response {
+    let app = http.app;
+    match app.auth.session(&app.db, http.request.headers()).await {
         Ok(session) => json_response(
             StatusCode::OK,
             app.identity.session_state(session.as_ref()).to_string(),
         ),
         Err(error) => broken(error),
     }
+}
+
+/// Signs a browser in with the code of a pairing link.
+async fn pair(http: Http) -> Response {
+    let (app, headers) = (http.app, http.request.headers().clone());
+    let body = read_json(http.request, 4096).await.unwrap_or_default();
+    let Some(code) = body["credential"].as_str() else {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": "invalid_request", "traceId": "" }).to_string(),
+        );
+    };
+    let session = match app.auth.pair(&app.db, &headers, code).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return unauthorized(),
+        Err(error) => return broken(error),
+    };
+    let cookie = format!(
+        "{}={}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax",
+        app.identity.cookie_name(),
+        session.token
+    );
+    let mut response = json_response(
+        StatusCode::OK,
+        json!({
+            "authenticated": true,
+            "scopes": auth::legacy_scopes(&session.scopes),
+            "permissions": session.scopes,
+            "sessionMethod": "browser-session-cookie",
+            "expiresAt": session.expires_at,
+        })
+        .to_string(),
+    );
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(cookie) = cookie.parse() {
+        headers.insert(header::SET_COOKIE, cookie);
+    }
+    response
 }
 
 async fn history(
@@ -131,10 +276,7 @@ async fn history(
         Err(response) => return response,
     };
     if !session.allows("orchestration:read") {
-        return json_response(
-            StatusCode::FORBIDDEN,
-            json!({ "code": "insufficient_scope" }).to_string(),
-        );
+        return scope_missing("orchestration:read");
     }
     let cursor = query.get("cursor").cloned().unwrap_or_default();
     let page = app
@@ -193,18 +335,48 @@ async fn missing(request: Request) -> Response {
     )
 }
 
-async fn start() -> Result<(), Failure> {
-    let options = options()?;
+async fn stop_asked() {
+    #[cfg(unix)]
+    if let Ok(mut end) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = end.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn serve(options: Options) -> Result<(), Failure> {
+    std::fs::create_dir_all(&options.data_dir)?;
+    // Before anything is read or made, so two servers never share a folder.
+    let _lock = home::lock(&options.data_dir)?;
+    home::prepare(&options.data_dir)?;
+    // Only this computer can connect, whatever the options say.
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), options.port);
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .map_err(|error| format!("Port {} cannot be used: {error}", options.port))?;
+
+    let (mut registry, mut parts) = (Registry::default(), ConfigParts::default());
+    modules(&mut registry, &mut parts, &options.data_dir)?;
+    let (modules, routes) = registry.finish();
     let db = Db::open(&options.data_dir)?;
     let app = App {
-        auth: Auth::load(&options.data_dir, options.trusted_origins)?,
+        auth: Auth::load(&options.data_dir, options.trusted_origins.clone())?,
         identity: Identity::load(&db, &options.data_dir, options.port).await?,
-        live: live::follow(&db)?,
+        settings: Settings::open(&options.data_dir),
+        config: parts.finish(),
+        modules,
         db,
     };
-    let routes = Router::new()
-        .route("/.well-known/t3/environment", get(environment))
-        .route("/api/auth/session", get(session))
+    print_pairing_link(&app.db, &options).await?;
+    let terminals = app.shared::<terminal::Terminals>();
+    core::recover(&app).await?;
+    let looking = app.clone();
+    tokio::spawn(async move { core::refresh_providers(&looking).await });
+    let closing = app.clone();
+    let routes = routes
         .route(
             "/api/orchestration/threads/{thread_id}/history",
             get(history),
@@ -212,16 +384,22 @@ async fn start() -> Result<(), Failure> {
         .route("/ws", get(socket))
         .fallback(missing)
         .with_state(app);
-    // Only this computer can connect, whatever the options say.
-    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), options.port);
-    let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Listening on http://{address}");
     axum::serve(listener, routes)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_asked())
         .await?;
+    core::stop(&closing).await?;
+    closing.shared::<core::Core>().close().await;
+    tokio::task::spawn_blocking(move || terminals.stop_all()).await?;
     Ok(())
+}
+
+async fn start() -> Result<(), Failure> {
+    match command()? {
+        Command::Serve(options) => serve(options).await,
+        Command::Pair(options) => print_pairing_link(&Db::open(&options.data_dir)?, &options).await,
+        Command::Import { from, to } => home::import(&from, &to),
+    }
 }
 
 #[tokio::main]
@@ -232,5 +410,18 @@ async fn main() -> std::process::ExitCode {
             eprintln!("{error}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn no_two_modules_answer_the_same_question() {
+        let (mut registry, mut config) = Default::default();
+        let folder = std::env::temp_dir().join(format!("slop-modules-{}", crate::time::uuid()));
+        std::fs::create_dir(&folder).unwrap();
+        // It panics on a name that is taken.
+        super::modules(&mut registry, &mut config, &folder).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

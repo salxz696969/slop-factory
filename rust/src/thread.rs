@@ -570,6 +570,28 @@ fn handoffs(
     Ok(out)
 }
 
+/// Some parts of a thread, which the app asks for when it lacks them. The others come empty.
+pub fn parts(
+    connection: &Connection,
+    thread_id: &str,
+    wanted: &[&str],
+) -> Result<Option<String>, Failure> {
+    let Some((_, item)) = snapshot(connection, thread_id, true)? else {
+        return Ok(None);
+    };
+    let whole: serde_json::Value = serde_json::from_str(&item)?;
+    let mut out = whole["projection"].clone();
+    for (name, value) in out.as_object_mut().into_iter().flatten() {
+        let kept =
+            matches!(name.as_str(), "thread" | "updatedAt") || wanted.contains(&name.as_str());
+        if value.is_array() && !kept {
+            *value = serde_json::json!([]);
+        }
+    }
+    out["visibleTurnItems"] = serde_json::json!([]);
+    Ok(Some(out.to_string()))
+}
+
 /// The first message of a thread subscription. `None` when there is no such thread.
 pub fn snapshot(
     connection: &Connection,
@@ -697,6 +719,18 @@ pub fn turn_item(
         )?
         .query_row([thread_id, item_id], |row| row.get(0))
         .optional()?)
+}
+
+/// The worktree a thread works in, when it has one of its own.
+pub fn worktree(connection: &Connection, thread_id: &str) -> Result<Option<String>, Failure> {
+    let path: Option<Option<String>> = connection
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.worktreePath')
+             FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))
+        .optional()?;
+    Ok(path.flatten())
 }
 
 /// The thread's events after a sequence, as the client's stream items, with the last sequence.
