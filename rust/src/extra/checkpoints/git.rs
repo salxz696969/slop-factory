@@ -38,16 +38,6 @@ pub const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "t3code@users.noreply.github.com"),
 ];
 
-/// Variables that would point Git at another repository, as a hook sets them.
-const SELECTORS: [&str; 6] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
-
 pub struct Git<'a> {
     cwd: &'a Path,
     args: Vec<OsString>,
@@ -112,10 +102,6 @@ impl<'a> Git<'a> {
 
     fn command(&self) -> Command {
         let mut command = crate::files::git(self.cwd);
-        process::own_group(&mut command);
-        for name in SELECTORS {
-            command.env_remove(name);
-        }
         command
             // A folder in a project can pose as a repository whose settings start programs.
             .args(["-c", "safe.bareRepository=explicit"])

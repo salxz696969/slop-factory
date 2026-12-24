@@ -38,7 +38,7 @@ impl Lab {
     }
 
     fn ask(&self, resource: Value) -> Result<Claim, String> {
-        let kind = resource["_tag"].as_str().unwrap().to_owned();
+        let kind = kind_of(&resource).to_owned();
         let root = text(&self.base.join("project"));
         let grant = Grant {
             data_dir: &self.base.join("data"),
@@ -147,6 +147,27 @@ fn shows_files_of_the_project_and_not_the_servers_own() {
 }
 
 #[test]
+fn a_file_always_needs_the_permission_for_files() {
+    let lab = Lab::new();
+    let path = text(&lab.base.join("else/c.png"));
+    for kind in ["workspace-file", "media-file", "draft-workspace-file"] {
+        for tag in [
+            kind.to_owned(),
+            format!("{kind} "),
+            format!("\t{kind}"),
+            kind.to_uppercase(),
+        ] {
+            let resource = json!({ "_tag": tag, "path": path, "disposition": "attachment" });
+            let shown = lab.ask(resource.clone()).is_ok();
+            assert!(
+                !shown || scope_of(&resource) == "filesystem:read",
+                "{tag:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_page_loads_only_what_is_beside_and_below_it() {
     let lab = Lab::new();
     let page = lab.file("workspace-file", "web/index.html").unwrap();
@@ -168,6 +189,12 @@ fn a_page_loads_only_what_is_beside_and_below_it() {
     let root = text(&lab.base.join("project"));
     let first = lab.pages.revision(&root, "web/index.html");
     assert_eq!(first, lab.pages.revision(&root, "web/index.html"));
+    // Nor is a file outside the project looked at, whatever the page asks for.
+    let outside = lab.base.join("else/c.png");
+    for named in [text(&outside), "web/../../else/c.png".into()] {
+        lab.pages.asked(&root, "web/index.html", &named);
+    }
+    std::fs::write(&outside, "changed").unwrap();
     std::fs::write(lab.base.join("project/a.png"), "elsewhere").unwrap();
     assert_eq!(first, lab.pages.revision(&root, "web/index.html"));
     std::fs::write(

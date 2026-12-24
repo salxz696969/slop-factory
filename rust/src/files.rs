@@ -3,6 +3,7 @@
 //! project.
 
 use crate::db::Failure;
+use crate::extra::process::{self, Finished, Limits};
 use crate::paths::{self, inside, is_internal, is_network, real};
 use crate::registry::Registry;
 use crate::rpc::failed;
@@ -13,12 +14,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_COMPARED: u64 = 10 * 1024 * 1024;
 const MAX_IGNORED: usize = 200;
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
 /// Names sent to Git at once.
 const PART: usize = 1000;
 const BOM: &str = "\u{feff}";
@@ -91,9 +92,29 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
+/// Variables that would point Git at another repository, as a hook sets them.
+const SELECTORS: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+const GIT_TIME: Duration = Duration::from_secs(30);
+
+/// Lets Git find the repository from its folder alone, whatever this server was started in.
+pub fn own_repository(command: &mut Command) {
+    for name in SELECTORS {
+        command.env_remove(name);
+    }
+}
+
 /// Git without a console window, a pager, or a prompt that nobody would see.
 pub fn git(cwd: &Path) -> Command {
     let mut command = Command::new("git");
+    own_repository(&mut command);
+    process::own_group(&mut command);
     command
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -113,17 +134,26 @@ pub fn git(cwd: &Path) -> Command {
     command
 }
 
+/// Runs Git to its end, but not for ever: a folder can be on a drive that no longer answers.
+pub async fn ask(command: Command, input: Option<&[u8]>) -> Result<Finished, Failure> {
+    let limits = Limits {
+        time: GIT_TIME,
+        bytes: MAX_ANSWER,
+    };
+    let finished = process::run(command, input, limits).await?;
+    finished.ok_or_else(|| "Git took too long".into())
+}
+
 pub async fn branch(cwd: &str) -> Value {
-    let output = git(Path::new(cwd))
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
-        .output()
-        .await;
+    let mut command = git(Path::new(cwd));
+    command.args(["symbolic-ref", "--short", "-q", "HEAD"]);
+    let output = ask(command, None).await;
     let name = output
         .as_ref()
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .map(|output| output.text().trim().to_owned())
         .unwrap_or_default();
     // Exit code 1 is a commit without a branch; 128 is a folder without Git.
-    let is_repo = output.is_ok_and(|output| output.status.code() != Some(128));
+    let is_repo = output.is_ok_and(|output| output.code != Some(128));
     json!({ "refName": if name.is_empty() { None } else { Some(name) }, "isRepo": is_repo })
 }
 
@@ -249,28 +279,15 @@ fn read_folder(cwd: &str, relative: &str) -> Option<(PathBuf, Vec<Entry>, bool)>
 
 /// Runs Git with names on its input and gives back the names it answers.
 async fn ask_git(folder: &Path, args: &[&str], names: &[&str]) -> Option<(i32, HashSet<String>)> {
-    let mut child = git(folder)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
+    let mut command = git(folder);
+    command.args(args);
     let input: String = names.iter().map(|name| format!("./{name}\0")).collect();
-    // Written beside the read: Git answers while it still reads, and either pipe can fill.
-    let (_, output) = tokio::join!(
-        async move {
-            let _ = stdin.write_all(input.as_bytes()).await;
-        },
-        child.wait_with_output()
-    );
-    let output = output.ok()?;
-    let answer = String::from_utf8_lossy(&output.stdout);
+    let output = ask(command, Some(input.as_bytes())).await.ok()?;
+    let answer = output.text();
     let names = answer
         .split('\0')
         .map(|name| name.trim_start_matches("./").to_owned());
-    Some((output.status.code()?, names.collect()))
+    Some((output.code?, names.collect()))
 }
 
 /// Which of a folder's names Git ignores. Without Git, none. Asked in the folder itself, so that a
@@ -336,13 +353,15 @@ async fn ignored_files(cwd: &str, query: &str) -> String {
         "--no-empty-directory",
         "-z",
     ];
-    let output = git(&root).args(args).output().await;
+    let mut command = git(&root);
+    command.args(args);
+    let output = ask(command, None).await;
     let query = query.trim().to_lowercase();
     let mut names: Vec<String> = output
         .ok()
-        .filter(|output| output.status.success())
+        .filter(|output| output.code == Some(0))
         .map(|output| {
-            let list = String::from_utf8_lossy(&output.stdout).into_owned();
+            let list = output.text();
             let wanted = |name: &&str| {
                 !name.is_empty() && !name.ends_with('/') && name.to_lowercase().contains(&query)
             };
@@ -772,6 +791,23 @@ pub fn readable(data_dir: &Path, root: &Path, relative: &str) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_works_in_its_folder_and_not_where_the_server_was_started() {
+        let index = std::ffi::OsStr::new("GIT_INDEX_FILE");
+        let mut command = git(Path::new("/"));
+        let of = |command: &Command, name| {
+            let mut all = command.as_std().get_envs();
+            let found = all.find(|(known, _)| *known == name);
+            found.map(|(_, value)| value.map(|value| value.to_owned()))
+        };
+        for name in SELECTORS {
+            assert_eq!(of(&command, name.as_ref()), Some(None), "{name}");
+        }
+        // One that a command needs itself still counts.
+        command.env(index, "own");
+        assert_eq!(of(&command, index), Some(Some("own".into())));
+    }
 
     struct Lab(PathBuf);
 

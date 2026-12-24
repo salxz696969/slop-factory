@@ -2,6 +2,7 @@
 //! to the project or its repository.
 
 use crate::db::Failure;
+use crate::extra::process::Tree;
 use crate::files::git;
 use crate::registry::{Outcome, Registry};
 use crate::rpc::{Reply, failed};
@@ -12,12 +13,14 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
 
 const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PATCH_BYTES: usize = 120_000;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_UNTRACKED: usize = 5_000;
 const MAX_COMMITS: usize = 100;
+const TIME: Duration = Duration::from_secs(30);
 const STATUS_EVERY: Duration = Duration::from_secs(3);
 pub const TRUNCATED: &str = "\n\n[truncated]";
 const DIFF: [&str; 10] = [
@@ -157,12 +160,19 @@ impl Index {
     }
 }
 
+impl Index {
+    pub fn file(&self) -> PathBuf {
+        self.0.join("index")
+    }
+}
+
 impl Drop for Index {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+/// Runs Git, but not for ever: a project can be on a drive that no longer answers.
 pub async fn run(
     cwd: &Path,
     index: Option<&Index>,
@@ -177,11 +187,21 @@ pub async fn run(
     if input.is_some() {
         command.stdin(Stdio::piped());
     }
-    let mut child = command
+    command
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let output = tokio::time::timeout(TIME, output(command, input, limit));
+    output.await.map_err(|_| "Git took too long")?
+}
+
+async fn output(
+    mut command: Command,
+    input: Option<&[u8]>,
+    limit: usize,
+) -> Result<Output, Failure> {
+    let mut child = command.spawn()?;
+    let tree = Tree::of(&child);
     let stdin = child.stdin.take();
     let mut stdout = child.stdout.take().ok_or("no output")?;
     let mut bytes = Vec::new();
@@ -202,6 +222,7 @@ pub async fn run(
         bytes.truncate(limit);
     }
     let status = child.wait().await?;
+    tree.ended();
     Ok(Output {
         text: String::from_utf8_lossy(&bytes).into_owned(),
         ok: status.success() || truncated,

@@ -2,7 +2,7 @@
 //! those changed, so that the app reloads the page only then.
 
 use super::Opened;
-use crate::paths::{ending, real};
+use crate::paths::{below, ending, real};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -44,8 +44,9 @@ impl Default for Pages {
     }
 }
 
+/// Only names below the project are looked at: any other could lead to another computer.
 fn look(root: &str, file: &str) -> Option<String> {
-    let path = real(&Path::new(root).join(file))?;
+    let path = real(&below(Path::new(root), file)?)?;
     Opened::new(&path, None).map(|opened| opened.revision())
 }
 
@@ -88,6 +89,9 @@ impl Pages {
 
     /// Remembers that a page asked for a file, whether it is there or not.
     pub fn asked(&self, root: &str, entry: &str, file: &str) {
+        if below(Path::new(root), file).is_none() {
+            return;
+        }
         let mut pages = self.pages.lock().unwrap_or_else(PoisonError::into_inner);
         let page = pages
             .1

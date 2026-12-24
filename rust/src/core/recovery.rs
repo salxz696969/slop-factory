@@ -97,6 +97,33 @@ fn decode(part: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The turn of a run that did not end yet.
+pub fn open_turn(tx: &Connection, thread: &str, run: &str) -> Result<Option<Turn>, Failure> {
+    match get(tx, Table::Runs, run)?.filter(runs::is_active) {
+        Some(run) => turn_of(tx, thread, &run).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Snapshots that still have to be taken, of one thread or of all.
+pub fn open_captures(tx: &Connection, thread: Option<&str>) -> Result<Vec<Turn>, Failure> {
+    let mut statement = tx.prepare_cached(
+        "SELECT thread_id, json_extract(payload_json, '$.runId') FROM orchestration_v2_effect_outbox
+         WHERE status IN ('pending', 'running') AND effect_type = 'checkpoint.capture'
+           AND (?1 IS NULL OR thread_id = ?1) ORDER BY rowid",
+    )?;
+    let open: Vec<(String, String)> = statement
+        .query_map([thread], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut turns = Vec::new();
+    for (thread, run) in open {
+        if let Some(run) = get(tx, Table::Runs, &run)? {
+            turns.push(turn_of(tx, &thread, &run)?);
+        }
+    }
+    Ok(turns)
+}
+
 /// Closes a run whose agent is gone. It does nothing when the run already ended.
 pub async fn end_run(
     app: &App,
@@ -105,15 +132,7 @@ pub async fn end_run(
     status: &'static str,
 ) -> Result<(), Failure> {
     let (thread, run) = (thread.to_owned(), run.to_owned());
-    let turn = app
-        .db
-        .read(move |tx| {
-            let Some(run) = get(tx, Table::Runs, &run)?.filter(runs::is_active) else {
-                return Ok(None);
-            };
-            turn_of(tx, &thread, &run).map(Some)
-        })
-        .await?;
+    let turn = app.db.read(move |tx| open_turn(tx, &thread, &run)).await?;
     let Some(turn) = turn else { return Ok(()) };
     let why = (status == "failed").then(|| {
         failure(
@@ -375,7 +394,7 @@ fn settle_thread(tx: &Transaction, id: &str, when: When, goes_on: bool) -> Resul
         }
     }
     for message in unread {
-        queue_again(tx, &thread, &message)?;
+        queue_again(tx, &thread, &message, true)?;
     }
     Ok(lost.len())
 }
@@ -544,6 +563,11 @@ fn losses(tx: &Connection, run: &Value) -> Result<i64, Failure> {
     )?)
 }
 
+/// Whether a person asked to stop a run.
+pub fn stop_asked(tx: &Connection, run: &str) -> Result<bool, Failure> {
+    Ok(get(tx, Table::Items, &ids::signal(run, "interrupt-request"))?.is_some())
+}
+
 /// Only a turn that really ran, that nobody stopped and that waits for no approval goes on.
 fn can_go_on(tx: &Connection, thread: &Value, run: &Value) -> Result<bool, Failure> {
     let resting = !thread["archivedAt"].is_null()
@@ -552,12 +576,7 @@ fn can_go_on(tx: &Connection, thread: &Value, run: &Value) -> Result<bool, Failu
         || thread["snoozedUntil"]
             .as_str()
             .is_some_and(|until| until > time::now().as_str());
-    let stopped = get(
-        tx,
-        Table::Items,
-        &ids::signal(text(run, "id"), "interrupt-request"),
-    )?
-    .is_some();
+    let stopped = stop_asked(tx, text(run, "id"))?;
     if resting
         || stopped
         || run["startedAt"].is_null()
@@ -607,24 +626,98 @@ fn new_run(
     Ok((events, run))
 }
 
-/// A message that the agent never read waits in the queue, where the person can send it again.
-fn queue_again(tx: &Transaction, thread: &Value, message: &str) -> Result<(), Failure> {
+/// A message that the agent never read gets a run of its own, behind what waited already when it
+/// was sent. With `held`, a person has to say that it may start.
+fn queue_again(tx: &Transaction, thread: &Value, message: &str, held: bool) -> Result<(), Failure> {
     let Some(mut stored) = get(tx, Table::Messages, message)? else {
         return Ok(());
     };
     let Some(before) = get(tx, Table::Runs, text(&stored, "runId"))? else {
         return Ok(());
     };
+    let now = time::now();
+    let mut queued = list(tx, Table::Runs, text(thread, "id"), "AND status = 'queued'")?;
+    queued.sort_by_key(|run| run["queuePosition"].as_i64());
+    let sent = text(&stored, "createdAt").to_owned();
+    let place = queued
+        .iter()
+        .take_while(|run| text(run, "requestedAt") <= sent.as_str())
+        .count();
     let (mut events, mut run) = new_run(tx, thread, &before, message, "queued")?;
-    run["queueHeld"] = json!(true);
+    run["queuePosition"] = json!(place + 1);
+    if held || queued.iter().any(|run| run["queueHeld"] == true) {
+        run["queueHeld"] = json!(true);
+    }
     let meta = events[0].meta.clone();
     events[0].payload = run.clone();
+    for (index, mut later) in queued.into_iter().enumerate().skip(place) {
+        later["queuePosition"] = json!(index + 2);
+        let meta =
+            json!({ "providerInstanceId": later["providerInstanceId"], "runId": later["id"] });
+        events.push(Event::new("run.updated", later, meta));
+    }
     merge(
         &mut stored,
-        &json!({ "runId": run["id"], "nodeId": run["rootNodeId"], "updatedAt": time::now() }),
+        &json!({ "runId": run["id"], "nodeId": run["rootNodeId"], "updatedAt": now }),
     );
-    events.push(Event::new("message.updated", stored, meta));
+    events.push(Event::new("message.updated", stored, meta.clone()));
+    if let Some(mut row) = get(tx, Table::Items, &ids::message_item(message))? {
+        merge(
+            &mut row,
+            &json!({
+                "runId": run["id"], "nodeId": run["rootNodeId"], "providerThreadId": run["providerThreadId"],
+                "providerTurnId": null, "inputIntent": "queued_turn", "status": "pending", "startedAt": null,
+                "completedAt": null, "updatedAt": now,
+            }),
+        );
+        events.push(Event::new("turn-item.updated", row, meta));
+    }
     events::append(tx, text(thread, "id"), None, events).map(|_| ())
+}
+
+/// The messages that were sent into a run that ended without reading them. They come next, but
+/// after a stop they are dropped, and the thread says so.
+pub fn place_unread(tx: &Transaction, thread: &str, run: &Value) -> Result<(), Failure> {
+    let (Some(thread), run_id) = (get(tx, Table::Threads, thread)?, text(run, "id")) else {
+        return Ok(());
+    };
+    let id = text(&thread, "id");
+    let mut rows = list(
+        tx,
+        Table::Items,
+        id,
+        "AND status = 'pending' AND type = 'user_message'",
+    )?;
+    rows.retain(|row| row["runId"] == run_id);
+    rows.sort_by_key(|row| row["ordinal"].as_i64());
+    let stopped = stop_asked(tx, run_id)?;
+    for mut row in rows {
+        let message = text(&row, "messageId").to_owned();
+        if !stopped {
+            queue_again(tx, &thread, &message, false)?;
+            continue;
+        }
+        let now = time::now();
+        let meta = json!({ "providerInstanceId": run["providerInstanceId"], "runId": run_id, "nodeId": row["nodeId"] });
+        let notice = json!({
+            "id": ids::signal(run_id, &format!("unread-steer:{message}")), "threadId": id, "runId": run_id,
+            "nodeId": row["nodeId"], "providerThreadId": row["providerThreadId"],
+            "providerTurnId": row["providerTurnId"], "nativeItemRef": null, "parentItemId": null, "ordinal": 0,
+            "type": "system_notice", "status": "completed", "title": "Steer delivery not confirmed",
+            "message": format!("The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: \"{}\"", text(&row, "text")),
+            "startedAt": now, "completedAt": now, "updatedAt": now,
+        });
+        merge(
+            &mut row,
+            &json!({ "status": "cancelled", "completedAt": now, "updatedAt": now }),
+        );
+        let events = vec![
+            Event::new("turn-item.updated", row, meta.clone()),
+            Event::new("turn-item.updated", notice, meta),
+        ];
+        events::append(tx, id, None, events)?;
+    }
+    Ok(())
 }
 
 /// Tells the agent to go on with a turn that a restart cut off. Gives back the new run.

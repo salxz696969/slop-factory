@@ -233,26 +233,98 @@ impl Prompt {
     }
 }
 
-pub fn answers_as_text(questions: &Value, answers: &Value) -> String {
-    let said = |answer: &Value| match answer {
-        Value::Array(all) => all
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(", "),
-        Value::String(one) => one.clone(),
-        other => other.to_string(),
-    };
-    questions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|question| {
-            let answer = answers.get(text(question, "id"))?;
-            Some(format!("{}\n{}", text(question, "question"), said(answer)))
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+/// Answers with their questions, as a person would write them. `files` are given when the text is
+/// all that the agent gets; then no question may be left out.
+pub fn answers_as_text(
+    questions: &Value,
+    answers: &Value,
+    files: Option<&Value>,
+) -> Result<String, String> {
+    const ANSWER_ALL: &str = "Answer each question before sending.";
+    let mut replies = Vec::new();
+    for question in questions.as_array().into_iter().flatten() {
+        let (id, words) = (text(question, "id"), text(question, "question"));
+        let label = |said: &str| -> String {
+            let options = question["options"].as_array().into_iter().flatten();
+            let mut options = options.filter(|option| option["value"] == said);
+            let label = options.next().and_then(|option| option["label"].as_str());
+            label.unwrap_or(said).to_owned()
+        };
+        let answer = &answers[id];
+        let said: Vec<String> = match answer {
+            Value::Array(all) => all.iter().filter_map(Value::as_str).map(label).collect(),
+            Value::String(one) => vec![label(one)],
+            _ => Vec::new(),
+        };
+        let said = said.join(", ").trim().to_owned();
+        if !said.is_empty() {
+            replies.push(format!("{words}\n{said}"));
+            continue;
+        }
+        let Some(files) = files else { continue };
+        let none = answer.as_array().is_some_and(Vec::is_empty);
+        if none && question["multiSelect"] == true && question["required"] != true {
+            replies.push(format!("{words}\nNone selected"));
+        } else if files[id].as_array().is_some_and(|files| !files.is_empty()) {
+            replies.push(words.to_owned());
+        } else if question["required"] != false {
+            return Err(ANSWER_ALL.to_owned());
+        }
+    }
+    if files.is_some() && replies.is_empty() {
+        return Err("Enter an answer before sending.".to_owned());
+    }
+    Ok(replies.join("\n\n"))
+}
+
+/// An agent that waits for its answer gets words, so files become the places where they are.
+pub fn answers_with_files(
+    data_dir: &Path,
+    answers: &Value,
+    files: &serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    let mut answers = answers.as_object().cloned().unwrap_or_default();
+    for (question, files) in files {
+        let mut lines = Vec::new();
+        for file in files.as_array().into_iter().flatten() {
+            let name = text(file, "name");
+            let path = crate::attachments::path_of(data_dir, file).ok_or_else(|| {
+                format!("Attachment '{name}' is no longer available. Attach it again.")
+            })?;
+            let mut extracted = path.clone().into_os_string();
+            extracted.push(".txt");
+            let extracted = Path::new(&extracted);
+            let more = if extracted.is_file() {
+                format!(
+                    " (text extracted to: {})",
+                    json!(extracted.to_string_lossy())
+                )
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "Attached {} {}: {}{more}",
+                text(file, "type"),
+                json!(name),
+                json!(path.to_string_lossy())
+            ));
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let lines = lines.join("\n");
+        let answer = match answers.get(question) {
+            Some(Value::Array(all)) => {
+                let mut all = all.clone();
+                all.push(json!(lines));
+                Value::Array(all)
+            }
+            Some(Value::String(one)) if !one.is_empty() => json!(format!("{one}\n\n{lines}")),
+            _ => json!(lines),
+        };
+        answers.insert(question.clone(), answer);
+    }
+    Ok(answers.into())
 }
 
 /// What an agent is told about this app. The original also explains the tools for threads, pull
@@ -473,9 +545,18 @@ mod tests {
     #[test]
     fn answers_name_their_question() {
         let questions = json!([{ "id": "c", "question": "Which color?" }]);
+        let both = json!({ "c": ["Red", "Blue"] });
+        let text = answers_as_text(&questions, &both, None);
+        assert_eq!(text.as_deref(), Ok("Which color?\nRed, Blue"));
+        // Without words, only a file answers a question.
+        let nothing = json!({ "c": "" });
         assert_eq!(
-            answers_as_text(&questions, &json!({ "c": ["Red", "Blue"] })),
-            "Which color?\nRed, Blue"
+            answers_as_text(&questions, &nothing, None).as_deref(),
+            Ok("")
         );
+        assert!(answers_as_text(&questions, &nothing, Some(&Value::Null)).is_err());
+        let file = json!({ "c": [{ "id": "x" }] });
+        let text = answers_as_text(&questions, &nothing, Some(&file));
+        assert_eq!(text.as_deref(), Ok("Which color?"));
     }
 }

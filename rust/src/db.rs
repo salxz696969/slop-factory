@@ -11,6 +11,15 @@ pub const KNOWN_MIGRATION: i64 = 179;
 
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 
+/// What may be printed about a failure. JSON that does not fit its type names the value it found,
+/// which can be something that was typed.
+pub fn reason(error: &Failure) -> String {
+    match error.downcast_ref::<serde_json::Error>() {
+        Some(error) if error.is_data() => "a value does not have the expected form".to_owned(),
+        _ => error.to_string(),
+    }
+}
+
 #[derive(Clone)]
 pub struct Db {
     path: Arc<PathBuf>,
@@ -130,5 +139,18 @@ impl Db {
     /// The newest event's sequence, and a way to wait for the next one.
     pub fn events(&self) -> watch::Receiver<i64> {
         self.newest.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_never_repeats_what_was_sent() {
+        let wrong = serde_json::from_str::<u16>(r#""typed text""#).unwrap_err();
+        assert!(wrong.to_string().contains("typed text"));
+        assert!(!reason(&wrong.into()).contains("typed text"));
+        assert_eq!(reason(&"no such file".into()), "no such file");
     }
 }

@@ -11,8 +11,10 @@ mod core;
 mod db;
 mod extra;
 mod files;
+mod git_actions;
 mod home;
 mod media;
+mod message_search;
 mod paths;
 mod preferences;
 mod registry;
@@ -28,6 +30,7 @@ mod time;
 mod wire;
 mod workspaces;
 
+use assets::serve;
 use auth::{Auth, Session};
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, Request, State, WebSocketUpgrade};
@@ -39,10 +42,12 @@ use db::{Db, Failure};
 use registry::{Http, Modules, Registry};
 use serde_json::{Value, json};
 use settings::Settings;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use thread::History;
 
 /// Everything a module can reach. Cloning it is cheap.
 #[derive(Clone)]
@@ -76,6 +81,7 @@ fn modules(
     search::register(registry);
     review::register(registry);
     branches::register(registry);
+    git_actions::register(registry);
     extra::register(registry);
     register(registry);
     terminal::register(registry, data_dir)?;
@@ -96,7 +102,15 @@ fn register(registry: &mut Registry) {
     );
     registry.route(MethodFilter::GET, "/api/auth/session", None, session);
     registry.route(MethodFilter::POST, "/api/auth/browser-session", None, pair);
+    registry.route(
+        MethodFilter::GET,
+        "/api/orchestration/threads/{thread_id}/bounded",
+        Some("orchestration:read"),
+        bounded,
+    );
 }
+
+const THREADS: &str = "/api/orchestration/threads/";
 
 struct Options {
     data_dir: PathBuf,
@@ -206,7 +220,7 @@ pub fn unauthorized() -> Response {
 }
 
 pub fn broken(error: Failure) -> Response {
-    eprintln!("request failed: {error}");
+    eprintln!("request failed: {}", db::reason(&error));
     json_response(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({ "_tag": "EnvironmentInternalError", "code": "internal_error", "reason": "internal_error", "traceId": "" })
@@ -293,6 +307,63 @@ async fn pair(http: Http) -> Response {
     response
 }
 
+fn refused(status: StatusCode, tag: &str, code: &str, reason: &str) -> Response {
+    let error = json!({ "_tag": tag, "code": code, "reason": reason, "traceId": time::uuid() });
+    json_response(status, error.to_string())
+}
+
+/// The app takes this answer as proof that the thread is gone.
+fn no_thread() -> Response {
+    refused(
+        StatusCode::NOT_FOUND,
+        "EnvironmentResourceNotFoundError",
+        "not_found",
+        "thread_not_found",
+    )
+}
+
+/// The opening of a thread, which the app asks for before its socket is there. Of the shorter forms
+/// it can ask for, this server knows one, and the answer says when it is used.
+async fn bounded(http: Http) -> Response {
+    let request = http.request;
+    let asked = request.uri().query().unwrap_or_default().split('&');
+    let compact = asked.into_iter().any(|flag| flag == "compactTurnItems=1");
+    let path = request.uri().path();
+    let id = path
+        .strip_prefix(THREADS)
+        .and_then(|rest| rest.strip_suffix("/bounded"))
+        .and_then(serve::decode);
+    let Some(id) = id else {
+        return no_thread();
+    };
+    let found = http
+        .app
+        .db
+        .read(move |connection| thread::bounded(connection, &id, compact))
+        .await;
+    match found {
+        Ok(Some(body)) => opened(&body, http.app.identity.runs.newest(), request.headers()),
+        Ok(None) => no_thread(),
+        Err(error) => broken(error),
+    }
+}
+
+/// The tag leaves out the server's run, so the app keeps an unchanged thread after a restart.
+fn opened(body: &str, run: &str, request: &HeaderMap) -> Response {
+    let hash = assets::hex(&Sha256::digest(body));
+    let tag = format!("W/\"tbs-{}\"", &hash[..32]);
+    let mut response = if serve::has(request, &tag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let rest = &body[1..];
+        json_response(StatusCode::OK, format!(r#"{{"eventLogId":"{run}",{rest}"#))
+    };
+    let headers = response.headers_mut();
+    serve::set(headers, header::ETAG, &tag);
+    serve::set(headers, header::CACHE_CONTROL, "private, no-cache");
+    response
+}
+
 async fn history(
     State(app): State<App>,
     UrlPath(thread_id): UrlPath<String>,
@@ -306,16 +377,31 @@ async fn history(
     if !session.allows("orchestration:read") {
         return scope_missing("orchestration:read");
     }
-    let cursor = query.get("cursor").cloned().unwrap_or_default();
+    let given = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
+    let view = given("view");
+    if view == "work" {
+        // Only the original folds work away, so nobody can ask this server for the rest of it.
+        return broken("folded work can only be read by the server that folded it".into());
+    }
+    let asked = thread::Asked {
+        cursor: given("cursor").trim().to_owned(),
+        through: Some(given("throughEntryId").trim().to_owned()).filter(|id| !id.is_empty()),
+        to_start: given("throughStart") == "1",
+        detach: given("detach") == "1",
+        conversation: view == "conversation",
+    };
     let page = app
         .db
-        .read(move |connection| thread::history_page(connection, &thread_id, &cursor))
+        .read(move |connection| thread::history_page(connection, &thread_id, &asked))
         .await;
     match page {
-        Ok(Some(page)) => json_response(StatusCode::OK, page),
-        Ok(None) => json_response(
+        Ok(History::Page(page)) => json_response(StatusCode::OK, page),
+        Ok(History::NoThread) => no_thread(),
+        Ok(History::WrongCursor) => refused(
             StatusCode::BAD_REQUEST,
-            json!({ "code": "invalid_request" }).to_string(),
+            "EnvironmentRequestInvalidError",
+            "invalid_request",
+            "invalid_history_cursor",
         ),
         Err(error) => broken(error),
     }
@@ -398,7 +484,7 @@ async fn serve(
     ready: impl FnOnce(String),
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Failure> {
-    std::fs::create_dir_all(&options.data_dir)?;
+    home::make_private(&options.data_dir)?;
     // Before anything is read or made, so two servers never share a folder.
     let _lock = home::lock(&options.data_dir)?;
     home::prepare(&options.data_dir)?;
@@ -504,6 +590,25 @@ async fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::{HeaderMap, header};
+
+    #[tokio::test]
+    async fn an_unchanged_thread_is_not_sent_again() {
+        let body = r#"{"snapshotSequence":1}"#;
+        let first = super::opened(body, "a", &HeaderMap::new());
+        assert_eq!(first.status(), 200);
+        let mut request = HeaderMap::new();
+        let tag = first.headers()[header::ETAG].clone();
+        assert!(tag.as_bytes().starts_with(b"W/\"tbs-"));
+        let sent = axum::body::to_bytes(first.into_body(), 100).await.unwrap();
+        assert_eq!(sent, r#"{"eventLogId":"a","snapshotSequence":1}"#);
+        request.insert(header::IF_NONE_MATCH, tag);
+        // Also after a restart, but not when something changed.
+        assert_eq!(super::opened(body, "b", &request).status(), 304);
+        let changed = r#"{"snapshotSequence":2}"#;
+        assert_eq!(super::opened(changed, "a", &request).status(), 200);
+    }
+
     #[tokio::test]
     async fn no_two_modules_answer_the_same_question() {
         let (mut registry, mut config) = Default::default();

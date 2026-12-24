@@ -1,0 +1,787 @@
+# Reviews of the Rust server
+
+Three reviews, numbered on. The first looked at commit b6bad8ff, the second at `rust/src/core` in 04e7c4f2, the third at everything the web app needs in 2be7dd42. Check each finding against the source, because it can be wrong or fixed already.
+
+## Fix first
+
+#### 62. Critical — On Windows the thread list stays empty
+
+**Rust:** `rust/src/home.rs:27` and `:122`, `rust/src/config.rs:31`, `rust/src/core/launch.rs:211`, `rust/src/core/projects.rs:344`  
+**Original:** `apps/server/src/project/ManagedProjectFolders.ts:368`
+
+Seen in the Windows program built from `a084ba42`, and the cause is still there in `80419328`. `home::real` keeps the `\\?\` mark that Windows puts before a real path, so the server reports `scratchWorkspaceRoot` as `\\?\C:\...\scratch`. The database of the original holds the project as `C:\...\scratch`. The app compares the two, does not recognise the project of the "My laptop" tab, and shows "No threads in My laptop yet", although the server sends every thread. The same comparison fails in `launch.rs` and `projects.rs`, so a second project can be made beside the first.
+
+**State:** Fixed in the source of `e4b2fafa`, both in `home::real` and in `import`. Not yet seen working in a Windows program, because the newest one is still built from `a084ba42`. Put a new build on `cloud/rust-build`, and keep the check of the other paths below.
+
+**Confidence:** Confirmed by running it.  
+**Smallest fix:** Pass the path that `home::real` finds through `crate::paths::plain`, and do the same with `from` in `import`: its check that one folder is not inside the other needs both paths in the same spelling. Add a test that runs on Windows paths, and check every other path that is sent to the app or compared with one from the database.
+
+## Rust server review — `b6bad8ff`
+
+**23 findings.** All are based on inspection of the Rust and TypeScript sources at the specified commit. Confidence ratings reflect static analysis. No runtime tests were performed.
+
+### Security
+
+#### 1. High — Other local users can obtain a full-access pairing code
+
+- **Rust:** `rust/src/main.rs:349–353`, `rust/src/home.rs:89–114`, `rust/src/auth.rs:115–139`
+- **TypeScript:** `apps/server/src/config.ts:195–223`
+- **Failure:** Rust restricts the secrets directory but leaves the data directory and SQLite database subject to the process umask. On Linux, with a traversable parent directory and the usual `022` umask, another OS user can read threads and unused administrative pairing codes from SQLite. Redeeming a code grants terminal access.
+- **Confidence:** High, conditional on filesystem permissions.
+- **Fix:** Create and restrict the data directory to mode `0700` before creating the database or importing data.
+
+#### 2. High — Asset requests can bypass `filesystem:read`
+
+- **Rust:** `rust/src/assets/mod.rs:260–273`, `321–330`, `465–478`, `521–535`
+- **TypeScript:** `apps/server/src/auth/RpcAuthorization.ts:348–357`
+- **Failure:** Authorization examines the raw resource tag, while the handler trims it. A session holding only `orchestration:read` can request `"media-file "` with an absolute file path and attachment disposition. Authorization accepts the weaker scope, and the handler creates a signed download URL.
+- **Confidence:** High.
+- **Fix:** Validate and decode the resource once, then use that decoded value for authorization and execution.
+
+#### 3. High — Relocated secrets directories bypass protected-file checks
+
+- **Rust:** `rust/src/paths.rs:110–118`, `rust/src/assets/mod.rs:513–529`
+- **TypeScript:** `apps/server/src/auth/serverInternalPaths.ts:15–26`
+- **Failure:** Rust canonicalizes the data directory but checks its `secrets` child lexically. If that child is a symbolic link or Windows junction to another directory, the canonical signing-key path falls outside the exclusion. A filesystem-read session can obtain a signed download URL for it.
+- **Confidence:** High, conditional on a relocated secrets directory.
+- **Fix:** Canonicalize the secrets directory independently and compare canonical paths using Windows-aware containment.
+
+#### 4. High — Windows UNC paths can trigger unintended network authentication
+
+- **Rust:** `rust/src/paths.rs:13–20`, `rust/src/files.rs:449–466`, `rust/src/assets/mod.rs:840–856`, `rust/src/assets/pages.rs:47–49`, `90–101`
+- **TypeScript:** `apps/server/src/workspace/WorkspaceFileSystem.ts:319–337`, `apps/server/src/assets/AssetAccess.ts:1176–1198`, `apps/server/src/assets/WorkspacePreviewRevisions.ts:118–121`
+- **Failure:** Rust checks the original path for a network prefix. Home expansion can subsequently turn a path such as `~/\\server\share\file.txt` into a UNC path. A second route exists through an encoded UNC dependency in a signed HTML preview URL. Revision tracking resolves and opens the dependency before containment is checked. Both can cause Windows to authenticate to an unintended network host.
+- **Confidence:** Medium-high from Windows path semantics.
+- **Fix:** Check expanded paths for network prefixes and validate preview dependency containment before revision tracking touches the filesystem.
+
+#### 5. Medium — Revoked WebSocket sessions retain their permissions
+
+- **Rust:** `rust/src/auth.rs:298–303`, `330–333`, `rust/src/rpc.rs:22`, `174–184`, `221–223`
+- **TypeScript:** `apps/server/src/auth/SessionStore.ts:1288–1338`, `apps/server/src/ws.ts:5259–5272`
+- **Failure:** Rust checks session validity every 15 seconds while processing requests using cached permissions. After re-pairing revokes the previous session, an older socket can continue issuing authorized operations until the next check. The original races the connection against session invalidation.
+- **Confidence:** High.
+- **Fix:** Publish revocation notifications and cancel affected sockets independently of their request-processing loops.
+
+#### 6. Medium — Invalid requests can put sensitive text into server logs
+
+- **Rust:** `rust/src/terminal/mod.rs:182–183`, `1063`, `rust/src/registry.rs:163–168`
+- **TypeScript:** `apps/server/src/ws.ts:5236–5243`, `.repos/effect/packages/effect/src/rpc/RpcServer.ts:955–980`, `1060–1079`
+- **Failure:** A malformed terminal request containing a string in a numeric field produces a Serde deserialization error containing that string. Rust prints the complete error. The original RPC decoder returns the validation failure to the requesting client.
+- **Confidence:** High.
+- **Fix:** Return a sanitized validation error without logging the offending value.
+
+### Data integrity and recovery
+
+#### 7. High — Git operations can affect the wrong repository
+
+- **Rust:** `rust/src/files.rs:94–114`, `rust/src/branches.rs:115–130`
+- **TypeScript:** `apps/server/src/vcs/VcsProcess.ts:223–248`, `335–346`
+- **Failure:** If the server inherits an absolute `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`, switching branches in project B can operate on project A despite passing B's workspace check. The original removes inherited repository selectors for each Git invocation.
+- **Confidence:** High.
+- **Fix:** Remove inherited repository selectors centrally in `files::git`, preserving explicit selectors supplied by the checkpoint implementation.
+
+#### 8. High — Failed checkpoint restores can destroy submodule staging
+
+- **Rust:** `rust/src/extra/checkpoints/restore.rs:122–133`, `142–169`, `203–235`
+- **TypeScript:** `apps/server/src/vcs/GitVcsDriver.ts:3090–3134`
+- **Failure:** Rust backs up only the parent repository's index. If a rewind fails and recovery restores the saved checkpoint recursively, a submodule containing staged changes and additional unstaged edits can lose its original staging state. TypeScript recursively saves and restores submodule indexes.
+- **Confidence:** High.
+- **Fix:** Save and restore the indexes of populated submodules alongside the parent index.
+
+#### 9. High — Branch switching can disrupt a shared task-folder checkout
+
+- **Rust:** `rust/src/branches.rs:135–171`
+- **TypeScript:** `apps/server/src/git/sharedCheckoutGuard.ts:84–105`, `140–170`
+- **Failure:** A thread can work in a task folder containing several repositories. Rust checks only the thread's project root or worktree against the Git root being switched. When the recorded folder contains several child repositories, that comparison misses an active thread using one of them.
+- **Confidence:** High.
+- **Fix:** Include the task folder's repositories and tracked project folders in the checkout-idle check.
+
+#### 10. Medium — Large uploads can exhaust disk space
+
+- **Rust:** `rust/src/attachments.rs:191–203`, `299–338`
+- **TypeScript:** `apps/server/src/assets/AttachmentUpload.ts:164–198`, `240–253`
+- **Failure:** With 1.5 GB of free space, Rust accepts an upload declaring a 2 GB file and starts writing it. Concurrent uploads can exhaust the disk used by SQLite and terminal histories. The original reserves space for large uploads and preserves a 1 GB reserve.
+- **Confidence:** High.
+- **Fix:** Check available disk space and atomically reserve the required capacity before accepting each large upload.
+
+#### 11. Medium — Import discards existing terminal histories
+
+- **Rust:** `rust/src/home.rs:12–19`, `159–165`, `rust/src/terminal/mod.rs:470–471`
+- **TypeScript:** `apps/server/src/config.ts:183`, `apps/server/src/terminal/Manager.ts:3131–3153`
+- **Failure:** Import excludes the entire `logs` directory. The original stores persistent terminal histories under `logs/terminals`. Starting Rust from an imported data directory therefore loses the previous terminal output from the trial copy.
+- **Confidence:** High.
+- **Fix:** Include the persistent terminal-history directory in the import.
+
+#### 12. Medium — Import does not acquire the destination ownership lock
+
+- **Rust:** `rust/src/home.rs:121–165`, `rust/src/main.rs:349–353`
+- **TypeScript:** `apps/server/src/serverOwnership.ts:224–258`, `287–294`
+- **Failure:** Starting the server against the destination while import is in progress can open the database before the copied data, settings and signing keys are complete. Both operations can then modify the destination concurrently.
+- **Confidence:** High for the race, with concurrent startup as a precondition.
+- **Fix:** Acquire the destination ownership lock before checking and populating the destination. Publish the imported data only after copying succeeds.
+
+#### 13. Medium — Closing a thread leaves some terminal history files behind
+
+- **Rust:** `rust/src/terminal/mod.rs:561–576`, `881–904`
+- **TypeScript:** `apps/server/src/terminal/Manager.ts:3227–3250`
+- **Failure:** A short thread ID can have a normal filename for its first terminal and hashed filenames for terminals with long IDs. Rust's thread-wide deletion searches only the prefix derived from the first terminal. The hashed histories remain on disk.
+- **Confidence:** High.
+- **Fix:** Match both encoded and hashed thread prefixes, including supported legacy filenames.
+
+### Behaviour differences
+
+#### 14. Medium — Deleted threads remain readable
+
+- **Rust:** `rust/src/thread.rs:579–587`, `650–685`
+- **TypeScript:** `apps/server/src/orchestration-v2/ProjectionStore.ts:10320–10327`, `11543–11550`
+- **Failure:** The original retains deleted threads' underlying records for surviving forks but refuses to open the deleted thread itself. Rust reads those records directly. Opening an old link can expose the deleted conversation again.
+- **Confidence:** High.
+- **Fix:** Check `deleted_at IS NULL` for the requested thread before loading its snapshot or history.
+
+#### 15. Medium — History requests ignore the target entry and selected view
+
+- **Rust:** `rust/src/main.rs:280–284`, `rust/src/thread.rs:650–675`
+- **TypeScript:** `apps/server/src/orchestration-v2/http.ts:353–383`
+- **Failure:** The original history endpoint accepts a target entry, conversation-only view, deferred work and detached work options. Rust reads only the cursor. Jumping to an older search result can return an ordinary page that does not contain the requested entry.
+- **Confidence:** High.
+- **Fix:** Pass the history query options through to page selection and honour the requested target and view.
+
+#### 16. Medium — Thread updates are coalesced across important state transitions
+
+- **Rust:** `rust/src/thread.rs:733–749`
+- **TypeScript:** `apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts:24–76`
+- **Failure:** Rust drops earlier updates sharing an event type and ID across the entire batch. The original only combines eligible streaming updates and preserves intervening changes. During replay, a completed tool update or run-state transition can disappear.
+- **Confidence:** High.
+- **Fix:** Use the original eligibility rules and clear coalescing state at the same event boundaries.
+
+#### 17. Medium — Initial file and directory search excludes valid symbolic links
+
+- **Rust:** `rust/src/search.rs:68–96`
+- **TypeScript:** `apps/server/src/workspace/WorkspaceSearchIndex.ts:942–961`, `2650–2705`
+- **Failure:** An in-project link such as `shared → src/shared` can appear in TypeScript's file-name search. Rust filters out symbolic links altogether. Searching for the linked file or directory by its visible name fails.
+- **Confidence:** High.
+- **Fix:** Include links whose resolved targets remain within the search root and satisfy the original visibility rules.
+
+#### 18. Medium — Content search silently hides results beyond the per-file cap
+
+- **Rust:** `rust/src/search.rs:286–303`, `334–340`
+- **TypeScript:** `apps/server/src/workspace/WorkspaceSearchIndex.ts:2941–2967`
+- **Failure:** Search a file containing 200 matching lines with a result limit above 200. Rust returns 100 matches and can report `truncated: false`. The original detects the extra matches and reports truncation.
+- **Confidence:** High.
+- **Fix:** Detect one additional match per file and propagate the resulting truncation flag.
+
+#### 19. Medium — One MCP agent can invalidate every other agent's session
+
+- **Rust:** `rust/src/extra/agent_tools/transport.rs:177–185`
+- **TypeScript:** `apps/server/src/mcp/McpHttpServer.ts:1750–1758`, `.repos/effect/packages/effect/src/ai/internal/mcpStatefulRuntime.ts:125–136`
+- **Failure:** At 1,000 initialized sessions, Rust clears the entire session map. One agent repeatedly initializing connections can make every other agent's next tool request fail with HTTP 404. The original evicts individual idle sessions.
+- **Confidence:** High for the endpoint implementation.
+- **Fix:** Evict only the oldest idle session as needed and retain sessions with active requests.
+
+### Resource lifetime
+
+#### 20. Medium — Duplicate WebSocket request IDs leak subscription tasks
+
+- **Rust:** `rust/src/rpc.rs:173–174`, `203–223`, `245–249`, `332–335`
+- **TypeScript:** `.repos/effect/packages/effect/src/rpc/RpcServer.ts:183–192`, `261–269`
+- **Failure:** Repeatedly subscribing to `subscribeServerLifecycle` with the same request ID replaces the stored abort handle without cancelling the previous task. Those subscriptions can remain pending indefinitely, including after disconnecting. Repeated IDs also circumvent the 256-request limit.
+- **Confidence:** High.
+- **Fix:** Reject an already-active request ID before starting another task.
+
+#### 21. Medium — Terminal eviction can remove a newly restarted session
+
+- **Rust:** `rust/src/terminal/mod.rs:690–709`, `831–853`, `rust/src/terminal/pty.rs:339–361`, `393–402`
+- **TypeScript:** `apps/server/src/terminal/Manager.ts:3301–3330`
+- **Failure:** Rust collects inactive sessions, releases their locks and later removes them without rechecking their status. Another request can restart a selected terminal in between. Eviction then removes the live process from the manager without calling its cleanup operation, potentially leaving its shell and worker threads alive.
+- **Confidence:** High for the race, medium-high for the resulting process lifetime across platforms.
+- **Fix:** Recheck the session's generation and inactive status under its lock before eviction.
+
+#### 22. Medium — Review Git processes have no execution timeout
+
+- **Rust:** `rust/src/review.rs:166–209`, `rust/src/files.rs:95–114`
+- **TypeScript:** `apps/server/src/vcs/VcsProcess.ts:325–353`, `apps/server/src/processRunner.ts:158–162`, `240–290`
+- **Failure:** A Git process waiting indefinitely on a disconnected Windows network drive can occupy a review request and its process handles until the request is cancelled. The original applies a process timeout and bounded cleanup.
+- **Confidence:** High.
+- **Fix:** Apply the existing Rust process runner's time limits and process-tree cleanup to review Git operations.
+
+#### 23. Low — Search caches remain allocated indefinitely while idle
+
+- **Rust:** `rust/src/search.rs:18–21`, `38–65`
+- **TypeScript:** `apps/server/src/workspace/WorkspaceSearchIndex.ts:69`, `2997–3003`
+- **Failure:** Opening searches in several large repositories can populate multiple 25,000-entry caches. Expired Rust caches are removed only when another search occurs. Leaving the app idle retains the allocations indefinitely. The TypeScript index has automatic idle expiry.
+- **Confidence:** High.
+- **Fix:** Expire inactive cache entries independently of subsequent searches.
+
+A second reader compared findings 2, 7, 8, 11, 12, 14, 15, 16, 19 and 20 with the code and agreed. Of 9 only the Rust side was checked. The others were not checked a second time.
+
+## Rust server review
+
+Commit `04e7c4f2`, changes since `b6bad8ff`. Source inspection only. All findings below are new to the reviewed code and have not been verified at runtime.
+
+A second reader compared findings 24, 25, 28, 29, 30, 33, 34, 39 and 40 with the code and agreed. For 24 both sides were read; for the others only the Rust side. The remaining findings were not checked a second time.
+
+The pinned commit contains no `trial/REVIEW.md`, so earlier findings could not be cross-checked. Findings explicitly listed in `rust/CORE-NOTES.md` are excluded.
+
+Original server references below are relative to `apps/server/src/orchestration-v2/`.
+
+### Security
+
+#### 24. Critical — Claude's removal safety checks can be bypassed
+
+**Rust:** `rust/src/core/claude.rs:795`  
+**Original:** `Adapters/ClaudeAdapter.ts:5418`, `:15518`
+
+Claude can request approval even in full-access mode when a command triggers a safety check or an explicitly configured permission rule. Rust automatically approves every such tool request.
+
+A dangerous recursive deletion that the original refuses could execute without asking the user.
+
+**Confidence:** High.  
+**Smallest fix:** Preserve tool requests that reach the permission callback, including Claude's removal safety restrictions.
+
+#### 25. High — Codex resumes conversations before applying their access restrictions
+
+**Rust:** `rust/src/core/codex.rs:300`, `:321`, `:384`  
+**Original:** `Adapters/CodexAdapter.ts:910`, `:10037`
+
+The original explicitly supplies restricted permissions when resuming a conversation because Codex can resume existing work before receiving `turn/start`. Rust supplies permissions only with `turn/start`.
+
+A conversation previously using full access could resume an active goal with those permissions after the user changes its mode to approval required.
+
+**Confidence:** High.  
+**Smallest fix:** Supply the appropriate approval policy and sandbox mode to the thread loading request.
+
+#### 26. High — Codex network permission checks are incomplete
+
+**Rust:** `rust/src/core/codex.rs:667`, `:671`  
+**Original:** `Adapters/CodexAdapter.ts:303`, `:7249`
+
+Rust automatically approves full-access commands if `networkApprovalContext` is null, ignoring `proposedNetworkPolicyAmendments`. When a network request is presented for approval, its host and protocol are omitted from the prompt.
+
+The user could approve a command without knowing which external host it requests access to.
+
+**Confidence:** High.  
+**Smallest fix:** Include both network restriction checks and display the requested destination.
+
+#### 27. High — Codex retains standing approvals after access mode changes
+
+**Rust:** `rust/src/core/codex.rs:212`, `:425`, `:708`, `:753`  
+**Original:** `Adapters/CodexAdapter.ts:2868`
+
+Rust keeps previously approved request kinds for the conversation's lifetime. The original associates them with the runtime mode under which approval was granted.
+
+After allowing commands for a session in auto-accept-edits mode, switching to approval required can still automatically approve command requests.
+
+**Confidence:** High.  
+**Smallest fix:** Associate standing approvals with their granting runtime mode and invalidate them when that mode changes.
+
+#### 28. High — Invalid access modes grant full access
+
+**Rust:** `rust/src/core/commands.rs:821`, `rust/src/core/launch.rs:305`, `rust/src/core/claude.rs:184`, `rust/src/core/codex.rs:249`  
+**Original:** `packages/contracts/src/orchestrationV2.ts:3936`, `:4623`
+
+Rust accepts arbitrary runtime-mode values. Both adapters fall through to unrestricted permissions for unrecognized values.
+
+A malformed client request containing an empty or misspelled access mode can start an agent with full filesystem access.
+
+**Confidence:** High.  
+**Smallest fix:** Validate access and interaction modes before storing commands, and refuse unknown modes inside both adapters.
+
+### Lost or damaged data
+
+#### 29. High — Stop can interrupt the wrong run
+
+**Rust:** `rust/src/core/commands.rs:207`, `:273`, `:55`  
+**Original:** `ThreadManagementService.ts:1945`, `:1980`
+
+Stop is dispatched asynchronously. Its handler receives a run ID but invokes Stop on whichever conversation currently occupies the thread's slot. Force Stop also ignores its supplied run ID.
+
+If run A finishes and run B begins before the Stop handler executes, clicking Stop for A can interrupt B.
+
+**Confidence:** High.  
+**Smallest fix:** Serialize these operations per thread and verify the active run identity immediately before interruption.
+
+#### 30. High — Failed provider starts leave threads permanently working
+
+**Rust:** `rust/src/core/codex.rs:419`, `:448`, `rust/src/core/claude.rs:409`, `rust/src/core/runs.rs:69`, `:658`  
+**Original:** `EffectWorker.ts:134`
+
+Both adapters store the run as running before confirming message delivery. If delivery fails, `fail_start` calls `plan`, which only accepts runs in the starting state.
+
+A rejected Codex `turn/start` request therefore leaves the database reporting a running turn that has no active provider work. Queued messages cannot advance.
+
+**Confidence:** High.  
+**Smallest fix:** Finalize the specific failed attempt even if it has already entered the running state.
+
+#### 31. High — Following runs can corrupt checkpoint boundaries
+
+**Rust:** `rust/src/core/runs.rs:438`, `:454`, `:476`, `:576`; `rust/src/core/commands.rs:991`  
+**Original:** `Orchestrator.ts:4252`, `:4289`
+
+The completed run is committed before its checkpoint is captured. Although checkpoint capture acquires the thread slot, a subsequent run can acquire it first.
+
+If the user sends another message immediately after completion, the first run's checkpoint can include changes made by the second run. Turn-level diffs consequently show incorrect changes.
+
+**Confidence:** High for the race.  
+**Smallest fix:** Prevent a new run from starting until the previous run's pending checkpoint capture has settled.
+
+#### 32. High — Unread steering messages can disappear from the agent's context
+
+**Rust:** `rust/src/core/claude.rs:852`, `rust/src/core/codex.rs:760`, `rust/src/core/runs.rs:291`  
+**Original:** `Orchestrator.ts:4250`, `:4345`, `:20468`
+
+Successful delivery to the provider's input queue is treated as successful steering. At turn completion, remaining pending user-message items are marked completed.
+
+A steer sent just as the agent finishes can appear as delivered in the timeline even though the agent never read it.
+
+**Confidence:** High.  
+**Smallest fix:** Track provider acknowledgement and move unread steers into the next run according to the original's queue rules.
+
+#### 33. High — Approval responses can move records between threads
+
+**Rust:** `rust/src/core/commands.rs:1335`, `:1424`, `rust/src/core/events.rs:440`  
+**Original:** `Orchestrator.ts:13759`, `ProjectionStore.ts:9137`
+
+The response handler loads a runtime request by its global ID without checking thread ownership. Its projection update uses the thread ID supplied by the caller.
+
+A response containing thread A's ID and thread B's pending request ID can resolve and relocate B's request in the database while B's provider remains waiting.
+
+**Confidence:** High.  
+**Smallest fix:** Require the request and its associated node to belong to the supplied thread before recording the answer.
+
+#### 34. High — Accepted commands can lose their intended effects
+
+**Rust:** `rust/src/core/commands.rs:132`, `:199–219`, `:1178`, `:1445`  
+**Original:** `EventSink.ts:1268`, `Orchestrator.ts:14212`, `:14228`
+
+Stop, steer and approval responses are recorded before delivery, but their delivery is scheduled through temporary asynchronous tasks. Replaying an accepted command returns its receipt without scheduling delivery again. Failed approval delivery is also ignored.
+
+For example, an accepted approval can disappear from the interface while the provider continues waiting indefinitely. A crash between commit and delivery has the same weakness.
+
+**Confidence:** High.  
+**Smallest fix:** Store these pending effects in the same transaction as their receipts and record delivery failures.
+
+#### 35. Medium — Retried thread launches can return nonexistent threads
+
+**Rust:** `rust/src/core/launch.rs:162`, `:191`, `:273`  
+**Original:** `ThreadLaunchService.ts:1626`
+
+When the caller omits `threadId`, Rust generates a new ID before checking for an accepted receipt. The receipt stores a sequence but does not return the original thread identity.
+
+If a successful launch response is lost, retrying the same command can return a newly generated ID with a null projection.
+
+**Confidence:** High.  
+**Smallest fix:** Recover the original thread ID from the accepted launch receipt before allocating another one.
+
+### User-visible behaviour
+
+#### 36. High — Codex Stop can report success while commands remain running
+
+**Rust:** `rust/src/core/codex.rs:776`, `:808`, `:1051`, `rust/src/core/commands.rs:280`  
+**Original:** `Adapters/CodexAdapter.ts:10689–10739`
+
+Rust sends `turn/interrupt`, waits at most five seconds and then permits the run to be recorded as interrupted. It does not track or terminate the turn's unified exec processes.
+
+A long-running shell command can continue changing files after the interface reports that the run stopped. Force Stop uses the same interruption mechanism.
+
+**Confidence:** High.  
+**Smallest fix:** Track command process IDs, terminate outstanding commands and require confirmed interruption or display the failure. This applies on Windows too.
+
+#### 37. Medium — Archiving preserves unwanted queued work
+
+**Rust:** `rust/src/core/commands.rs:672–688`  
+**Original:** `Orchestrator.ts:20103`
+
+Archiving closes the current agent but leaves queued runs untouched. Unarchiving explicitly starts the next queued run.
+
+A user who archives a busy thread and subsequently opens it again can unexpectedly restart previously abandoned work.
+
+**Confidence:** High.  
+**Smallest fix:** Cancel queued work during archive using the same rules as the original.
+
+#### 38. Medium — A disabled provider can still receive new work
+
+**Rust:** `rust/src/core/providers.rs:96`, `rust/src/core/launch.rs:201`, `rust/src/core/commands.rs:1136`  
+**Original:** `ThreadLaunchService.ts:1621`, `ThreadManagementService.ts:731`
+
+Provider discovery recognizes disabled accounts, but launching and dispatching do not enforce that state.
+
+Sending a message in an existing conversation after disabling its provider can still start the provider executable.
+
+**Confidence:** High.  
+**Smallest fix:** Check the selected provider's enabled state for the project before accepting new work.
+
+### Memory, handles and processes
+
+#### 39. High — Replaced Codex processes can survive indefinitely
+
+**Rust:** `rust/src/core/codex.rs:76–84`, `:113–126`  
+**Original:** `Adapters/CodexAdapter.ts:2673`
+
+When an idle Codex process needs replacement because its launch configuration changed, Rust replaces the entry in its process map. The old output-listening task still owns an `Arc` containing the process and its stdin.
+
+The old process can remain waiting for input indefinitely. Its Windows Job Object remains held, and server shutdown only enumerates the current process map.
+
+**Confidence:** High for the retained process and task.  
+**Smallest fix:** Terminate and await the replaced process before removing its entry from the process map.
+
+#### 40. Medium — Failed Codex RPCs leave pending request entries in memory
+
+**Rust:** `rust/src/core/codex.rs:180–195`
+
+Request entries are inserted before sending, but removed only when a response arrives or the output stream closes.
+
+Repeated requests that time out, including interrupt requests cancelled by the outer five-second timeout, accumulate entries while the shared provider process stays alive.
+
+**Confidence:** High.  
+**Smallest fix:** Remove each pending request entry on timeout, cancellation and send failure.
+
+## What the web app needs and the Rust server lacks
+
+Commit `2be7dd42`. Made by reading the source; nothing was run. The findings are the places where a method exists on both sides but does something else, and the methods the app's screens miss.
+
+Four findings that repeat 15, 24, 27 and 33 were left out: all four are still open in this commit. A second reader compared 41, 43, 44, 46, 47, 48, 54, 55, 56, 57 and 58 with the Rust code and agreed. The rest were not checked a second time.
+
+### Methods and addresses
+
+The following inventory updates the everyday web application methods identified in `trial/MISSING.md` against the Rust registrations.
+
+| Area                        | Registered in Rust                                                                                                                                                          | Absent or incomplete                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Thread list                 | `orchestration.subscribeShell`, `getArchivedShellSnapshot`, `getOlderSettledThreads`, `getThreadFamily`, `getThreadTitles`, `getThreadLinkMetadata`, `getWorktreeThreadIds` | Shell replay and filtering                                                                                                           |
+| Thread details              | `orchestration.subscribeThread`, `getThreadProjection`, `getTurnItem`, `subscribeCommandOutput`                                                                             | History window options, resume completion                                                                                            |
+| Thread actions and messages | `orchestration.launchThread`, `dispatchCommand`, `forceStopThread`                                                                                                          | Several command semantics described below                                                                                            |
+| Projects                    | `projects.mutate`, `ensureScratch`                                                                                                                                          | `createNew`, `createFromThread`, `threads.moveWorkspace`                                                                             |
+| Attachments                 | `attachments.createUploadUrl`, `delete`, `assets.createUrl`                                                                                                                 | Question attachment processing                                                                                                       |
+| Terminal                    | `terminal.open`, `attach`, `observe`, `write`, `resize`, `clear`, `close`, `subscribeTerminalMetadata`                                                                      | Thread-deletion cleanup                                                                                                              |
+| Files                       | `projects.listEntries`, `readFile`, `writeFile`, `searchEntries`, `filesystem.browse`, `getMetadata`                                                                        | `shell.openInEditor`, `workspace.listFolders`, `workspace.taskFolder`, `workspace.layoutCommands`, `workspace.approveLayoutCommands` |
+| Changes                     | `review.getBranchCommits`, `getDiffPreview`, `getDiffFileContents`, `orchestration.getTurnDiff`, `getFullThreadDiff`                                                        | Repository selection for projects containing multiple repositories                                                                   |
+| Git                         | `vcs.listRefs`, `createRef`, `switchRef`, `init`, `refreshStatus`, `refreshBranch`, `subscribeVcsStatus`, `subscribeVcsBranch`                                              | `vcs.pull`, `removeWorktree`, `git.runStackedAction`                                                                                 |
+| Worktree setup              | `subscribeWorktreeSetup`, `worktreeSetup.cancel`                                                                                                                            | Both return placeholder answers                                                                                                      |
+| Search                      | `orchestration.searchThreads`                                                                                                                                               | `searchThread`, `searchThreadStream`                                                                                                 |
+| Server state                | `subscribeServerConfig`, `subscribeServerLifecycle`, `server.probe`, `server.refreshProviders`                                                                              | `server.getConfig`, `server.getProviderRuntimeModeLimits` returns an empty list                                                      |
+| Accounts                    | Provider discovery through `server.refreshProviders`                                                                                                                        | Account authentication, installation and management RPCs                                                                             |
+
+For HTTP:
+
+| Route                                           | Rust implementation                             |
+| ----------------------------------------------- | ----------------------------------------------- |
+| `GET /.well-known/t3/environment`               | Registered                                      |
+| `GET /api/auth/session`                         | Registered                                      |
+| `POST /api/auth/browser-session`                | Registered                                      |
+| `POST /oauth/token`                             | Absent                                          |
+| `GET /ws`                                       | Registered                                      |
+| `GET /api/orchestration/shell`                  | Absent                                          |
+| `GET /api/orchestration/threads/:id`            | Absent                                          |
+| `GET /api/orchestration/threads/:id/bounded`    | Absent                                          |
+| `GET /api/orchestration/threads/:id/history`    | Registered, additional query parameters ignored |
+| `GET /api/orchestration/threads/:id/transcript` | Absent                                          |
+| `GET /api/assets/*`                             | Registered                                      |
+| `POST /api/attachments/upload/*`                | Registered                                      |
+| `POST /api/shell-command`                       | Registered                                      |
+| `POST /api/auth/pairing-token`                  | Absent                                          |
+| `POST /api/auth/pairing-links/revoke`           | Absent                                          |
+| `POST /api/auth/clients/revoke`                 | Absent                                          |
+| `POST /api/auth/clients/revoke-others`          | Absent                                          |
+
+Registration alone does not establish full input, response or event parity. I traced the discrepancies below to client consumers. An exhaustive field-by-field verification of every conditional web feature remains incomplete.
+
+### Behaviour
+
+#### 41. High — Answers to recovered questions can be silently lost
+
+Recovery converts pending questions to `responseCapability.type = "message"`. The response handler still attempts to answer the old provider request through the in-memory conversation.
+
+The original dispatches a new message containing the answer when the previous provider request cannot be resumed.
+
+**User impact** — After a server restart, answering a question can dismiss the question and show the answer in the chat without delivering it to the model.
+
+- Rust: `rust/src/core/recovery.rs:399`, `rust/src/core/commands.rs:222`, `:1454`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:14174`
+- Web: `apps/web/src/components/chat/usePendingThreadRequests.ts:411`
+
+**Confidence:** High.
+
+**Smallest fix:** Handle message-based responses by dispatching a new run or steering the current run, as appropriate.
+
+#### 42. High — Question attachments never reach the provider
+
+Rust advertises question attachment support, but its command intake claims only top-level `attachments`. It copies `attachmentsByQuestionId` into the question record and omits those files from the actual provider answer.
+
+**User impact** — An attached screenshot or document appears to have been submitted, while the model receives only the textual answer.
+
+- Rust: `rust/src/config.rs:59`, `rust/src/core/commands.rs:90`, `:1406`, `:1454`
+- Original: `apps/server/src/orchestration-v2/ThreadMessageIntake.ts:154`
+- Web: `apps/web/src/components/chat/usePendingThreadRequests.ts:476`, `:503`
+
+**Confidence:** High.
+
+**Smallest fix:** Claim question attachments, resolve their stored paths and include them in the delivered response.
+
+#### 43. High — Force stop can kill a newer reply
+
+`orchestration.forceStopThread` accepts a `runId`, but Rust reads only `threadId`. The original compares the requested run with the latest eligible run under the thread lock and rejects superseded requests.
+
+**User impact** — Pressing Force stop while one reply finishes and another starts can kill the new reply.
+
+- Rust: `rust/src/core/commands.rs:57`
+- Original: `apps/server/src/orchestration-v2/ThreadManagementService.ts:1947`, `:1980`
+- Web: `apps/web/src/components/chat/useThreadLifecycle.tsx:657`
+
+**Confidence:** High.
+
+**Smallest fix:** Validate the target run while holding the same lock used to start runs, and return `OrchestrationV2ForceStopThreadError` when superseded.
+
+#### 44. High — Deleting a thread leaves running terminal processes behind
+
+Thread deletion calls `close_on_settle`, whose purpose is to preserve busy terminals. The original closes every terminal belonging to the deleted thread and deletes its history.
+
+**User impact** — A deleted thread can leave a command running in the background after its terminal disappears from the interface.
+
+- Rust: `rust/src/core/commands.rs:205`, `:712`, `rust/src/terminal/mod.rs:933`
+- Original: `apps/server/src/orchestration-v2/ResourceCleanupService.ts:71`
+- Web: `apps/web/src/hooks/useThreadActions.ts:807`, `:838`
+
+**Confidence:** High.
+
+**Smallest fix:** Give thread deletion a dedicated cleanup operation that closes all terminals with history deletion.
+
+#### 45. High — Worktree creation ignores selected repositories
+
+The web client sends `repositories` and `plainProjectBaseRef` in the worktree strategy. Rust constructs one Git worktree from the project root.
+
+**User impact** — A worktree thread in a project containing several repositories can fail to start or receive an incomplete workspace.
+
+- Rust: `rust/src/core/launch.rs:89`, `:192`
+- Original: `apps/server/src/orchestration-v2/ThreadLaunchService.ts:836`
+- Web: `apps/web/src/components/chat/useComposerSend.ts:1653`
+
+**Confidence:** High.
+
+**Smallest fix:** Implement the repository selection and task-folder preparation represented by the existing workspace strategy.
+
+#### 46. High — Marking a thread done ignores queued messages
+
+The original refuses settlement when a user message remains queued, a blocking question awaits an answer or relevant work is still running. Rust checks only active runs. Its queue starter also omits a settled-state check.
+
+**User impact** — A thread marked done can retain queued work and potentially start that work again.
+
+- Rust: `rust/src/core/commands.rs:714`, `rust/src/core/runs.rs:611`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:5759`
+- Web: `apps/web/src/hooks/useThreadActions.ts:1039`
+
+**Confidence:** High.
+
+**Smallest fix:** Enforce the original settlement conditions and prevent queued runs from starting while their thread is settled.
+
+#### 47. Medium — Editing a queued message cannot switch accounts
+
+The original permits updating both the queued run's model selection and provider instance. Rust explicitly rejects a different instance ID.
+
+**User impact** — Changing the account or provider while editing a queued message fails.
+
+- Rust: `rust/src/core/commands.rs:1256`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:14942`
+- Web: `apps/web/src/components/chat/useQueuedRunEdit.ts:656`
+
+**Confidence:** High.
+
+**Smallest fix:** Update the queued run's provider selection and choose its corresponding provider conversation when the run starts.
+
+#### 48. Medium — Queued messages lose their model-following behavior
+
+The original stores `followsThreadSelection` and resolves the selected model again when the queued run starts. Rust captures the model at enqueue time.
+
+**User impact** — A queued message can use the previous model even after the person changes the thread's model. The queued-message editor also loses the distinction between inherited and explicitly chosen models.
+
+- Rust: `rust/src/core/commands.rs:951`, `rust/src/core/runs.rs:640`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:3103`, `:9689`, `:10007`
+- Web: `apps/web/src/components/chat/useQueuedRunEdit.ts:352`
+
+**Confidence:** High.
+
+**Smallest fix:** Persist `followsThreadSelection` and resolve inherited selections immediately before starting queued runs.
+
+#### 49. Medium — Steering during startup becomes an ordinary queued message
+
+The original records `steerWhenReadyRunId` when a steer arrives before the provider turn is ready. Rust steers only when the run already has status `running`.
+
+**User impact** — A correction sent immediately after starting a reply may wait until that entire reply finishes.
+
+- Rust: `rust/src/core/commands.rs:960`, `:979`, `:1002`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:9566`
+- Web: `apps/web/src/components/chat/useComposerSend.ts:1519`, `:1701`
+
+**Confidence:** High.
+
+**Smallest fix:** Preserve the intended steer target and deliver the parked message once that provider turn starts.
+
+#### 50. Medium — Attachment references retain their temporary upload IDs
+
+The original remaps inline composer context records after claiming pending attachments. Rust replaces the attachment IDs in the attachment array but leaves the context records untouched.
+
+**User impact** — Inline attachment references can become unavailable after submission, particularly after reloading or temporary-upload cleanup.
+
+- Rust: `rust/src/core/commands.rs:105`, `:976`, `rust/src/core/launch.rs:229`
+- Original: `apps/server/src/orchestration-v2/ThreadMessageIntake.ts:279`
+- Web client: `packages/client-runtime/src/operations/commands.ts:894`
+
+**Confidence:** High for the inconsistent IDs, medium for the rendering impact.
+
+**Smallest fix:** Remap context attachment IDs during the same operation that claims the uploaded files.
+
+#### 51. Medium — Retrying an accepted message unnecessarily claims attachments again
+
+Rust claims uploads before checking the command receipt. An accepted retry then returns success without releasing the newly created copies. A retry can also fail if the temporary uploads have expired.
+
+**User impact** — Reconnection after sending an attachment can produce a misleading send error or leave duplicate attachment files on disk.
+
+- Rust: `rust/src/core/commands.rs:90`, `:119`, `:142`
+- Original: `apps/server/src/orchestration-v2/ThreadMessageIntake.ts:263`, `:293`
+- Web client: `packages/client-runtime/src/operations/commands.ts:899`, `:960`
+
+**Confidence:** High.
+
+**Smallest fix:** Check the receipt before claiming uploads and release unused claims after replaying an accepted command.
+
+#### 52. Medium — Settling a thread retains its pin and snooze state
+
+The original clears `pinnedAt`, `pinOrderKey`, `snoozedUntil` and `snoozedAt` when settling. Rust leaves those fields intact.
+
+**User impact** — A thread can retain an old pin or snooze when marked done and later reopened, changing its placement in the thread groups.
+
+- Rust: `rust/src/core/commands.rs:724`
+- Original: `apps/server/src/orchestration-v2/Orchestrator.ts:6206`
+- Web: `apps/web/src/components/Sidebar.logic.ts:779`
+
+**Confidence:** High.
+
+**Smallest fix:** Apply the same field changes as the original settlement event.
+
+#### 53. Medium — Reconnected threads can report synchronization prematurely
+
+Rust reads up to 129 stored events, collapses repeated updates and then tests the remaining item count against its replay limit. Consequently, it can send `synchronized` while additional events remain unread.
+
+The original determines the replay range using the persisted event count and high-water sequence.
+
+**User impact** — A thread can appear ready for interaction immediately after reconnect while its reply, queue or approval state is still catching up.
+
+- Rust: `rust/src/rpc.rs:390`, `:406`, `rust/src/thread.rs:760`
+- Original: `apps/server/src/ws.ts:1707`, `:1734`
+- Web: `apps/web/src/components/ChatView.tsx:721`
+- Web client: `packages/client-runtime/src/state/environmentThreads.ts:1205`
+
+**Confidence:** High.
+
+**Smallest fix:** Check the raw replay range before coalescing and send the completion marker only after reaching its high-water sequence.
+
+#### 54. Medium — The thread list is downloaded in full after reconnect
+
+`subscribeShell` ignores `afterSequence`, always reads a new snapshot and includes every archived thread. The original can replay missed changes and honor the client's shell filtering options.
+
+**User impact** — Reconnecting becomes increasingly expensive as the number of threads and archived conversations grows.
+
+- Rust: `rust/src/rpc.rs:357`, `rust/src/shell.rs:268`
+- Original: `apps/server/src/ws.ts:1879`, `:2099`
+- Web client: `packages/client-runtime/src/state/environmentShells.ts:1197`, `:1231`
+
+**Confidence:** High.
+
+**Smallest fix:** Implement cursor-based shell replay and the requested snapshot filters.
+
+#### 55. Medium — Find within a conversation has no server implementation
+
+Neither `orchestration.searchThread` nor `orchestration.searchThreadStream` is registered.
+
+**User impact** — Ctrl+F cannot perform the original server-side search over conversation history.
+
+- Rust: `rust/src/core/questions.rs:16`, `rust/src/registry.rs:150`
+- Original: `apps/server/src/ws.ts:3771`
+- Web: `apps/web/src/components/chat/useThreadFind.ts:424`
+
+**Confidence:** High.
+
+**Smallest fix:** Implement the unary and progressive search methods with the original match positions and entry IDs.
+
+#### 56. Medium — Global conversation search misses older messages
+
+Rust searches only the newest 20,000 messages before applying its query. The original applies search filtering before limiting candidates and ranks matches using thread activity and previous selections.
+
+**User impact** — An older conversation containing the requested phrase may be absent from command-palette or sidebar search results.
+
+- Rust: `rust/src/core/questions.rs:58`, `:135`, `:177`
+- Original: `apps/server/src/orchestration-v2/ThreadSearch.ts:474`, `:521`, `:1029`
+- Web: `apps/web/src/components/Sidebar.tsx:1316`, `apps/web/src/components/CommandPaletteThreadItems.tsx:231`
+
+**Confidence:** High.
+
+**Smallest fix:** Filter using indexed message search before limiting results, then apply the original ranking.
+
+#### 57. Medium — Git commit, push, pull and worktree removal are unavailable
+
+The rewrite registers branch selection and status methods, but the RPCs for `git.runStackedAction`, `vcs.pull` and `vcs.removeWorktree` have no handlers.
+
+**User impact** — Git actions fail, and deleting a thread with its worktree can leave its directory behind.
+
+- Rust: `rust/src/branches.rs:31`, `rust/src/registry.rs:150`
+- Original: `apps/server/src/ws.ts:4926`, `:4945`, `:5012`
+- Web: `apps/web/src/state/sourceControlActions.ts:212`, `apps/web/src/hooks/useThreadActions.ts:878`
+
+**Confidence:** High.
+
+**Smallest fix:** Register these operations with their original source-control permissions and return the expected action results and status refreshes.
+
+#### 58. Medium — Full provider refresh requires excessive permissions
+
+The Rust implementation requires `providers:manage`. The original requires `orchestration:read`, which is also the permission the web client checks.
+
+**User impact** — A connection permitted to open conversations and inspect models can display a Refresh button that the server refuses to execute.
+
+- Rust: `rust/src/core/providers.rs:45`
+- Original: `apps/server/src/auth/RpcAuthorization.ts:75`
+- Web: `apps/web/src/components/chat/ProviderStatusBanner.tsx:169`
+
+**Confidence:** High.
+
+**Smallest fix:** Use the original `orchestration:read` scope for `server.refreshProviders`.
+
+#### 59. Medium — Model speed choices are missing from the catalog
+
+The Rust Codex model catalog generates only reasoning-effort descriptors. The original also translates available service tiers into selectable model options.
+
+**User impact** — A model supporting Fast mode may appear without its speed selector.
+
+- Rust: `rust/src/core/providers.rs:290`
+- Original: `apps/server/src/provider/CodexProvider.ts:300`, `:325`
+- Web: `apps/web/src/components/chat/ComposerModelEffort.tsx:47`
+
+**Confidence:** High.
+
+**Smallest fix:** Populate the `serviceTier` option descriptor using the provider's advertised tiers.
+
+#### 60. Low — Proposed plans do not stream as they are written
+
+The original handles `item/plan/delta` notifications and projects the accumulating plan. Rust creates proposed-plan records from the completed plan item.
+
+**User impact** — A lengthy proposed plan can remain invisible until the provider finishes generating it.
+
+- Rust: `rust/src/core/codex.rs:642`, `:1146`
+- Original: `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts:6111`
+- Web: `apps/web/src/components/chat/TimelineAssistantRows.tsx:411`
+
+**Confidence:** High.
+
+**Smallest fix:** Accumulate plan deltas and emit incremental plan and turn-item updates.
+
+#### 61. Low — Launch collision errors omit the client's recovery flag
+
+The original launch error includes `threadIdTaken: true` when a requested ID belongs to an existing thread. Rust returns a generic launch refusal in that situation.
+
+**User impact** — The composer cannot recognize the collision and follow its existing recovery path.
+
+- Rust: `rust/src/core/launch.rs:35`, `:303`
+- Original: `apps/server/src/ws.ts:3949`
+- Web: `apps/web/src/components/chat/useComposerSend.ts:1812`
+
+**Confidence:** High.
+
+**Smallest fix:** Include `threadIdTaken: true` for confirmed thread-ID collisions.

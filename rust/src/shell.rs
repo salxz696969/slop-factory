@@ -3,7 +3,13 @@
 use crate::db::Failure;
 use crate::{thread, wire::Fields};
 use rusqlite::{Connection, OptionalExtension, Row};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+
+/// With more events than this after its place in the log, an app only catches up when few rows
+/// changed. Else the whole list is less work.
+const MAX_MISSED_EVENTS: i64 = 1_000;
+const MAX_MISSED_ROWS: i64 = 50;
 
 const PROJECTS: &str = "
     SELECT project_id, title, has_custom_title, workspace_root, default_model_selection_json,
@@ -40,7 +46,7 @@ fn threads_sql() -> String {
         )
     };
     format!(
-        "SELECT t.payload_json, t.archived_at IS NOT NULL,
+        "SELECT t.payload_json, t.thread_id,
            latest.run_id, latest.status, latest.requested_at,
            json_extract(latest.payload_json, '$.startedAt'), latest.completed_at,
            EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items stop
@@ -76,8 +82,7 @@ fn threads_sql() -> String {
              FROM orchestration_v2_projection_provider_session_bindings b
              CROSS JOIN orchestration_v2_projection_provider_sessions session USING (provider_session_id)
              WHERE b.thread_id = t.thread_id AND session.provider_instance_id = t.provider_instance_id
-             ORDER BY session.updated_at DESC LIMIT 1),
-           t.thread_id
+             ORDER BY session.updated_at DESC LIMIT 1)
          FROM orchestration_v2_projection_threads t
          LEFT JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
            SELECT r.run_id FROM orchestration_v2_projection_runs r
@@ -147,7 +152,14 @@ const FROM_THREAD: [(&str, &str); 32] = [
 const ONLY_WHEN_SET: [&str; 4] = ["activeOrderKey", "group", "tags", "handoff"];
 
 struct ShellThread {
-    archived: bool,
+    id: String,
+    /// Another thread's helper, a side chat or a step: no row of its own, but it can show its
+    /// state at the thread above it.
+    parent: Option<String>,
+    root: String,
+    is_subagent: bool,
+    /// It works, or waits for a person.
+    live: bool,
     json: String,
 }
 
@@ -187,13 +199,26 @@ fn thread_shell(row: &Row) -> Result<ShellThread, Failure> {
         "null".to_owned()
     };
     let count: i64 = row.get(17)?;
+    let lineage: serde_json::Value = thread
+        .raw("lineage")
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    let is_subagent = lineage["relationshipToParent"] == "subagent";
+    let hidden = is_subagent || lineage["sideChat"] == true || lineage["workflowStep"] == true;
+    let latest = row.get::<_, Option<String>>(3)?;
+    let runs = matches!(
+        latest.as_deref(),
+        Some("queued" | "preparing" | "starting" | "running" | "waiting")
+    );
+    let live = runs
+        || row.get::<_, Option<String>>(9)?.is_some()
+        || row.get::<_, Option<String>>(12)?.is_some();
     let _ = write!(
         out,
         r#""latestRunId":{},"status":"{}","latestRunRequestedAt":{},"latestRunStartedAt":{},"latestRunCompletedAt":{},"latestRunStopRequested":{},"latestRunBackgroundWake":false,"latestRunQuiet":false,"activeRunId":{},"activityRunStatus":{},"activityRunStartedAt":{},"blockedOnThreadWait":false,"lastError":{},"lastErrorClass":{},"lastErrorCode":{},"usageLimitResetAt":{reset_at},"pendingRuntimeRequest":{},"pendingGuestMessageCount":0,"latestVisibleMessage":null,"latestUserMessageAt":{},"latestUserAuthoredMessageAt":{},"hasActionableProposedPlan":{},"pendingBackgroundTasks":[],"providerInstanceHistory":{},"goal":null,"itemCount":{count},"visibleItemCount":{count}}}"#,
         text(row.get(2)?),
-        row.get::<_, Option<String>>(3)?
-            .as_deref()
-            .unwrap_or("idle"),
+        latest.as_deref().unwrap_or("idle"),
         text(row.get(4)?),
         text(row.get(5)?),
         text(row.get(6)?),
@@ -211,7 +236,17 @@ fn thread_shell(row: &Row) -> Result<ShellThread, Failure> {
         raw(row.get(16)?),
     );
     Ok(ShellThread {
-        archived: row.get(1)?,
+        id: row.get(1)?,
+        parent: lineage["parentThreadId"]
+            .as_str()
+            .filter(|_| hidden)
+            .map(str::to_owned),
+        root: lineage["rootThreadId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        is_subagent,
+        live,
         json: out,
     })
 }
@@ -264,81 +299,359 @@ pub fn threads(
     Ok(out)
 }
 
-/// The sequence it is from, and the stream item.
-pub fn snapshot(connection: &Connection, event_log_id: &str) -> Result<(i64, String), Failure> {
-    let sequence = thread::snapshot_sequence(connection)?;
-    let (mut active, mut archived) = (Vec::new(), Vec::new());
-    let sql = threads_sql() + " ORDER BY t.updated_at, t.thread_id";
-    let mut statement = connection.prepare_cached(&sql)?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let shell = thread_shell(row)?;
-        if shell.archived {
-            &mut archived
-        } else {
-            &mut active
+/// Leaves out the helpers that rest. Those above one that works stay, so that the app finds the
+/// way from it to the row in the list.
+fn without_idle_subagents(threads: &mut Vec<ShellThread>) {
+    let parents: HashMap<&str, &str> = threads
+        .iter()
+        .filter(|thread| thread.is_subagent)
+        .map(|thread| (thread.id.as_str(), thread.parent.as_deref().unwrap_or("")))
+        .collect();
+    let mut kept = HashSet::new();
+    for thread in threads
+        .iter()
+        .filter(|thread| thread.is_subagent && thread.live)
+    {
+        let mut id = thread.id.as_str();
+        while let Some(parent) = parents.get(id)
+            && kept.insert(id.to_owned())
+        {
+            id = parent;
         }
-        .push(shell.json);
     }
-    let item = format!(
-        r#"{{"kind":"snapshot","snapshot":{{"schemaVersion":2,"snapshotSequence":{sequence},"threads":[{}],"archivedThreads":[{}],"eventLogId":"{event_log_id}","projects":[{}]}}}}"#,
-        active.join(","),
-        archived.join(","),
-        projects(connection)?.join(",")
-    );
-    Ok((sequence, item))
+    threads.retain(|thread| !thread.is_subagent || kept.contains(&thread.id));
 }
 
-/// What changed in the list after a sequence, with the newest sequence.
-pub fn changes_after(connection: &Connection, after: i64) -> Result<(i64, Vec<String>), Failure> {
-    let last = thread::snapshot_sequence(connection)?;
-    let mut statement = connection.prepare_cached(
-        "SELECT aggregate_kind, stream_id, max(sequence) FROM orchestration_events
-         WHERE sequence > ?1 AND sequence <= ?2
-           AND (aggregate_kind = 'project'
-             OR (application_event_version = 2 AND aggregate_kind = 'thread'))
-         GROUP BY aggregate_kind, stream_id ORDER BY 3",
-    )?;
-    let changed: Vec<(String, String, i64)> = statement
-        .query_map([after, last], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    let mut items = Vec::new();
-    for (kind, id, sequence) in changed {
-        let quoted = serde_json::Value::from(id.as_str());
-        if kind == "project" {
+/// The rows that an app has, when it asked for the list without helpers that rest. One that starts
+/// to work again needs the rows above it, or the app cannot find the way to the row in the list.
+#[derive(Default)]
+struct Held {
+    /// Each row with the one above it, until a row that is in the list by itself.
+    above: HashMap<String, Option<String>>,
+    /// Whether these are all the rows, as after a snapshot.
+    complete: bool,
+    /// Archived or deleted ones, which another snapshot would not have either.
+    absent: HashSet<String>,
+}
+
+impl Held {
+    fn all(threads: &[ShellThread]) -> Self {
+        let above = threads
+            .iter()
+            .map(|thread| (thread.id.clone(), thread.parent.clone()));
+        let mut held = Held {
+            above: above.collect(),
+            complete: true,
+            absent: HashSet::new(),
+        };
+        let missing = threads.iter().filter_map(|thread| held.missing(thread));
+        held.absent = missing.collect();
+        held
+    }
+
+    /// The first row above a working thread that the app does not have.
+    fn missing(&self, thread: &ShellThread) -> Option<String> {
+        let mut seen = HashSet::new();
+        let mut above = thread.parent.as_ref().filter(|_| thread.live);
+        while let Some(id) = above
+            && seen.insert(id)
+        {
+            let Some(next) = self.above.get(id) else {
+                // After changes alone only the rows that changed are known here.
+                let known = !self.complete && *id == thread.root;
+                return (!known && !self.absent.contains(id)).then(|| id.clone());
+            };
+            above = next.as_ref();
+        }
+        None
+    }
+}
+
+/// The thread list as one app follows it.
+pub struct Follower {
+    /// The app knows everything up to here.
+    pub last: i64,
+    event_log_id: String,
+    held: Option<Held>,
+}
+
+impl Follower {
+    /// What an app gets first, and whether that is only what it missed since `after`.
+    pub fn open(
+        connection: &Connection,
+        event_log_id: &str,
+        after: Option<i64>,
+        without_idle: bool,
+    ) -> Result<(Self, Vec<String>, bool), Failure> {
+        let mut follower = Follower {
+            last: 0,
+            event_log_id: event_log_id.to_owned(),
+            held: without_idle.then(Held::default),
+        };
+        if let Some(after) = after
+            && can_catch_up(connection, after)?
+        {
+            follower.last = after;
+            let items = follower.changes(connection)?;
+            return Ok((follower, items, true));
+        }
+        let first = follower.snapshot(connection)?;
+        Ok((follower, vec![first], false))
+    }
+
+    /// The whole list. Archived threads are in a list of their own.
+    fn snapshot(&mut self, connection: &Connection) -> Result<String, Failure> {
+        self.last = thread::snapshot_sequence(connection)?;
+        let sql = threads_sql() + " AND t.archived_at IS NULL ORDER BY t.updated_at, t.thread_id";
+        let mut statement = connection.prepare_cached(&sql)?;
+        let mut rows = statement.query([])?;
+        let mut threads = Vec::new();
+        while let Some(row) = rows.next()? {
+            threads.push(thread_shell(row)?);
+        }
+        if let Some(held) = &mut self.held {
+            without_idle_subagents(&mut threads);
+            *held = Held::all(&threads);
+        }
+        let threads: Vec<_> = threads.into_iter().map(|thread| thread.json).collect();
+        Ok(format!(
+            r#"{{"kind":"snapshot","snapshot":{{"schemaVersion":2,"snapshotSequence":{},"threads":[{}],"archivedThreads":[],"eventLogId":"{}","projects":[{}]}}}}"#,
+            self.last,
+            threads.join(","),
+            self.event_log_id,
+            projects(connection)?.join(",")
+        ))
+    }
+
+    /// What changed since the last time.
+    pub fn changes(&mut self, connection: &Connection) -> Result<Vec<String>, Failure> {
+        let after = self.last;
+        self.last = thread::snapshot_sequence(connection)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT aggregate_kind, stream_id, max(sequence) FROM orchestration_events
+             WHERE sequence > ?1 AND sequence <= ?2
+               AND (aggregate_kind = 'project'
+                 OR (application_event_version = 2 AND aggregate_kind = 'thread'))
+             GROUP BY aggregate_kind, stream_id ORDER BY 3",
+        )?;
+        let changed: Vec<(String, String, i64)> = statement
+            .query_map([after, self.last], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut items = Vec::new();
+        for (kind, id, sequence) in changed {
+            let quoted = serde_json::Value::from(id.as_str());
+            if kind == "project" {
+                let found = connection
+                    .prepare_cached(&format!("{PROJECTS} AND project_id = ?1"))?
+                    .query_row([&id], |row| Ok(project(row)))
+                    .optional()?
+                    .transpose()?;
+                items.push(match found {
+                    Some(json) => format!(
+                        r#"{{"kind":"project.updated","sequence":{sequence},"project":{json}}}"#
+                    ),
+                    None => format!(
+                        r#"{{"kind":"project.removed","sequence":{sequence},"projectId":{quoted}}}"#
+                    ),
+                });
+                continue;
+            }
+            let sql = threads_sql() + " AND t.archived_at IS NULL AND t.thread_id = ?1";
             let found = connection
-                .prepare_cached(&format!("{PROJECTS} AND project_id = ?1"))?
-                .query_row([&id], |row| Ok(project(row)))
+                .prepare_cached(&sql)?
+                .query_row([&id], |row| Ok(thread_shell(row)))
                 .optional()?
                 .transpose()?;
-            items.push(match found {
-                Some(json) => format!(
-                    r#"{{"kind":"project.updated","sequence":{sequence},"project":{json}}}"#
-                ),
-                None => format!(
-                    r#"{{"kind":"project.removed","sequence":{sequence},"projectId":{quoted}}}"#
-                ),
-            });
-            continue;
+            let Some(thread) = found else {
+                if let Some(held) = &mut self.held {
+                    held.above.remove(&id);
+                }
+                items.push(format!(
+                    r#"{{"kind":"thread.removed","sequence":{sequence},"location":"active","threadId":{quoted}}}"#
+                ));
+                continue;
+            };
+            if let Some(held) = &mut self.held {
+                if held.missing(&thread).is_some() {
+                    // It has every row there is now, so the changes are not needed as well.
+                    return Ok(vec![self.snapshot(connection)?]);
+                }
+                held.above.insert(id, thread.parent);
+            }
+            items.push(format!(
+                r#"{{"kind":"thread.updated","sequence":{sequence},"location":"active","thread":{}}}"#,
+                thread.json
+            ));
         }
-        let sql = threads_sql() + " AND t.thread_id = ?1";
-        let found = connection
-            .prepare_cached(&sql)?
-            .query_row([&id], |row| Ok(thread_shell(row)))
-            .optional()?
-            .transpose()?;
-        items.push(match found {
-            Some(shell) => format!(
-                r#"{{"kind":"thread.updated","sequence":{sequence},"location":"{}","thread":{}}}"#,
-                if shell.archived { "archive" } else { "active" },
-                shell.json
-            ),
-            None => format!(
-                r#"{{"kind":"thread.removed","sequence":{sequence},"location":"active","threadId":{quoted}}}"#
-            ),
-        });
+        Ok(items)
     }
-    Ok((last, items))
+}
+
+/// Whether the changes after a place in the log are all there, and less work than the whole list.
+fn can_catch_up(connection: &Connection, after: i64) -> Result<bool, Failure> {
+    let last = thread::snapshot_sequence(connection)?;
+    if after >= last {
+        return Ok(after == last);
+    }
+    if !thread::holds(connection, after)? {
+        return Ok(false);
+    }
+    if last - after <= MAX_MISSED_EVENTS {
+        return Ok(true);
+    }
+    let changed: i64 = connection
+        .prepare_cached(
+            "SELECT count(DISTINCT aggregate_kind || stream_id) FROM orchestration_events
+             WHERE sequence > ?1 AND (aggregate_kind = 'project'
+               OR (application_event_version = 2 AND aggregate_kind = 'thread'))",
+        )?
+        .query_row([after], |row| row.get(0))?;
+    Ok(changed <= MAX_MISSED_ROWS)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    /// An empty database as the server makes it.
+    pub fn database() -> (std::path::PathBuf, Connection) {
+        let folder = std::env::temp_dir().join(crate::time::uuid());
+        std::fs::create_dir(&folder).unwrap();
+        crate::home::prepare(&folder).unwrap();
+        let connection = Connection::open(folder.join("statev2.sqlite")).unwrap();
+        (folder, connection)
+    }
+
+    /// Stores an event as it is in the log, and gives back its sequence.
+    pub fn event(connection: &Connection, thread: &str, kind: &str, payload: &Value) -> i64 {
+        connection
+            .execute(
+                "INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id,
+                   stream_version, event_type, occurred_at, actor_kind, payload_json,
+                   metadata_json, application_event_version)
+                 VALUES (?1, 'thread', ?2, (SELECT count(*) FROM orchestration_events), ?3, 'a',
+                   'server', ?4, '{\"runId\":\"r\"}', 2)",
+                [&crate::time::uuid(), thread, kind, &payload.to_string()],
+            )
+            .unwrap();
+        connection.last_insert_rowid()
+    }
+
+    pub fn thread(connection: &Connection, id: &str, parent: Option<&str>) {
+        let kind = parent.map(|_| "subagent");
+        let payload = json!({
+            "id": id, "title": id, "updatedAt": "a", "lineage": {
+                "parentThreadId": parent, "relationshipToParent": kind, "rootThreadId": "top",
+            },
+        });
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title,
+                   default_provider, runtime_mode, interaction_mode, created_at, updated_at,
+                   payload_json)
+                 VALUES (?1, 'p', ?1, '', '', '', 'a', 'a', ?2)",
+                [id, &payload.to_string()],
+            )
+            .unwrap();
+        event(connection, id, "thread.created", &payload);
+    }
+
+    fn run(connection: &Connection, thread: &str, status: &str) {
+        connection
+            .execute(
+                "INSERT OR REPLACE INTO orchestration_v2_projection_runs (run_id, thread_id,
+                   ordinal, provider, status, requested_at, payload_json)
+                 VALUES (?1, ?1, 1, '', ?2, 'a', '{}')",
+                [thread, status],
+            )
+            .unwrap();
+        event(connection, thread, "run.updated", &json!({}));
+    }
+
+    /// The kind of each item and the threads in it.
+    fn seen(items: &[String]) -> Vec<(String, Vec<String>)> {
+        let id = |thread: &Value| thread["id"].as_str().unwrap().to_owned();
+        let read = |item: &String| {
+            let item: Value = serde_json::from_str(item).unwrap();
+            let threads = match &item["snapshot"]["threads"] {
+                Value::Array(threads) => threads.iter().map(id).collect(),
+                _ if item["thread"].is_object() => vec![id(&item["thread"])],
+                _ => vec![item["threadId"].as_str().unwrap().to_owned()],
+            };
+            (item["kind"].as_str().unwrap().to_owned(), threads)
+        };
+        items.iter().map(read).collect()
+    }
+
+    fn item(kind: &str, threads: &[&str]) -> (String, Vec<String>) {
+        let threads = threads.iter().map(|&thread| thread.to_owned());
+        (kind.to_owned(), threads.collect())
+    }
+
+    #[test]
+    fn an_app_that_comes_back_gets_only_what_it_missed() {
+        let (folder, connection) = database();
+        thread(&connection, "top", None);
+        thread(&connection, "other", None);
+        let open = |after| Follower::open(&connection, "log", after, false).unwrap();
+        let (mut follower, first, resumed) = open(None);
+        assert!(!resumed);
+        assert_eq!(seen(&first), [item("snapshot", &["other", "top"])]);
+        let place = follower.last;
+        let (_, nothing, resumed) = open(Some(place));
+        assert!(nothing.is_empty() && resumed);
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_threads SET archived_at = 'b' WHERE thread_id = 'other'",
+                [],
+            )
+            .unwrap();
+        event(&connection, "other", "thread.archived", &json!({}));
+        event(&connection, "top", "thread.metadata-updated", &json!({}));
+        let changes = [
+            item("thread.removed", &["other"]),
+            item("thread.updated", &["top"]),
+        ];
+        assert_eq!(seen(&follower.changes(&connection).unwrap()), changes);
+        let (_, missed, resumed) = open(Some(place));
+        assert!(resumed);
+        assert_eq!(seen(&missed), changes);
+        // An archived thread is in a list of its own.
+        assert_eq!(seen(&open(None).1), [item("snapshot", &["top"])]);
+
+        // Events that were removed from the log cannot be caught up with.
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_metadata (projection_name, last_sequence, updated_at, schema_version)
+                 VALUES ('event-log-pruned-through', ?1, 'a', 2)",
+                [place + 1],
+            )
+            .unwrap();
+        assert!(!open(Some(place)).2);
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_resting_helper_comes_with_those_above_it_when_it_works() {
+        let (folder, connection) = database();
+        thread(&connection, "top", None);
+        thread(&connection, "helper", Some("top"));
+        thread(&connection, "deep", Some("helper"));
+        let (mut follower, first, _) = Follower::open(&connection, "log", None, true).unwrap();
+        assert_eq!(seen(&first), [item("snapshot", &["top"])]);
+        run(&connection, "deep", "running");
+        // The app does not have the one between them.
+        let whole = [item("snapshot", &["deep", "helper", "top"])];
+        assert_eq!(seen(&follower.changes(&connection).unwrap()), whole);
+        run(&connection, "deep", "completed");
+        run(&connection, "deep", "running");
+        let one = [item("thread.updated", &["deep"])];
+        assert_eq!(seen(&follower.changes(&connection).unwrap()), one);
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

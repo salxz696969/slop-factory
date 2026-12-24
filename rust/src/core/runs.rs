@@ -1,6 +1,7 @@
 //! The life of a run: starting the agent for it, its end, the snapshot after it, and the next
 //! message that waits.
 
+use super::accounts::Account;
 use super::events::{self, Event, Table, get, leave_work, list, work_done};
 use super::ids;
 use super::turn::{Turn, ended, failure, merge};
@@ -113,8 +114,14 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
 pub fn start(app: &App, thread: &str, run: &str) {
     let (app, thread, run) = (app.clone(), thread.to_owned(), run.to_owned());
     tokio::spawn(async move {
-        if let Err(error) = begin(&app, &thread, &run).await {
-            // The message can repeat what the agent said, so only its kind is printed.
+        let begun = begin(&app, &thread, &run).await;
+        if begun.is_ok()
+            && let Err(error) = super::commands::hand_over_parked(&app, &thread, &run).await
+        {
+            eprintln!("a waiting message could not be handed over: {error}");
+        }
+        if let Err(error) = begun {
+            // The message can repeat what the agent said, so it is not printed.
             eprintln!("a run could not start");
             let message = error.to_string();
             if let Err(error) = fail_start(&app, &thread, &run, &message).await {
@@ -128,6 +135,15 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
     let core = app.shared::<Core>();
     let slot = core.slot(thread);
     let mut agent = slot.lock().await;
+    // The snapshot after the run before comes first, or it would show the changes of this one too.
+    let id = thread.to_owned();
+    for turn in app
+        .db
+        .read(move |tx| super::recovery::open_captures(tx, Some(&id)))
+        .await?
+    {
+        capture(app, &turn).await;
+    }
     let (thread_id, run_id) = (thread.to_owned(), run.to_owned());
     let Some(plan) = app.db.read(move |tx| plan(tx, &thread_id, &run_id)).await? else {
         return Ok(());
@@ -299,11 +315,13 @@ fn close_rows(
             let asked = [&row["kind"], &row["type"]]
                 .iter()
                 .any(|kind| **kind == "approval_request" || **kind == "user_input_request");
-            let steer = row["type"] == "user_message";
-            let end = match (asked, steer, status) {
-                (true, ..) => "cancelled",
-                (_, true, _) => "completed",
-                (_, _, "completed") => "completed",
+            // Never read: `place_unread` decides what becomes of it.
+            if row["type"] == "user_message" {
+                continue;
+            }
+            let end = match (asked, status) {
+                (true, _) => "cancelled",
+                (_, "completed") => "completed",
                 _ => "interrupted",
             };
             merge(&mut row, &json!({ "status": end, "completedAt": now }));
@@ -434,7 +452,7 @@ pub async fn finish(
                 events.push(interrupt_result(turn, reason));
             }
             merge(&mut run, &fields);
-            events.push(Event::new("run.updated", run, turn.run_meta()));
+            events.push(Event::new("run.updated", run.clone(), turn.run_meta()));
             events.extend(node);
             if let Some(mut conversation) = get(tx, Table::ProviderThreads, &turn.provider_thread)?
             {
@@ -447,6 +465,7 @@ pub async fn finish(
                 events.push(Event::new("provider-thread.updated", conversation, meta));
             }
             events::append(tx, &turn.thread, None, events)?;
+            super::recovery::place_unread(tx, &turn.thread, &run)?;
             leave_work(
                 tx,
                 &turn.thread,
@@ -502,8 +521,10 @@ pub async fn steered(
 pub fn after(app: &App, turn: Turn) {
     let app = app.clone();
     tokio::spawn(async move {
-        if let Err(error) = capture(&app, &turn).await {
-            eprintln!("the snapshot after a run failed: {error}");
+        {
+            let slot = app.shared::<Core>().slot(&turn.thread);
+            let _agent = slot.lock().await;
+            capture(&app, &turn).await;
         }
         if let Err(error) = next(&app, &turn.thread).await {
             eprintln!("the next message could not start: {error}");
@@ -511,11 +532,24 @@ pub fn after(app: &App, turn: Turn) {
     });
 }
 
-async fn capture(app: &App, turn: &Turn) -> Result<(), Failure> {
-    let core = app.shared::<Core>();
-    let slot = core.slot(&turn.thread);
-    // The next run waits, so that the snapshot has only the changes of this one.
-    let _agent = slot.lock().await;
+/// The caller holds the slot of the thread. A failure is written down, so nothing waits for it.
+async fn capture(app: &App, turn: &Turn) {
+    let Err(error) = take_snapshot(app, turn).await else {
+        return;
+    };
+    eprintln!("the snapshot after a run failed: {error}");
+    let run = turn.run.clone();
+    let failed = "The snapshot could not be taken.";
+    let stored = app
+        .db
+        .write(move |tx| work_done(tx, CAPTURE, &run, Err(failed)))
+        .await;
+    if let Err(error) = stored {
+        eprintln!("the failed snapshot could not be stored: {error}");
+    }
+}
+
+async fn take_snapshot(app: &App, turn: &Turn) -> Result<(), Failure> {
     let (run_id, scope) = (
         turn.run.clone(),
         crate::extra::checkpoints::service::scope_id(&turn.thread),
@@ -532,7 +566,14 @@ async fn capture(app: &App, turn: &Turn) -> Result<(), Failure> {
             )?;
             let thread = get(tx, Table::Threads, &thread_id)?.unwrap_or_default();
             let deleted = !thread["deletedAt"].is_null();
-            let run = get(tx, Table::Runs, &run_id)?.filter(|_| !deleted);
+            // A run that began in the meantime may have taken it already.
+            let open: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = ?1
+                   AND json_extract(payload_json, '$.runId') = ?2 AND status IN ('pending', 'running'))",
+                rusqlite::params![CAPTURE, run_id],
+                |row| row.get(0),
+            )?;
+            let run = get(tx, Table::Runs, &run_id)?.filter(|_| open && !deleted);
             Ok((run, known, thread["lineage"]["sideChat"] == true))
         })
         .await?;
@@ -608,14 +649,22 @@ async fn capture(app: &App, turn: &Turn) -> Result<(), Failure> {
 /// Starts the first waiting message, if nothing runs and a person did not hold the queue.
 pub async fn next(app: &App, thread: &str) -> Result<(), Failure> {
     let id = thread.to_owned();
-    let run = app.db.write(move |tx| take_next(tx, &id)).await?;
+    let accounts = super::accounts::all(&app.settings.get());
+    let run = app
+        .db
+        .write(move |tx| take_next(tx, &id, &accounts))
+        .await?;
     if let Some(run) = run {
         start(app, thread, &run);
     }
     Ok(())
 }
 
-fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failure> {
+fn take_next(
+    tx: &Transaction,
+    thread_id: &str,
+    accounts: &[Account],
+) -> Result<Option<String>, Failure> {
     let Some(thread) = get(tx, Table::Threads, thread_id)? else {
         return Ok(None);
     };
@@ -644,7 +693,14 @@ fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failur
         let last = runs.iter().filter_map(|run| run["ordinal"].as_i64()).max();
         run["ordinal"] = json!(last.unwrap_or(0) + 1);
     }
-    let instance = text(&run, "providerInstanceId").to_owned();
+    let message = get(tx, Table::Messages, text(&run, "userMessageId"))?;
+    if let Some(message) = &message
+        && message["followsThreadSelection"] == true
+    {
+        run["modelSelection"] = thread["modelSelection"].clone();
+    }
+    let instance = text(&run["modelSelection"], "instanceId").to_owned();
+    run["providerInstanceId"] = json!(instance);
     let meta =
         json!({ "providerInstanceId": instance, "runId": run["id"], "nodeId": run["rootNodeId"] });
     let mut events = Vec::new();
@@ -665,8 +721,39 @@ fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failur
             json!({ "providerInstanceId": instance }),
         ));
     }
-    if let Some(mut conversation) = get(tx, Table::ProviderThreads, text(&run, "providerThreadId"))?
+    let mut conversation = get(tx, Table::ProviderThreads, text(&run, "providerThreadId"))?;
+    // Another account since it was queued is another conversation, one it had before or a new one.
+    if conversation
+        .as_ref()
+        .is_none_or(|known| known["providerInstanceId"] != instance.as_str())
+        && let Some(driver) = super::accounts::driver_of(accounts, &instance)
     {
+        let mut known = list(
+            tx,
+            Table::ProviderThreads,
+            thread_id,
+            "AND owner_node_id IS NULL ORDER BY coalesce(last_run_ordinal, 0) DESC",
+        )?;
+        known.retain(|known| known["providerInstanceId"] == instance.as_str());
+        let ordinal = run["ordinal"].as_i64().unwrap_or(1);
+        let new = || super::commands::new_conversation(thread_id, &instance, driver, ordinal, &now);
+        let chosen = known.into_iter().next().unwrap_or_else(new);
+        run["providerThreadId"] = chosen["id"].clone();
+        for (table, name, kind) in [
+            (Table::Attempts, "activeAttemptId", "run-attempt.updated"),
+            (Table::Nodes, "rootNodeId", "node.updated"),
+        ] {
+            if let Some(mut row) = get(tx, table, text(&run, name))? {
+                if kind == "run-attempt.updated" {
+                    row["providerInstanceId"] = json!(instance);
+                }
+                row["providerThreadId"] = chosen["id"].clone();
+                events.push(Event::new(kind, row, meta.clone()));
+            }
+        }
+        conversation = Some(chosen);
+    }
+    if let Some(mut conversation) = conversation {
         merge(
             &mut conversation,
             &json!({ "status": "not_loaded", "lastRunOrdinal": run["ordinal"], "updatedAt": now }),
@@ -677,7 +764,7 @@ fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failur
             json!({ "providerInstanceId": instance }),
         ));
     }
-    if let Some(message) = get(tx, Table::Messages, text(&run, "userMessageId"))? {
+    if let Some(message) = message {
         events.push(Event::new(
             "turn-item.updated",
             super::commands::message_row(&message, &run, "queued_turn", "completed", None),
@@ -699,19 +786,22 @@ fn take_next(tx: &Transaction, thread_id: &str) -> Result<Option<String>, Failur
     Ok(Some(id))
 }
 
-/// A run that never got to its agent.
+/// A run that never got to its agent, also when it was written down as running already.
 async fn fail_start(app: &App, thread: &str, run: &str, message: &str) -> Result<(), Failure> {
     let (thread, run, message) = (thread.to_owned(), run.to_owned(), message.to_owned());
     let (id, reason) = (run.clone(), message.clone());
-    let plan = app.db.read(move |tx| plan(tx, &thread, &run)).await?;
-    if let Some(plan) = plan {
+    let turn = app
+        .db
+        .read(move |tx| super::recovery::open_turn(tx, &thread, &run))
+        .await?;
+    if let Some(turn) = turn {
         let end = End {
             status: "failed",
             failure: Some(failure("provider_error", None, &message)),
             turn: json!({}),
             conversation: json!({}),
         };
-        finish(app, &plan.turn, end, Vec::new()).await?;
+        finish(app, &turn, end, Vec::new()).await?;
     }
     app.db
         .write(move |tx| work_done(tx, START, &id, Err(&reason)))

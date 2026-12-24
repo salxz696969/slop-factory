@@ -69,6 +69,24 @@ pub fn get(tx: &rusqlite::Connection, table: Table, id: &str) -> Result<Option<V
     Ok(text.as_deref().map(serde_json::from_str).transpose()?)
 }
 
+/// The same, but only when it belongs to this thread.
+pub fn get_of(
+    tx: &rusqlite::Connection,
+    table: Table,
+    thread: &str,
+    id: &str,
+) -> Result<Option<Value>, Failure> {
+    let (name, key) = table.names();
+    let text: Option<String> = tx
+        .prepare_cached(&format!(
+            "SELECT payload_json FROM orchestration_v2_projection_{name}
+             WHERE {key} = ?1 AND thread_id = ?2"
+        ))?
+        .query_row([id, thread], |row| row.get(0))
+        .optional()?;
+    Ok(text.as_deref().map(serde_json::from_str).transpose()?)
+}
+
 /// Reads records of a thread. `rest` is the end of the query, such as `AND status = 'queued'`.
 pub fn list(
     tx: &rusqlite::Connection,
@@ -127,8 +145,8 @@ fn letter_pairs(text: &str) -> Option<String> {
     use unicode_normalization::UnicodeNormalization;
     let is_letter = |letter: char| {
         matches!(u32::from(letter),
-            0x3005..=0x3007 | 0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA
-            | 0x30FC..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF)
+            0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA
+            | 0x30FC..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
     };
     if !text.chars().any(|letter| letter >= '\u{1100}') {
         return None;
@@ -475,6 +493,10 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
             } else {
                 letter_pairs(value["text"].as_str().unwrap_or_default())
             };
+            let text = value["text"].as_str().unwrap_or_default();
+            let shown = (value["streaming"] != true)
+                .then(|| crate::message_search::readable(text, false))
+                .filter(|shown| shown != text);
             upsert(
                 tx,
                 "messages",
@@ -489,7 +511,7 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
                     ("created_at", of("createdAt")),
                     ("updated_at", of("updatedAt")),
                     ("payload_json", json.into()),
-                    ("search_text", types::Value::Null),
+                    ("search_text", shown.into()),
                     ("cjk_bigrams", pairs.into()),
                 ],
             )
@@ -614,7 +636,7 @@ pub enum Receipt {
     Rejected(String),
 }
 
-pub fn receipt(tx: &Transaction, command: &str) -> Result<Option<Receipt>, Failure> {
+pub fn receipt(tx: &rusqlite::Connection, command: &str) -> Result<Option<Receipt>, Failure> {
     Ok(tx
         .prepare_cached(
             "SELECT status, result_sequence, error FROM orchestration_command_receipts WHERE command_id = ?1",

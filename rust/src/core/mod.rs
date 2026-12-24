@@ -41,6 +41,7 @@ pub use idle::close_idle_agents;
 pub use providers::refresh as refresh_providers;
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
+pub use titles::small_text;
 pub use turn::{merge as merge_fields, merge_deep};
 
 /// The agent of a thread.
@@ -59,9 +60,13 @@ impl Agent {
         }
     }
 
-    async fn stop(&self, app: &App) {
+    /// `false` when the agent did not confirm that it stopped.
+    async fn stop(&self, app: &App) -> bool {
         match self {
-            Agent::Claude(session) => session.stop(app).await,
+            Agent::Claude(session) => {
+                session.stop(app).await;
+                true
+            }
             Agent::Codex(conversation) => conversation.stop().await,
         }
     }
@@ -137,6 +142,20 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     questions::register(registry);
     find::register(registry);
 }
+
+/// What an agent may do without asking. Any other word must never start one.
+fn is_access_mode(mode: &str) -> bool {
+    matches!(
+        mode,
+        "approval-required" | "auto-accept-edits" | "auto" | "full-access"
+    )
+}
+
+fn is_interaction_mode(mode: &str) -> bool {
+    matches!(mode, "default" | "plan")
+}
+
+const UNKNOWN_MODE: &str = "This thread has an unknown access mode. Choose another one.";
 
 /// Stores events of a thread that no command asked for.
 async fn store(app: &App, thread: &str, events: Vec<events::Event>) -> Result<(), Failure> {

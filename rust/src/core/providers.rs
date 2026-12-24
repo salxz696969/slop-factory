@@ -60,7 +60,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     });
     registry.method(
         "server.refreshProviders",
-        "providers:manage",
+        "orchestration:read",
         |call| async move {
             refresh(&call.app).await;
             let providers = call.app.shared::<super::Core>().providers.list();
@@ -388,6 +388,43 @@ fn effort_name(effort: &str) -> String {
     }
 }
 
+/// How fast a model answers, when there is a choice. An older Codex gives only the names.
+fn speeds(model: &Value) -> Option<Value> {
+    let named = |id: &str| json!({ "id": id, "name": if id == "fast" { "Fast" } else { id } });
+    let tiers = model["serviceTiers"].as_array().cloned();
+    let tiers = tiers.filter(|tiers| !tiers.is_empty()).or_else(|| {
+        let old = model["additionalSpeedTiers"].as_array()?;
+        Some(old.iter().filter_map(Value::as_str).map(named).collect())
+    })?;
+    if tiers.is_empty() {
+        return None;
+    }
+    let default = model["defaultServiceTier"].as_str();
+    let default = default.filter(|id| tiers.iter().any(|tier| tier["id"] == *id));
+    let default = default.unwrap_or("default");
+    let mut options = vec![json!({ "id": "default", "label": "Standard" })];
+    options.extend(tiers.iter().map(|tier| {
+        let mut out = json!({ "id": tier["id"], "label": tier["name"] });
+        let about = if tier["id"] == "ultrafast" {
+            "Even faster, more expensive"
+        } else {
+            text(tier, "description")
+        };
+        if !about.is_empty() {
+            out["description"] = json!(about);
+        }
+        out
+    }));
+    for option in &mut options {
+        if option["id"] == default {
+            option["isDefault"] = json!(true);
+        }
+    }
+    Some(json!({
+        "id": "serviceTier", "label": "Service Tier", "type": "select", "options": options, "currentValue": default,
+    }))
+}
+
 fn codex_model(model: &Value) -> Value {
     let default = model["defaultReasoningEffort"].as_str().unwrap_or("medium");
     let options: Vec<Value> = model["supportedReasoningEfforts"]
@@ -409,6 +446,7 @@ fn codex_model(model: &Value) -> Value {
             "id": "reasoningEffort", "label": "Reasoning", "type": "select", "options": options, "currentValue": default,
         }));
     }
+    descriptors.extend(speeds(model));
     let mut out = json!({
         "slug": model["model"], "name": model["displayName"], "isCustom": false,
         "capabilities": { "optionDescriptors": descriptors },

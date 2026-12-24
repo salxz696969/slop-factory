@@ -16,8 +16,6 @@ use tokio::task::AbortHandle;
 
 const PART_BYTES: usize = 48 * 1024;
 const PART_PREFIX: char = '\u{1e}';
-/// A thread's changes in one go. More than this and the client gets a new snapshot instead.
-const REPLAY_LIMIT: usize = 128;
 const LIVE_BATCH: usize = 500;
 const SESSION_CHECK: Duration = Duration::from_secs(15);
 const MAX_OPEN_REQUESTS: usize = 256;
@@ -170,91 +168,119 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
             }
         }
     });
-    let mut open: HashMap<Arc<str>, (Reply, AbortHandle)> = HashMap::new();
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut open = Requests::default();
     let _connected = crate::clients::connect(&app, &session.id).await;
-    // A session that is taken away loses its connection at once.
-    let mut clients = app.shared::<crate::clients::Clients>().changes();
-    loop {
-        let message = tokio::select! {
-            message = incoming.next() => message,
-            _ = async {
-                tokio::select! {
-                    _ = check.tick() => {}
-                    _ = clients.changed() => {}
-                }
-            } => {
-                open.retain(|_, (_, task)| !task.is_finished());
-                if app.auth.still_active(&app.db, &session).await {
-                    continue;
-                }
-                break;
-            }
-        };
-        let text = match message {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-            Some(Ok(_)) => continue,
-        };
-        // A frame is one message or a list of them.
-        let raw = text.trim_start();
-        let frames = if raw.starts_with('[') {
-            serde_json::from_str::<Vec<Frame>>(raw)
-        } else {
-            serde_json::from_str::<Frame>(raw).map(|frame| vec![frame])
-        };
-        let Ok(frames) = frames else {
-            break;
-        };
-        for frame in frames {
-            match frame.kind.as_str() {
-                "Request" => {
-                    let reply = Reply {
-                        connection,
-                        id: frame.id.to_string().into(),
-                        out: out.clone(),
-                        window: Window::for_method(&frame.tag, ack_window),
-                    };
-                    if frame.tag == "terminal.write" {
-                        let _ = typed.send((frame, reply));
-                        continue;
-                    }
-                    if open.len() >= MAX_OPEN_REQUESTS {
-                        open.retain(|_, (_, task)| !task.is_finished());
-                        if open.len() >= MAX_OPEN_REQUESTS {
-                            reply.exit(Err(defect("Too many open requests."))).await;
+    let work = async {
+        loop {
+            let text = match incoming.next().await {
+                Some(Ok(Message::Text(text))) => text,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => continue,
+            };
+            // A frame is one message or a list of them.
+            let raw = text.trim_start();
+            let frames = if raw.starts_with('[') {
+                serde_json::from_str::<Vec<Frame>>(raw)
+            } else {
+                serde_json::from_str::<Frame>(raw).map(|frame| vec![frame])
+            };
+            let Ok(frames) = frames else {
+                return;
+            };
+            for frame in frames {
+                match frame.kind.as_str() {
+                    "Request" => {
+                        let reply = Reply {
+                            connection,
+                            id: frame.id.to_string().into(),
+                            out: out.clone(),
+                            window: Window::for_method(&frame.tag, ack_window),
+                        };
+                        if frame.tag == "terminal.write" {
+                            let _ = typed.send((frame, reply));
                             continue;
                         }
+                        let task = answer(app.clone(), session.clone(), frame, reply.clone());
+                        if !open.start(&reply, task) {
+                            reply.exit(Err(defect("Too many open requests."))).await;
+                        }
                     }
-                    let task = answer(app.clone(), session.clone(), frame, reply.clone());
-                    let task = tokio::spawn(task);
-                    open.insert(reply.id.clone(), (reply, task.abort_handle()));
-                }
-                "Ack" => {
-                    if let Some((reply, _)) = open.get(frame.request_id.to_string().as_str()) {
-                        reply.window.confirm();
+                    "Ack" => {
+                        if let Some((reply, _)) = open.0.get(frame.request_id.to_string().as_str())
+                        {
+                            reply.window.confirm();
+                        }
                     }
-                }
-                "Interrupt" => {
-                    if let Some((reply, task)) = open.remove(frame.request_id.to_string().as_str())
-                    {
-                        task.abort();
-                        let cause = json!({ "_tag": "Interrupt", "fiberId": null });
-                        reply.exit(Err(cause)).await;
+                    "Interrupt" => {
+                        if let Some((reply, task)) =
+                            open.0.remove(frame.request_id.to_string().as_str())
+                        {
+                            task.abort();
+                            let cause = json!({ "_tag": "Interrupt", "fiberId": null });
+                            reply.exit(Err(cause)).await;
+                        }
                     }
+                    "Ping" => {
+                        let _ = out.send(r#"{"_tag":"Pong"}"#.to_owned()).await;
+                    }
+                    _ => {}
                 }
-                "Ping" => {
-                    let _ = out.send(r#"{"_tag":"Pong"}"#.to_owned()).await;
-                }
-                _ => {}
             }
         }
+    };
+    // Beside the work and not in it, so that a client that is slow to read cannot put it off.
+    tokio::select! {
+        biased;
+        () = session_lost(&app, &session) => {}
+        () = work => {}
     }
-    for (_, task) in open.into_values() {
-        task.abort();
-    }
+    drop(open);
     typing.abort();
     writer.abort();
+}
+
+/// Returns when the session of a connection was taken away or is over.
+async fn session_lost(app: &App, session: &Session) {
+    let mut clients = app.shared::<crate::clients::Clients>().changes();
+    let mut check = tokio::time::interval(SESSION_CHECK);
+    loop {
+        tokio::select! {
+            _ = check.tick() => {}
+            _ = clients.changed() => {}
+        }
+        if !app.auth.still_active(&app.db, session).await {
+            return;
+        }
+    }
+}
+
+/// The requests of one connection that still run. They end with it.
+#[derive(Default)]
+struct Requests(HashMap<Arc<str>, (Reply, AbortHandle)>);
+
+impl Requests {
+    /// `false` when there are too many. One whose id is in use is ignored, as in the original:
+    /// an answer would end the request that has the id.
+    fn start(&mut self, reply: &Reply, task: impl Future<Output = ()> + Send + 'static) -> bool {
+        self.0.retain(|_, (_, task)| !task.is_finished());
+        if self.0.contains_key(&reply.id) {
+            return true;
+        }
+        if self.0.len() >= MAX_OPEN_REQUESTS {
+            return false;
+        }
+        let task = tokio::spawn(task).abort_handle();
+        self.0.insert(reply.id.clone(), (reply.clone(), task));
+        true
+    }
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        for (_, task) in self.0.values() {
+            task.abort();
+        }
+    }
 }
 
 async fn answer(app: App, session: Arc<Session>, frame: Frame, reply: Reply) {
@@ -337,16 +363,20 @@ pub async fn stream(reply: &Reply, values: String) -> String {
     std::future::pending().await
 }
 
-fn synchronized(app: &App, payload: &Value) -> String {
+/// Says that the app has everything. `through` is how far, after a list of only the changes.
+fn synchronized(app: &App, payload: &Value, through: Option<i64>) -> String {
     if payload["requestCompletionMarker"] != true {
         return String::new();
     }
-    let id = app.identity.runs.newest();
-    if payload["eventLogId"] == id {
-        r#",{"kind":"synchronized"}"#.to_owned()
-    } else {
-        format!(r#",{{"kind":"synchronized","eventLogId":"{id}"}}"#)
+    let mut marker = json!({ "kind": "synchronized" });
+    if let Some(through) = through {
+        marker["throughSequence"] = through.into();
     }
+    let id = app.identity.runs.newest();
+    if payload["eventLogId"] != id {
+        marker["eventLogId"] = id.into();
+    }
+    format!(",{marker}")
 }
 
 /// The place to go on from, if this log really holds it.
@@ -360,20 +390,33 @@ fn cursor(app: &App, payload: &Value) -> Option<i64> {
 async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
     let mut live = app.db.events();
     let runs = app.identity.runs.clone();
-    let (mut last, first) = app
+    let without_idle = payload["omitIdleSubagents"] == true;
+    let after = cursor(app, payload);
+    let (mut follower, first, resumed) = app
         .db
-        .read(move |connection| shell::snapshot(connection, runs.newest()))
+        .read(move |connection| {
+            shell::Follower::open(connection, runs.newest(), after, without_idle)
+        })
         .await?;
-    if !reply.chunk(&(first + &synchronized(app, payload))).await {
+    let through = resumed.then_some(follower.last);
+    let opening = first.join(",") + &synchronized(app, payload, through);
+    let opening = opening.trim_start_matches(',');
+    if !opening.is_empty() && !reply.chunk(opening).await {
         return Ok(Ok("null".to_owned()));
     }
-    while live.wait_for(|sequence| *sequence > last).await.is_ok() {
-        let after = last;
-        let (sequence, items) = app
+    loop {
+        let last = follower.last;
+        if live.wait_for(|sequence| *sequence > last).await.is_err() {
+            break;
+        }
+        let items;
+        (follower, items) = app
             .db
-            .read(move |connection| shell::changes_after(connection, after))
+            .read(move |connection| {
+                let items = follower.changes(connection)?;
+                Ok((follower, items))
+            })
             .await?;
-        last = sequence;
         if !items.is_empty() && !reply.chunk(&items.join(",")).await {
             break;
         }
@@ -390,11 +433,10 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
     let first = app
         .db
         .read(move |connection| {
-            if let Some(after) = after {
-                let (last, items) = thread::events_after(connection, &id, after, REPLAY_LIMIT + 1)?;
-                if items.len() <= REPLAY_LIMIT && thread::holds(connection, after)? {
-                    return Ok(Some((last, items.join(","))));
-                }
+            if let Some(after) = after
+                && let Some(missed) = thread::missed(connection, &id, after)?
+            {
+                return Ok(Some((missed.last, missed.items.join(","))));
             }
             thread::snapshot(connection, &id, bounded)
         })
@@ -406,7 +448,7 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
             "message": format!("Failed to load orchestration V2 thread {thread_id}"),
         }))));
     };
-    let opening = first + &synchronized(app, payload);
+    let opening = first + &synchronized(app, payload, None);
     let opening = opening.trim_start_matches(',');
     if !opening.is_empty() && !reply.chunk(opening).await {
         return Ok(Ok("null".to_owned()));
@@ -416,16 +458,16 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
         // Everything up to `newest`, in batches: another thread's events also move the sequence.
         loop {
             let (id, after) = (thread_id.clone(), last);
-            let (sequence, items) = app
+            let events = app
                 .db
                 .read(move |connection| thread::events_after(connection, &id, after, LIVE_BATCH))
                 .await?;
-            if sequence == after {
+            if events.last == after {
                 last = newest.max(last);
                 break;
             }
-            last = sequence;
-            if !reply.chunk(&items.join(",")).await {
+            last = events.last;
+            if !reply.chunk(&events.items.join(",")).await {
                 return Ok(Ok("null".to_owned()));
             }
         }
@@ -480,6 +522,33 @@ mod tests {
             window.confirm();
         }
         assert_eq!(window.free.available_permits(), 8);
+    }
+
+    #[tokio::test]
+    async fn a_second_request_with_an_open_id_never_starts() {
+        let (reply, _out) = test_reply(1);
+        let held = Arc::new(());
+        let task = |held: Arc<()>| async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        };
+        let mut open = Requests::default();
+        assert!(open.start(&reply, task(held.clone())));
+        assert!(open.start(&reply, task(held.clone())));
+        assert_eq!((open.0.len(), Arc::strong_count(&held)), (1, 2));
+        for at in 1..MAX_OPEN_REQUESTS {
+            let id = at.to_string() + "x";
+            let other = Reply {
+                id: id.into(),
+                ..reply.clone()
+            };
+            assert!(open.start(&other, task(held.clone())));
+        }
+        let one_more = Reply {
+            id: "more".into(),
+            ..reply.clone()
+        };
+        assert!(!open.start(&one_more, task(held.clone())));
     }
 
     #[test]
