@@ -323,6 +323,14 @@ impl App {
                 }
             }
         }
+        // With a side chat open, files go to the message box that has the keyboard.
+        let mine = match self.is_side {
+            true => ui.memory(|memory| memory.has_focus(self.message_box())),
+            false => !self.side_has_keyboard(ui.ctx()),
+        };
+        if !mine {
+            return;
+        }
         let dropped = ui.input(|input| input.raw.dropped_files.clone());
         let draft = self.draft_key();
         for file in dropped {

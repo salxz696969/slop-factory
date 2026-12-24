@@ -202,8 +202,19 @@ impl App {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         let mut all = Vec::new();
         if word.kind == Kind::Command {
+            for (name, about) in crate::side::COMMANDS {
+                all.push(Choice {
+                    text: format!("/{name} "),
+                    name: format!("/{name}"),
+                    about: about.into(),
+                    folder: false,
+                });
+            }
             for command in list("slashCommands") {
                 let name = text(&command["name"]);
+                if crate::side::COMMANDS.iter().any(|(own, _)| *own == name) {
+                    continue;
+                }
                 let hint = text(&command["input"]["hint"]);
                 let about = [text(&command["description"]), hint].join("  ");
                 all.push(Choice { text: format!("/{name} "), name: format!("/{name}"), about, folder: false });
@@ -302,6 +313,16 @@ impl App {
         let (word, choice) = (self.menu.word.take()?, self.menu.choices.get(place)?);
         let valid = word.to <= text.len() && text.is_char_boundary(word.from) && text.is_char_boundary(word.to);
         if !valid {
+            return None;
+        }
+        // These need no more words, so choosing them is enough.
+        if word.kind == Kind::Command && matches!(choice.name.as_str(), "/model" | "/fork") {
+            let name = choice.name.clone();
+            if self.run_own_command(&name) {
+                text.clear();
+                self.menu.choices.clear();
+                return Some(0);
+            }
             return None;
         }
         text.replace_range(word.from..word.to, &choice.text);

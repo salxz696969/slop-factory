@@ -36,7 +36,13 @@ pub struct Composer {
     all_models: bool,
     /// The reply that the next message of a thread answers.
     pub replies: BTreeMap<String, Value>,
+    /// Other things that a message may name, by the id in their link.
+    pub records: BTreeMap<String, Value>,
+    /// The list of models opens in the next picture.
+    pub show_models: bool,
     pub focus: bool,
+    /// The text of the box in the last picture. Another one was put there, so the cursor goes to its end.
+    last: String,
     pub height: f32,
     /// The queued message that is being changed in the box.
     editing: Option<(String, String)>,
@@ -126,6 +132,9 @@ impl App {
         let (left, width) = crate::timeline::column(area);
         let key = self.draft_key();
         let mut text = self.stored.drafts.get(&key).cloned().unwrap_or_default();
+        if text != self.composer.last {
+            self.set_cursor(ui, text.chars().count());
+        }
         let request = self.conversation.open_request().cloned();
         let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
         let edit_height = self.composer.height.clamp(46.0, MOST_TEXT);
@@ -159,11 +168,11 @@ impl App {
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
         if let Some(cursor) = self.menu_keys(ui, &mut text) {
-            set_cursor(ui, cursor);
+            self.set_cursor(ui, cursor);
         }
         let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
         if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
-            set_cursor(ui, cursor);
+            self.set_cursor(ui, cursor);
             self.stored.drafts.insert(key.clone(), text.clone());
             self.composer.focus = true;
         }
@@ -229,10 +238,25 @@ impl App {
         taken
     }
 
+    /// Each window and each side chat has a message box of its own.
+    pub fn message_box(&self) -> egui::Id {
+        let side = self.open.as_deref().filter(|_| self.is_side);
+        egui::Id::unique(("message box", self.ctx.viewport_id(), side))
+    }
+
+    /// Puts the cursor of the message box after this many letters.
+    fn set_cursor(&self, ui: &Ui, letters: usize) {
+        let id = self.message_box();
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let cursor = egui::text::CCursor::new(letters);
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        state.store(ui.ctx(), id);
+    }
+
     /// The text itself. Gives whether Enter was pressed to send it.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> bool {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 17.0), vec2(frame.width() - 34.0, height));
-        let id = message_box(ui.ctx());
+        let id = self.message_box();
         let mut sends = false;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
@@ -242,11 +266,12 @@ impl App {
                         || input.consume_key(Modifiers::COMMAND, Key::Enter))
             });
         }
-        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
-            let mut job = egui::text::LayoutJob::single_section(text.as_str().to_owned(), body(TEXT).format());
-            job.wrap.max_width = width;
-            ui.painter().layout_job(job)
-        };
+        if ui.memory(|memory| memory.has_focus(id)) {
+            crate::chips::delete_key(ui, id, text);
+        }
+        let before = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+        let mut layouter =
+            |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| crate::chips::lay_out(ui, text.as_str(), width);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let output = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).show(&mut inside, |ui| {
             egui::TextEdit::multiline(text)
@@ -259,6 +284,8 @@ impl App {
                 .show(ui)
         });
         self.composer.height = output.inner.galley.size().y;
+        self.composer.last.clone_from(text);
+        crate::chips::step_over(ui, id, text, before.map_or(0, |range| range.primary.index.0));
         let cursor = output.inner.cursor_range.map(|range| range.primary.index.0);
         match cursor.filter(|_| output.inner.response.response.has_focus()) {
             Some(cursor) => self.find_word(text, cursor),
@@ -266,7 +293,8 @@ impl App {
             None => {}
         }
         if text.is_empty() {
-            body(MUTED).within(ui.painter(), area.min - vec2(0.0, 0.4), hint, area.width());
+            let words = body(MUTED).wrap(ui.painter(), hint, area.width());
+            ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
         }
         if std::mem::take(&mut self.composer.focus) {
             output.inner.response.response.request_focus();
@@ -308,6 +336,9 @@ impl App {
             self.start_command(command.trim());
             return;
         }
+        if self.composer.editing.is_none() && self.run_own_command(&text) {
+            return;
+        }
         let files = match self.files_to_send() {
             Ok(files) => files,
             Err(why) => {
@@ -338,7 +369,7 @@ impl App {
         self.dispatch(key, text, files, &model, self.ui_busy() && queues);
     }
 
-    fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
+    pub fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
@@ -354,7 +385,11 @@ impl App {
         let reply = self.composer.replies.remove(&thread);
         if let Some(record) = &reply {
             command["text"] = crate::replies::with_reference(record, &text).into();
-            command["context"] = json!({ "version": 1, "records": [record] });
+        }
+        let named = self.composer.records.iter().filter(|(id, _)| text.contains(&format!("/{id})")));
+        let records: Vec<&Value> = reply.iter().chain(named.map(|(_, record)| record)).collect();
+        if !records.is_empty() {
+            command["context"] = json!({ "version": 1, "records": records });
         }
         self.log_message(model);
         let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
@@ -638,6 +673,9 @@ impl App {
         let width = 31.0 + name.size().x + 4.0 + effort.size().x + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
+        if std::mem::take(&mut self.composer.show_models) {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+        }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         if response.hovered() || open {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
@@ -966,20 +1004,6 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
-}
-
-/// Each window has a message box of its own.
-fn message_box(ctx: &egui::Context) -> egui::Id {
-    egui::Id::unique(("message box", ctx.viewport_id()))
-}
-
-/// Puts the cursor of the message box after this many letters.
-fn set_cursor(ui: &Ui, letters: usize) {
-    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), message_box(ui.ctx())) {
-        let cursor = egui::text::CCursor::new(letters);
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-        state.store(ui.ctx(), message_box(ui.ctx()));
-    }
 }
 
 /// A button with words: blue for the main one, with an outline for the others.

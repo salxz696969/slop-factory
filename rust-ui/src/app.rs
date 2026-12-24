@@ -83,6 +83,12 @@ pub enum Topic {
         query: String,
         everywhere: bool,
     },
+    /// A new side chat of the thread `parent`, with what to say there.
+    Side {
+        id: String,
+        parent: String,
+        text: String,
+    },
     /// A file of an earlier message, for this draft and with this name.
     Restore(String, String),
     /// Files whose name fits what follows the `@`.
@@ -161,7 +167,7 @@ pub struct App {
     pub composer: Composer,
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
-    room: f32,
+    pub room: f32,
     pub terminals: Terminals,
     /// Thread and number of each terminal the server has.
     pub known_terminals: Vec<(String, String)>,
@@ -186,6 +192,12 @@ pub struct App {
     pub choosing: bool,
     /// The person closed this window.
     pub closed: bool,
+    /// This is not the first window, so the program neither starts nor ends with it.
+    pub is_guest: bool,
+    /// This state draws only a side chat inside the window of another one.
+    pub is_side: bool,
+    /// The side chats that are open, by their threads.
+    pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
@@ -265,6 +277,9 @@ impl App {
             wanted_windows: Vec::new(),
             choosing: false,
             closed: false,
+            is_guest: false,
+            is_side: false,
+            sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
@@ -360,7 +375,7 @@ impl App {
         self.notice = Some((notice.into(), self.now));
     }
 
-    fn listen(&mut self) {
+    pub fn listen(&mut self) {
         while let Some(event) = self.client.as_ref().and_then(|client| client.events.try_recv().ok()) {
             match event {
                 Event::Up => self.start(),
@@ -384,7 +399,7 @@ impl App {
     /// A new connection knows nothing of the old one, so everything is asked for again.
     fn start(&mut self) {
         self.connected = true;
-        if !std::mem::replace(&mut self.started, true) {
+        if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_side {
             self.log(json!({ "type": "app", "state": "opened" }));
         }
         self.topics.clear();
@@ -530,6 +545,10 @@ impl App {
                 Err(problem) => self.say(format!("The thread did not go back. {problem}")),
             },
             (Some(Topic::Search { query, everywhere }), outcome) => self.hear_search(query, everywhere, outcome),
+            (Some(Topic::Side { id, parent, text }), outcome) => match outcome {
+                Ok(_) => self.side_started(&id, &parent, &text),
+                Err(problem) => self.say(format!("The side chat did not start. {problem}")),
+            },
             (Some(Topic::Restore(draft, name)), outcome) => self.hear_restore(&draft, name, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
@@ -726,7 +745,7 @@ impl App {
         }
     }
 
-    fn keep_time(&mut self) {
+    pub fn keep_time(&mut self) {
         self.now = clock::now();
         if self.connected && self.now - self.host_asked > 5_000 {
             self.host_asked = self.now;
@@ -756,7 +775,7 @@ impl App {
     }
 
     /// What went wrong, in the lower middle for some seconds.
-    fn show_notice(&mut self, ui: &mut Ui, area: Rect) {
+    pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) {
         let words = match &self.notice {
             Some((words, _)) => words.clone(),
             None if !self.connected => "Connecting to the server…".into(),
@@ -825,6 +844,7 @@ impl App {
         std::mem::swap(&mut self.inside, &mut other.inside);
         std::mem::swap(&mut self.own_link, &mut other.own_link);
         std::mem::swap(&mut self.status, &mut other.status);
+        std::mem::swap(&mut self.is_guest, &mut other.is_guest);
         std::mem::swap(&mut self.text_scale, &mut other.text_scale);
         self.stored.take_place_of(&other.stored);
     }

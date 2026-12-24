@@ -23,6 +23,8 @@ pub enum View {
     Changes,
     File(String),
     Browser,
+    /// A side chat, by its thread.
+    Side(String),
 }
 
 impl View {
@@ -31,6 +33,7 @@ impl View {
             View::Files => (icons::FILES, "Files".into()),
             View::Changes => (icons::FILE_DIFF, "Diff".into()),
             View::Browser => (icons::GLOBE, "Browser".into()),
+            View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),
             View::File(path) => (icons::FILE_TEXT, path.rsplit('/').next().unwrap_or(path).to_owned()),
         }
     }
@@ -176,7 +179,7 @@ impl App {
                 }
                 self.load_file(&path);
             }
-            View::Browser => {}
+            View::Browser | View::Side(_) => {}
         }
     }
 
@@ -184,8 +187,10 @@ impl App {
         if place >= self.viewers.tabs.len() {
             return;
         }
-        if let View::File(path) = self.viewers.tabs.remove(place) {
-            self.viewers.pdfs.remove(&path);
+        match self.viewers.tabs.remove(place) {
+            View::File(path) => drop(self.viewers.pdfs.remove(&path)),
+            View::Side(thread) => drop(self.sides.remove(&thread)),
+            _ => {}
         }
         if self.viewers.active >= place {
             self.viewers.active = self.viewers.active.saturating_sub(1);
@@ -393,6 +398,7 @@ impl App {
             Some(View::Files) => self.file_list(ui, body),
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::File(path)) => self.file_view(ui, body, &path),
+            Some(View::Side(thread)) => self.side_view(ui, body, &thread),
             Some(View::Browser) => middle_words(
                 ui,
                 body,

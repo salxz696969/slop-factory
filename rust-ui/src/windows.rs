@@ -127,6 +127,7 @@ impl App {
         let stored = self.stored.for_another(project.clone());
         let mut app = App::with(&self.ctx, stored, self.address.clone());
         app.choosing = project.is_none();
+        app.is_guest = true;
         app
     }
 
