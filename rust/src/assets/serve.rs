@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 const MAX_PAGE: u64 = 5 * 1024 * 1024;
 /// Tells the app how far a page is scrolled. Made from `packages/shared/src/htmlRender.ts`.
-const SCROLL: &[u8] = include_bytes!("scroll.html");
+const SCROLL: &[u8] = include_bytes!("scroll.txt");
 
 pub struct Asset {
     path: PathBuf,
@@ -245,10 +245,17 @@ fn respond(status: StatusCode, headers: HeaderMap, body: Body) -> Response {
 
 /// Bytes with a tag made from what they are.
 fn hashed(mut headers: HeaderMap, bytes: Vec<u8>, prefix: &str, request: &HeaderMap) -> Response {
+    // A page goes out whole, because its address and size stay while it changes.
+    let whole = headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"text/html"));
     let tag = format!("W/\"{prefix}-{}\"", &hex(&Sha256::digest(&bytes))[..32]);
     set(&mut headers, header::ETAG, &tag);
     if has(request, &tag) {
         return respond(StatusCode::NOT_MODIFIED, headers, Body::empty());
+    }
+    if whole {
+        return respond(StatusCode::OK, headers, bytes.into());
     }
     set(&mut headers, header::ACCEPT_RANGES, "bytes");
     let size = bytes.len() as u64;

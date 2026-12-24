@@ -2,18 +2,21 @@
 
 ## Where things are
 
-| File          | What                                                                     |
-| ------------- | ------------------------------------------------------------------------ |
-| `main.rs`     | Commands, start-up, sign-in. `modules()` lists every module in one place |
-| `registry.rs` | WebSocket methods, HTTP routes and shared state of the modules           |
-| `db.rs`       | `read` and `write`, each one transaction                                 |
-| `home.rs`     | The data folder: which are allowed, the lock, a new one, `import`        |
-| `settings.rs` | Reads `settings.json`                                                    |
-| `config.rs`   | What the app gets when it opens (`subscribeServerConfig`)                |
-| `rpc.rs`      | The WebSocket protocol, the thread list and thread streams               |
-| `terminal/`   | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions      |
-| `time.rs`     | Times, random bytes and ids                                              |
-| `schema.sql`  | The empty database of migration 179. Made from the TypeScript server     |
+| File             | What                                                                     |
+| ---------------- | ------------------------------------------------------------------------ |
+| `main.rs`        | Commands, start-up, sign-in. `modules()` lists every module in one place |
+| `registry.rs`    | WebSocket methods, HTTP routes and shared state of the modules           |
+| `db.rs`          | `read` and `write`, each one transaction                                 |
+| `home.rs`        | The data folder: which are allowed, the lock, a new one, `import`        |
+| `settings.rs`    | Reads `settings.json`                                                    |
+| `config.rs`      | What the app gets when it opens (`subscribeServerConfig`)                |
+| `rpc.rs`         | The WebSocket protocol, the thread list and thread streams               |
+| `paths.rs`       | Reading paths from a client, links, and the files that are never shown   |
+| `assets/`        | Signed addresses for pictures, PDFs and pages; `media.rs` knows types    |
+| `attachments.rs` | Uploads, and copying them to a thread                                    |
+| `terminal/`      | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions      |
+| `time.rs`        | Times, random bytes and ids                                              |
+| `schema.sql`     | The empty database of migration 179. Made from the TypeScript server     |
 
 ## How to add a module
 
@@ -77,6 +80,14 @@ change with `app.config.send(&json!({ "version": 1, "type": "settingsUpdated", "
 `app.shared::<terminal::Terminals>()` has what thread actions need. Both block, so call them in
 `spawn_blocking`: `close_on_settle(thread)` when a thread is marked as done, and `is_busy(thread)` to
 ask whether a command still runs in it.
+
+## Attachments and messages
+
+`message.dispatch` names uploads by id. Before the message is stored, in `spawn_blocking` and
+outside the write transaction, call `attachments::claim(data_dir, thread_id, &attachments)`. It
+copies the uploads to the thread and gives back the attachments to store; an `Err` is text for the
+person. If storing then fails, call `attachments::release(&claimed.files)`. For an agent,
+`attachments::path_of(data_dir, &attachment)` is the file and `is_picture` says if it can be shown.
 
 ## Trying it
 
