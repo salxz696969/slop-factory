@@ -241,7 +241,14 @@ Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z
 ## The browser
 
 Each tab is a real page of WebView2 in a child window above the picture that egui draws, as in `tauri/` on
-`cloud/tauri-app`, but without Tauri. **It was never seen with a real page in the cloud**, where there is no WebView2.
+`cloud/tauri-app`, but without Tauri. **It is part of the program** on `cloud/rust-full` since 25 December. The cloud has no
+WebView2, so real pages are only seen on the laptop.
+
+Seen on the laptop with the program from `b1b26084`, at 120 percent, with real keys and clicks: a page opens after Alt+2 and
+an address, sharp, with 60 pictures a second, and a click shows after 7 ms; the menu and the idea box lie over the page;
+typing in the message box after a click there; Ctrl+Alt+B hides the panel and brings the same page back; the port of the
+app is refused; after the last tab closes no process of WebView2 is left; the app closes in 0.2 s. Wrong was only the
+field for finding words, see below.
 
 - `webview/src/webview2.rs` is the only part that talks to WebView2. It follows `tauri/src/pages.rs`, which works on
   the laptop. New in it, and so the first places to look when something is wrong: the loader inside the program
@@ -255,10 +262,12 @@ Each tab is a real page of WebView2 in a child window above the picture that egu
 - Every picture ends with `place_pages`: it looks at what egui painted above the page and gives the page a hole for
   each part. **A new `layer_painter` over the views must be named in `covers.rs`.** Behind a dialog, a picture of the
   page takes its place, so that it is dimmed like the rest.
-- **A page takes the keyboard by itself.** On the laptop it says so (`GotFocus`) when the second letter of a word to find
-  replaces the first search. The app took that for a click into the page and dropped the focus of its field, and the rest
-  of the word went to the message box, where Enter sent it. Now such news without a click is `Event::FocusAlone`, and while
-  somebody writes or searches the app takes the keyboard back. The stand-in does the same as the page on the laptop.
+- **A page can take the keyboard by itself.** On the laptop the field for finding words kept two letters, and the rest went to
+  the message box, where Enter sent it. A stand-in page that reports the keyboard (`GotFocus`) when the second search takes
+  the place of the first does exactly that: the app took every such report for a click into the page and dropped the focus of
+  its field. (The id of the field was not the cause; it stayed the same.) Now a report without a click is
+  `Event::FocusAlone`, and while somebody writes or searches the app takes the keyboard back. That WebView2 really reports
+  it then is concluded and not seen, so the app also gives the keyboard back to a field that lost it in any other way.
 - Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
   `every_field_keeps_what_is_written_in_it`. A field that loses the keyboard without a click or key gets it back. When it is
   gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
@@ -276,32 +285,36 @@ Each tab is a real page of WebView2 in a child window above the picture that egu
 
 Tried: tests with stand-in pages; the window on Linux with them, at 100 and 120 percent; an agent's key through a real
 server and window to such a page; `page.js` in Chromium (`rust/bench/check-page-script.mjs`); and in Wine the program
-finds its window, starts Microsoft's loader and says that WebView2 is missing. **Never tried: a real WebView2.**
+finds its window, starts Microsoft's loader and says that WebView2 is missing. Not tried with a real WebView2 yet: agents,
+and what "The browser on the laptop" names beyond the list above.
 
 Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
 elements. Agents cannot upload files, answer dialogs of a page, resize or record. While the window is minimized, pictures
 of a page can fail. The tabs of a new thread that was never sent are gone when another thread is opened.
 
-What the first page adds to the memory could not be measured here. In the program itself it is the loader and the library of
-WebView2; the large part are the processes `msedgewebview2.exe`, as in the Tauri version. Write the number here.
+Memory on the laptop: 61 MB before the first page, about 242 MB with one page together with the processes
+`msedgewebview2.exe`, which are the large part, as in the Tauri version.
 
 ### The browser on the laptop
 
-1. Take `slop-factory.exe` from `cloud/rust-full-browser-build`, compare its SHA-256 with `VERSION.txt`, and start it as
+1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
    in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
 2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
    Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
-3. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
-4. Click into the page and type there; click into the message box and type there. Each time the words go to the right
+3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
+   goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
+   arrows of the field, and with a new word after them. This is what went wrong before.
+4. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
+5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
    place. Then Alt+Tab away and back.
-5. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
-6. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
+6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+7. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
    with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
-7. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
-8. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
-9. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
+8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
+9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
+10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
    what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
-10. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
+11. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
 
 ## The review, 25 December
 
