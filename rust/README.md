@@ -125,7 +125,7 @@ Missing parts make a program look lighter than it is, so this list is complete a
 - Signing in and out of an account, installing or updating an agent, `/feedback`.
 - Speech, also reading aloud.
 - Scheduled tasks and workflows.
-- Cloning a repository, publishing one, "Open in editor".
+- Publishing a repository, "Open in editor".
 - A worktree of several repositories at once. The app says so.
 - Commit, push and pull work, but this version of the app has no button for them. Hooks run, but their progress is not shown.
 
