@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 2
+
+SHA-256: 44851acf72292d73034b58d1c4ba516d5539c86ccec9188347c8d8341c03d9c6
+Commit:  921d1ec1e5e3b27f614a2264bcc149caf5600abd of cloud/top-buttons
+
+New: buttons at the top right for the files, the browser, the changes, the terminal and a side chat. Files has its tree at the left. The tab of the open project has a lighter shade of the color of its bar. The logo of the agent stands beside the model and in the bottom bar, and the limits there follow the work. It also has all of the build before it.
