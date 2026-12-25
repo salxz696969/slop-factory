@@ -33,7 +33,7 @@ The window was filmed at 60 pictures a second for the menu, the command palette 
 
 - **The thread list, the width of a view beside the chat and the terminal jump.** They do so in the web app too: its
   setting `panelAnimationDurationMs` is 0 unless somebody changes it, and no motion was seen when they opened. What is in a view fades in.
-- The conversation and the message box move more than in the web app, because the owner asked for it (group Motion, `features/motion.md`).
+- The conversation and the message box move more than in the web app, because the owner asked for it (group Motion, [FEATURES.md](FEATURES.md)).
 - What closed is drawn from its last picture. It takes no click and no key.
 - Over a web page of the browser nothing moves, because a hole in the page would show no page behind a half transparent menu.
 - "Animation effects" of Windows switched off means no motion.

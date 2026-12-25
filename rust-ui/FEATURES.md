@@ -1,66 +1,52 @@
 # Features after the visual overhaul
 
-What `trial/FEATURES-JOB.md` on `cloud/rust-features-job` asks for, and how far it is. Several sessions build it; see "Who builds
-what" there. This branch has the points of the group Main, and puts everything together.
+What `trial/FEATURES-JOB.md` on `cloud/rust-features-job` asks for, and how far it is. Five groups built parts of it on branches of their
+own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand below.
 
-| Point | What                                     | State                                                                  |
-| ----- | ---------------------------------------- | ---------------------------------------------------------------------- |
-| 14    | Heads of the thread groups               | Done                                                                   |
-| 2     | One button for usage in the bottom bar   | Done                                                                   |
-| 3     | The bottom bar follows the chosen model  | Done                                                                   |
-| 10    | A gray for side chats                    | Done                                                                   |
-| 7     | Project tabs, "Home"                     | Done                                                                   |
-| 8     | The + button                             | Done                                                                   |
-| 11    | Alt+C goes back to the main chat         | Pushed here, goes on in the group Chats (test it again with point 6)   |
-| 1     | Using a saved reset                      | Pushed here, goes on in the group Accounts                             |
-| 16    | Dragging the accounts into order         | **A draft only**, goes on in the group Accounts. See below             |
-| 9     | Small windows                            | Not begun. Comes when all groups are merged                            |
-| 21    | Quieter grays                            | Next, after the merge of the five groups                               |
-| 19    | Zoom like a website                      | After 21                                                               |
-| 20    | Copying by selecting, cards for links    | After 19                                                               |
-| 5, 15 | The browser in two places                | Postponed by the owner. Nothing of it was built                        |
-
-Points 4, 6, 12, 13, 17 and 18 belong to other groups, and nothing of them was begun here.
+| Point | What                                               | State                                       |
+| ----- | -------------------------------------------------- | ------------------------------------------- |
+| 14    | Heads of the thread groups                         | Done                                        |
+| 2     | One button for usage in the bottom bar             | Done                                        |
+| 3     | The bottom bar follows the chosen model            | Done                                        |
+| 10    | A gray for side chats                              | Done                                        |
+| 7     | Project tabs, "Home"                               | Done                                        |
+| 8     | The + button                                       | Done                                        |
+| 1, 16 | Saved resets, accounts dragged into order          | Done, merged (group Accounts)               |
+| 11, 6 | Alt+C to the message box, the floating chat        | Done, merged (group Chats)                  |
+| 4, 12 | Size of the context window, tips                   | Done, merged (group Context)                |
+| 17,18 | Replies written out, nothing in a chat snaps       | Done, merged (group Motion)                 |
+| 13    | T3 Code updates                                    | Done, merged (group Updates)                |
+| 21    | Quieter grays                                      | Next                                        |
+| 19    | Zoom like a website                                | After 21                                    |
+| 20    | Copying by selecting, a card for links             | After 19                                    |
+| 9     | Small windows                                      | Last                                        |
+| 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
 ## New shortcuts
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
 
-| Keys         | Command            | What                                                                       |
-| ------------ | ------------------ | -------------------------------------------------------------------------- |
-| Ctrl+R       | `project.existing` | The list of projects. In a page of the browser it still loads the page again |
-| Ctrl+O       | `project.folder`   | Open a folder                                                              |
-| Ctrl+Shift+W | `project.close`    | Close the project tab in front                                             |
-| Alt+C        | `chat.focus`       | The keyboard goes to the message box of the main chat                      |
+| Keys         | Command               | What                                                                         |
+| ------------ | --------------------- | ---------------------------------------------------------------------------- |
+| Ctrl+R       | `project.existing`    | The list of projects. In a page of the browser it still loads the page again |
+| Ctrl+O       | `project.folder`      | Open a folder                                                                |
+| Ctrl+Shift+W | `project.close`       | Close the project tab in front                                               |
+| Alt+C        | `chat.focus`          | The keyboard goes to the message box of the main chat                        |
+| Alt+F        | `floatingChat.toggle` | The floating chat: open it, go into it, put it aside                         |
 
-## Two versions of points 1 and 11
+Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
+Settings page, Alt+Up and Alt+Down move it.
 
-The groups Accounts (`afd8f72a`) and Chats (`ee58af70`) pushed versions of their own minutes before this branch had these points, so both
-exist twice. **Only one of each may stay:** the version of the group, with what only this one has (below) taken over where it
-is missing. Two answers to `provider.consumeResetCredit`, or two rules for Alt+C, must not get into one program.
+## Where the groups met
 
-## For the group Chats: point 11
+- **Tips and the motion of the message box:** the room of the tip is always kept, and a strip for a reply, an edit or a limit slides over the tip while
+  it fades, so the conversation moves by the difference only.
+- **Tips and the floating chat:** Alt+F is in the list of things a tip can be about.
+- **Point 11 with the floating chat:** Alt+C from the floating chat and over it has tests in `to_box.rs`.
 
-- `App::chat_key` and `App::go_to_chat` in `shortcuts.rs`, before anything else in the window hears a key. What was typed before the
-  key in the same picture stays where it was typed; the key and what follows wait for the next picture (`Keyboard::waiting`).
-- In a page, `want_keys` now says for each key whether the page loses the keyboard with it. Those take it at once, in the handler of
-  WebView2, so letters typed before the next picture are not lost. `Keyboard::stays_in_box` keeps a page from taking it back.
-- Alt alone opens no menu of the window (`window_procedure` in `webview2.rs`), as long as the window had a page.
-- `one_key_goes_back_to_the_main_chat_from_everywhere` in `browser.rs` has 27 places; the floating chat belongs in that list. A comment
-  that is being written on a changed line, a program in a terminal that takes all keys and an open answer in words have no test
-  of their own yet. The tests with real windows ran in Wine, where a plain window stands for WebView2.
+## Points of the group Main
 
-## For the group Accounts: points 1 and 16
-
-- `rust/src/core/reset_credits.rs` reads the resets of Claude and spends one of Claude or Codex; `rust-ui/src/resets.rs` shows them on the
-  usage page. An unclear answer is asked again with the same request, kept for each credit. A second click while one runs is
-  refused, also from another window or an account with the same sign-in. No real request was ever sent: Claude's service was a stand-in
-  in the tests, and with the stand-in of Codex it was clicked through in the window. How Claude's resets look in the window was not seen.
-- `rust-ui/src/ranking.rs` is **a draft of point 16 that nothing uses: it is not in `main.rs`, was never compiled, and its tests never
-  ran.** It has the groups, the flat list, dragging and Alt with the arrows. Missing: `held`, `placed` and `grips` in `Pages`,
-  `has_asked_any` in the test wire, both pages, the order in `shown_accounts`, and taking away the warning in `priority.rs`. Take it or delete it.
-
-## Choices
+### Choices
 
 - **14:** The heads of changed files light up as a whole too. No other head had an arrow that did something else.
 - **3:** The sign for Ultracode stays beside the effort, because it changes what a message costs.
@@ -69,14 +55,294 @@ is missing. Two answers to `provider.consumeResetCredit`, or two rules for Alt+C
   stands elsewhere, did nothing. The cross took its place, and the menu opens with a right click.
 - **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T and its page stay as they were.
   Without the dialog of Windows, or with a server on another computer, "Open folder" opens the list of folders in the window.
-- **1:** The usage page offers "Allow" for the usage access of a Claude account, which is the same as the switch in the settings.
 
-## To try on the laptop
+### To try on the laptop
 
 1. Close, move and scroll project tabs with the mouse, also with more tabs than fit.
 2. Ctrl+O: the dialog begins beside the folder of the project. Choose a folder that is a project, and a new one. This dialog was not seen here.
-3. In a web page, also while typing in a field of it: Alt+C and letters right after it. All must be in the message box. Then Alt alone.
-4. The usage page with an account that has saved resets: the number and the date. Using one spends it for real.
+
+## Group Motion: points 17 and 18
+
+No new shortcuts and no new settings. "Animation effects" of Windows switched off means no motion here too.
+
+### What works now
+
+- **A reply is always seen growing**, also one that comes as a whole after a tool call, and in a side chat too. The last words are
+  pale and get full within 120 ms. Code comes line by line and a table row by row. Half signs of Markdown do not show.
+- **All of it is there at once** when the person sends, looks for words, presses the mouse in the reply, copies, scrolls up or
+  changes the thread. "Copy reply" always takes the whole reply. The state of the thread, Stop and the queue never wait for it.
+- **Rows move together** when one comes, goes, opens or changes its height, and the page glides when it follows the end. A click
+  in the middle turns back from there. A turn that ends folds in one motion.
+- **Going to a place** glides when it is at most a screen away. Farther away it is there at once and fades in. The wheel stops it.
+- **Another thread** fades in while the old one goes, without an empty picture between. "Loading…" comes after a quarter of a second.
+- **The message box** grows and shrinks softly. The strip for a reply, the bar of a limit and a question come out from behind it. Files and
+  messages that wait fade and move up. Send, stop and go on share one circle in which the sign changes.
+- **Colors under the mouse** go over in 150 ms, also for all small buttons with an icon.
+
+### How it works
+
+See "Motion" in [NOTES.md](NOTES.md). For whoever adds something to the chat:
+
+- Draw it inside `motion::passing` and it comes and goes by itself. Use `App::settles` for what a thread brings along.
+- Use `motion::ahead` for a size or a place, and `motion::near` for a color under the mouse.
+- A new kind of row needs nothing: `flow.rs` moves all rows by their names.
+
+### Choices
+
+- A usual reply takes 1.5 seconds, a short one less (300 letters in a second), and one of 20,000 letters 3 seconds. While text
+  comes in pieces, what waits is written until about the next piece.
+- The fade of 600 ms for new parts of a reply is gone, because both together looked slow.
+- The buttons below a reply come when its last words are written, because the text is still growing where they stand.
+- When the page for a new thread becomes that thread, the box glides down. Its words fade.
+- The width of the chat still changes at once when a view opens beside it. Its text goes over into the shorter lines.
+
+### Tried
+
+With stand-ins, filmed at 60 pictures a second: a reply in one lump ("lump 1600"), in small pieces ("drip 900") and in paragraphs
+("stream 300 20"), also in a side chat; a turn with tools that ends; folds, also clicked twice; a question that opens, folds and is
+answered; a command that is approved; an error with its bar; a reached limit; a message that waits; the box with more lines; "Scroll to end"; finding words; another thread; a new one.
+Not filmed: files in the box and the note about an account. They use the same parts.
+The numbers are in [LOOK.md](LOOK.md).
+
+### To try on the laptop
+
+1. Ask for something that needs a tool: the answer after it should be written out, not appear.
+2. Open and close "Worked for …" quickly, also twice in a row.
+3. Scroll up, or select words, while a reply is written.
+4. Change between two long threads, and open a side chat with `/btw`.
+5. Type five lines and send them.
+6. Switch "Animation effects" of Windows off: everything is there at once.
+
+### Not done
+
+- Text of a line that changes in place, such as "Ran 2 commands" into "Ran 3 commands", changes at once.
+
+## Group Accounts: points 1 and 16
+
+### What works
+
+**Point 1, using a saved reset.** On the usage page (Ctrl+U) the card of an account says how many resets its plan has saved and when they
+expire, with a button for each kind. It always asks first. While it runs the button says "Using…" and does nothing, and then the card says what came
+of it and shows the new limits. An account without resets has no button. Claude's resets are read only with "Usage access"; without it the card has
+a button that allows it.
+
+- Server: `rust/src/core/reset_credits.rs`. Window: `rust-ui/src/resets.rs`.
+- One reset at a time for each sign-in: a second click, also in another window, is refused and does not wait for its turn. After an answer
+  that is not clear the next try is the same request again, so it is spent once. This memory ends with the program, as in the TypeScript version.
+- The token of Claude goes only to Claude. It follows to no other address, and no error repeats what the service said.
+
+**Point 16, the order of the accounts.** The usage page and "Account priority" on the Settings page show the same order: numbered providers
+with numbered accounts in them. An account is dragged inside its provider, a whole provider by its head.
+
+- `rust-ui/src/order.rs` has the order and the dragging for both pages; `priority.rs` and `limits.rs` only draw the rows.
+- `accountPriority` stays the flat list with the same fields. A mixed list is shown in groups and is written that way at the first change.
+- What is dragged is worked out anew in each picture from the present list, so lists that change meanwhile do no harm. It is saved once.
+
+### Keys
+
+No shortcut of the whole app. On an account or a provider that was clicked or reached with Tab: **Alt+Up and Alt+Down** move it. While something
+is dragged, **Escape** puts it back.
+
+### Choices
+
+- Point 1 existed twice. This version stays, and took over from the other one: refusing a second click, a request for each credit, an end before
+  the window gives up, and "Allow" on the card. The unused draft `ranking.rs` is deleted.
+- An account below the line "Not in the order" is not in it. Dragging one over the line puts it in, and under the line takes it out, as "Add" and the
+  cross do. A provider with nobody in the order stands at the end and cannot be dragged, because the list has nothing to keep of it.
+- With nobody in the order nothing is dimmed, because no account is behind another one.
+- The usage page also shows accounts that report no limits, when chats can move to them. Otherwise the two pages would have different orders.
+- An account that is not found belongs to the provider its model names, else to that of the one before it.
+- The button "Add account" with its list is gone. An account that is added gets its usual model, which can be changed in its row.
+
+### Not seen here
+
+- No real reset was ever used. Codex was clicked through with the stand-in; Claude's service was a stand-in in tests only, so **how Claude's
+  resets look in the window was not seen.**
+- At 640 x 480 the settings of an account overlap on the Settings page. That was so before and belongs to point 9.
+
+### To try on the laptop
+
+1. The usage page with an account of Claude: press "Allow" and wait a moment. Compare the number and the date with claude.ai. **Using one spends it for real.**
+2. Drag accounts and a whole provider on the usage page, also past the edge so that it scrolls, and look at Settings in a second window.
+3. Let go outside of the window, and press Escape in the middle of a drag.
+4. Click an account and move it with Alt+Up and Alt+Down.
+
+## Group Chats: points 11 and 6
+
+### Point 11: Alt+C goes to the message box
+
+**Alt+C**, the command `chat.focus`, is in `src/to_box.rs`. It was free, can be changed in `keybindings.json`, and is "Write
+in the main chat" in the command palette.
+
+- It works from a page, the fields around a page, terminals, files, changes and comments, side chats, the thread list, the
+  pages over the window, menus and dialogs. What lies over the box closes, as with Escape; views, terminals and pages stay.
+- What is typed after the key waits in `ToBox::late` until the box has the keyboard, so no letter is lost and none goes elsewhere.
+  Enter in it sends what was typed before it, and not what came after.
+- In a page the key is caught by `AcceleratorKeyPressed`. WebView2 waits during that, so the window only gets a message there
+  (`leave_page`) and calls `SetFocus` with it, before the next letter is read and not only with the next picture.
+- After the key no page gets the keyboard by itself (`ToBox::holds`), until the person clicks or goes to the page with a key.
+- What was marked in the box is marked again: egui forgets it in a field without the keyboard.
+- A question with yes and no stays and hears nothing of the key.
+
+Choices:
+
+- It is for the window of the app, and nothing listens to the key while another program is in front.
+- A new tab that asks for its project closes, as with Escape.
+- In a dialog that forgets its text when it is closed, such as "Add project", the text is gone as after Escape.
+
+Merged: `cloud/rust-features` had a version of its own, made at the same time. This one stayed. Taken over from there: its name `chat.focus`, that
+Alt alone opens no menu of the window, that every key of the app that leaves a page takes the keyboard at once, the order of keys out
+of pages, and its tests.
+
+Tests: `to_box.rs` has one for every place, `webview2.rs` one with real windows. That one and the others there ran in Wine.
+
+To try on the laptop, because the cloud has no WebView2:
+
+1. Click into a field of a page, such as a search, type, press Alt+C and at once a word, fast. The whole word is in the message box.
+2. The same with a page that takes the keyboard by itself, a page in full width (Alt+0), and with the search in a page (Ctrl+F).
+3. A finger on a touch screen into a page after Alt+C: Windows may not say that this was a click, and then the page does not get the
+   keyboard. A click with the mouse does it.
+
+### Point 6: Alt+F and the floating chat
+
+A side chat in a small panel over the window (`src/floating.rs`), in the gray of the side chats. **Alt+F**, the command `floatingChat.toggle`,
+starts one from the open thread, brings it back, goes into it, and from there puts it aside. It can be changed in `keybindings.json`,
+works in pages and terminals, and is in the command palette.
+
+- It stays while the person goes to other threads, projects and the page of a new thread. Its head moves it, its edges and corners
+  resize it, and it never leaves the window: in a small one it gets smaller and is as large as before afterwards.
+- Put aside with Alt+F or the line in its head, it is a small button at the right edge, which can be dragged up and down. A dot there
+  says that it works (blue), needs an answer (yellow), has a new reply (green) or failed (red). A click brings it back.
+- Its reply goes on meanwhile, and its draft, place and size are there after a restart, also after the program was ended by force.
+- A side chat beside the thread has a button that lets it float, and the panel has one that puts it beside the chat.
+- Its layers move like menus (`loose` in `motion.rs`), and pages of the browser get holes for them.
+
+Choices:
+
+- One for each window. When another side chat is made to float, the one before stands beside the chat.
+- It begins with what the open thread knows, as side chats do, so without an open thread it says that one is needed.
+- The cross closes it. Ctrl+Shift+T opens it again beside the chat, and one in which nothing was written is deleted.
+- Alt+C puts it aside only when it lies over the message box of the main chat. At first it lies above it.
+- Escape in a side chat, floating or not, stopped the reply of the main chat. Now it stops only the reply of that side chat.
+- After a restart the keyboard is in the main chat. A window that closes leaves its floating chat to the first one, put aside, unless
+  there is one already.
+- When the program ends right after it came to the screen, it is put aside at the next start, as threads stay closed then.
+
+Tried in the window on Linux with stand-ins: a long reply while put aside, a restart by force with a draft, moving and resizing over a page
+and a terminal, its model list, and windows of 640x480 and 480x320. In Wine the program was started, and Alt+C pressed out of the command
+palette and the idea box with letters right after it; Alt alone opened nothing.
+
+To try on the laptop:
+
+1. Alt+F over a real page, moving the panel over it quickly, and typing in it while the page is in front.
+2. Alt+F in a page and in a terminal, and back. The Alt key must not switch the keyboard layout or open a menu.
+3. With the text size of Windows, and on a second screen with another scaling.
+
+## Group Context: points 4 and 12
+
+### Point 4: the size of the context window
+
+The ring in the message box says how much is used and of what, as in "4% of 272k", where the size is small and gray like the effort. With less room it says only the percentage, then it is
+only the ring; it never goes away. It is there before the first message too. A click opens the sizes: the recommended one, the largest (or
+the other one that the model comes in), and a field for an own number ("300k", "0.5M", "300,000"; a small number alone means thousands, as in
+Claude Code). A number that the model cannot do is refused with the range that it takes. The palette has "Change the context window".
+
+- **Where the numbers come from.** Claude: `model-manifest.json` for the sizes, and for the recommended one the documentation of Claude Code:
+  since 2.1.334 its models with a million tokens summarize near 400k by themselves ("auto"); before that, at the full million. Codex: the list
+  that Codex keeps in its own folder (`models_cache*.json`), and without it the list in the source of Codex (`models-manager/models.json`).
+- **How it reaches the agent.** The choice is an option of the model selection, `contextLimit`, so it is stored with the thread and each run
+  without a change of the contracts, the protocol or the database. Claude gets `autoCompactWindow` and the variable that ranks above it. For a
+  model that comes in two sizes the server takes the one that has room. Codex gets `model_context_window`, which it reads only when it opens
+  a conversation: the server lets Codex close it, waits for that, and opens the same conversation again.
+
+#### Choices
+
+- At least 100k tokens. Claude Code takes no less; Codex names no limit, but would summarize again and again.
+- "Recommended" sends nothing, so a later version of the agent decides anew. An account with a size of its own shows that as "Set for this account".
+- The percentage is of the chosen size. What Codex reports is 95% of it, because it keeps a rest for itself.
+- An own size stays with its thread: a new thread does not take it over. Another model of the same maker keeps it if it can do it.
+- Another size counts from the next message on. A command that Codex left running in the background ends when it opens the conversation again.
+- A model that is in none of the lists shows what its agent says and offers no sizes.
+
+#### On the laptop
+
+1. The recommended size of the models in use, against `/autocompact` in Claude Code.
+2. A size of 100k in a chat that holds more: the next message summarizes first.
+3. The same with Codex, and that it still knows what was said before the change.
+
+### Point 12: tips above the message box
+
+One quiet line above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal  Ctrl+J  14 times
+with the mouse lately". `rust/src/tips.rs` has the list of the commands and counts them, `src/tips.rs` chooses and draws.
+
+- **From counts, without AI.** A command that was done at least 5 times in the last two weeks without its keys, and at most a third as often
+  with them. The keys are those that the person has now. After these come the tips of the model, and then useful things that were never used.
+- **From the AI.** At most once in 24 hours, with at least 40 new commands in the log, when no reply runs, and when the account for titles is
+  signed in and below 95% of its limits. It gets the list of commands with names, keys, counts, and which one often follows which.
+  `only_counts_of_known_commands_reach_the_model` watches that nothing else gets in. An answer with an unknown command is thrown away as a
+  whole, and a reason that names keys is left out.
+- **Behavior.** A click does what is harmless and explains the rest. The cross puts a tip away for good; so does using the keys three times.
+  Another tip comes 6 hours after the last one at the earliest, never with words in the box, during a reply or in the 2 minutes after one.
+  Its room is always there, so nothing jumps. It is hidden beside attached files, waiting messages and questions of the agent, and gives its
+  room to limits, replies, edits and small windows. Tab never stops at it.
+- "Turn tips off" and "Turn tips on" in the command palette. While they are off, nothing is counted for them or sent.
+- What was put away is in `tips.json` beside `window.json`, the last answer of the model in `suggested-tips.json` beside the log.
+
+**The log.** Before this only shortcuts were logged, and few clicks. Now buttons, menus and the command palette log the command without
+keys, and Alt+0, 2, 3 and 4 with them. **A new button for something that has a shortcut must call `log_command(name, None)`**, and a new command
+that is worth a tip belongs in `COMMANDS`. The activity page and the header of `log.rs` say what goes to the account of the owner.
+
+#### Choices
+
+- Old logs hold hardly any clicks, so the first tips are about things that were never used, until there are enough new clicks.
+- A side chat has no tips.
+- Opening a view by its button or letter counts as the command that shows or hides it.
+
+#### On the laptop
+
+1. Open the terminal or the changes with the mouse a few times, and start the window again: a tip with the keys comes.
+2. The cross, then a restart: that tip stays away.
+3. After a day of work: a tip in the words of the model. It was tried here with a stand-in only.
+
+## Group Updates: point 13
+
+How it works and the formats of the files: "T3 Code updates" in
+[NOTES.md](NOTES.md).
+
+### What is there
+
+- A page "T3 Code updates", from the command palette (Ctrl+Shift+P) and from a line at the end of the settings. Releases with the newest
+  first, their items by advice, the size of each job and links to the changes. "Not needed" is closed at first.
+- "Rewrite in Rust" and "Not for me", both with "Take back". The choice is kept at once and sent to GitHub about two seconds later.
+- Each item says whether it is in the queue, being rewritten, ready to try, did not work, or is in this app.
+- A small blue dot at the gear of the settings when a release was reviewed that was not seen yet.
+
+### Choices
+
+- No new shortcut. Alt+C closes the page like the others.
+- **Only the first window chooses**, as the job says. Others show the page and point to the first one. Taking out the two checks of
+  `is_guest` in `src/upstream.rs` changes that.
+- What was chosen from "Not needed" moves up to "Maybe", so that it stays in sight.
+- An item on which work has begun can no longer be changed, also after it did not work.
+- A damaged queue on GitHub is made again from the copy on the laptop, but only with the next click. One of a newer format is left alone.
+
+### Tested
+
+Choosing, taking back, no internet, a refused push, a push that was overtaken, two clicks at once, damaged and newer files, an unknown id,
+work that began before the click, small windows. The whole program was tried on Linux with a bare repo in place of GitHub.
+
+### Missing
+
+- The review file does not exist before 28 December 2026. Until then the page says that nothing was reviewed yet.
+- The task that rewrites the items is not set up. Without it a choice stays "In the queue".
+- Not tried on Windows, and never against the real GitHub.
+
+### To try on the laptop
+
+1. Open the page before the review exists, and again after 28 December.
+2. The first "Rewrite in Rust": "Sending your choices…" goes away, and `cloud/upstream-queue` has one commit with the usual no-reply email.
+   No window of Git may come up. If it says that Git may not write, sign in with any push first.
+3. A choice without internet, then a new start with internet.
 
 ## Programs
 

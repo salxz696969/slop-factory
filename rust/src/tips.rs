@@ -36,7 +36,7 @@ const fn known(id: &'static str, name: &'static str, harmless: bool, useful: boo
     }
 }
 
-pub const COMMANDS: [Known; 38] = [
+pub const COMMANDS: [Known; 39] = [
     known("commandPalette.toggle", "Find any command", true, true),
     known("filePicker.toggle", "Open a file by its name", true, true),
     known(
@@ -57,6 +57,12 @@ pub const COMMANDS: [Known; 38] = [
     known(
         "view.reopenClosed",
         "Open the last closed view again",
+        true,
+        true,
+    ),
+    known(
+        "floatingChat.toggle",
+        "Open a chat that floats over the window",
         true,
         true,
     ),
