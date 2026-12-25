@@ -411,7 +411,7 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
 }
 
 /// A key as a small cap. Gives where it ends.
-fn key_cap(ui: &Ui, at: egui::Pos2, key: &str) -> f32 {
+pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str) -> f32 {
     let words = xs(MUTED).weight(500.0).lay(ui.painter(), key, 80.0);
     let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 20.0));
     theme::fill(ui.painter(), cap, 4.0, tint(TEXT, 0.07));

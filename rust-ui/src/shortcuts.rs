@@ -284,10 +284,7 @@ impl App {
             "preview.toggle" => self.toggle_view(View::Browser),
             preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
-            "filePicker.toggle" => {
-                self.open_view(View::Files);
-                self.viewers.find_file = true;
-            }
+            "filePicker.toggle" => self.open_file_picker(),
             "usage.open" if self.sheet == Some(Sheet::Usage) => self.sheet = None,
             "usage.open" if self.sheet.is_none() => self.open_sheet(Sheet::Usage),
             "usage.limits" | "usage.cost" | "usage.tokens" => {

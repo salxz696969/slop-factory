@@ -80,6 +80,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** a box over the window, like the command palette, with files, the found letters in bold and arrow keys. Enter opens `cart.ts`.
 - **Rust:** the panel opens at its tab Files with the word in the search field. Enter and the arrows do nothing, and the file must be clicked. The tab stays afterwards.
 - **Where:** `shortcuts.rs:243` (`filePicker.toggle`) and the search field in `viewers.rs`.
+- **State:** repaired, by a test and in the window. Ctrl+P opens a box of its own with the files, the found letters in bold, arrows and Enter
+  (`file_picker.rs`). Enter before the answer of the server opens the first file as soon as it is there.
 
 ### S7. Ctrl+Alt+B opens nothing, and forgets the tabs when it closes
 
