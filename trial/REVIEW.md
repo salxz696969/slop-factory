@@ -1101,6 +1101,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High.
 - **Smallest fix:** Save the original HEAD identity and verify it under the index lock before restoring the index.
 
+**State:** Fixed. The commit that is checked out is remembered, and compared under Git's own lock before the index comes back. A change of branch is also noticed before anything is staged, because staging now holds that lock. Tested with a branch that changes between staging and the commit.
+
 #### 77. High — Restart can repeat a completed file rewind
 
 - **Rust:** `rust/src/core/rewind.rs:290–302,380–391,410–424`
@@ -1170,3 +1172,5 @@ Numbers refer to `trial/REVIEW.md`.
 **State of these.**
 
 - **70:** Fixed together with 74. The next start gives a worktree its name back when Git still knows it, before anyone can connect, and deletes what is left of one that Git forgot. `standins/check.mjs` tries both.
+- **66:** Fixed. Nothing is listed any more between the second look at the branch and the commit. Between staging and that look nobody can change the branch. A moment of milliseconds stays, as in the original.
+- **67:** Fixed. Staging happens on a copy while Git's lock is held, so what others stage cannot be mistaken for the work of this commit. When a commit is refused, only its own staging is undone, file by file, as in the original. If the server is killed in just the moment of staging, `index.lock` stays, as after a killed Git; the next commit names the file.

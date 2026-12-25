@@ -11,6 +11,7 @@ use crate::review::line;
 use crate::rpc::failed;
 use crate::{App, core};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -469,49 +470,140 @@ async fn free_name(cwd: &Path, wanted: &str) -> String {
     name
 }
 
-/// What is staged in the whole repository. The file itself changes also when Git only looks at it.
-async fn staged(cwd: &Path) -> Result<Vec<u8>, Failure> {
-    let top = line(cwd, &["rev-parse", "--show-toplevel"])
-        .await
-        .ok_or("no top folder")?;
+/// Everything that is staged, by file. A file with a conflict has several lines.
+async fn staged(top: &Path, index: Option<&Path>) -> Result<HashMap<Vec<u8>, Vec<u8>>, Failure> {
     let args = ["ls-files", "--stage", "-z"];
-    let ended = git_up_to(Path::new(&top), &args, None, None, MAX_INDEX).await?;
+    let ended = git_up_to(top, &args, None, index, MAX_INDEX).await?;
     if ended.code != Some(0) || ended.truncated {
         return Err("What is staged could not be read.".into());
     }
-    Ok(ended.stdout)
+    let mut files = HashMap::<_, Vec<u8>>::new();
+    for entry in ended.stdout.split_inclusive(|byte| *byte == 0) {
+        if let Some(tab) = entry.iter().position(|byte| *byte == b'\t') {
+            let name = entry[tab + 1..entry.len() - 1].to_vec();
+            files.entry(name).or_default().extend_from_slice(entry);
+        }
+    }
+    Ok(files)
 }
 
-/// Puts the index back as it was, in the way Git itself changes it. When Git is busy with it, or
-/// something else staged more meanwhile, it stays.
-async fn restore_index(
-    cwd: &Path,
-    index: &Path,
-    before: Option<&[u8]>,
-    left: &[u8],
-) -> Result<(), Failure> {
-    let mut lock = index.as_os_str().to_owned();
-    lock.push(".lock");
-    let lock = PathBuf::from(lock);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)?;
-    let done = async {
-        if staged(cwd).await? != left {
+/// The lock that Git itself takes before it changes an index.
+struct IndexLock(PathBuf);
+
+impl IndexLock {
+    fn take(index: &Path) -> Result<Self, Failure> {
+        let mut lock = index.as_os_str().to_owned();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        match std::fs::File::create_new(&lock) {
+            Ok(_) => Ok(IndexLock(lock)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+                "Another Git command is changing this repository, or one that ended early left {}. Nothing was committed.",
+                lock.display()
+            )
+            .into()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// What was staged before a commit and right after its own staging, to undo only the latter.
+struct Staging {
+    index: PathBuf,
+    /// A folder beside the index, for the copies.
+    copies: PathBuf,
+    head: Option<String>,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.copies);
+    }
+}
+
+async fn head_of(cwd: &Path) -> Option<String> {
+    line(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"]).await
+}
+
+impl Staging {
+    /// Stages for a commit. Nobody else can stage or change the branch meanwhile, so what differs
+    /// between the two copies is the work of this commit alone.
+    async fn begin(cwd: &Path, files: &[String], expected: Option<&str>) -> Result<Self, Failure> {
+        let index = line(cwd, &["rev-parse", "--git-path", "index"])
+            .await
+            .ok_or("no index path")?;
+        let index = cwd.join(index);
+        let index = paths::real(&index).unwrap_or(index);
+        let _lock = IndexLock::take(&index)?;
+        let copies = index.with_file_name(format!("slop-index-{}", crate::time::uuid()));
+        std::fs::create_dir(&copies)?;
+        let staging = Staging {
+            copies,
+            head: head_of(cwd).await,
+            index,
+        };
+        let next = staging.copies.join("next");
+        if staging.index.exists() {
+            crate::review::copy_index(&staging.index, &staging.before())?;
+            crate::review::copy_index(&staging.index, &next)?;
+        } else {
+            let empty = ["read-tree", "--empty"];
+            git_with(cwd, &empty, None, Some(&staging.before())).await?;
+        }
+        stage(cwd, files, Some(&next)).await?;
+        still_on(cwd, expected).await?;
+        crate::review::copy_index(&next, &staging.after())?;
+        std::fs::rename(&next, &staging.index)?;
+        Ok(staging)
+    }
+
+    fn before(&self) -> PathBuf {
+        self.copies.join("before")
+    }
+
+    fn after(&self) -> PathBuf {
+        self.copies.join("after")
+    }
+
+    /// Puts back what was staged before. What something else staged since stays.
+    async fn undo(&self, cwd: &Path) -> Result<(), Failure> {
+        let _lock = IndexLock::take(&self.index)?;
+        // On another branch, the index from before would undo the change of branch.
+        if head_of(cwd).await != self.head {
             return Ok(());
         }
-        let Some(before) = before else {
-            return Ok(std::fs::remove_file(index)?);
-        };
-        std::io::Write::write_all(&mut file, before)?;
-        file.sync_all()?;
-        Ok(std::fs::rename(&lock, index)?)
+        let top = line(cwd, &["rev-parse", "--show-toplevel"])
+            .await
+            .ok_or("no top folder")?;
+        let (top, before) = (Path::new(&top), self.before());
+        let after = staged(top, Some(&self.after())).await?;
+        let now = staged(top, None).await?;
+        let mut records = Vec::new();
+        for (name, entry) in after.iter().chain(&now) {
+            let (then, here) = (after.get(name), now.get(name));
+            if then == here {
+                continue;
+            }
+            // Mode 0 takes a file out. It wants an id as well, but any one will do.
+            let id = entry.split(|byte| *byte == b' ').nth(1).unwrap_or_default();
+            records.extend_from_slice(&[b"0 ", id, b"\t", name, b"\0"].concat());
+            records.extend_from_slice(here.map_or(&[], Vec::as_slice));
+        }
+        if !records.is_empty() {
+            let args = ["update-index", "-z", "--index-info"];
+            let ended = git_with(top, &args, Some(&records), Some(&before)).await?;
+            if ended.code != Some(0) {
+                return Err(why("git update-index failed", &ended.error_text()).into());
+            }
+        }
+        Ok(std::fs::rename(&before, &self.index)?)
     }
-    .await;
-    drop(file);
-    let _ = std::fs::remove_file(&lock);
-    done
 }
 
 /// A person or an agent can change the branch at any moment.
@@ -538,41 +630,30 @@ async fn commit(
     if changes(cwd, files, false).await?.is_none() {
         return Ok(None);
     }
-    let index = line(cwd, &["rev-parse", "--git-path", "index"])
-        .await
-        .ok_or("no index path")?;
-    let index = cwd.join(index);
-    let before = std::fs::read(&index).ok();
-    let ready = async {
-        stage(cwd, files, None).await?;
-        still_on(cwd, expected).await
+    let staging = Staging::begin(cwd, files, expected).await?;
+    let done = async {
+        // As late as possible: from here to the commit someone could still change the branch.
+        still_on(cwd, expected).await?;
+        let whole = message.whole();
+        let mut args = vec!["commit", "--cleanup=whitespace", "-m", &whole];
+        let mut input = None;
+        if !files.is_empty() {
+            args.extend(["--only", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+            input = Some(listed(files));
+        }
+        let ended = git(cwd, &args, input.as_deref()).await?;
+        if ended.code == Some(0) {
+            return Ok(());
+        }
+        // A hook often says why on its normal output.
+        let said = format!("{}\n{}", ended.text(), ended.error_text());
+        Err(why("git commit failed", &said).into())
     }
     .await;
-    let left = staged(cwd).await.ok();
-    let done = match ready {
-        Err(error) => Err(error),
-        Ok(()) => {
-            let whole = message.whole();
-            let mut args = vec!["commit", "--cleanup=whitespace", "-m", &whole];
-            let mut input = None;
-            if !files.is_empty() {
-                args.extend(["--only", "--pathspec-from-file=-", "--pathspec-file-nul"]);
-                input = Some(listed(files));
-            }
-            git(cwd, &args, input.as_deref()).await.and_then(|ended| {
-                if ended.code == Some(0) {
-                    return Ok(());
-                }
-                // A hook often says why on its normal output.
-                let said = format!("{}\n{}", ended.text(), ended.error_text());
-                Err(why("git commit failed", &said).into())
-            })
-        }
-    };
     if let Err(error) = done {
         // What the person had staged comes back, or a refused commit would leave everything staged.
-        if let Some(left) = left {
-            let _ = restore_index(cwd, &index, before.as_deref(), &left).await;
+        if let Err(error) = staging.undo(cwd).await {
+            eprintln!("what was staged before a commit could not be put back: {error}");
         }
         return Err(error);
     }
@@ -1078,19 +1159,57 @@ mod tests {
     async fn keeps_what_another_folder_staged_meanwhile() {
         let (_place, work) = repository().await;
         std::fs::create_dir(work.join("in")).unwrap();
-        std::fs::write(work.join("in/b.txt"), "b\n").unwrap();
+        for name in ["in/b.txt", "in/both.txt", "a.txt"] {
+            std::fs::write(work.join(name), "b\n").unwrap();
+        }
         let inside = work.join("in");
-        let index = work.join(".git/index");
-        let before = std::fs::read(&index).unwrap();
-        stage(&inside, &[], None).await.unwrap();
-        let left = staged(&inside).await.unwrap();
+        let staging = Staging::begin(&inside, &[], None).await.unwrap();
         std::fs::write(work.join("c.txt"), "c\n").unwrap();
-        sh(&work, &["add", "c.txt"]).await;
-        restore_index(&inside, &index, Some(&before), &left)
-            .await
-            .unwrap();
-        let shown = sh(&work, &["status", "--porcelain", "c.txt"]).await;
-        assert_eq!(shown, "A  c.txt");
+        std::fs::write(work.join("in/both.txt"), "more\n").unwrap();
+        sh(&work, &["add", "c.txt", "in/both.txt"]).await;
+        staging.undo(&inside).await.unwrap();
+        let shown = sh(&work, &["status", "--porcelain", "-uall"]).await;
+        assert_eq!(shown, "M a.txt\nA  c.txt\nA  in/both.txt\n?? in/b.txt");
+        assert_eq!(sh(&work, &["show", ":in/both.txt"]).await, "more");
+    }
+
+    #[tokio::test]
+    async fn leaves_the_index_of_another_branch_alone() {
+        let (_place, work) = repository().await;
+        sh(&work, &["checkout", "-q", "-b", "other"]).await;
+        std::fs::write(work.join("a.txt"), "other\n").unwrap();
+        std::fs::write(work.join("only.txt"), "other\n").unwrap();
+        sh(&work, &["add", "."]).await;
+        sh(&work, &["commit", "-qm", "other"]).await;
+        sh(&work, &["checkout", "-q", "main"]).await;
+        std::fs::write(work.join("new.txt"), "new\n").unwrap();
+        let staging = Staging::begin(&work, &[], Some("main")).await.unwrap();
+        // Another window changes the branch before the commit.
+        sh(&work, &["checkout", "-q", "other"]).await;
+        assert!(still_on(&work, Some("main")).await.is_err());
+        staging.undo(&work).await.unwrap();
+        // Only what was new is still staged, and nothing of `other` is undone.
+        let shown = sh(&work, &["status", "--porcelain"]).await;
+        assert_eq!(shown, "A  new.txt");
+        drop(staging);
+        let left = std::fs::read_dir(work.join(".git")).unwrap().flatten();
+        assert!(!left.into_iter().any(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("slop-index") || name.ends_with(".lock")
+        }));
+    }
+
+    #[tokio::test]
+    async fn waits_for_no_other_git_command() {
+        let (_place, work) = repository().await;
+        std::fs::write(work.join("b.txt"), "b\n").unwrap();
+        let lock = work.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        let message = Message::of("b").unwrap();
+        assert!(commit(&work, &message, &[], None).await.is_err());
+        assert!(lock.exists());
+        std::fs::remove_file(lock).unwrap();
+        assert_eq!(sh(&work, &["status", "--porcelain"]).await, "?? b.txt");
     }
 
     #[tokio::test]
