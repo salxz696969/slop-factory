@@ -1031,12 +1031,13 @@ impl App {
         self.put_views_away(None);
         let model = self.open.is_some().then(|| self.chosen_model());
         self.open = None;
+        // A question that is open there says nothing about what was typed here.
+        self.conversation = Conversation::default();
         // What was typed there keeps what was chosen for it.
         if let Some(model) = model.filter(|_| !self.has_text() && !self.has_files()) {
             let model = self.set_model().is_none().then_some(model);
             self.composer.start_over(&self.draft_key(), model);
         }
-        self.conversation = Conversation::default();
         self.timeline = Timeline::default();
         self.find = None;
         self.composer.focus = true;
@@ -1619,6 +1620,32 @@ pub mod tests {
         app.show_thread("b");
         app.show_draft();
         assert_eq!(app.chosen_mode(), "full-access");
+    }
+
+    #[test]
+    fn an_open_question_does_not_reset_a_draft_that_waits() {
+        let (mut app, _wire) = window();
+        app.show_draft();
+        app.change_mode("approval-required");
+        app.stored.set_draft("new:p", "careful".into());
+        app.show_thread("a");
+        asks(&mut app, "user_input");
+        app.show_draft();
+        assert_eq!((app.chosen_mode().as_str(), app.stored.draft("new:p")), ("approval-required", "careful"));
+    }
+
+    #[test]
+    fn a_closed_window_leaves_its_further_answers() {
+        let of = |picked: &[&str], question: usize| {
+            let picked: serde_json::Map<_, _> = picked.iter().map(|id| ((*id).to_owned(), json!([id]))).collect();
+            serde_json::from_value::<crate::drafts::Answers>(json!({ "picked": picked, "question": question })).unwrap()
+        };
+        let ((mut first, _one), (mut second, _two)) = (window(), window());
+        let key = crate::drafts::answer_key("a", "r1");
+        first.stored.answers.insert(key.clone(), of(&["q1"], 0));
+        second.stored.answers.insert(key.clone(), of(&["q1", "q2"], 2));
+        first.adopt(&mut second);
+        assert_eq!(first.stored.answers[&key], of(&["q1", "q2"], 2));
     }
 
     #[test]

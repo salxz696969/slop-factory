@@ -7,8 +7,9 @@ use crate::viewers::View;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The session with each server, by its address. Whoever has one can use the server, so on Windows the file
 /// holds them only as this user of the computer can read them. Elsewhere only this user can open the file.
@@ -155,6 +156,9 @@ pub struct Stored {
     /// What the file holds.
     #[serde(skip)]
     written: String,
+    /// The file holds something that could not be read, and lies there still.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Stored {
@@ -202,18 +206,27 @@ impl Stored {
     /// Goes on in the file of a window that closes.
     pub fn take_place_of(&mut self, other: &mut Stored) {
         self.file = std::mem::take(&mut other.file);
+        self.unread = std::mem::take(&mut other.unread);
     }
 
     pub fn read(folder: &Path) -> Self {
         let file = folder.join("window.json");
-        let text = std::fs::read_to_string(&file);
-        let stored = text.as_ref().ok().and_then(|text| serde_json::from_str::<Stored>(text).ok());
-        if stored.is_none() && file.exists() {
-            // It cannot be read now, but its drafts must not be written over.
-            let _ = std::fs::rename(&file, folder.join("window-unreadable.json"));
+        let mut text = std::fs::read_to_string(&file);
+        // Another program, such as a virus scanner, can hold it for a moment.
+        for _ in 0..10 {
+            let known = |error: &std::io::Error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData);
+            if text.as_ref().err().is_none_or(known) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            text = std::fs::read_to_string(&file);
         }
+        let stored = text.as_ref().ok().and_then(|text| serde_json::from_str::<Stored>(text).ok());
+        // It cannot be read now, but its drafts must not be written over.
+        let missing = text.as_ref().is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        let unread = stored.is_none() && !missing && move_away(&file).is_err();
         let text = text.ok().filter(|_| stored.is_some()).unwrap_or_default();
-        Stored { file, folder: folder.to_owned(), written: text, ..stored.unwrap_or_default() }
+        Stored { file, folder: folder.to_owned(), written: text, unread, ..stored.unwrap_or_default() }
     }
 
     /// Writes the file if something changed, and gives whether it did. What could not be written counts as
@@ -228,9 +241,21 @@ impl Stored {
         if text == self.written {
             return Ok(false);
         }
+        if self.unread {
+            move_away(&self.file)?;
+            self.unread = false;
+        }
         replace(&self.file, &text)?;
         self.written = text;
         Ok(true)
+    }
+}
+
+/// Keeps a file that could not be read under another name.
+fn move_away(file: &Path) -> std::io::Result<()> {
+    match std::fs::rename(file, file.with_file_name("window-unreadable.json")) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
     }
 }
 
@@ -272,6 +297,24 @@ mod tests {
         #[cfg(windows)]
         assert!(!again.written.contains("secret") && again.written.contains(SEALED));
         assert_eq!(again.drafts["t"], "ខ្មែរ");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_that_cannot_be_read_now_is_not_written_over() {
+        let folder = std::env::temp_dir().join(crate::app::new_id());
+        let file = folder.join("window.json");
+        // A folder in its place can neither be read nor, with the name taken, be moved away.
+        std::fs::create_dir_all(folder.join("window-unreadable.json/x")).unwrap();
+        std::fs::write(&file, b"\xff").unwrap();
+        let mut stored = Stored::read(&folder);
+        stored.tabs = vec!["new".into()];
+        assert!(stored.save().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"\xff");
+        std::fs::remove_dir_all(folder.join("window-unreadable.json")).unwrap();
+        assert!(stored.save().unwrap());
+        assert_eq!(std::fs::read(folder.join("window-unreadable.json")).unwrap(), b"\xff");
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

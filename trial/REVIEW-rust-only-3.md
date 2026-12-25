@@ -21,6 +21,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Leave a new-thread draft configured for Supervised. Open a thread with a pending question and press Ctrl+N. The draft check still uses the old conversation's question state, incorrectly considers the new draft empty and resets its access to the default.
 - **Confidence:** High.
 - **Fix:** Clear the previous conversation before checking the new draft's contents.
+- **State:** Fixed. The conversation that was open is gone before the draft is looked at.
 
 **3. Medium — The documented measurement configuration exposes the session.**
 
@@ -88,6 +89,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - If reading `window.json` and renaming it both fail temporarily, the application starts with empty state. When access returns, the next save can overwrite the original file, including all its drafts.
 - **Confidence:** High.
 - **Fix:** Require successful recovery of the old file before allowing replacement.
+- **State:** Fixed. A file that another program holds is tried for a second. If it can then neither be read nor moved away, nothing is written over it, and each save first tries to move it away.
 
 **11. Medium — A temporary attachment download failure removes the attachment permanently.**
 
@@ -104,6 +106,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Answer the first question of a multi-question request in one window and progress further in another. Close the second window. `or_insert` retains the first window's answer state and discards the additional selections.
 - **Confidence:** High.
 - **Fix:** Merge answers by question ID and retain the most recent question position.
+- **State:** Fixed. The answers of both windows are put together by question, and the further question counts. Where both answered the same question, the window that stays keeps its answer.
 
 ## 3. User-visible behaviour
 
@@ -131,6 +134,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - If the final chunk of a long bracketed paste fails while the connection remains available, `Writes::next` has already cleared the record of the open paste. The error handler therefore sends no abort. Subsequent input may be held by the server.
 - **Confidence:** High.
 - **Fix:** Retain the paste state until the final chunk is acknowledged.
+- **State:** Fixed. A paste counts as open until its last piece arrived, so a failure there ends it for the shell too. Ctrl+C during that last piece sends no second end.
 
 ## 4. Memory, handles and responsiveness
 

@@ -153,7 +153,14 @@ impl Stored {
         self.records.append(&mut other.records);
         self.aside.append(&mut other.aside);
         for (key, answers) in std::mem::take(&mut other.answers) {
-            self.answers.entry(key).or_insert(answers);
+            let own = self.answers.entry(key).or_default();
+            own.question = own.question.max(answers.question);
+            for (question, picked) in answers.picked {
+                let known = own.picked.entry(question).or_default();
+                if known.is_empty() {
+                    *known = picked;
+                }
+            }
         }
         for (key, files) in std::mem::take(&mut other.restoring) {
             let own = self.restoring.entry(key).or_default();
