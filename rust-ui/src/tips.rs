@@ -307,7 +307,7 @@ impl App {
         let color = |color, part: f32| tint(color, shown * part);
         let (left, top) = (frame.left() + 4.0 + ROUND + GAP, frame.top() - GAP - PILL);
         // Where the words end at the latest, because the cross stands behind them.
-        let most = frame.right() - 4.0 - ROUND - 6.0;
+        let most = frame.right() - 4.0 - ROUND - GAP;
         let keys = xs(color(KEYS, 1.0)).weight(600.0).lay(&painter, &keys, (most - left) / 2.0);
         let chip = if keys.text().is_empty() { 0.0 } else { GAP + keys.size().x + 12.0 };
         // The keys say more than the end of a long name.
@@ -318,7 +318,7 @@ impl App {
         let reason = xs(color(REASON, 1.0)).lay(&painter, &format!("— {}", tip.reason), 600.0);
         let reason = Some(reason).filter(|words| !tip.reason.is_empty() && after + GAP + words.size().x <= most);
         let end = after + reason.as_ref().map_or(0.0, |words| GAP + words.size().x);
-        let pill = Rect::from_min_max(pos2(frame.left(), top), pos2(end + 6.0 + ROUND + 4.0, top + PILL));
+        let pill = Rect::from_min_max(pos2(frame.left(), top), pos2(end + GAP + ROUND + 4.0, top + PILL));
         let middle = pill.center().y;
         let cross = Rect::from_center_size(pos2(pill.right() - 4.0 - ROUND / 2.0, middle), Vec2::splat(ROUND));
         // It never takes the keyboard, not even with Tab.
