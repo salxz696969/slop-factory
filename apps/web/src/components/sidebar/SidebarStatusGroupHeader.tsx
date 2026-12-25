@@ -35,7 +35,7 @@ const GROUPS = {
   archive: {
     label: msg({ context: "sidebar section" })`Archive`,
     Icon: ArchiveIcon,
-    colorClassName: "[--status-group:var(--color-violet-400)]",
+    colorClassName: "[--status-group:var(--color-neutral-400)]",
     shortcut: "Alt+Shift+4",
   },
 } as const;
