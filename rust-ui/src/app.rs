@@ -476,6 +476,8 @@ pub struct App {
     pub tab_drag: Option<crate::bar::TabDrag>,
     /// What stands in the bar at the top. The rest of it moves the window.
     pub bar_taken: Vec<Rect>,
+    /// How many pictures the window had, up to the one it is shown with.
+    pub bar_pictures: u8,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
@@ -617,6 +619,7 @@ impl App {
             renaming: None,
             tab_drag: None,
             bar_taken: Vec::new(),
+            bar_pictures: 0,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
@@ -1542,10 +1545,7 @@ impl App {
         self.keep_log(active);
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
-        // With the first picture, before the window is seen with the bar of Windows.
-        if crate::webview::takes_title_bar() {
-            self.browser.find_window(ui);
-        }
+        self.keep_title_bar(ui);
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
         if let Page::Starting(problem) = &self.page {

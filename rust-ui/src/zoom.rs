@@ -98,7 +98,10 @@ impl App {
         self.stored.zoom = Some(level(&ctx));
         if self.zoom.told != level(&ctx) {
             self.zoom.told = level(&ctx);
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
+            // With a title bar of our own this would make the window larger; `tell_title_bar` says it then.
+            if !crate::webview::takes_title_bar() {
+                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
+            }
         }
         self.zoom_keys(ui);
         self.zoom_wheel(ui);

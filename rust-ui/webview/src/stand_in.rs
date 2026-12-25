@@ -163,6 +163,10 @@ pub fn caption_height() -> f32 {
     0.0
 }
 
+pub fn is_in_front(_: Window) -> bool {
+    true
+}
+
 pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
     let id = PageId::new();
     if !host(|host| host.pretends) {

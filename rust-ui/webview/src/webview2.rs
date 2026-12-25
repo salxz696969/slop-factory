@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF, SetWindowRgn, WindowFromDC,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF,
+    SetWindowRgn, WindowFromDC,
 };
 use windows::Win32::Graphics::OpenGL::wglGetCurrentDC;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
@@ -30,8 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
     PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN,
-    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND,
+    WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 

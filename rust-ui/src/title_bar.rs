@@ -6,7 +6,8 @@ use crate::app::{App, BAR};
 use crate::covers;
 use crate::theme::{self, MUTED, TEXT, rgb};
 use crate::webview::{self, Button, Mouse, TitleBar};
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use crate::zoom;
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, ViewportCommand, pos2, vec2};
 
 const ALL: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 /// How wide a button is, and in a small window, where the tabs need the room.
@@ -68,7 +69,8 @@ impl App {
         let Some(mouse) = self.title_mouse() else { return (area.right(), 0.0) };
         let is_large = ui.input(|input| input.viewport().maximized.unwrap_or(false));
         // A web page has the keyboard of the same window.
-        let in_front = ui.input(|input| input.focused) || self.browser.active;
+        let page_is_in_front = || self.browser.active && self.browser.window().is_some_and(webview::is_in_front);
+        let in_front = ui.input(|input| input.focused) || page_is_in_front();
         let places = places(area);
         for (button, place) in places {
             let (over, held) = (mouse.over == Some(button), mouse.down == Some(button));
@@ -112,6 +114,22 @@ impl App {
             buttons: buttons.map(|(button, place)| (button, in_pixels(place))).collect(),
         };
         webview::set_title_bar(window, bar);
+        let least = zoom::SMALLEST * scale;
+        webview::set_smallest(window, least.x.round() as i32, least.y.round() as i32);
+    }
+
+    /// Every window but the first one is known only while it is drawn, and hidden until it was drawn with its buttons.
+    pub fn keep_title_bar(&mut self, ui: &Ui) {
+        if !webview::takes_title_bar() || self.bar_pictures > 1 {
+            return;
+        }
+        self.browser.find_window(ui);
+        self.bar_pictures += 1;
+        if self.bar_pictures > 1 {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
+        } else {
+            ui.ctx().request_repaint();
+        }
     }
 }
 

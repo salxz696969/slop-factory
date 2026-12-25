@@ -274,7 +274,9 @@ fn main() -> std::process::ExitCode {
                 zoom::begin(&context.egui_ctx, scale, level);
                 let status =
                     status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
-                Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
+                let app = app::App::new(&context.egui_ctx, options, status);
+                app.browser.take_window();
+                Ok(Box::new(windows::Windows::new(app)))
             }),
         )
     };

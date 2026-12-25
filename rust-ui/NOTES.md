@@ -484,7 +484,11 @@ edges, shadow, snapping and the menu at the button to maximize stay those of Win
 
 - **Whatever new stands in that strip belongs in `App::bar_taken`**, or a click on it moves the window. Menus and dialogs are found by themselves.
 - egui hears nothing of the mouse over the buttons and the free part. Windows names them (`WM_NCHITTEST`) and presses the buttons.
-- The window library still adds a caption to each size it is asked for: `caption_height` is taken off first, or windows grow with each start.
+- The window library still adds a caption to each size it is asked for: `caption_height` is taken off first, or windows grow with each start. It
+  does so with the smallest size too and then makes the window larger, so that one is told with `set_smallest` and never as a command to the window.
+- The bar goes before the first picture (`Browser::take_window`). Only the first window is known that early: the others are hidden until
+  their second picture (`keep_title_bar`).
+- The tests in `frame.rs` use real windows, so they need Wine with a screen: `cargo test --target x86_64-pc-windows-gnu --no-run` in `webview/`.
 - A maximized window leaves two pixels at an edge with a taskbar that hides, or the taskbar would not come back.
 - `SLOP_FACTORY_STAND_IN_TITLE_BAR=1` draws it on Linux, for pictures.
 

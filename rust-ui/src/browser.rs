@@ -282,6 +282,13 @@ impl Browser {
         tabs.iter().for_each(|tab| self.close(tab));
     }
 
+    /// The first window is known as soon as it is made, before it is drawn and seen.
+    pub fn take_window(&self) {
+        if webview::takes_title_bar() {
+            take(&self.window);
+        }
+    }
+
     /// Finds out which window of the system this one is. That is only known while it is drawn.
     pub fn find_window(&self, ui: &Ui) {
         if self.window().is_some() {
@@ -289,17 +296,23 @@ impl Browser {
         }
         let (window, wake) = (self.window.clone(), crate::windows::waker(ui.ctx()));
         let callback = eframe::egui_glow::CallbackFn::new(move |_, _| {
-            if let Some(found) = webview::window_being_drawn() {
-                if webview::takes_title_bar() {
-                    webview::take_title_bar(found);
-                }
-                window.store(found.0, Ordering::Relaxed);
+            if take(&window) {
                 wake();
             }
         });
         let corner = Rect::from_min_size(ui.max_rect().min, egui::vec2(1.0, 1.0));
         ui.painter().add(egui::PaintCallback { rect: corner, callback: Arc::new(callback) });
     }
+}
+
+/// Notes the window that OpenGL draws in now, and takes its title bar. Gives whether there is one.
+fn take(window: &AtomicIsize) -> bool {
+    let Some(found) = webview::window_being_drawn() else { return false };
+    if webview::takes_title_bar() {
+        webview::take_title_bar(found);
+    }
+    window.store(found.0, Ordering::Relaxed);
+    true
 }
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all

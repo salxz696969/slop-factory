@@ -37,8 +37,16 @@ pub struct Mouse {
     pub down: Option<Button>,
 }
 
+#[derive(Default)]
+struct Known {
+    bar: TitleBar,
+    mouse: Mouse,
+    /// The least width and height of the content, in pixels.
+    smallest: (i32, i32),
+}
+
 thread_local! {
-    static BARS: RefCell<HashMap<isize, (TitleBar, Mouse)>> = RefCell::default();
+    static BARS: RefCell<HashMap<isize, Known>> = RefCell::default();
 }
 
 fn has(area: &Area, x: i32, y: i32) -> bool {
@@ -47,31 +55,48 @@ fn has(area: &Area, x: i32, y: i32) -> bool {
 
 /// From now on the app draws the bar of this window.
 pub fn begin_title_bar(window: Window) {
-    BARS.with_borrow_mut(|bars| drop(bars.entry(window.0).or_default()));
+    BARS.with_borrow_mut(|bars| {
+        bars.entry(window.0).or_default();
+    });
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn forget(window: Window) {
-    BARS.with_borrow_mut(|bars| drop(bars.remove(&window.0)));
+    BARS.with_borrow_mut(|bars| bars.remove(&window.0));
 }
 
 /// What the mouse does at the buttons, or nothing when Windows draws the bar of this window.
 pub fn title_bar(window: Window) -> Option<Mouse> {
-    BARS.with_borrow(|bars| bars.get(&window.0).map(|(_, mouse)| *mouse))
+    BARS.with_borrow(|bars| bars.get(&window.0).map(|known| known.mouse))
 }
 
 pub fn set_title_bar(window: Window, bar: TitleBar) {
     BARS.with_borrow_mut(|bars| {
         if let Some(known) = bars.get_mut(&window.0) {
-            known.0 = bar;
+            known.bar = bar;
         }
     });
+}
+
+/// How small the content may get. The window library adds a caption to what it is told, and makes the window larger with it.
+pub fn set_smallest(window: Window, width: i32, height: i32) {
+    BARS.with_borrow_mut(|bars| {
+        if let Some(known) = bars.get_mut(&window.0) {
+            known.smallest = (width, height);
+        }
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn smallest(window: Window) -> Option<(i32, i32)> {
+    let smallest = BARS.with_borrow(|bars| bars.get(&window.0).map(|known| known.smallest));
+    smallest.filter(|smallest| *smallest != (0, 0))
 }
 
 /// What is at this place of the window.
 pub fn spot(window: Window, x: i32, y: i32) -> Spot {
     BARS.with_borrow(|bars| {
-        let Some((bar, _)) = bars.get(&window.0) else { return Spot::App };
+        let Some(Known { bar, .. }) = bars.get(&window.0) else { return Spot::App };
         if let Some((button, _)) = bar.buttons.iter().find(|(_, area)| has(area, x, y)) {
             return Spot::Button(*button);
         }
@@ -84,7 +109,7 @@ pub fn spot(window: Window, x: i32, y: i32) -> Spot {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn mouse(window: Window, change: impl FnOnce(&mut Mouse)) -> bool {
     BARS.with_borrow_mut(|bars| {
-        let Some((_, mouse)) = bars.get_mut(&window.0) else { return false };
+        let Some(Known { mouse, .. }) = bars.get_mut(&window.0) else { return false };
         let before = *mouse;
         change(mouse);
         // A button that was left while it was held is let go.
@@ -107,7 +132,8 @@ mod tests {
     fn the_bar_moves_the_window_where_nothing_else_is() {
         assert_eq!((title_bar(WINDOW), spot(WINDOW, 5, 5)), (None, Spot::App));
         begin_title_bar(WINDOW);
-        let buttons = vec![(Button::Minimize, area(862, 46)), (Button::Maximize, area(908, 46)), (Button::Close, area(954, 46))];
+        let buttons =
+            vec![(Button::Minimize, area(862, 46)), (Button::Maximize, area(908, 46)), (Button::Close, area(954, 46))];
         // A menu lies over the bar and a button, and the button is still there.
         set_title_bar(WINDOW, TitleBar { area: area(0, 1000), taken: vec![area(40, 200), area(800, 80)], buttons });
         let spots = [10, 40, 239, 240, 830, 870, 908, 999].map(|x| spot(WINDOW, x, 0));
