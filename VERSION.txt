@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 2
+
+SHA-256: 83f353571924809d6e1bf185f5f5b7f9546b4364382d7c18526bb36b6b2ab5fe
+Commit:  1a0a173a54fff12b94d4659bcb90b9ad8dbdc292 of cloud/provider-boxes
+
+New: on the Settings page and the usage page each provider is a box of its own with its accounts inside it. Every box can be dragged by its head, also one with nobody in the order, and the one on top is the first provider. An account is dragged inside its box. The mouse is an open hand over what can be dragged and a closed one while it holds it. settings.png and usage.png show it with made-up accounts. It also has all of the build before it.
