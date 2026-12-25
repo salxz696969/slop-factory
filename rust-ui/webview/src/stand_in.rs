@@ -1,0 +1,185 @@
+//! There is WebView2 only on Windows, so on other systems a page says that it cannot be there. For tests and
+//! for looking at the window in the cloud, a stand-in answers like a page does, without loading anything:
+//! with `pretend`, or with the environment variable `SLOP_FACTORY_STAND_IN_PAGES`.
+
+use crate::wire::{Action, Chord, Event, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
+use crate::{Setup, rules};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub window: Window,
+    pub profile: Profile,
+    pub place: Place,
+    pub state: State,
+    /// What the app asked for, in order.
+    pub asked: Vec<Action>,
+    visited: Vec<String>,
+    /// How many of them lie before the one that shows.
+    before: usize,
+}
+
+#[derive(Default)]
+struct Host {
+    pretends: bool,
+    closed: Vec<rules::Closed>,
+    pages: HashMap<PageId, Page>,
+    keyboard: Option<PageId>,
+    keys: HashSet<Chord>,
+}
+
+thread_local! {
+    static HOST: RefCell<Host> = RefCell::default();
+}
+
+fn host<T>(look: impl FnOnce(&mut Host) -> T) -> T {
+    HOST.with_borrow_mut(look)
+}
+
+/// From now on pages of this thread are pretended.
+pub fn pretend() {
+    host(|host| host.pretends = true);
+}
+
+/// The page as the app made it, or nothing when it is closed.
+pub fn page(id: PageId) -> Option<Page> {
+    host(|host| host.pages.get(&id).cloned())
+}
+
+/// How many pages are open.
+pub fn count() -> usize {
+    host(|host| host.pages.len())
+}
+
+/// Lets a page do something by itself.
+pub fn say(id: PageId, event: Event) {
+    if event == Event::Focus {
+        host(|host| host.keyboard = Some(id));
+    }
+    tell(id, event);
+}
+
+/// Presses a key while a page has the keyboard. Gives whether it belongs to the app.
+pub fn press(id: PageId, chord: Chord) -> bool {
+    let takes = host(|host| host.keys.contains(&chord));
+    if takes {
+        tell(id, Event::Key { chord, repeat: false });
+    }
+    takes
+}
+
+pub fn configure(setup: Setup) {
+    wake_with(setup.wake);
+    let pretends = std::env::var_os("SLOP_FACTORY_STAND_IN_PAGES").is_some();
+    host(|host| {
+        host.closed = setup.closed;
+        host.pretends |= pretends;
+    });
+}
+
+pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
+    host(|host| host.keys = keys.into_iter().collect());
+}
+
+pub fn has_keyboard(id: PageId) -> bool {
+    host(|host| host.keyboard == Some(id))
+}
+
+pub fn take_keyboard(window: Window) {
+    host(|host| {
+        if host.keyboard.and_then(|id| host.pages.get(&id)).is_some_and(|page| page.window == window) {
+            host.keyboard = None;
+        }
+    });
+}
+
+pub fn window_being_drawn() -> Option<Window> {
+    Some(Window(1))
+}
+
+pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
+    let id = PageId::new();
+    if !host(|host| host.pretends) {
+        tell(id, Event::Gone("The browser needs WebView2, which is only in Windows.".into()));
+        return id;
+    }
+    let state = State {
+        url: String::new(),
+        title: String::new(),
+        nav: Nav::Loading,
+        can_go_back: false,
+        can_go_forward: false,
+        zoom,
+        muted: false,
+        audible: false,
+    };
+    let page =
+        Page { window, profile, place: Place::default(), state, asked: Vec::new(), visited: Vec::new(), before: 0 };
+    host(|host| host.pages.insert(id, page));
+    go(id, url);
+    id
+}
+
+fn go(id: PageId, url: &str) {
+    let allowed = host(|host| rules::may_open(url, &host.closed));
+    host(|host| {
+        let Some(page) = host.pages.get_mut(&id).filter(|_| allowed) else { return };
+        page.visited.truncate(if page.visited.is_empty() { 0 } else { page.before + 1 });
+        page.visited.push(url.to_owned());
+        page.before = page.visited.len() - 1;
+    });
+    show(id);
+}
+
+fn show(id: PageId) {
+    let state = host(|host| {
+        let page = host.pages.get_mut(&id)?;
+        page.state.url.clone_from(page.visited.get(page.before)?);
+        let name = url::Url::parse(&page.state.url).ok()?.host_str().unwrap_or("nothing").to_owned();
+        // Names that end in `.invalid` never lead anywhere.
+        page.state.nav =
+            if name.ends_with(".invalid") { Nav::Failed("ERR_NAME_NOT_RESOLVED".into()) } else { Nav::Done };
+        page.state.title = format!("Stand-in for {name}");
+        page.state.can_go_back = page.before > 0;
+        page.state.can_go_forward = page.before + 1 < page.visited.len();
+        Some(page.state.clone())
+    });
+    if let Some(state) = state {
+        tell(id, Event::State(state));
+    }
+}
+
+pub fn act(id: PageId, action: Action) {
+    let Some(()) = host(|host| host.pages.get_mut(&id).map(|page| page.asked.push(action.clone()))) else { return };
+    let change = |change: &dyn Fn(&mut Page)| host(|host| host.pages.get_mut(&id).map(change)).unwrap_or_default();
+    match action {
+        Action::Navigate(url) => return go(id, &url),
+        Action::Back => change(&|page| page.before = page.before.saturating_sub(1)),
+        Action::Forward => change(&|page| page.before = (page.before + 1).min(page.visited.len() - 1)),
+        Action::Zoom(factor) => change(&|page| page.state.zoom = factor),
+        Action::Mute(muted) => change(&|page| page.state.muted = muted),
+        Action::Focus => return say(id, Event::Focus),
+        Action::Find(words) if !words.is_empty() => return tell(id, Event::Found { place: 1, count: 3 }),
+        _ => return,
+    }
+    show(id);
+}
+
+pub fn place(id: PageId, window: Window, place: Place) {
+    host(|host| {
+        let Some(page) = host.pages.get_mut(&id) else { return };
+        if !place.shown && host.keyboard == Some(id) {
+            host.keyboard = None;
+        }
+        (page.window, page.place) = (window, place);
+    });
+}
+
+pub fn close(id: PageId) {
+    host(|host| {
+        host.pages.remove(&id);
+        host.keyboard.take_if(|page| *page == id);
+    });
+    crate::wire::news(id);
+}

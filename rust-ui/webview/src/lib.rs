@@ -1,0 +1,36 @@
+//! Real web pages in the window of the app, each a WebView2 of its own above what the app draws.
+//!
+//! WebView2 is part of Windows and is only started with the first page. This is a crate of its own because
+//! talking to it needs `unsafe`, which the rest of the app forbids. Everything here belongs to the thread
+//! of the windows.
+
+pub mod rules;
+mod wire;
+
+#[cfg(windows)]
+mod loader;
+#[cfg(windows)]
+#[path = "webview2.rs"]
+mod system;
+#[cfg(not(windows))]
+#[path = "stand_in.rs"]
+mod system;
+
+use std::path::PathBuf;
+
+pub use system::*;
+pub use wire::*;
+
+/// What all pages have in common.
+pub struct Setup {
+    /// Where the data of the pages is kept, apart from every other browser.
+    pub folder: PathBuf,
+    /// Servers of the app. No page gets to them.
+    pub closed: Vec<rules::Closed>,
+    /// Called when there is news.
+    pub wake: Box<dyn Fn()>,
+}
+
+/// Said in the panel when Windows has no WebView2.
+pub const MISSING: &str = "Windows has no WebView2 on this computer, which the browser needs. Install the \
+     \"Microsoft Edge WebView2 Runtime\" from Microsoft, then load the page again.";
