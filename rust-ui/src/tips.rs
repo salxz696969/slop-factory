@@ -395,7 +395,7 @@ mod tests {
     fn a_strip_on_the_box_takes_the_room_of_the_tip_without_a_jump() {
         let (mut app, _wire) = with_tip();
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
-        let mut room = |app: &mut App, time: f64| {
+        let room = |app: &mut App, time: f64| {
             let input = egui::RawInput { screen_rect: Some(area), time: Some(time), ..Default::default() };
             let mut room = 0.0;
             app.ctx.clone().run_ui(input, |ui| room = app.composer(ui, area)).textures_delta.clear();
