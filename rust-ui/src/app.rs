@@ -448,6 +448,8 @@ pub struct App {
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
+    /// The folder that is chosen in the dialog of Windows, when it is there.
+    pub chosen_folder: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
@@ -577,6 +579,7 @@ impl App {
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
+            chosen_folder: None,
             machine: Default::default(),
             sign_ins: Default::default(),
             new_account: None,
@@ -1028,10 +1031,11 @@ impl App {
     }
 
     pub fn show_project(&mut self, project: Option<String>) {
-        if let Some(project) = &project
-            && !self.stored.tabs.contains(project)
-        {
-            self.stored.tabs.push(project.clone());
+        if let Some(project) = &project {
+            if !self.stored.tabs.contains(project) {
+                self.stored.tabs.push(project.clone());
+            }
+            self.stored.used.insert(project.clone(), self.now);
         }
         self.stored.active = project;
         self.choosing = false;
@@ -1485,6 +1489,7 @@ impl App {
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
+        self.hear_folder_choice();
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;

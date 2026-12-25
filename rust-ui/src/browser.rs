@@ -293,7 +293,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 17] = [
+const OVER_PAGE: [&str; 19] = [
     "sidebar.toggle",
     "rightPanel.toggle",
     "rightPanel.toggleMaximized",
@@ -310,6 +310,8 @@ const OVER_PAGE: [&str; 17] = [
     "chat.new",
     "chat.newWithoutProject",
     "window.new",
+    "project.folder",
+    "project.close",
     "commandPalette.toggle",
 ];
 

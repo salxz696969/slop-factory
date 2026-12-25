@@ -359,6 +359,7 @@ pub mod icons {
         FOLDER '\u{e0d7}'
         FOLDER_CODE '\u{e5fb}'
         FOLDER_PLUS '\u{e0d9}'
+        FOLDER_OPEN '\u{e247}'
         SERVER '\u{e153}'
         WORKFLOW '\u{e425}'
         GAUGE '\u{e1bf}'

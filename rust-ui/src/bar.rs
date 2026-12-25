@@ -180,9 +180,9 @@ impl App {
             left = tab.right() + 4.0;
         }
         let left = strip.end(ui, left, front);
-        let plus = icon_button(ui, square(left, 8.5, 28.0), "Add a project to this window", icons::PLUS, 16.0, MUTED);
-        let plus = plus.on_hover_text("Add a project to this window (Ctrl+T)");
-        egui::Popup::menu(&plus).show(|ui| self.project_menu(ui));
+        let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
+        let menu = egui::Popup::menu(&plus.on_hover_text("Open a project")).frame(crate::title_menu::frame());
+        menu.show(|ui| self.project_menu(ui));
     }
 
     /// The tab that is moved with the mouse: its number and where it begins. The others change their order as
@@ -318,34 +318,19 @@ impl App {
         laptop.chain(&self.stored.tabs).map(|project| self.shell.waiting(project)).sum()
     }
 
+    /// The two ways to a project.
     fn project_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(248.0);
-        let shown = |id: &str| self.is_laptop(id) || self.stored.tabs.iter().any(|tab| tab == id);
-        let others: Vec<_> = self
-            .shell
-            .projects
-            .iter()
-            .filter(|project| project.archived_at.is_none() && !shown(&project.id))
-            .map(|project| (project.id.clone(), project.title.clone()))
-            .collect();
-        if !others.is_empty() {
-            menu_label(ui, "Open a project in this window");
-        }
-        for (id, title) in others {
-            let response = menu_item(ui, None, &title);
-            self.project_icon(ui, square(response.rect.left() + 8.0, response.rect.center().y - 8.0, 16.0), &id);
-            if response.clicked() {
-                self.show_project(Some(id));
+        ui.set_width(228.0);
+        let ways = [
+            (icons::FOLDER_OPEN, "Existing project\u{2026}", "project.existing"),
+            (icons::FOLDER_PLUS, "Open folder\u{2026}", "project.folder"),
+        ];
+        for (icon, name, command) in ways {
+            if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
+                && self.run_command(ui, command)
+            {
+                self.log_command(command, None);
             }
-        }
-        if menu_item(ui, Some(icons::FOLDER_PLUS), "New project…").clicked() {
-            self.open_add_project();
-        }
-        let new = menu_item(ui, Some(icons::APP_WINDOW), "New window");
-        let keys = xs(MUTED).lay(ui.painter(), "Ctrl+Shift+N", 100.0);
-        ui.painter().galley(new.rect.right_top() + vec2(-8.0 - keys.size().x, 7.0), keys, MUTED);
-        if new.clicked() {
-            self.open_window(None);
         }
     }
 
