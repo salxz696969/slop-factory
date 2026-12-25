@@ -47,6 +47,15 @@ impl App {
         self.viewers.glance = Some(path);
     }
 
+    /// Opens the folders in the tree that a file is in.
+    pub fn reveal_in_tree(&mut self, path: &str) {
+        for (end, _) in path.match_indices('/') {
+            if self.viewers.open_folders.insert(path[..end].to_owned()) {
+                self.list_folder(&path[..end]);
+            }
+        }
+    }
+
     /// Draws the tree at the right of a file unless it is hidden. Gives the room for the file.
     pub fn tree_beside(&mut self, ui: &mut Ui, area: Rect, path: &str) -> Rect {
         if self.stored.tree_hidden {
@@ -246,5 +255,8 @@ mod tests {
         app.glance_at("e.txt".into());
         assert_eq!(app.viewers.tabs.len(), 4);
         assert_eq!(app.viewers.glance.as_deref(), Some("e.txt"));
+        // The folders of a file are open in the tree.
+        app.open_view(file("src/deep/f.txt"));
+        assert_eq!(app.viewers.open_folders.iter().collect::<Vec<_>>(), ["src", "src/deep"]);
     }
 }
