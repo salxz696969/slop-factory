@@ -9,6 +9,7 @@ use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
+use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -109,6 +110,8 @@ pub struct Timeline {
     pub place: Option<Place>,
     /// The conversation was drawn, so its place is known.
     placed: bool,
+    /// Rows that could not be drawn, each with the version of its text. They are shown as plain text.
+    broken: HashMap<(u8, String), u64>,
 }
 
 struct Older {
@@ -648,7 +651,7 @@ impl App {
                         theme::fill(ui.painter(), mark, 1.0, theme::WARNING);
                     }
                     self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
-                    self.draw(ui, row, rect);
+                    self.draw_safely(ui, row, rect);
                 }
                 y += height;
             }
@@ -717,7 +720,7 @@ impl App {
             let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
             let height = match row.varies() {
                 Some(item) => self.about(row, item, width),
-                None => self.height(ui, row, width),
+                None => self.height_of(ui, row, width),
             };
             sizes.push((gap, height));
             exact.push(row.varies().is_none());
@@ -747,7 +750,7 @@ impl App {
                 y += gap;
                 if !exact[place] && y + height > offset - high && y < offset + high * 2.0 {
                     exact[place] = true;
-                    let now = self.height(ui, row, width);
+                    let now = self.height_of(ui, row, width);
                     changed |= (now - height).abs() > 0.01;
                     sizes[place].1 = now;
                     if let Some(item) = row.varies() {
@@ -830,12 +833,67 @@ impl App {
         let entry = &self.conversation.items[item];
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
         if *version != entry.version || *wide != width {
+            #[cfg(test)]
+            assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
             document.keep_tags = entry.kind == "user_message";
             document.update(ui.painter(), text, width);
             (*version, *wide) = (entry.version, width);
         }
         document.height
+    }
+
+    /// What tells this row apart, and the version of its text.
+    fn version(&self, row: &Row) -> ((u8, String), u64) {
+        let items = &self.conversation.items;
+        let (kind, name) = row.name(items);
+        ((kind, name.to_owned()), row.varies().map_or(0, |item| items[item].version))
+    }
+
+    fn is_broken(&self, row: &Row) -> bool {
+        if self.timeline.broken.is_empty() {
+            return false;
+        }
+        let (name, version) = self.version(row);
+        self.timeline.broken.get(&name) == Some(&version)
+    }
+
+    fn note_broken(&mut self, ui: &Ui, row: &Row) {
+        let (name, version) = self.version(row);
+        self.timeline.broken.insert(name, version);
+        ui.ctx().request_repaint();
+    }
+
+    /// The text of a row that could not be drawn, as it is.
+    fn plain_text(&self, ui: &Ui, row: &Row, width: f32) -> std::sync::Arc<egui::Galley> {
+        let text = row.varies().map_or("", |item| self.conversation.items[item].text.as_str());
+        let text = if text.trim().is_empty() { "This part could not be shown." } else { text };
+        body(TEXT).wrap(ui.painter(), text, width - 8.0)
+    }
+
+    /// The height of a row. No text may end the program, so one that fails counts as plain text.
+    fn height_of(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
+        if !self.is_broken(row) {
+            if let Some(height) = safe::tried(|| self.height(ui, row, width)) {
+                return height;
+            }
+            self.note_broken(ui, row);
+        }
+        safe::tried(|| self.plain_text(ui, row, width).size().y).unwrap_or(28.0)
+    }
+
+    fn draw_safely(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
+        if !self.is_broken(row) {
+            if safe::tried(|| self.draw(ui, row, rect)).is_none() {
+                self.note_broken(ui, row);
+            }
+            return;
+        }
+        safe::tried(|| {
+            let text = self.plain_text(ui, row, rect.width());
+            let id = ui.scope_id().with(("plain", self.version(row).0));
+            markdown::text(ui, rect.min + vec2(4.0, 0.0), &text, &[], id);
+        });
     }
 
     fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
@@ -1276,6 +1334,37 @@ fn entry_input(full: &Value) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A message that cannot be laid out at all.
+    pub const FAILS: &str = "this message fails";
+
+    #[test]
+    fn a_message_that_cannot_be_drawn_is_shown_as_plain_text() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.conversation = conversation(
+            "completed",
+            &[
+                ("user_message", json!({ "text": "hello" })),
+                ("assistant_message", json!({ "text": FAILS, "streaming": false })),
+            ],
+        );
+        app.conversation.loaded = true;
+        let ctx = app.ctx.clone();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                theme::install(ui.ctx());
+                let area = ui.max_rect();
+                app.timeline(ui, area);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.timeline.broken.len(), 1);
+        assert!(app.timeline.turns.len() == 1 && app.timeline.total > 40.0);
+        // The next piece of the text is tried again.
+        app.conversation.items[1].text = "fine".into();
+        app.conversation.items[1].version += 1;
+        assert!(!app.is_broken(&Row::Text(1)));
+    }
 
     fn conversation(status: &str, kinds: &[(&str, Value)]) -> Conversation {
         let items: Vec<_> = kinds

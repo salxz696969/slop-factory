@@ -17,6 +17,7 @@ use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
 use crate::project_icons::Picker;
 use crate::replies::Rewind;
+use crate::safe;
 use crate::search::Search;
 use crate::shortcuts::Shortcuts;
 use crate::status::Status;
@@ -35,6 +36,8 @@ use std::time::{Duration, Instant};
 const AT_ONCE: Duration = Duration::from_millis(12);
 /// How long the end of the program may wait for the last events of the log.
 const LAST_LOG: Duration = Duration::from_millis(1_000);
+/// A thread that was on the screen this long, in milliseconds, does not end the program by being opened.
+const HARMLESS: i64 = 2_000;
 
 pub const BAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 256.0;
@@ -373,6 +376,10 @@ pub struct App {
     pub stopping: Vec<(String, i64)>,
     /// When the person did something last.
     used: i64,
+    /// When the thread on the screen was opened, until it is known that it does no harm.
+    opened_at: Option<i64>,
+    /// How many pictures in a row failed, and when the last one did.
+    failed: (u32, i64),
     /// What a measuring program may know, if one was announced.
     pub status: Status,
     /// The text size that the window has now, unless a fixed one was given.
@@ -384,13 +391,18 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, options: Options, status: Status) -> Self {
         theme::install(ctx);
-        let stored = Stored::read(&options.state_dir);
+        let mut stored = Stored::read(&options.state_dir);
+        let harmful = safe::harmful(&options.state_dir);
+        stored.leave_closed(&harmful);
         let server = match &options.server {
             Server::Inside { .. } => String::new(),
             Server::At(server) => server.clone(),
         };
         let mut app = App::with(ctx, stored, server);
         app.status = status;
+        if !harmful.is_empty() {
+            app.say("The program ended when a thread was opened, so that thread stayed closed this time.");
+        }
         app.text_scale = options.text_scale.is_none().then(text_size::scale);
         if let Server::Inside { data_dir, port } = options.server {
             let wake = ctx.clone();
@@ -469,6 +481,8 @@ impl App {
             shortcuts: Shortcuts::default(),
             stopping: Vec::new(),
             used: clock::now(),
+            opened_at: None,
+            failed: (0, 0),
             status: Status::default(),
             text_scale: None,
             scale_asked: 0,
@@ -575,7 +589,10 @@ impl App {
     pub fn listen(&mut self) {
         let start = Instant::now();
         while let Some(event) = self.client.as_ref().and_then(|client| client.events.try_recv().ok()) {
-            self.take_event(event);
+            // What fails in one piece of news costs only that one.
+            if safe::tried(|| self.take_event(event)).is_none() {
+                self.say("Something from the server could not be read.");
+            }
             if start.elapsed() > AT_ONCE {
                 self.ctx.request_repaint();
                 return;
@@ -884,6 +901,11 @@ impl App {
         self.visited.add(id);
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
+        // A side chat is not opened at the start.
+        if !self.is_side {
+            self.opened_at = Some(clock::now());
+            safe::note_opening(&self.stored.folder, id, false);
+        }
         self.conversation = Conversation::default();
         self.timeline = Timeline::at(self.places.get(id).cloned());
         self.find = None;
@@ -907,7 +929,9 @@ impl App {
         let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
         self.save_edits();
         self.put_sides_away(|_| false);
+        self.opened_at = None;
         if let Some(open) = &self.open {
+            safe::note_opening(&self.stored.folder, open, true);
             match self.timeline.place.take() {
                 Some(place) => drop(self.places.insert(open.clone(), place)),
                 None => drop(self.places.remove(open)),
@@ -933,6 +957,12 @@ impl App {
         if self.shell.loaded {
             self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
             self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
+        }
+        if self.conversation.loaded
+            && let Some(open) = &self.open
+            && self.opened_at.take_if(|at| self.now - *at > HARMLESS).is_some()
+        {
+            safe::note_opening(&self.stored.folder, open, true);
         }
         self.drop_old_edits();
         let (size, full) = ui.input(|input| {
@@ -1160,7 +1190,38 @@ impl App {
         self.inside = None;
     }
 
+    /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
+        if safe::tried(|| self.whole_window(ui)).is_none() {
+            // The state it failed in can fail again, so that is not tried without a net either.
+            safe::tried(|| self.picture_failed());
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn picture_failed(&mut self) {
+        let now = clock::now();
+        let (count, last) = self.failed;
+        self.failed = (if now - last < 3_000 { count + 1 } else { 1 }, now);
+        match self.failed.0 {
+            1 => self.say("Something went wrong, and it is tried again."),
+            // What lies over the window is closed first, and the thread after it.
+            2 => {
+                (self.sheet, self.find, self.enlarged, self.icon_picker) = (None, None, None, None);
+                (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
+                self.palette = Palette::default();
+            }
+            3 => {
+                self.show_draft();
+                self.say("This thread could not be shown, so it was closed. Nothing in it is lost.");
+            }
+            _ => {}
+        }
+    }
+
+    fn whole_window(&mut self, ui: &mut Ui) {
+        #[cfg(test)]
+        assert!(self.open.as_deref() != Some(tests::FAILS));
         self.tell_status();
         self.hear_inside();
         self.listen();
@@ -1339,12 +1400,39 @@ pub mod fake {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::fake::window;
     use super::*;
 
+    /// The id of a thread whose window cannot be drawn.
+    pub const FAILS: &str = "a thread that fails";
+
     fn failed() -> Result<Value, String> {
         Err("No.".into())
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_drawn_closes_the_thread_and_goes_on() {
+        let (mut app, _wire) = window();
+        let ctx = app.ctx.clone();
+        let draw = |app: &mut App| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                theme::install(ui.ctx());
+                app.window(ui);
+            })
+            .textures_delta
+            .clear();
+        };
+        draw(&mut app);
+        draw(&mut app);
+        app.open = Some(FAILS.into());
+        app.stored.set_draft("a", "kept".into());
+        (0..3).for_each(|_| draw(&mut app));
+        assert_eq!(app.open, None);
+        assert_eq!(app.failed.0, 3);
+        draw(&mut app);
+        assert_eq!(app.failed.0, 3);
+        assert_eq!(app.stored.draft("a"), "kept");
     }
 
     #[test]

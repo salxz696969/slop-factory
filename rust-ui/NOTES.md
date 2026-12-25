@@ -21,57 +21,58 @@ selection, input fields, menus and scrolling would all have to be written first)
 
 ## Where things are
 
-| File               | What                                                                        |
-| ------------------ | --------------------------------------------------------------------------- |
-| `client.rs`        | The WebSocket protocol on a thread of its own, signing in, connecting again |
-| `model.rs`         | Projects, threads and the open conversation; which group a thread is in     |
-| `app.rs`           | State of the window, what is asked for and what happens with the answers    |
-| `bar.rs`           | Project tabs, heading, bottom strip, menu lines                             |
-| `sidebar.rs`       | The four groups                                                             |
-| `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them    |
-| `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection    |
-| `highlight.rs`     | Colors for code, without grammars                                           |
+| File               | What                                                                          |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `client.rs`        | The WebSocket protocol on a thread of its own, signing in, connecting again   |
+| `model.rs`         | Projects, threads and the open conversation; which group a thread is in       |
+| `app.rs`           | State of the window, what is asked for and what happens with the answers      |
+| `bar.rs`           | Project tabs, heading, bottom strip, menu lines                               |
+| `sidebar.rs`       | The four groups                                                               |
+| `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them      |
+| `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection      |
+| `highlight.rs`     | Colors for code, without grammars                                             |
 | `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
-| `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page   |
-| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with     |
-| `links.rs`         | Links in replies to files of the project                                    |
-| `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                     |
-| `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window |
-| `pictures.rs`      | Pictures from the server                                                    |
-| `viewers.rs`       | Views beside the chat: files, code, Markdown, changes                       |
-| `diff.rs`          | Reads patches                                                               |
-| `review.rs`        | Changes side by side, comments on their lines                               |
-| `edit.rs`          | Changing a text file                                                        |
-| `pdf.rs`           | PDF files, drawn by `hayro` on a thread of their own                        |
-| `mouse.rs`         | The mouse for programs in a terminal                                        |
-| `panes.rs`         | Which terminals stand together, their list, buttons and keys                |
-| `terminal.rs`      | Terminals                                                                   |
-| `actions.rs`       | Thread menu, rename, questions, all keys                                    |
-| `palette.rs`       | Ctrl+K and the idea box                                                     |
-| `dialogs.rs`       | Find in a thread, add a project                                             |
-| `pages.rs`         | The pages over the window; ideas                                            |
-| `accounts.rs`      | The settings                                                                |
-| `activity.rs`      | The activity page                                                           |
-| `light.rs`         | The light over the words of what runs now                                   |
-| `limits.rs`        | Rings and the usage page                                                    |
-| `log.rs`           | What goes into the activity log                                             |
-| `inside.rs`        | The server in the same program                                              |
-| `theme.rs`         | Colors, fonts, icons, text styles                                           |
-| `status.rs`        | What a measuring program may ask                                            |
-| `text_size.rs`     | The text size of Windows                                                    |
-| `minimap.rs`       | The map of the turns at the left edge                                       |
-| `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them         |
-| `emoji.rs`         | Emoji from the font of the computer that has them in color                  |
-| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table            |
-| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads          |
-| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                      |
-| `replies.rs`       | Answering one reply, going back to an earlier message                       |
-| `chips.rs`         | Files and threads in the message box as chips                               |
-| `search.rs`        | Search in the thread list, and messages in Ctrl+K                           |
-| `title_menu.rs`    | Menus of the title and of a project tab                                     |
-| `windows.rs`       | Several windows                                                             |
-| `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`             |
-| `stored.rs`        | What the window remembers: tabs, drafts, sign-in                            |
+| `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page     |
+| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with       |
+| `links.rs`         | Links in replies to files of the project                                      |
+| `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                       |
+| `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window   |
+| `pictures.rs`      | Pictures from the server                                                      |
+| `viewers.rs`       | Views beside the chat: files, code, Markdown, changes                         |
+| `diff.rs`          | Reads patches                                                                 |
+| `review.rs`        | Changes side by side, comments on their lines                                 |
+| `edit.rs`          | Changing a text file                                                          |
+| `pdf.rs`           | PDF files, drawn by `hayro` on a thread of their own                          |
+| `mouse.rs`         | The mouse for programs in a terminal                                          |
+| `panes.rs`         | Which terminals stand together, their list, buttons and keys                  |
+| `terminal.rs`      | Terminals                                                                     |
+| `actions.rs`       | Thread menu, rename, questions, all keys                                      |
+| `palette.rs`       | Ctrl+K and the idea box                                                       |
+| `dialogs.rs`       | Find in a thread, add a project                                               |
+| `pages.rs`         | The pages over the window; ideas                                              |
+| `accounts.rs`      | The settings                                                                  |
+| `activity.rs`      | The activity page                                                             |
+| `light.rs`         | The light over the words of what runs now                                     |
+| `limits.rs`        | Rings and the usage page                                                      |
+| `log.rs`           | What goes into the activity log                                               |
+| `inside.rs`        | The server in the same program                                                |
+| `theme.rs`         | Colors, fonts, icons, text styles                                             |
+| `safe.rs`          | What keeps a text that cannot be drawn from ending the program                |
+| `status.rs`        | What a measuring program may ask                                              |
+| `text_size.rs`     | The text size of Windows                                                      |
+| `minimap.rs`       | The map of the turns at the left edge                                         |
+| `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them           |
+| `emoji.rs`         | Emoji from the font of the computer that has them in color                    |
+| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table              |
+| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads            |
+| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                        |
+| `replies.rs`       | Answering one reply, going back to an earlier message                         |
+| `chips.rs`         | Files and threads in the message box as chips                                 |
+| `search.rs`        | Search in the thread list, and messages in Ctrl+K                             |
+| `title_menu.rs`    | Menus of the title and of a project tab                                       |
+| `windows.rs`       | Several windows                                                               |
+| `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
+| `stored.rs`        | What the window remembers: tabs, drafts, sign-in                              |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -96,6 +97,15 @@ These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had
 
 `app::fake::window()` gives a window whose server is the test: `wire.asked(tag)` is what it asked for, `app.finish(id, …)`
 answers it, early, late or never. Everything above has such a test.
+
+## Nothing from outside ends the program
+
+- What takes apart a text, a file or an answer runs in `safe::tried`: each block of Markdown, each row of a conversation, each
+  piece of news, the reader of a terminal, and the whole picture of a window. `safe::tried` cannot catch a full stack, so
+  whatever calls itself needs a limit, as `DEEPEST` in `markdown.rs`.
+- `problems.txt` beside `window.json` names the place in the source of each failure, without any text.
+- `opening` in the same folder names the threads that came to the screen in the last 2 seconds. When it is there at a start, the
+  program ended there, and those threads stay closed.
 
 ## How the look was made
 

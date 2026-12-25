@@ -87,7 +87,8 @@ impl Pictures {
     ) {
         let (send, ctx) = (self.send.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let _ = send.send((key, read()));
+            let picture = crate::safe::tried(read).unwrap_or_else(|| Err("The picture is damaged.".into()));
+            let _ = send.send((key, picture));
             ctx.request_repaint();
         });
     }

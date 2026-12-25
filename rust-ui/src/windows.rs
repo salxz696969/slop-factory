@@ -127,6 +127,7 @@ impl eframe::App for Windows {
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).end_log(end);
         }
+        crate::safe::close(&self.main.stored.folder);
         // After the last answers, so that it holds what did not arrive.
         self.note();
         self.main.leave();
