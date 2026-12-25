@@ -256,6 +256,20 @@ sleep for seconds (`MsgWaitForMultipleObjectsEx`), and Wine wakes it at once for
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 
+## No console windows
+
+The program has no console, so Windows opens one for each command that is started without `CREATE_NO_WINDOW`, also for a
+`.cmd` file. On the laptop a black window stayed in front as long as an agent ran. The flag was asked for, but `process-wrap`
+8.2.2 emptied its list of wrappers before it asked them, so the job set its own flags and lost ours, and also did not end with the
+program: agents went on after the program was ended by force. Version 10 repaired both.
+
+- **Start a command only through `extra/process.rs`**: `command`, `without_console`, `together` (with a job), `run`, `run_whole`.
+  `program::command` and `files::git` use them.
+- `no_console_opens_for_an_agent` and `an_agent_ends_with_the_server` in `rust/src/core/program.rs` show both. They need Windows
+  or Wine with a screen (`Xvfb`): build with `cargo test --target x86_64-pc-windows-gnu --lib --no-run` in `rust/`, then start the
+  test program with `windows_tests` as its argument. The first one opens one console on purpose.
+- Only the laptop can show it with Windows Terminal, which takes the place of the console there, and with the real agents.
+
 ## The status port
 
 Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` on `cloud/rust-compare` uses it.

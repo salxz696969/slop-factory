@@ -2,7 +2,8 @@
 //! with everything they started: a process group on Linux and macOS, a job on Windows.
 
 use crate::db::Failure;
-use process_wrap::tokio::{TokioChildWrapper, TokioCommandWrap};
+use crate::extra::process;
+use process_wrap::tokio::ChildWrapper;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -86,22 +87,24 @@ fn behind(shim: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
     }
 }
 
-/// A command for a program that `find` found.
+/// A command for a program that `find` found, without a console window.
 pub fn command(program: &Path) -> Command {
-    match behind(program) {
+    let mut command = match behind(program) {
         Some((program, first)) => {
             let mut command = Command::new(program);
             command.args(first);
             command
         }
         None => Command::new(program),
-    }
+    };
+    process::without_console(&mut command);
+    command
 }
 
 /// A program that runs. Its messages come out of `lines`; `send` never waits.
 pub struct Program {
     input: mpsc::UnboundedSender<String>,
-    child: Arc<tokio::sync::Mutex<Box<dyn TokioChildWrapper>>>,
+    child: Arc<tokio::sync::Mutex<Box<dyn ChildWrapper>>>,
     ended: watch::Receiver<Option<String>>,
     code: Arc<Mutex<Option<i32>>>,
     stderr: Arc<Mutex<String>>,
@@ -115,19 +118,7 @@ impl Program {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut wrapped = TokioCommandWrap::from(command);
-        #[cfg(unix)]
-        wrapped.wrap(process_wrap::tokio::ProcessGroup::leader());
-        #[cfg(windows)]
-        {
-            // Without a console window. The job ends with this server, whatever happens to it.
-            const NO_WINDOW: u32 = 0x0800_0000;
-            wrapped.wrap(process_wrap::tokio::CreationFlags(
-                windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(NO_WINDOW),
-            ));
-            wrapped.wrap(process_wrap::tokio::JobObject);
-        }
-        wrapped.wrap(process_wrap::tokio::KillOnDrop);
+        let mut wrapped = process::together(command);
         let mut child = wrapped.spawn()?;
         let mut stdin = child.stdin().take().ok_or("no input")?;
         let stdout = child.stdout().take().ok_or("no output")?;
@@ -197,8 +188,7 @@ impl Program {
         let mut ended = self.ended.clone();
         let _ = tokio::time::timeout(Duration::from_secs(1), ended.wait_for(Option::is_some)).await;
         let mut child = self.child.lock().await;
-        let waited =
-            tokio::time::timeout(Duration::from_secs(2), Box::into_pin(child.wait())).await;
+        let waited = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         let code = match waited {
             Ok(Ok(status)) => status.code(),
             _ => None,
@@ -214,7 +204,7 @@ impl Program {
     pub async fn kill(&self) {
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), Box::into_pin(child.wait())).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     }
 }
 
@@ -254,5 +244,123 @@ mod tests {
         program.kill().await;
         tokio::time::sleep(Duration::from_millis(1300)).await;
         assert!(!mark.exists());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::extra::process::{Limits, run, run_whole};
+    use consoles::on_screen;
+    use std::os::windows::process::CommandExt;
+    use std::time::Instant;
+
+    /// Without a console, as the window of the app is. A program started from there gets a new one.
+    const DETACHED: u32 = 0x0000_0008;
+    const FOLDER: &str = "SLOP_TEST_FOLDER";
+
+    /// Starts one of the ignored tests below as a program of its own, which has no console.
+    fn run_apart(test: &str, folder: &Path) -> bool {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg(format!("core::program::windows_tests::{test}"))
+            .env(FOLDER, folder)
+            .creation_flags(DETACHED)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    fn folder_with(name: &str, script: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(crate::time::uuid());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), script).unwrap();
+        folder
+    }
+
+    /// Whether more consoles than before come to the screen within this time.
+    async fn one_opens(before: usize, time: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < time {
+            if on_screen() > before {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[test]
+    fn no_console_opens_for_an_agent() {
+        // Not a shim of npm, so it is started as it is. It has a child, as `codex.cmd` has.
+        let script = "@echo off\r\ncmd /d /c \"echo ready& set /p line=\"\r\n";
+        let folder = folder_with("agent.cmd", script);
+        assert!(run_apart("starts_agents", &folder));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "started by the test above"]
+    async fn starts_agents() {
+        let Some(folder) = std::env::var_os(FOLDER) else {
+            return;
+        };
+        let agent = Path::new(&folder).join("agent.cmd");
+        let (before, time) = (on_screen(), Duration::from_secs(2));
+
+        // One that is started without care does open a console, or this test would see nothing.
+        let mut plain = std::process::Command::new(&agent)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(one_opens(before, Duration::from_secs(10)).await);
+        drop(plain.stdin.take());
+        plain.wait().unwrap();
+        while on_screen() > before {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let (program, mut lines) = Program::start(command(&agent)).unwrap();
+        assert_eq!(lines.next_line().await.unwrap().unwrap(), "ready");
+        assert!(!one_opens(before, time).await, "an agent");
+        program.kill().await;
+
+        let limits = || Limits { time, bytes: 100 };
+        let mut waits = Command::new(&agent);
+        waits.kill_on_drop(true);
+        let quiet = async { !one_opens(before, time).await };
+        // Both wait for input that does not come, until the time is over.
+        let (_, quiet) = tokio::join!(run(waits, None, limits()), quiet);
+        assert!(quiet, "a program with an end");
+        let quiet = async { !one_opens(before, time).await };
+        let (_, quiet) = tokio::join!(run_whole(Command::new(&agent), None, limits()), quiet);
+        assert!(quiet, "a program in a job");
+    }
+
+    #[test]
+    fn an_agent_ends_with_the_server() {
+        // The child of the agent writes its file after three seconds, if it is still there.
+        let script = "@echo off\r\necho ready\r\n\
+            cmd /d /c \"ping -n 4 127.0.0.1 >nul& echo late> \"%~dp0mark\"\"\r\n";
+        let folder = folder_with("agent.cmd", script);
+        assert!(run_apart("ends_at_once", &folder));
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!folder.join("mark").exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "started by the test above"]
+    async fn ends_at_once() {
+        let Some(folder) = std::env::var_os(FOLDER) else {
+            return;
+        };
+        let agent = Path::new(&folder).join("agent.cmd");
+        let (_program, mut lines) = Program::start(command(&agent)).unwrap();
+        assert_eq!(lines.next_line().await.unwrap().unwrap(), "ready");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Like the end by the Task Manager: nothing of this program is cleaned up.
+        std::process::exit(0);
     }
 }

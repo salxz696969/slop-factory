@@ -129,8 +129,7 @@ pub fn git(cwd: &Path) -> Command {
         ])
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    process::without_console(&mut command);
     command
 }
 

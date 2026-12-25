@@ -2,6 +2,7 @@
 //! given up on, or whose caller went away, is stopped with everything it started.
 
 use crate::db::Failure;
+use process_wrap::tokio::{ChildWrapper, CommandWrap};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -92,9 +93,33 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>, cwd: &Path) -> Command {
     let mut command = Command::new(program);
     command.current_dir(cwd);
     own_group(&mut command);
+    without_console(&mut command);
+    command
+}
+
+/// This program has no console, so Windows would open one for each command it starts.
+pub fn without_console(command: &mut Command) {
     #[cfg(windows)]
     command.creation_flags(NO_WINDOW);
-    command
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+/// A command that ends together with all it starts: a process group, or on Windows a job, which also
+/// ends when this program does, however that happens.
+pub fn together(command: Command) -> CommandWrap {
+    let mut whole = CommandWrap::from(command);
+    #[cfg(unix)]
+    whole.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    {
+        // The job sets the flags of the command anew, and takes over only what stands here.
+        let flags = windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(NO_WINDOW);
+        whole.wrap(process_wrap::tokio::CreationFlags(flags));
+        whole.wrap(process_wrap::tokio::JobObject);
+    }
+    whole.wrap(process_wrap::tokio::KillOnDrop);
+    whole
 }
 
 /// Lets `run` stop a command together with what it starts. Windows needs nothing for that.
@@ -127,18 +152,18 @@ async fn collect(
 }
 
 async fn finish(
-    child: &mut Child,
+    child: &mut dyn ChildWrapper,
     input: Option<&[u8]>,
     bytes: usize,
 ) -> Result<Finished, Failure> {
-    let stdin = child.stdin.take();
+    let stdin = child.stdin().take();
     let write = async {
         if let (Some(mut stdin), Some(input)) = (stdin, input) {
             // A program may end without reading all of it, which its exit code already tells.
             let _ = stdin.write_all(input).await;
         }
     };
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr) = (child.stdout().take(), child.stderr().take());
     let ((), stdout, stderr) = tokio::join!(write, collect(stdout, bytes), collect(stderr, bytes));
     let ((stdout, first), (stderr, second)) = (stdout?, stderr?);
     let status = child.wait().await?;
@@ -151,6 +176,7 @@ async fn finish(
 }
 
 fn with_pipes(command: &mut Command, input: Option<&[u8]>) {
+    without_console(command);
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -182,7 +208,7 @@ pub async fn run(
 
 /// Ends all that is left in a job, however its caller goes away.
 #[cfg(windows)]
-struct Job(Box<dyn process_wrap::tokio::TokioChildWrapper>);
+struct Job(Box<dyn ChildWrapper>);
 
 #[cfg(windows)]
 impl Drop for Job {
@@ -199,14 +225,9 @@ pub async fn run_whole(
     input: Option<&[u8]>,
     limits: Limits,
 ) -> Result<Option<Finished>, Failure> {
-    use process_wrap::tokio::{CreationFlags, JobObject, KillOnDrop, TokioCommandWrap};
     with_pipes(&mut command, input);
-    let mut wrapped = TokioCommandWrap::from(command);
-    let flags = windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(NO_WINDOW);
-    wrapped.wrap(CreationFlags(flags));
-    wrapped.wrap(JobObject);
-    wrapped.wrap(KillOnDrop);
-    let mut job = Job(wrapped.spawn()?);
+    let mut job = Job(together(command).spawn()?);
+    // Only the program itself is waited for, not all that is in the job.
     let work = finish(job.0.inner_mut(), input, limits.bytes);
     match tokio::time::timeout(limits.time, work).await {
         Ok(finished) => finished.map(Some),
