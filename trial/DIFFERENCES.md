@@ -8,6 +8,10 @@ Found by doing the same steps in the real web app on both servers, side by side,
 
 A difference counts as a bug in the Rust server. **Serious**: something the owner uses does not work, or data is lost. **Medium**: something is missing or visibly different. **Small**: a word, a number, or a record nobody sees at once. "Where" is the likely place, found by reading and not by fixing. "Check" names the file in `trial/compare/steps/` that shows it: `trial/compare/sandbox.sh node trial/compare/run.mjs 19-` runs one.
 
+**Again on 25 December, with `6dded688`** (the newest `main` and a sign-in folder for each added Codex account): all steps ran, and nothing new differs. The serious and medium ones below are still there. The Windows program from that commit is 19 MB. Under Wine it starts, answers and refuses `.t3`.
+
+**Still to see on a real Windows:** add a second Codex account in Settings, sign in, and look that the first one is still signed in. `sessions` in the new `~/.codex-...` folder has to be a link to the one in `~/.codex`, and `auth.json` a file of its own. Wine cannot make such links, so this was only tried on Linux.
+
 ### Serious
 
 #### 2. The in-app browser is off
