@@ -4,7 +4,7 @@
 //! as starting an agent, happens afterwards, for one thread in one order (`runs.rs`). What an
 //! agent reports comes back through the same writer (`events.rs`).
 
-mod accounts;
+pub mod accounts;
 mod claude;
 mod claude_end;
 mod codex;
@@ -12,9 +12,11 @@ mod commands;
 pub mod events;
 mod find;
 mod fork;
+mod handoff;
 mod idle;
 mod ids;
 mod launch;
+mod limits;
 mod models;
 mod program;
 mod projects;
@@ -39,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use idle::close_idle_agents;
-pub use providers::refresh as refresh_providers;
+pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
 pub use titles::small_text;

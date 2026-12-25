@@ -8,7 +8,7 @@ use crate::model::ModelSelection;
 use crate::stored::Stored;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// So long a closing window waits for the answers to what was sent last.
@@ -21,6 +21,29 @@ pub struct Editing {
     pub run: String,
     /// What was in the box before. It comes back afterwards.
     pub before: String,
+}
+
+/// What was picked and typed for the questions of one request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Answers {
+    /// The options or the own words, by question.
+    pub picked: BTreeMap<String, BTreeSet<String>>,
+    /// The question on the screen.
+    pub question: usize,
+    /// They are on their way.
+    #[serde(skip)]
+    pub sent: bool,
+}
+
+fn answers_of(thread: &str) -> String {
+    format!("answer:{thread}:")
+}
+
+/// The name under which the answers to a request are kept, and the words typed for the question on the
+/// screen. So the draft of the thread does not become an answer.
+pub fn answer_key(thread: &str, request: &str) -> String {
+    answers_of(thread) + request
 }
 
 /// A message on its way, as it was in the box.
@@ -73,20 +96,34 @@ impl Stored {
     }
 
     /// Brings words back into a box. What was typed there meanwhile stays in front of them, as in the web app.
+    /// While a waiting message is changed there, they join what comes back after it.
     pub fn put_text(&mut self, key: &str, text: &str) {
-        let now = self.draft(key);
+        let now = match self.editing.get(key) {
+            Some(editing) => &editing.before,
+            None => self.draft(key),
+        };
         if text.trim().is_empty() || now == text {
             return;
         }
         let both = if now.trim().is_empty() { text.to_owned() } else { format!("{now}\n\n{text}") };
-        self.set_draft(key, both);
+        match self.editing.get_mut(key) {
+            Some(editing) => editing.before = both,
+            None => self.set_draft(key, both),
+        }
     }
 
     /// Takes over all that was not sent in another window. Nothing of either side is lost.
     pub fn take_unsent(&mut self, other: &mut Stored) {
         self.records.append(&mut other.records);
+        for (key, answers) in std::mem::take(&mut other.answers) {
+            self.answers.entry(key).or_insert(answers);
+        }
+        for (key, mut files) in std::mem::take(&mut other.restoring) {
+            self.restoring.entry(key).or_default().append(&mut files);
+        }
         for (key, editing) in std::mem::take(&mut other.editing) {
             if self.draft(&key).trim().is_empty() && !self.editing.contains_key(&key) {
+                self.set_draft(&key, other.drafts.remove(&key).unwrap_or_default());
                 self.editing.insert(key, editing);
             } else {
                 self.put_text(&key, &editing.before);
@@ -118,12 +155,38 @@ impl Stored {
         copy_entry(&mut self.drafts, &other.drafts, key);
         copy_entry(&mut self.replies, &other.replies, key);
         copy_entry(&mut self.editing, &other.editing, key);
+        copy_entry(&mut self.restoring, &other.restoring, key);
+        let prefix = answers_of(key);
+        let keys = self.drafts.keys().chain(self.answers.keys()).chain(other.drafts.keys()).chain(other.answers.keys());
+        let keys: BTreeSet<String> = keys.filter(|key| key.starts_with(&prefix)).cloned().collect();
+        for key in keys {
+            copy_entry(&mut self.drafts, &other.drafts, &key);
+            copy_entry(&mut self.answers, &other.answers, &key);
+        }
+        let before = self.editing.get(key).map(|editing| editing.before.as_str()).unwrap_or_default();
         let text = self.draft(key);
-        let named: Vec<_> = other.records.iter().filter(|(id, _)| names(text, id)).collect();
+        let named = other.records.iter().filter(|(id, _)| names(text, id) || names(before, id));
+        let named: Vec<_> = named.map(|(id, record)| (id.clone(), record.clone())).collect();
         for (id, record) in named {
-            if !self.records.contains_key(id) {
-                self.records.insert(id.clone(), record.clone());
-            }
+            self.records.entry(id).or_insert(record);
+        }
+    }
+
+    /// The records that a text names by their links.
+    pub fn named_in(&self, text: &str) -> Vec<(String, Value)> {
+        let named = self.records.iter().filter(|(id, _)| names(text, id));
+        named.map(|(id, record)| (id.clone(), record.clone())).collect()
+    }
+
+    /// Requests that are not open any more need no answers. Words that were typed for them go to the draft.
+    pub fn end_answers(&mut self, thread: &str, open: Option<&str>) {
+        let prefix = answers_of(thread);
+        let over = |key: &String| key.starts_with(&prefix) && Some(key.as_str()) != open;
+        self.answers.retain(|key, _| !over(key));
+        let words: Vec<String> = self.drafts.keys().filter(|key| over(key)).cloned().collect();
+        for key in words {
+            let text = self.drafts.remove(&key).unwrap_or_default();
+            self.put_text(thread, &text);
         }
     }
 
@@ -142,9 +205,8 @@ impl App {
     /// Takes all of a draft out of the box to send it. `text` is the part of it that is sent.
     pub fn take_draft(&mut self, key: &str, text: &str) -> Unsent {
         let whole = self.stored.drafts.remove(key).unwrap_or_default();
-        let named = self.stored.records.iter().filter(|(id, _)| names(&whole, id));
         Unsent {
-            records: named.map(|(id, record)| (id.clone(), record.clone())).collect(),
+            records: self.stored.named_in(&whole),
             text: text.to_owned(),
             files: self.attachments.take(key),
             reply: self.stored.replies.remove(key),
@@ -172,7 +234,7 @@ impl App {
         } else {
             self.stored.put_text(key, &unsent.text);
         }
-        if types_on && self.draft_key() == key {
+        if types_on && self.box_key() == key {
             // The person goes on where they are.
             self.composer.last = self.stored.draft(key).to_owned();
         }
@@ -228,22 +290,45 @@ impl App {
 
     /// Takes over what was not sent or saved in a window that closes.
     pub fn adopt(&mut self, other: &mut App) {
+        // It may have closed before it was connected, with all of the last time still in its notes.
+        other.bring_unsent();
         for (key, files) in other.attachments.take_all() {
             self.take_files_over(&key, files);
         }
         for (place, edit) in std::mem::take(&mut other.edits) {
-            if edit.is_changed() && !self.edits.get(&place).is_some_and(Edit::is_changed) {
-                self.edits.insert(place, edit);
+            match self.edits.get(&place).filter(|own| own.is_changed()).map(Edit::unsaved) {
+                Some(own) if edit.is_changed() && own != edit.unsaved() => self.put_aside(&place, &edit),
+                None if edit.is_changed() => drop(self.edits.insert(place, edit)),
+                _ => {}
             }
         }
-        if self.idea.text.is_empty() {
-            self.idea.text = std::mem::take(&mut other.idea.text);
+        let idea = std::mem::take(&mut other.idea.text);
+        if self.idea.text.trim().is_empty() {
+            self.idea.text = idea;
+        } else if !idea.trim().is_empty() && idea != self.idea.text {
+            self.idea.text = format!("{}\n\n{idea}", self.idea.text);
         }
         other.stored.idea.clear();
         other.stored.files.clear();
         other.stored.edits.clear();
         self.stored.take_unsent(&mut other.stored);
         self.stored.browser.adopt(&mut other.stored.browser);
+        self.fetch_restoring();
+    }
+
+    /// A file was changed in two windows, and only one text can be in its editor. The other goes into a file.
+    fn put_aside(&mut self, place: &str, edit: &Edit) {
+        let path = place.rsplit('\n').next().unwrap_or_default();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let folder = self.stored.folder.join("unsaved");
+        let file = folder.join(format!("{}-{name}", crate::app::new_id()));
+        let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&file, edit.contents()));
+        self.say(match written {
+            Ok(()) => {
+                format!("{path} was changed in two windows. The text of the closed one is in {}.", file.display())
+            }
+            Err(problem) => format!("{path} was changed in two windows, and the closed one is lost. {problem}"),
+        });
     }
 
     /// Something the person wrote is on its way, and must come back if it does not arrive.
@@ -259,7 +344,11 @@ impl App {
             let Some(Ok(event)) = self.client.as_ref().map(|client| client.events.recv_timeout(left)) else { break };
             self.take_event(event);
         }
-        self.give_up(Topic::holds_text, "No answer came.");
+        self.give_up(Topic::holds_text, crate::client::LOST);
+        // Commands end with the window that runs them.
+        for (key, text) in self.runs.take_all() {
+            self.put_back(&key, Unsent { text, ..Unsent::default() });
+        }
     }
 
     /// Ends requests that nobody will answer any more.

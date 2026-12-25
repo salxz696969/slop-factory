@@ -3,6 +3,7 @@
 
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
+use crate::client;
 use crate::pictures::{Picture, Pictures, decode};
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -101,8 +102,8 @@ enum News {
     Chosen(String, Vec<PathBuf>),
     /// The file with this key is on the server under this id, or not.
     Sent(String, String, Result<(), String>),
-    /// A file of an earlier message with its name, for a draft.
-    Back(String, String, Result<Vec<u8>, String>),
+    /// A file of an earlier message, for a draft.
+    Back(String, Value, Result<Vec<u8>, String>),
 }
 
 pub struct Attachments {
@@ -163,6 +164,10 @@ fn picture_kind(name: &str) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         _ => None,
     }
+}
+
+fn name_of(file: &Value) -> String {
+    file["name"].as_str().unwrap_or("file").to_owned()
 }
 
 fn file_kind(name: &str) -> &'static str {
@@ -341,21 +346,57 @@ impl App {
     }
 
     /// Fetches a file of an earlier message, to send it again with this draft.
-    pub fn bring_back(&mut self, draft: &str, file: &Value) {
-        let name = file["name"].as_str().unwrap_or("file").to_owned();
-        let payload = json!({ "resource": { "_tag": "attachment", "attachmentId": file["id"] } });
-        self.ask("assets.createUrl", payload, Topic::Restore(draft.to_owned(), name));
+    /// It is written down until it is here, so that a new connection or start asks again.
+    pub fn bring_back(&mut self, draft: &str, file: Value) {
+        self.stored.restoring.entry(draft.to_owned()).or_default().push(file.clone());
+        self.fetch_back(draft, file);
     }
 
-    pub fn hear_restore(&mut self, draft: &str, name: String, outcome: Result<Value, String>) {
+    fn fetch_back(&mut self, draft: &str, file: Value) {
+        let payload = json!({ "resource": { "_tag": "attachment", "attachmentId": file["id"] } });
+        self.ask("assets.createUrl", payload, Topic::Restore(draft.to_owned(), file));
+    }
+
+    /// Asks for all files that are still to come back. Those of a side chat it fetches itself.
+    pub fn fetch_restoring(&mut self) {
+        let mine = self.stored.restoring.iter().filter(|(draft, _)| !self.sides.contains_key(*draft));
+        let mine: Vec<_> =
+            mine.flat_map(|(draft, files)| files.iter().map(|file| (draft.clone(), file.clone()))).collect();
+        for (draft, file) in mine {
+            self.fetch_back(&draft, file);
+        }
+    }
+
+    /// The file is here or will never be. Gives whether it was still waited for.
+    fn end_restore(&mut self, draft: &str, file: &Value) -> bool {
+        let Some(files) = self.stored.restoring.get_mut(draft) else { return false };
+        let place = files.iter().position(|one| one["id"] == file["id"]);
+        if let Some(place) = place {
+            files.remove(place);
+        }
+        if files.is_empty() {
+            self.stored.restoring.remove(draft);
+        }
+        place.is_some()
+    }
+
+    pub fn hear_restore(&mut self, draft: &str, file: Value, outcome: Result<Value, String>) {
+        if outcome.as_ref().is_err_and(|problem| problem == client::LOST || problem == client::AWAY) {
+            return;
+        }
         let relative = outcome.ok().and_then(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
-        let Some(relative) = relative else { return self.say(format!("{name} is not there any more.")) };
+        let Some(relative) = relative else {
+            if self.end_restore(draft, &file) {
+                self.say(format!("{} is not there any more.", name_of(&file)));
+            }
+            return;
+        };
         let (address, draft) = (format!("{}{relative}", self.address), draft.to_owned());
         let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let answer = ureq::get(&address).call();
             let bytes = answer.and_then(|mut answer| answer.body_mut().with_config().limit(MOST_BACK).read_to_vec());
-            let _ = send.send(News::Back(draft, name, bytes.map_err(|error| error.to_string())));
+            let _ = send.send(News::Back(draft, file, bytes.map_err(|error| error.to_string())));
             ctx.request_repaint();
         });
     }
@@ -409,10 +450,18 @@ impl App {
                     }
                     self.composer.focus = true;
                 }
-                News::Back(draft, name, Ok(bytes)) => {
-                    self.attach_bytes(&draft, name, bytes);
+                News::Back(draft, file, Ok(bytes)) => {
+                    if self.end_restore(&draft, &file) {
+                        self.attach_bytes(&draft, name_of(&file), bytes);
+                    }
                 }
-                News::Back(_, name, Err(problem)) => self.say(format!("{name} did not come back. {problem}")),
+                // Without a connection it is asked for again with the next one.
+                News::Back(..) if !self.connected => {}
+                News::Back(draft, file, Err(problem)) => {
+                    if self.end_restore(&draft, &file) {
+                        self.say(format!("{} did not come back. {problem}", name_of(&file)));
+                    }
+                }
                 News::Sent(key, id, outcome) => {
                     if let Some(file) = self.attached(&key) {
                         file.state = match outcome {
@@ -552,6 +601,9 @@ impl App {
 
     /// What the message says about its files, or why it cannot go yet.
     pub fn files_to_send(&self) -> Result<Vec<Value>, &'static str> {
+        if self.stored.restoring.contains_key(&self.draft_key()) {
+            return Err("The files are still on their way. Send the message in a moment.");
+        }
         let files = self.attachments.all.get(&self.draft_key()).into_iter().flatten();
         let ready = files.map(|file| match &file.state {
             State::Ready(id) => Ok(json!({

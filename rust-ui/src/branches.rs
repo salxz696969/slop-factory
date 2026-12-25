@@ -338,6 +338,16 @@ impl App {
         if kind == "branch-range" {
             self.viewers.compared_with = with;
         }
+        // The comment being written stays with its line. Without it, its words go to the message box.
+        let lost = |files: &Vec<crate::diff::File>| {
+            self.viewers.comment.take_if(|draft| !draft.follow(files)).filter(crate::review::Draft::is_begun)
+        };
+        let lost = changes.as_ref().ok().and_then(lost);
         self.viewers.changes = Some(changes);
+        if let Some(draft) = lost {
+            let (key, path) = (self.draft_key(), draft.path.clone());
+            self.stored.put_text(&key, &draft.text());
+            self.say(format!("The line of your comment in {path} is gone. Your words are in the message box."));
+        }
     }
 }

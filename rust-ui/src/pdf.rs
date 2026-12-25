@@ -41,7 +41,7 @@ pub struct Pdf {
 }
 
 fn open(address: &str) -> Result<File, String> {
-    let mut answer = ureq::get(address).call().map_err(|_| "The PDF could not be loaded.")?;
+    let mut answer = crate::client::PLAIN.get(address).call().map_err(|_| "The PDF could not be loaded.")?;
     let bytes = answer.body_mut().with_config().limit(MOST_BYTES).read_to_vec();
     let bytes = bytes.map_err(|_| "The PDF is too large to show.")?;
     read(bytes)

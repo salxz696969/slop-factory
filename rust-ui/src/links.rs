@@ -1,8 +1,9 @@
 //! Links in replies to files of the project. A click shows the file beside the chat and starts nothing.
 
-use crate::app::App;
+use crate::app::{App, Topic};
 use crate::shortcuts::decoded;
 use crate::viewers::{View, is_markdown};
+use serde_json::{Value, json};
 
 /// Marks a link for this window among those for the browser.
 pub const FILE: &str = "slop-factory-file:";
@@ -36,6 +37,33 @@ pub fn file_of(link: &str) -> Option<(String, Option<usize>)> {
     (!rest.trim_matches('/').is_empty() && !rest.contains([':', '\0'])).then_some((path, line))
 }
 
+/// Whether a piece of code in a sentence is clearly the name of a file, such as `src/main.rs:12`.
+pub fn is_file(code: &str) -> bool {
+    let plain = |letter: char| letter.is_alphanumeric() || "/\\._-+@()[]:#~$".contains(letter);
+    let Some((path, line)) = file_of(code).filter(|_| code.chars().all(plain)) else { return false };
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let ends = name.rsplit_once('.').is_some_and(|(_, end)| {
+        !end.is_empty() && end.len() < 12 && end.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+    });
+    let number = path.chars().all(|letter| letter.is_ascii_digit() || letter == '.');
+    // A name alone, such as `serde.json`, is mostly something else.
+    ends && !number && !code.starts_with('$') && !code.contains("...") && (path.contains('/') || line.is_some())
+}
+
+/// The one file of the project that is meant: the path itself, or one that ends with it.
+fn pick(path: &str, entries: &Value) -> Option<String> {
+    let files = entries.as_array().into_iter().flatten().filter(|entry| entry["kind"] != "directory");
+    let files: Vec<&str> = files.filter_map(|entry| entry["path"].as_str()).collect();
+    if files.contains(&path) {
+        return Some(path.to_owned());
+    }
+    let end = format!("/{path}");
+    let mut fits = files.into_iter().filter(|file| file.ends_with(&end));
+    let first = fits.next()?;
+    // Of several files with a folder in their name none is taken, but the best one with a bare name is.
+    (!path.contains('/') || fits.next().is_none()).then(|| first.to_owned())
+}
+
 /// The path inside this folder, or nothing if it leads out of it.
 fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
     let folder = folder.replace('\\', "/");
@@ -66,10 +94,25 @@ fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
 
 impl App {
     pub fn open_file_link(&mut self, link: &str) {
-        let Some((path, line)) = file_of(link) else { return };
-        let Some(path) = inside(&self.view_folder(), &self.config.home, &path) else {
+        let Some((named, line)) = file_of(link) else { return };
+        let folder = self.view_folder();
+        let Some(path) = inside(&folder, &self.config.home, &named) else {
             return self.say("This file is outside the project, so it is not opened here.");
         };
+        // Agents often leave out the first folders, so the file is looked for.
+        if named.starts_with(['/', '.', '~']) || named.contains(':') {
+            return self.open_file_at(path, line);
+        }
+        let payload = json!({ "cwd": folder, "query": path, "limit": 25, "kind": "file" });
+        self.ask("projects.searchEntries", payload, Topic::Named { path, line });
+    }
+
+    pub fn hear_named(&mut self, path: String, line: Option<usize>, outcome: Result<Value, String>) {
+        let found = outcome.ok().and_then(|answer| pick(&path, &answer["entries"]));
+        self.open_file_at(found.unwrap_or(path), line);
+    }
+
+    fn open_file_at(&mut self, path: String, line: Option<usize>) {
         self.viewers.full = false;
         self.open_view(View::File(path.clone()));
         if let Some(line) = line {
@@ -97,6 +140,33 @@ mod tests {
         for link in ["https://a.b/c", "mailto:a@b.example", "t3-context://v1/x/y", "#part", "javascript:alert(1)", ""] {
             assert_eq!(found(link), None, "{link}");
         }
+    }
+
+    #[test]
+    fn code_names_a_file_only_when_it_is_clear() {
+        for file in ["src/main.rs:12", "main.rs:12-14", "D:\\a\\b.ts", "./a/b_c.txt"] {
+            assert!(is_file(file), "{file}");
+        }
+        for other in [
+            "main.rs",
+            "a / b.c",
+            "$HOME/a.sh",
+            "https://x.y/a.rs",
+            "std::fs::read",
+            "and/or",
+            "127.0.0.1:80",
+            ".../a.rs",
+        ] {
+            assert!(!is_file(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_path_without_its_first_folders_is_found() {
+        let entries = json!([{ "path": "ui/src/a.rs", "kind": "file" }, { "path": "server/src/a.rs", "kind": "file" }]);
+        assert_eq!(pick("a.rs", &entries).as_deref(), Some("ui/src/a.rs"));
+        assert_eq!(pick("ui/src/a.rs", &entries).as_deref(), Some("ui/src/a.rs"));
+        assert_eq!(pick("src/a.rs", &entries), None);
     }
 
     #[test]

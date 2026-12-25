@@ -57,17 +57,37 @@ async fn search(call: Call) -> Outcome {
     let query = call.text("query");
     let limit = call.payload["limit"].as_u64().unwrap_or(50).min(50) as usize;
     let projects = call.payload["projectIds"].clone();
-    if call.payload["titlesOnly"] == true {
-        return Ok(Ok(r#"{"matches":[]}"#.to_owned()));
-    }
-    let found = call
+    let titles_only = call.payload["titlesOnly"] == true;
+    let older = call.payload["olderSettledBefore"]
+        .as_str()
+        .map(str::to_owned);
+    let answer = call
         .app
         .db
         .read(move |connection| {
-            crate::message_search::find(connection, &query, &projects, limit, crate::time::now_ms())
+            let now = crate::time::now_ms();
+            let found = if titles_only {
+                Vec::new()
+            } else {
+                crate::message_search::find(connection, &query, &projects, limit, now)?
+            };
+            let Some(before) = older else {
+                return Ok(json!({ "matches": found }).to_string());
+            };
+            // The app does not have the older threads of the Archive, so their rows come along.
+            let threads = found.iter().filter_map(|one| one["threadId"].as_str());
+            let threads: Vec<String> = threads.map(str::to_owned).collect();
+            let (sequence, rows) = crate::extra::thread_lookups::older_found(
+                connection, &query, &before, &projects, &threads,
+            )?;
+            Ok(format!(
+                r#"{{"matches":{},"snapshotSequence":{sequence},"threads":[{}]}}"#,
+                Value::from(found),
+                rows.join(",")
+            ))
         })
         .await?;
-    Ok(Ok(json!({ "matches": found }).to_string()))
+    Ok(Ok(answer))
 }
 
 /// What commands print while they run. It is not stored: the finished command has it all.

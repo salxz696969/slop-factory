@@ -31,8 +31,10 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them    |
 | `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection    |
 | `highlight.rs`     | Colors for code, without grammars                                           |
+| `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
 | `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page   |
 | `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with     |
+| `links.rs`         | Links in replies to files of the project                                    |
 | `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                     |
 | `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window |
 | `pictures.rs`      | Pictures from the server                                                    |
@@ -73,11 +75,36 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `keyboard.rs`      | Which text field has the keyboard, and what happens when it loses it        |
 | `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong |
 | `browser_view.rs`  | What is around a page: address field, menu, start page, finding words       |
+| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages      |
 | `covers.rs`        | Finds what is drawn over a page, for the holes in it                        |
 | `addresses.rs`     | What is typed in the address field: an address or words to search for       |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe` |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
+
+## Requests, places and unsent text
+
+These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had the same two causes.
+
+- **`ask` remembers where the person was** (`Place`: thread, project, folder), and `Topic::fits` says which answers
+  count only there. A new kind of request about files, changes or turns belongs in that list. An answer that names its
+  owner itself, such as `Topic::Saved` or `Topic::Sent`, always counts, and must be put where that owner is.
+- **Every request ends in `conclude`**, also without a connection. So whatever is taken out of a box goes into the topic
+  and comes back from there. A topic with text in it belongs in `Topic::holds_text`: a window or side chat that closes
+  waits a moment for those (`settle`) and puts the rest back.
+- **Unsent things travel as one piece** (`Unsent`, `take_draft`, `put_back`): text, files, the answered reply, comments,
+  model and worktree. Use `Stored::put_text` to bring words back, never `insert`, which would write over newer ones.
+- **Two states can hold the same thread**, because a side chat and a second window are an `App` too. A side chat gives its
+  unsent things to its window each second and when it leaves the screen; a window gives them to the first one when it
+  closes (`adopt`).
+- **The box holds `box_key`, not always the draft:** the words for an open question are kept under `answer_key`. Fields that
+  show different texts need different ids or `clear_undoer`, because egui keeps what can be undone by the id.
+- When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
+  it can be there twice, but never not at all.
+- Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.
+
+`app::fake::window()` gives a window whose server is the test: `wire.asked(tag)` is what it asked for, `app.finish(id, …)`
+answers it, early, late or never. Everything above has such a test.
 
 ## How the look was made
 
@@ -123,8 +150,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
   new accounts, no account priority, no order of models and none of the person's own.
-- Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
-  the page says so. A click on a model shows no details, and prices cannot be changed.
+- Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
+  shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - The browser: see "The browser" below for what it lacks.
 
@@ -167,7 +194,14 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 | `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                  |
 | `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later              |
 | `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen          |
-| `GET /session`      | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+| `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+
+The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
+gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on
+without its own connection to the server. **To give it one, change two lines of `rust-only` in
+`trial/measure-versions.json` on `cloud/rust-compare`:** add `"--status-key", "measure"` to `args`, and let `session` be
+`http://127.0.0.1:{debug}/session?key=measure`. Programs before `cb959637` do not know `--status-key` and show their usage
+instead of a window, so change it together with the program.
 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
 The list counts as visible with at least one row, and a first start shows "My laptop". The data of `measure.mjs`
@@ -233,8 +267,23 @@ Each tab is a real page of WebView2 in a child window above the picture that egu
   only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
 - Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
 
+- **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
+  `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
+  the window that has the page (`page_host.rs`), which passes each step to WebView2 as a command of the protocol for
+  developers. No port is open for it. An agent waits while the person has the keyboard in that page. It is offered these
+  tools when a window is open as it starts and "Agent browser access" is on, which is the usual setting.
+- With `--server` and the TypeScript server, agents have the browser of that server, and its pages do not show here.
+
+Tried: tests with stand-in pages; the window on Linux with them, at 100 and 120 percent; an agent's key through a real
+server and window to such a page; `page.js` in Chromium (`rust/bench/check-page-script.mjs`); and in Wine the program
+finds its window, starts Microsoft's loader and says that WebView2 is missing. **Never tried: a real WebView2.**
+
 Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
-elements, and no agents. Agents cannot use this browser yet: see `tauri/NOTES.md`, "Agents", for what that needs.
+elements. Agents cannot upload files, answer dialogs of a page, resize or record. While the window is minimized, pictures
+of a page can fail. The tabs of a new thread that was never sent are gone when another thread is opened.
+
+What the first page adds to the memory could not be measured here. In the program itself it is the loader and the library of
+WebView2; the large part are the processes `msedgewebview2.exe`, as in the Tauri version. Write the number here.
 
 ### The browser on the laptop
 
@@ -250,9 +299,23 @@ elements, and no agents. Agents cannot use this browser yet: see `tauri/NOTES.md
    with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
 7. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
 8. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
-9. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
+9. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
+   what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
+10. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
+
+## The review, 25 December
+
+All 42 findings of `trial/REVIEW-rust-only.md` are done; what came out stands under each one there. Two sessions did
+it, and `cloud/rust-full-rest` is merged. Tried in the window on Linux with the stand-ins: a waiting message changed with a
+draft in the box and another project in between; files left with changes; a side chat with a draft; a pasted picture after the
+program was ended by force; the program closed right after Enter; two windows with different drafts; Supervised and a message
+at once; terminals of two threads; a link to a line of a file. The tests also ran as a Windows program in Wine.
+
+The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is of no use on another computer.
 
 ## Next
 
-Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
-`trial/MISSING.md` on `cloud/rust-app` says that nobody needs it, but the parts Cost and Tokens of the usage page ask for it.
+- On a real Windows: the sealed sign-in after a restart, files copied in Explorer and pasted, a very long paste into
+  PowerShell, a minimized window while an agent writes much.
+- A comment that is being typed on a changed line is lost with the program.
+- Costs and tokens on the usage page with the history of the real agents, next to the web app.

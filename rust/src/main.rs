@@ -30,6 +30,7 @@ mod shortcuts;
 mod terminal;
 mod thread;
 mod time;
+mod usage;
 mod wire;
 mod workspaces;
 
@@ -94,6 +95,7 @@ fn modules(
     preferences::register(registry, config);
     shortcuts::register(config);
     core::register(registry, config);
+    usage::register(registry);
     Ok(())
 }
 
@@ -525,7 +527,10 @@ async fn serve(
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));
     let looking = app.clone();
-    tokio::spawn(async move { core::refresh_providers(&looking).await });
+    tokio::spawn(async move {
+        core::refresh_providers(&looking).await;
+        core::follow_accounts(looking).await;
+    });
     let closing = app.clone();
     let routes = routes
         .route(
