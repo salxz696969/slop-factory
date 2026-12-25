@@ -322,6 +322,7 @@ impl App {
             "composer.decreaseEffort" => return self.step_effort(false),
             "composer.increaseEffort" => return self.step_effort(true),
             "composer.mode" => self.composer.opens = Some("mode"),
+            "composer.context" => self.composer.opens = Some("context"),
             "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
             "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
             "thread.next" | "thread.previous" => return self.switch_threads(ui, command == "thread.previous"),

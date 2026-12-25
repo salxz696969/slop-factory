@@ -18,6 +18,7 @@ mod client;
 mod clock;
 mod composer;
 mod contents;
+mod context;
 mod covers;
 mod dialogs;
 mod diff;

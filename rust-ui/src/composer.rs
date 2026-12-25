@@ -50,7 +50,9 @@ pub struct Composer {
     pub show_models: bool,
     /// The choice of the access lies over the list of models.
     picks_mode: bool,
-    /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
+    /// What is typed as an own size of the context.
+    pub own_size: String,
+    /// The menu of the box that a key asked for: "mode", "context", "workspace" or "branch".
     pub opens: Option<&'static str>,
     /// The menu that a key opened begins at the line that is chosen now.
     marks: bool,
@@ -176,7 +178,7 @@ impl App {
         self.composer.modes.get(&self.draft_key()).cloned().or_else(own).unwrap_or_else(usual)
     }
 
-    fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
+    pub fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
         let models = self.config.provider(&choice.instance_id)?["models"].as_array()?;
         models.iter().find(|model| model["slug"] == choice.model.as_str())
     }
@@ -335,18 +337,19 @@ impl App {
         let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
         // In a narrow box the access is only its icon, then the name of the model gets short.
         let room = right - left - 45.0;
-        let ring = self.ring_width(ui);
+        let rings = self.context_widths(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             let look = sm(TEXT).weight(500.0);
-            let whole = ring + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
         let rest = right - left - 45.0;
-        let ring = if ring + LEAST_MODEL > rest { 0.0 } else { ring };
+        // The ring keeps all its words while the model does, and never goes away as a whole.
+        let model = self.model_width(ui);
+        let ring = rings.into_iter().find(|ring| ring + model <= rest);
+        let ring = ring.or_else(|| rings.into_iter().find(|ring| ring + LEAST_MODEL <= rest)).unwrap_or(rings[2]);
         right = self.model_button(ui, right, line, rest - ring);
-        if ring > 0.0 {
-            self.context_ring(ui, right, line);
-        }
+        self.context_button(ui, right, line, ring);
         if self.open.is_none() {
             self.draft_page(ui, area, frame);
         }
@@ -1045,32 +1048,6 @@ impl App {
         height
     }
 
-    /// How much of what the agent can remember is used, and the same in words.
-    fn context_share(&self, ui: &Ui) -> Option<(f32, std::sync::Arc<egui::Galley>)> {
-        let (used, most) = self.conversation.usage.filter(|_| self.open.is_some())?;
-        let share = used as f32 / most.max(1) as f32;
-        let words = format!("{:.0}%", (share * 100.0).ceil().min(100.0));
-        Some((share, sm(TEXT).weight(500.0).lay(ui.painter(), &words, 60.0)))
-    }
-
-    fn ring_width(&self, ui: &Ui) -> f32 {
-        self.context_share(ui).map_or(0.0, |(_, words)| words.size().x + 34.0)
-    }
-
-    fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
-        let Some((share, words)) = self.context_share(ui) else { return };
-        let painter = ui.painter();
-        let left = right - 10.1 - words.size().x;
-        painter.galley(pos2(left, line + 4.0), words, TEXT);
-        let center = pos2(left - 14.0, line + 14.0);
-        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(MUTED, 0.35)));
-        let arc: Vec<_> = (0..=24)
-            .map(|step| step as f32 / 24.0 * share.min(1.0) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
-            .map(|angle| center + egui::Vec2::angled(angle) * 7.0)
-            .collect();
-        painter.line(arc, egui::Stroke::new(1.6, theme::SUCCESS));
-    }
-
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
@@ -1170,7 +1147,9 @@ impl App {
 
     fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {
         let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-        options.retain(|one| one["id"] != option["id"]);
+        // One of the two sizes of a model takes the place of an own one.
+        let other = |one: &Value| option["id"] == "contextWindow" && one["id"] == "contextLimit";
+        options.retain(|one| one["id"] != option["id"] && !other(one));
         options.push(json!({ "id": option["id"], "value": value.into() }));
         self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
     }
@@ -1214,7 +1193,7 @@ impl App {
         response.ctx.request_repaint();
     }
 
-    fn choose(&mut self, choice: ModelSelection) {
+    pub fn choose(&mut self, choice: ModelSelection) {
         self.composer.models.insert(self.draft_key(), choice);
     }
 
@@ -1392,7 +1371,8 @@ impl App {
                 to_effort |= takes;
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
                     // The same amount of thinking stays chosen where the new model knows it.
-                    self.choose(ModelSelection { instance_id: instance, model: slug, options: choice.options.clone() });
+                    let options = self.options_for(choice, &instance, &slug);
+                    self.choose(ModelSelection { instance_id: instance, model: slug, options });
                 }
             }
             if has_old {

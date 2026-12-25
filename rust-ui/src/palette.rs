@@ -217,6 +217,9 @@ impl App {
         }
         let words = "add project folder directory browse clone remote repository repo git url environment";
         add(icons::FOLDER_PLUS, "Add project", "", words, Run::AddProject);
+        let words = "context window size tokens memory summarize compact limit";
+        let run = Run::Keys("composer.context");
+        add(icons::GAUGE, "Change the context window", "composer.context", words, run);
         let words = "usage use tokens cost spend limits stats analytics";
         add(icons::CHART_NO_AXES_COLUMN, "Open usage", "usage.open", words, Run::Keys("usage.open"));
         let words = "activity history log time today week ideas";
