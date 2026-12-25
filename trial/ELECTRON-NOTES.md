@@ -8,6 +8,9 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 - The Windows build is on `cloud/electron-build`, made from the commit in its `COMMIT.txt`.
 - The build from 7048af46 was tried on real Windows with made-up data and stand-ins: the list, a long thread,
   sending and a live reply work. It needed 9.7 seconds until the thread list, 8.7 of them for the server.
+  **5 of these seconds were a mistake of the test:** the stand-in for Codex did not answer `app-server --help`, which
+  the server asks at each start, so it waited until its limit. The real Codex answers. That is fixed on
+  `cloud/rust-compare`, so measure again.
 - The builds after that one start faster the first time, see "Start time". They were not tried on real Windows yet.
 - `trial/REVIEW.md` was worked through on 25 December. Ten findings are fixed, one was wrong. Each has its state there.
 
@@ -54,8 +57,7 @@ Server only, under Wine, from its start until it accepts work. These are for com
 | First start with an empty data folder   | not measured | 5.4 s (once) |
 
 - So the cache only helps the first start after a new build. Later starts already had a cache in the temp folder.
-- An empty data folder costs about 2.5 seconds more, once, because 179 database steps run. If the 8.7 seconds on
-  the laptop were such a start, the next ones are much shorter. Measure the second start too.
+- An empty data folder costs about 2.5 seconds more, once, because 179 database steps run.
 - What is left is work of the server itself, on one processor core, spread over many small parts. About a quarter
   is the Effect library. V8 settings (more memory for new objects, no optimizing, compiling early) did not help.
   PowerShell is not in the way: the server starts without waiting for it. Going much lower means building fewer
@@ -110,7 +112,8 @@ powershell -ExecutionPolicy Bypass -File D:\electron-parts\join-electron.ps1 -De
 
 - `join-electron.ps1` wants an empty folder. Remove the older `D:\SlopFactoryElectron` and `D:\electron-parts`
   first (`git worktree remove D:\electron-parts`), and keep the data folder.
-- Measure the start three times with the same data folder, and write down the first and the later ones apart.
+- To measure, use `trial/measure.mjs` of `cloud/rust-compare`: `node trial/get-programs.mjs` there fetches this build,
+  and the report has the first and the second start apart.
 - To use copied data, close the app it comes from, then copy the files of `~/.t3/dev` to
   `D:\slop-trial\electron\userdata`. Never start it on the original.
 - Windows may warn about an unknown publisher, because the program is not signed.
