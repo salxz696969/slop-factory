@@ -15,6 +15,9 @@ what" there. This branch has the points of the group Main, and puts everything t
 | 1     | Using a saved reset                      | Pushed here, goes on in the group Accounts                             |
 | 16    | Dragging the accounts into order         | **A draft only**, goes on in the group Accounts. See below             |
 | 9     | Small windows                            | Not begun. Comes when all groups are merged                            |
+| 21    | Quieter grays                            | Next, after the merge of the five groups                               |
+| 19    | Zoom like a website                      | After 21                                                               |
+| 20    | Copying by selecting, cards for links    | After 19                                                               |
 | 5, 15 | The browser in two places                | Postponed by the owner. Nothing of it was built                        |
 
 Points 4, 6, 12, 13, 17 and 18 belong to other groups, and nothing of them was begun here.
