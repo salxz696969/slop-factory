@@ -140,7 +140,8 @@ pub fn install(ctx: &egui::Context) {
         visuals.window_corner_radius = CornerRadius::same(12);
         visuals.menu_corner_radius = CornerRadius::same(8);
         style.spacing.menu_margin = egui::Margin::same(4);
-        visuals.extreme_bg_color = CANVAS;
+        // Scroll bars have nothing behind them, because they also stand on gray.
+        visuals.extreme_bg_color = Color32::TRANSPARENT;
         visuals.override_text_color = Some(TEXT);
         visuals.hyperlink_color = LINK;
         visuals.selection.bg_fill = tint(PRIMARY, 0.45);
@@ -473,5 +474,36 @@ mod tests {
         assert_eq!(mix(rgb(0xa684ff), 0.24, CANVAS), rgb(0x2f2747));
         assert_eq!(mix(rgb(0xa684ff), 0.45, CANVAS), rgb(0x50417a));
         assert_eq!(tint(TEXT, 0.5).a(), 128);
+    }
+
+    /// How well a text can be read, as WCAG counts it.
+    fn contrast(text: Color32, below: Color32) -> f32 {
+        let light = |color: Color32| {
+            let part = |channel: u8| {
+                let share = f32::from(channel) / 255.0;
+                if share <= 0.04045 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b()) + 0.05
+        };
+        let (one, other) = (light(text), light(below));
+        one.max(other) / one.min(other)
+    }
+
+    #[test]
+    fn text_can_be_read_on_every_gray() {
+        let over = |below: Color32| below.blend(HOVER);
+        let mut pairs = Vec::new();
+        for below in [SHEET, over(SHEET), PANEL, over(PANEL), CONTROL, CONTROL_HOVER] {
+            pairs.extend([TEXT, MUTED].map(|text| (text, below)));
+        }
+        for below in [SHEET, PANEL, over(PANEL), CONTROL] {
+            pairs.extend([ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
+        }
+        pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
+        pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));
+        for (text, below) in pairs {
+            let found = contrast(text, below);
+            assert!(found >= 4.5, "{text:?} on {below:?}: {found}");
+        }
     }
 }

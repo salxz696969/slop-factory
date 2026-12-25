@@ -18,6 +18,9 @@ const PROPERTY: Color32 = rgb(0x7dcfff);
 const TAG: Color32 = rgb(0xf7768e);
 const ADDED: Color32 = rgb(0x55acba);
 const REMOVED: Color32 = rgb(0xe0808a);
+#[cfg(test)]
+pub const ALL: [Color32; 14] =
+    [PLAIN, COMMENT, TEXT, NUMBER, KEYWORD, IMPORT, SIGN, FUNCTION, NAME, PARAMETER, PROPERTY, TAG, ADDED, REMOVED];
 
 struct Language {
     line_comments: &'static [&'static str],
