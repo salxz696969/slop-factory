@@ -13,12 +13,17 @@ seen in both apps side by side before and after, unless it says something else.
 - **M4. A new thread does not take the model of the open one. State:** done, unless the settings name a model for new
   threads or something is typed on the page for the new thread.
 - **M5. A new thread keeps the access of the last new one. State:** done, by a test. The folder starts over too.
+- **M6. A reached limit and a broken agent look like any other error. State:** done: the bar with Play or Enter to go on,
+  "Resume at reset" when the time is known (that part only by a test and by reading, because the stand-in gives no time),
+  and the red bar with a cross. The Rust server writes "Continue where you left off." as a message, where the TypeScript
+  server notes "Resumed thread".
 - **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
   Another key ends the claim on Ctrl+Z, which then undoes typing again.
 - **M8. Renaming breaks the list. State:** done.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
+- **M16. A command with `!` looks like a message. State:** done: a small terminal with the output, "Exit 3" or "Timed out".
 - **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
 - **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
   with a draft has a cross that throws the draft away, with Ctrl+Z to undo.
@@ -33,3 +38,4 @@ Also seen in the list on the left, and done:
 ## Small
 
 - **4. Ctrl+Shift+A. State:** done: four icons in the model picker, with the words of the one under the mouse.
+- **9. A stopped reply. State:** done: no button to fork.

@@ -89,7 +89,8 @@ impl Pictures {
     ) {
         let (send, wake) = (self.send.clone(), crate::windows::waker(ctx));
         std::thread::spawn(move || {
-            let _ = send.send((key, read()));
+            let picture = crate::safe::tried(read).unwrap_or_else(|| Err("The picture is damaged.".into()));
+            let _ = send.send((key, picture));
             wake();
         });
     }
