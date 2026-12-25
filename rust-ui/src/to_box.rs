@@ -62,10 +62,15 @@ impl App {
             && !self.is_covered(ui.ctx())
             && !self.browser.has_keyboard()
             && !self.is_box_hidden()
+            && !self.is_box_under_float()
     }
 
     fn is_box_hidden(&self) -> bool {
         self.choosing || (self.viewers.shown() && self.viewers.full)
+    }
+
+    fn is_box_under_float(&self) -> bool {
+        self.float.place.zip(self.composer.place).is_some_and(|(panel, frame)| panel.intersects(frame))
     }
 
     /// Before anything else listens to the keys: looks for the key, and goes on with what it began.
@@ -231,6 +236,9 @@ impl App {
         self.file_picker = Default::default();
         (self.sheet, self.new_account, self.new_project) = (None, None, None);
         (self.icon_picker, self.enlarged, self.switcher, self.renaming) = (None, None, None, None);
+        if self.is_box_under_float() {
+            self.put_float_aside(ctx);
+        }
         self.choosing = false;
         self.viewers.full = false;
         Popup::close_all(ctx);

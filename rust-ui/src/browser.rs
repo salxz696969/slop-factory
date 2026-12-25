@@ -301,7 +301,8 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 20] = [
+const OVER_PAGE: [&str; 21] = [
+    crate::floating::COMMAND,
     crate::to_box::COMMAND,
     "sidebar.toggle",
     "rightPanel.toggle",

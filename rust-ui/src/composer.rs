@@ -30,6 +30,8 @@ const MODES: [(&str, &str, &str, Icon); 4] = [
 /// What the person chose and typed besides the text, which is kept with the drafts.
 #[derive(Default)]
 pub struct Composer {
+    /// The frame of the message box in the last picture.
+    pub place: Option<Rect>,
     /// Choices for the next message, by thread or by project for a new thread.
     models: BTreeMap<String, ModelSelection>,
     modes: BTreeMap<String, String>,
@@ -77,8 +79,8 @@ pub struct Held {
 /// What a message that waits does.
 pub enum Kind {
     Message,
-    /// It starts a side chat.
-    Side,
+    /// It starts a side chat, which floats or not.
+    Side(bool),
     /// It goes on with this reply, which was stopped or ended at a limit, and with what waits behind it.
     GoOn(String, bool),
 }
@@ -240,6 +242,7 @@ impl App {
             None => (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
         };
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
+        self.composer.place = Some(frame);
         // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
         if ui.interact(frame, ui.scope_id().with("box"), Sense::click_and_drag()).clicked() {
             self.composer.focus = true;
@@ -1666,7 +1669,7 @@ impl App {
                 for Held { unsent, files, model, queued, kind } in waits {
                     match kind {
                         Kind::Message => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
-                        Kind::Side => self.ask_for_side(thread, unsent, files, model),
+                        Kind::Side(floats) => self.ask_for_side(thread, unsent, files, model, floats),
                         Kind::GoOn(run, queue) => self.ask_to_go_on(thread, &run, queue, &model),
                     }
                 }

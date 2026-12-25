@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 54] = [
+const USUAL: [(&str, &str, &str); 55] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -62,6 +62,7 @@ const USUAL: [(&str, &str, &str); 54] = [
     // Not in the list of the web app, which has them beside it.
     ("ctrl+shift+n", "window.new", ""),
     ("alt+c", crate::to_box::COMMAND, ""),
+    ("alt+f", crate::floating::COMMAND, ""),
     // As VS Code opens what was open before, and a folder.
     ("ctrl+r", "project.existing", "!terminalFocus && !previewFocus"),
     ("ctrl+o", "project.folder", "!terminalFocus"),
@@ -234,7 +235,7 @@ impl App {
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
             "composerFocus" => ui.memory(|memory| memory.has_focus(self.message_box())),
-            "composerEmpty" => !self.has_text(),
+            "composerEmpty" => self.is_box_empty(ui.ctx()),
             "turnRunning" => self.ui_busy(),
             "draftThreadRoute" => self.open.is_none(),
             "rightPanelOpen" => self.viewers.shown(),
@@ -283,6 +284,7 @@ impl App {
     pub fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
         match command {
             crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
+            crate::floating::COMMAND => self.toggle_float(ui.ctx()),
             "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
@@ -331,6 +333,8 @@ impl App {
                     self.read_spend(true, false);
                 }
             }
+            // In a side chat it stops the reply there, and never the one of the main chat.
+            "thread.stop" if self.side_has_keyboard(ui.ctx()) => return self.stop_side(ui.ctx()),
             "thread.stop" if self.ui_busy() => self.stop(),
             "thread.steerQueuedMessage" => return self.send_first_waiting(),
             // With words in the box the key is for moving in them.

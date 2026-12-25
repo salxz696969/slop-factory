@@ -422,6 +422,7 @@ impl App {
             self.take_files_over(&key, files);
         }
         self.stored.take_unsent(&mut other.stored);
+        self.adopt_float(other);
         self.stored.browser.adopt(&mut other.stored.browser);
         self.fetch_restoring();
     }

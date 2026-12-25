@@ -6,6 +6,7 @@ use crate::bar::HOME;
 use crate::clock;
 use crate::composer::{take_enter, take_shortcut};
 use crate::contents::Contents;
+use crate::floating::COMMAND as FLOAT;
 use crate::keyboard::field_id;
 use crate::log::Answer;
 use crate::model::{Status, Thread};
@@ -209,6 +210,8 @@ impl App {
         }
         let words = "write type focus message box composer main chat keyboard cursor";
         add(icons::MESSAGE_SQUARE, "Write in the main chat", COMMAND, words, Run::Keys(COMMAND));
+        let words = "floating chat float side small panel aside back over window";
+        add(icons::PICTURE_IN_PICTURE_2, self.float_words(), FLOAT, words, Run::Keys(FLOAT));
         let words = "go to file open file file picker find file quick open";
         add(icons::FILE_SEARCH, "Go to file", "filePicker.toggle", words, Run::Keys("filePicker.toggle"));
         let words = "search project find in files grep content search text search";
