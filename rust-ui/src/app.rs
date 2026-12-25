@@ -1513,6 +1513,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.chat_key(ui);
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);

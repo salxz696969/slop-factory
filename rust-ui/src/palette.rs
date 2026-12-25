@@ -206,6 +206,8 @@ impl App {
             add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));
             add(icons::TRASH_2, "Delete", "", "", Run::Delete);
         }
+        let words = "write type focus message box main chat input keyboard";
+        add(icons::MESSAGE_SQUARE, "Write in the main chat", "chat.focus", words, Run::Keys("chat.focus"));
         let words = "go to file open file file picker find file quick open";
         add(icons::FILE_SEARCH, "Go to file", "filePicker.toggle", words, Run::Keys("filePicker.toggle"));
         let words = "search project find in files grep content search text search";

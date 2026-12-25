@@ -28,9 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
-    RegisterClassW, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos,
-    WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN,
-    WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent,
+    SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY,
+    WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -93,7 +94,7 @@ struct Host {
     keyboard: Option<PageId>,
     /// When the app gave the keyboard to a page last. That page says so a little later.
     gave: Option<Instant>,
-    keys: HashSet<Chord>,
+    keys: HashMap<Chord, bool>,
     watched: HashSet<isize>,
 }
 
@@ -140,8 +141,8 @@ pub fn configure(setup: Setup) {
     host(|host| (host.folder, host.closed) = (setup.folder, setup.closed));
 }
 
-/// The keys that belong to the app also while a page has the keyboard.
-pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
+/// The keys that belong to the app also while a page has the keyboard, and whether the page loses it with them.
+pub fn want_keys(keys: impl IntoIterator<Item = (Chord, bool)>) {
     host(|host| host.keys = keys.into_iter().collect());
 }
 
@@ -694,6 +695,10 @@ unsafe extern "system" fn window_procedure(
         // This click is none into a page.
         mouse_was_down();
     }
+    // Alt alone opens the menu of the window, which would keep the next letters. Alt and Space still does.
+    if message == WM_SYSCOMMAND && word.0 as u32 & 0xfff0 == SC_KEYMENU && long.0 != 0x20 {
+        return LRESULT(0);
+    }
     if message == WM_NCDESTROY {
         host(|host| host.watched.remove(&id.0));
         // SAFETY: the same procedure and number as in `watch`.
@@ -999,10 +1004,13 @@ unsafe fn take_key(id: PageId, arguments: &ICoreWebView2AcceleratorKeyPressedEve
         // The right Alt key of many keyboards is Ctrl+Alt, and writes signs.
         let writes = chord.ctrl && down(VK_RMENU.0);
         let system = down(VK_LWIN.0) || down(VK_RWIN.0);
-        if writes || system || !host(|host| host.keys.contains(&chord)) {
-            return Ok(());
-        }
+        let leaves = host(|host| host.keys.get(&chord).copied()).filter(|_| !writes && !system);
+        let Some(leaves) = leaves else { return Ok(()) };
         arguments.SetHandled(true)?;
+        // Before the next picture, or the letters after the key would still go to the page.
+        if leaves && let Some(window) = with(id, |page| page.window) {
+            take_keyboard(window);
+        }
         tell(id, Event::Key { chord, repeat: status.WasKeyDown.as_bool() });
         Ok(())
     }
@@ -1317,6 +1325,31 @@ mod tests {
         steal(inside);
         close(id);
         assert!(focus() == handle(window), "after the page is closed");
+    }
+
+    /// The key back to the main chat: the window has the keyboard when the handler of the key is done, so the next
+    /// letter is the window's. A page that takes it by itself says so, and the app gets it back.
+    #[test]
+    fn letters_after_a_key_of_the_app_go_to_the_window() {
+        let (window, id, inside) = window_with_page();
+        steal(inside);
+        check_keyboard(window);
+        crate::news(id);
+        take_keyboard(window);
+        assert!(focus() == handle(window) && !has_keyboard(id));
+        steal(inside);
+        check_keyboard(window);
+        assert_eq!(crate::news(id), [Event::FocusAlone]);
+        take_keyboard(window);
+        assert!(focus() == handle(window) && who_has_keyboard(window) == "app");
+    }
+
+    #[test]
+    fn alt_alone_opens_no_menu() {
+        let (window, _, _) = window_with_page();
+        let word = Some(WPARAM(SC_KEYMENU as usize));
+        let answer = unsafe { SendMessageW(handle(window), WM_SYSCOMMAND, word, Some(LPARAM(0))) };
+        assert_eq!(answer, LRESULT(0));
     }
 
     #[test]

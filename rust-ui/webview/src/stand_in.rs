@@ -6,7 +6,7 @@ use crate::keyboard::{Holder, Next, compare};
 use crate::wire::{Action, Chord, Event, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
 use crate::{Setup, rules};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct Page {
@@ -31,7 +31,7 @@ struct Host {
     /// The page that has the keyboard as far as the app knows, and the one that gets the keys.
     keyboard: Option<PageId>,
     focus: Option<PageId>,
-    keys: HashSet<Chord>,
+    keys: HashMap<Chord, bool>,
 }
 
 thread_local! {
@@ -77,7 +77,12 @@ pub fn gets_keys(id: PageId) -> bool {
 
 /// Presses a key while a page has the keyboard. Gives whether it belongs to the app.
 pub fn press(id: PageId, chord: Chord) -> bool {
-    let takes = host(|host| host.keys.contains(&chord));
+    let leaves = host(|host| host.keys.get(&chord).copied());
+    let takes = leaves.is_some();
+    if leaves == Some(true) {
+        // As in WebView2: what is typed next goes to the window at once.
+        host(|host| (host.keyboard, host.focus) = (None, None));
+    }
     if takes {
         tell(id, Event::Key { chord, repeat: false });
     }
@@ -93,7 +98,7 @@ pub fn configure(setup: Setup) {
     });
 }
 
-pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
+pub fn want_keys(keys: impl IntoIterator<Item = (Chord, bool)>) {
     host(|host| host.keys = keys.into_iter().collect());
 }
 
