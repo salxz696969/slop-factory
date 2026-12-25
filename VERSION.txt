@@ -1,6 +1,6 @@
 slop-factory.exe for Windows (x86_64), version 2
 
-SHA-256: 2f1743b6a99a5ac642aeda3cda777a9de8e46dd48b4903940139e849351cc6ef
-Commit:  e80a5ad59ab644e42469f0a4c79ef9fcb482743c of cloud/rust-features
+SHA-256: 2c7211e0b25496e213cd29bd73d144ed05ad2d292fe6e3fd537cc2082e193554
+Commit:  a19c667b94fa9b13d24e131c28bd0cbc17d3dc6d of cloud/rust-features
 
-New: the whole window zooms like a page in Chrome; quieter grays; selected text is copied when the mouse is let go; a card at a link shows its address and copies it; everything fits small windows, where the thread list and then the chat give way.
+New: pictures in replies are shown, also with Windows paths; a new list of models with the accounts of each provider, their email and their limits, which can be dragged into order; a round arrow and triangle in the message box; the mouse is a hand on links; code stands on the line of the words around it. It also has all of the build before it: zoom, quieter grays, copying by selecting, cards for links and small windows.
