@@ -169,7 +169,7 @@ fn start(
     identity: &[String],
 ) -> Result<(Program, Output), Failure> {
     let mut command = program::command(&launch.program);
-    launch.account.prepare(&mut command);
+    launch.account.prepare(&mut command)?;
     command
         .current_dir(&launch.cwd)
         .env("T3CODE_THREAD_ID", thread)

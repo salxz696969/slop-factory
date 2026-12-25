@@ -129,7 +129,7 @@ impl Shared {
             .current_dir(&*app.identity.data_dir)
             .args(["app-server", "-c", "thread_unload_delay_secs=0"])
             .args(&launch.account.arguments);
-        launch.account.prepare(&mut command);
+        launch.account.prepare(&mut command)?;
         let (program, mut output) = Program::start(command)?;
         let shared = Arc::new(Shared {
             program,
