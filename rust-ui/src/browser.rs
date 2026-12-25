@@ -11,7 +11,7 @@ use eframe::egui::{self, Key, Modifiers, Rect, TextureHandle, Ui};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 
 /// The steps of the zoom, as in Chromium.
 const ZOOM: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
@@ -21,6 +21,8 @@ pub const DEFAULT: &str = "default";
 const MOST_VISITS: usize = 50;
 const MOST_PROJECTS: usize = 20;
 const MOST_PROFILES: usize = 24;
+/// So long after the last thing that an agent did, the keyboard is not taken for that of a person.
+pub const AGENT_HOLDS: i64 = 1_500;
 
 /// A page that was visited, for the start page of the browser.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -116,11 +118,25 @@ pub struct Tab {
     opener: Option<String>,
     /// More is told about what went wrong.
     pub details: bool,
+    /// What the server calls this tab, once it knows it.
+    pub server: Option<String>,
+    /// The server was asked to take it on.
+    pub offered: bool,
+    /// The question of an agent that is answered as soon as the server knows the tab.
+    pub opened_for: Option<u64>,
+    /// An agent works with the page, so it is there also while nobody sees it.
+    pub by_agent: bool,
+    /// When an agent did something in the page last.
+    pub agent_at: i64,
+    /// Where the page was last. Hidden pages keep their size.
+    place: webview::Area,
 }
 
 impl Tab {
     fn new(url: &str, profile: &str) -> Self {
-        Tab { url: url.into(), profile: profile.into(), zoom: 1.0, zoomed: f64::MIN, ..Tab::default() }
+        // The size of a page that nobody has seen yet.
+        let place = webview::Area { x: 0, y: 0, width: 1280, height: 800 };
+        Tab { url: url.into(), profile: profile.into(), zoom: 1.0, zoomed: f64::MIN, place, ..Tab::default() }
     }
 
     pub fn name(&self) -> String {
@@ -167,13 +183,14 @@ pub struct FindWords {
 }
 
 /// All of the browser that belongs to one window.
-#[derive(Default)]
 pub struct Browser {
+    /// Tells the windows of this program apart.
+    pub number: u64,
+    /// The thread of each tab that the server knows, also when the thread is gone here.
+    pub threads: HashMap<String, String>,
     pub tabs: HashMap<String, Tab>,
     /// The window of the system, as soon as it was drawn once. It stays when windows change places.
     pub window: Arc<AtomicIsize>,
-    /// A handler that finds it out was put into the picture.
-    asked_window: Arc<AtomicBool>,
     /// The tab on the screen and the place for its page, in the picture that is being made.
     pub shown: Option<(String, Rect)>,
     pub find: Option<FindWords>,
@@ -187,6 +204,25 @@ pub struct Browser {
     pub active: bool,
     /// The site that the activity log knows of last.
     last_site: Option<String>,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        Browser {
+            number: COUNT.fetch_add(1, Ordering::Relaxed),
+            threads: HashMap::new(),
+            tabs: HashMap::new(),
+            window: Arc::default(),
+            shown: None,
+            find: None,
+            typed: None,
+            to_address: false,
+            to_page: None,
+            active: false,
+            last_site: None,
+        }
+    }
 }
 
 impl Browser {
@@ -216,6 +252,11 @@ impl Browser {
         self.find.take_if(|find| find.tab == tab);
     }
 
+    /// The tab that the server calls this.
+    pub fn of_server(&self, server: &str) -> Option<String> {
+        self.tabs.iter().find(|(_, tab)| tab.server.as_deref() == Some(server)).map(|(id, _)| id.clone())
+    }
+
     pub fn close_all(&mut self) {
         let tabs: Vec<String> = self.tabs.keys().cloned().collect();
         tabs.iter().for_each(|tab| self.close(tab));
@@ -226,11 +267,10 @@ impl Browser {
         if self.window().is_some() {
             return;
         }
-        let (window, asked, ctx) = (self.window.clone(), self.asked_window.clone(), ui.ctx().clone());
+        let (window, ctx) = (self.window.clone(), ui.ctx().clone());
         let callback = eframe::egui_glow::CallbackFn::new(move |_, _| {
             if let Some(found) = webview::window_being_drawn() {
                 window.store(found.0, Ordering::Relaxed);
-                asked.store(true, Ordering::Relaxed);
                 ctx.request_repaint();
             }
         });
@@ -365,9 +405,15 @@ impl App {
 
     /// Opens a tab for this address, or one with the start page.
     pub fn open_page_tab(&mut self, url: &str, profile: &str) -> String {
+        let tab = self.new_page_tab(url, profile);
+        self.show_page_tab(&tab, None);
+        tab
+    }
+
+    /// A tab that is in no thread yet.
+    pub fn new_page_tab(&mut self, url: &str, profile: &str) -> String {
         let tab = format!("page-{}", new_id());
         self.browser.tabs.insert(tab.clone(), Tab::new(url, profile));
-        self.show_page_tab(&tab, None);
         tab
     }
 
@@ -433,7 +479,10 @@ impl App {
             .filter_map(|view| if let View::Page(tab) = view { Some(tab) } else { None })
             .collect();
         let gone: Vec<String> = self.browser.tabs.keys().filter(|tab| !named.contains(tab)).cloned().collect();
-        gone.iter().for_each(|tab| self.browser.close(tab));
+        for tab in &gone {
+            self.withdraw_tab(tab);
+            self.browser.close(tab);
+        }
         for (id, tab) in &self.browser.tabs {
             // Nothing of a page without traces is written down.
             let kept = match &*tab.profile {
@@ -454,7 +503,7 @@ impl App {
 
     /// Takes what the pages have to say. Keys of the app that were pressed in a page become keys of this
     /// window, so that all that listens to keys hears them.
-    pub fn hear_pages(&mut self, ui: &Ui) {
+    pub fn hear_pages(&mut self, ui: &egui::Context) {
         self.browser.shown = None;
         self.browser.active = false;
         let pages: Vec<(String, PageId)> =
@@ -469,7 +518,7 @@ impl App {
         }
     }
 
-    fn hear_page(&mut self, ui: &Ui, id: &str, event: Event) {
+    fn hear_page(&mut self, ui: &egui::Context, id: &str, event: Event) {
         let now = ui.input(|input| input.time);
         let Some(tab) = self.browser.tabs.get_mut(id) else { return };
         match event {
@@ -489,12 +538,16 @@ impl App {
                 if visited && (url.clone(), title.clone()) != before {
                     self.note_title(&url, &title);
                 }
+                self.report_tab(id);
             }
+            Event::Answer { number, outcome } => self.answer_question(number, outcome.map(crate::page_host::json_of)),
+            // A click of an agent takes the keyboard, and the person did not ask for that.
+            Event::Focus if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
             Event::Focus => {
                 self.share_keys();
                 self.area = Area::View;
                 // A click into the page closes what is open over it, as a click anywhere does.
-                egui::Popup::close_all(ui.ctx());
+                egui::Popup::close_all(ui);
                 ui.memory_mut(|memory| memory.stop_text_input());
                 self.browser.typed = None;
             }
@@ -529,8 +582,8 @@ impl App {
             }
             Event::Icon(icon) => {
                 let picture = icon.and_then(|icon| crate::pictures::decode(&icon).ok());
-                tab.icon = picture
-                    .map(|picture| ui.ctx().load_texture(format!("icon {id}"), picture, egui::TextureOptions::LINEAR));
+                tab.icon =
+                    picture.map(|picture| ui.load_texture(format!("icon {id}"), picture, egui::TextureOptions::LINEAR));
             }
             Event::Found { place, count } => {
                 if let Some(find) = self.browser.find.as_mut().filter(|find| find.tab == id) {
@@ -543,7 +596,7 @@ impl App {
                     && let Ok(picture) = crate::pictures::decode(&picture)
                 {
                     let name = format!("page {id}");
-                    tab.picture = Some(ui.ctx().load_texture(name, picture, egui::TextureOptions::LINEAR));
+                    tab.picture = Some(ui.load_texture(name, picture, egui::TextureOptions::LINEAR));
                 }
             }
             Event::Download { number, name, from } => {
@@ -751,6 +804,7 @@ impl App {
         if let Some((id, _)) = &shown {
             self.make_page(id, window);
         }
+        self.make_agent_pages();
         let scale = ui.ctx().pixels_per_point();
         let mut focus = None;
         for (id, tab) in &mut self.browser.tabs {
@@ -759,7 +813,7 @@ impl App {
                 shown.as_ref().filter(|(shown, _)| shown == id && tab.failed.is_none()).map(|(_, place)| *place);
             let Some(area) = place.filter(|area| area.width() >= 1.0 && area.height() >= 1.0) else {
                 (tab.picture, tab.picture_asked) = (None, false);
-                webview::place(page, window, Place::default());
+                webview::place(page, window, Place { area: tab.place, ..Place::default() });
                 continue;
             };
             let covers = covers::find(ui.ctx(), area);
@@ -771,6 +825,7 @@ impl App {
             let covered = tab.picture.is_some();
             let holes = if covered { Vec::new() } else { covers::holes(&covers, scale) };
             let area = covers::in_pixels(area, scale);
+            tab.place = area;
             webview::place(page, window, Place { area, shown: true, covered, holes });
             if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
                 focus = Some(page);
@@ -781,6 +836,17 @@ impl App {
         }
         if shown.is_some() {
             self.browser.to_page = None;
+        }
+    }
+
+    /// Pages for agents are there without being seen.
+    pub fn make_agent_pages(&mut self) {
+        let Some(window) = self.browser.window() else { return };
+        let wanted = |tab: &Tab| tab.by_agent && tab.page.is_none();
+        let ids: Vec<String> =
+            self.browser.tabs.iter().filter(|(_, tab)| wanted(tab)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.make_page(&id, window);
         }
     }
 
@@ -802,7 +868,7 @@ impl App {
     pub fn hide_pages(&self) {
         if let Some(window) = self.browser.window() {
             let pages = self.browser.tabs.values().filter_map(|tab| tab.page);
-            pages.for_each(|page| webview::place(page, window, Place::default()));
+            pages.for_each(|page| webview::hide(page, window));
         }
     }
 }

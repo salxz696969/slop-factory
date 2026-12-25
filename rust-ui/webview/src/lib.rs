@@ -31,6 +31,12 @@ pub struct Setup {
     pub wake: Box<dyn Fn()>,
 }
 
+/// Takes a page off the screen. It stays as large as it was.
+pub fn hide(page: PageId, window: Window) {
+    let area = area_of(page).unwrap_or_default();
+    place(page, window, Place { area, ..Place::default() });
+}
+
 /// Said in the panel when Windows has no WebView2.
 pub const MISSING: &str = "Windows has no WebView2 on this computer, which the browser needs. Install the \
      \"Microsoft Edge WebView2 Runtime\" from Microsoft, then load the page again.";

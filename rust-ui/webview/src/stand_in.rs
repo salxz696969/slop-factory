@@ -86,6 +86,10 @@ pub fn has_keyboard(id: PageId) -> bool {
     host(|host| host.keyboard == Some(id))
 }
 
+pub fn has_person(id: PageId) -> bool {
+    has_keyboard(id)
+}
+
 pub fn take_keyboard(window: Window) {
     host(|host| {
         if host.keyboard.and_then(|id| host.pages.get(&id)).is_some_and(|page| page.window == window) {
@@ -160,10 +164,18 @@ pub fn act(id: PageId, action: Action) {
         Action::Zoom(factor) => change(&|page| page.state.zoom = factor),
         Action::Mute(muted) => change(&|page| page.state.muted = muted),
         Action::Focus => return say(id, Event::Focus),
+        Action::Protocol { number, method, .. } => {
+            let outcome = Ok(format!(r#"{{"stand-in for":"{method}"}}"#));
+            return tell(id, Event::Answer { number, outcome });
+        }
         Action::Find(words) if !words.is_empty() => return tell(id, Event::Found { place: 1, count: 3 }),
         _ => return,
     }
     show(id);
+}
+
+pub(crate) fn area_of(id: PageId) -> Option<crate::Area> {
+    page(id).map(|page| page.place.area)
 }
 
 pub fn place(id: PageId, window: Window, place: Place) {

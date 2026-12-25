@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod paths;
 mod preferences;
+mod previews;
 mod registry;
 mod removals;
 mod reservations;
@@ -76,6 +77,7 @@ fn modules(
     data_dir: &Path,
 ) -> Result<(), Failure> {
     rpc::register(registry);
+    previews::register(registry);
     activity::register(registry);
     clients::register(registry);
     config::register(registry);

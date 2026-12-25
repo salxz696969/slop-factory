@@ -24,10 +24,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, IsIconic, RegisterClassW, SIZE_MINIMIZED, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SIZE, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, HWND_TOP, IsIconic, RegisterClassW,
+    SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos, WA_INACTIVE,
+    WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN,
+    WM_RBUTTONDOWN, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -143,6 +143,13 @@ pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
 /// Whether the page has the keyboard, or gets it as soon as its window has it.
 pub fn has_keyboard(id: PageId) -> bool {
     host(|host| host.keyboard == Some(id))
+}
+
+/// Whether the page has the keyboard and its window is the one the person works in.
+pub fn has_person(id: PageId) -> bool {
+    let window = with(id, |page| page.window);
+    // SAFETY: this only looks something up.
+    has_keyboard(id) && window.is_some_and(|window| handle(window) == unsafe { GetForegroundWindow() })
 }
 
 /// The window that is being drawn with OpenGL. Only while a picture of it is made.
@@ -419,6 +426,10 @@ pub fn act(id: PageId, action: Action) {
         (Action::Navigate(url), live) => navigate(id, live, url),
         // SAFETY: the page is alive, and this is the thread it was made on.
         (action, Some(live)) => unsafe { act_on(id, &live, action) },
+        (Action::Protocol { number, .. }, None) => {
+            tell(id, Event::Answer { number, outcome: Err("The page is not ready yet.".into()) });
+            Ok(())
+        }
         (Action::Focus, None) => {
             with(id, |page| page.waiting_focus = true);
             Ok(())
@@ -474,6 +485,19 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
                 Some(download) => answer(download, allowed),
                 None => Ok(()),
             },
+            Action::Protocol { number, method, parameters } => {
+                let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+                    // The answer says what was wrong when the command failed.
+                    let outcome = match result {
+                        Ok(()) => Ok(answer),
+                        Err(error) if answer.is_empty() => Err(error.message()),
+                        Err(_) => Err(answer),
+                    };
+                    tell(id, Event::Answer { number, outcome });
+                    Ok(())
+                }));
+                webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(parameters), &done)
+            }
             Action::Navigate(_) => Ok(()),
         }
     }
@@ -712,6 +736,10 @@ fn minimized(window: Window, away: bool) {
         // SAFETY: the page is alive, and this is the thread it was made on.
         blame("a minimized window", unsafe { page.controller.SetIsVisible(shown && !away) });
     }
+}
+
+pub(crate) fn area_of(id: PageId) -> Option<Area> {
+    with(id, |page| page.place.area)
 }
 
 /// Puts a page where the app wants it, in the window that shows its tab now.

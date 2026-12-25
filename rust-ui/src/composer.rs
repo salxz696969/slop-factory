@@ -628,7 +628,7 @@ impl App {
                 // The person may be somewhere else by now, and stays there.
                 let waits = launch && !stays && self.draft_key() == draft;
                 if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
-                    self.show_thread(thread);
+                    self.go_on_as(thread);
                 }
             }
             Err(problem) => {

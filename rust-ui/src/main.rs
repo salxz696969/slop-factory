@@ -33,6 +33,7 @@ mod menu;
 mod minimap;
 mod model;
 mod mouse;
+mod page_host;
 mod pages;
 mod palette;
 mod panes;

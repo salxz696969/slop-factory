@@ -96,6 +96,12 @@ pub enum Action {
         number: u64,
         allowed: bool,
     },
+    /// A command of the protocol for developers, with its parameters as JSON. Its answer has the same number.
+    Protocol {
+        number: u64,
+        method: String,
+        parameters: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,6 +162,11 @@ pub enum Event {
         number: u64,
         name: String,
         from: String,
+    },
+    /// The answer to `Action::Protocol` as JSON, or why there is none.
+    Answer {
+        number: u64,
+        outcome: Result<String, String>,
     },
     /// The page closed itself, as sign-in windows do.
     Closed,

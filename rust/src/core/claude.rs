@@ -261,9 +261,10 @@ async fn open(
         format!("--session-id={native}")
     };
     let (program, output) = start(app, &launch, &thread, &identity)?;
+    let browser = crate::previews::is_allowed(app, text(&plan.thread, "projectId"));
     let issued = app
         .shared::<Credentials>()
-        .issue(&thread, &plan.turn.instance, false, false);
+        .issue(&thread, &plan.turn.instance, false, browser);
     let (project, cwd, scratch) = (
         text(&plan.thread, "projectId").to_owned(),
         launch.cwd.clone(),

@@ -75,6 +75,14 @@ pub enum Topic {
         periods: Vec<String>,
         again: bool,
     },
+    /// A tab of the browser that the server takes on.
+    PageOffered(String),
+    /// What a tab of the browser shows now.
+    PageReported(String),
+    /// What happens to the tabs of the browser elsewhere.
+    PageEvents,
+    /// What agents want from the pages of this window.
+    PageQuestions,
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -158,7 +166,16 @@ impl Topic {
 
     /// Streams start again with each connection.
     fn is_stream(&self) -> bool {
-        matches!(self, Topic::Shell | Topic::Config | Topic::TerminalList | Topic::Thread(_) | Topic::Terminal(..))
+        matches!(
+            self,
+            Topic::Shell
+                | Topic::Config
+                | Topic::TerminalList
+                | Topic::Thread(_)
+                | Topic::Terminal(..)
+                | Topic::PageEvents
+                | Topic::PageQuestions
+        )
     }
 
     /// Whether the answer still belongs on the screen. What names its owner itself always does.
@@ -609,6 +626,7 @@ impl App {
             self.reopen_terminals();
         }
         self.bring_unsent();
+        self.follow_page_questions();
     }
 
     /// Ends the streams that are about something the screen does not show any more.
@@ -666,6 +684,8 @@ impl App {
                 self.hear_terminal(&owner, &terminal, &values);
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
+            Some(Topic::PageEvents) => values.iter().for_each(|value| self.hear_page_event(value)),
+            Some(Topic::PageQuestions) => values.iter().for_each(|value| self.hear_page_question(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
                 let worked = self.conversation.live_run().is_some();
                 let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
@@ -770,6 +790,8 @@ impl App {
                     self.say(format!("The side chat did not start. {problem}"));
                 }
             },
+            (Some(Topic::PageOffered(tab)), outcome) => self.tab_taken_on(&tab, outcome),
+            (Some(Topic::PageReported(tab)), Err(_)) => self.tab_forgotten(&tab),
             (Some(Topic::Restore(draft, name)), outcome) => self.hear_restore(&draft, name, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
@@ -888,6 +910,40 @@ impl App {
     pub fn other_viewers_with(&mut self, page: &str) -> Option<&mut Viewers> {
         let page = View::Page(page.to_owned());
         self.other_viewers.values_mut().find(|views| views.tabs.contains(&page))
+    }
+
+    /// The thread that has a tab of the browser: the open one or another. None on the page of a new thread.
+    pub fn thread_of_page(&self, page: &str) -> Option<String> {
+        let page = View::Page(page.to_owned());
+        if self.viewers.tabs.contains(&page) {
+            return self.open.clone();
+        }
+        self.other_viewers.iter().find(|(_, views)| views.tabs.contains(&page)).map(|(thread, _)| thread.clone())
+    }
+
+    /// The views of a thread, on the screen or not.
+    pub fn viewers_of(&mut self, thread: &str) -> &mut Viewers {
+        if self.open.as_deref() == Some(thread) {
+            return &mut self.viewers;
+        }
+        let stored = &self.stored.views;
+        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| {
+            let (tabs, active) = stored.get(thread).cloned().unwrap_or_default();
+            Viewers::with(tabs, active)
+        })
+    }
+
+    pub fn has_viewers_of(&self, thread: &str) -> bool {
+        self.open.as_deref() == Some(thread) || self.other_viewers.contains_key(thread)
+    }
+
+    /// Opens the thread that this page of a new thread became. Its views stay.
+    pub fn go_on_as(&mut self, thread: &str) {
+        if self.open.is_none() && self.viewers.is_worth_keeping() {
+            let views = std::mem::take(&mut self.viewers);
+            self.other_viewers.insert(thread.to_owned(), views);
+        }
+        self.show_thread(thread);
     }
 
     fn settle_page_tabs(&mut self) {
@@ -1112,6 +1168,9 @@ impl App {
 
     /// The window closes, or the whole program ends.
     pub fn leave(&mut self) {
+        for tab in self.browser.tabs.keys().cloned().collect::<Vec<_>>() {
+            self.withdraw_tab(&tab);
+        }
         self.browser.close_all();
         // Another program can have this folder open, and then its state counts and not the one read here.
         if !self.brought {
@@ -1140,7 +1199,8 @@ impl App {
         self.tell_status();
         self.hear_inside();
         self.listen();
-        self.hear_pages(ui);
+        self.hear_pages(ui.ctx());
+        self.offer_tabs();
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
