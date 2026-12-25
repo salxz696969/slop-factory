@@ -48,6 +48,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `terminal.rs`      | Terminals                                                                     |
 | `actions.rs`       | Thread menu, rename, questions, all keys                                      |
 | `palette.rs`       | Ctrl+K and the idea box                                                       |
+| `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                           |
 | `dialogs.rs`       | Find in a thread, add a project                                               |
 | `pages.rs`         | The pages over the window; ideas                                              |
 | `accounts.rs`      | The settings                                                                  |
@@ -177,28 +178,28 @@ work count here too). **Windows has other numbers**; `trial/measure.mjs` is for 
 
 A thread with 2,000 messages that are all loaded, drawn 1000 x 800 without the rest of the window:
 
-|                                       | Before | Now    |
-| ------------------------------------- | ------ | ------ |
-| Until the first picture               | 433 ms | 7 ms   |
-| Each picture after that               | 0.4 ms | 0.2 ms |
-| Memory of the test program            | 194 MB | 29 MB  |
-| Texts that are kept laid out          | 2,000  | 52     |
+|                              | Before | Now    |
+| ---------------------------- | ------ | ------ |
+| Until the first picture      | 433 ms | 7 ms   |
+| Each picture after that      | 0.4 ms | 0.2 ms |
+| Memory of the test program   | 194 MB | 29 MB  |
+| Texts that are kept laid out | 2,000  | 52     |
 
 The whole program with its server inside, 303 threads, one of them with 1,000 turns:
 
-| What                                        | Private memory | Open files | Processor          |
-| ------------------------------------------- | -------------- | ---------- | ------------------ |
-| Started, at rest                            | 63 MB          | 34         | 1.2% of one core   |
-| Long thread open                            | 108 MB         | 34         |                    |
-| 300 other threads opened, then 200 again    | 165 MB, steady | 34         |                    |
-| Four replies of 3,000 words at once         | 73 to 83 MB    | 58         | 7% of one core     |
-| Six side chats, one after another           | 103 MB         | 82         |                    |
-| 60 MB of terminal output while minimized    | 116 MB         | 85         | 0.3%, then nothing |
-| Seven files and pictures opened and closed  | 221 MB, steady | 40         |                    |
-| Ten more windows                            | 198 MB         | 98         | 11%                |
-| Those closed                                | 163 MB         | 38         |                    |
-| Minimized                                   |                |            | 0%                 |
-| Closing, until the program is gone          |                |            | about 50 ms        |
+| What                                       | Private memory | Open files | Processor          |
+| ------------------------------------------ | -------------- | ---------- | ------------------ |
+| Started, at rest                           | 63 MB          | 34         | 1.2% of one core   |
+| Long thread open                           | 108 MB         | 34         |                    |
+| 300 other threads opened, then 200 again   | 165 MB, steady | 34         |                    |
+| Four replies of 3,000 words at once        | 73 to 83 MB    | 58         | 7% of one core     |
+| Six side chats, one after another          | 103 MB         | 82         |                    |
+| 60 MB of terminal output while minimized   | 116 MB         | 85         | 0.3%, then nothing |
+| Seven files and pictures opened and closed | 221 MB, steady | 40         |                    |
+| Ten more windows                           | 198 MB         | 98         | 11%                |
+| Those closed                               | 163 MB         | 38         |                    |
+| Minimized                                  |                |            | 0%                 |
+| Closing, until the program is gone         |                |            | about 50 ms        |
 
 The rows are from several starts. What is really in use was followed with `heaptrack`: 55 MB during 300 thread changes,
 60 MB after the files were closed, 58 MB after each round of six windows. So nothing leaks; the rest
@@ -377,7 +378,7 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
 9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
 10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
-   what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
+    what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
 11. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
 
 ## The review, 25 December

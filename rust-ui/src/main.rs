@@ -15,6 +15,7 @@ mod chips;
 mod client;
 mod clock;
 mod composer;
+mod contents;
 mod covers;
 mod dialogs;
 mod diff;
