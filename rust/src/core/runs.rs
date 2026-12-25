@@ -419,8 +419,8 @@ pub async fn finish(
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
     if let Some(failure) = end.failure.clone() {
-        // The line that says what went wrong comes before the end, as in the original. In one step
-        // with the end, the app stops a little above the end of the thread.
+        // The line that says what went wrong comes a moment before the end, as in the original. When
+        // the app draws both at once, it stops a little above the end of the thread.
         let turn = turn.clone();
         app.db
             .write(move |tx| {
@@ -431,6 +431,7 @@ pub async fn finish(
                 Ok(())
             })
             .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     }
     let stored = turn.clone();
     let ended = app
