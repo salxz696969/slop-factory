@@ -107,6 +107,8 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
 - A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
+- `branch_names.rs` lets a model name the branch of a new worktree. The run starts after that, at the
+  latest after 20 seconds, so that the agent sees the last name.
 - `signin.rs` signs accounts in and out. Claude is asked through `claude auth`, Codex through its
   `account/login/*` questions. All accounts with the same folder share one sign-in, so their agents end first.
 - `limits.rs` turns what Claude and Codex say about their plan into what the app shows; `providers.rs` asks

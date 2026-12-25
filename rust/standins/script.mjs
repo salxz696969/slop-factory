@@ -58,12 +58,16 @@ export function lines(input, onMessage, onEnd) {
   input.on("end", onEnd);
 }
 
-/** The answer to a request for a title: the first words of the message. "notitle" gives an error. */
+/** The answer to a request for a small text, such as a title: the first words of the message.
+ * "notitle" gives an error. */
 export async function title(prompt) {
+  log("text", prompt);
   await sleep(300);
   const said = /(?:User message|USER):\n(.*)/.exec(prompt)?.[1] ?? "";
   if (/\bnotitle\b/.test(prompt)) return undefined;
   if (prompt.startsWith("You write concise git commit messages."))
     return { subject: "Add what is new.", body: "- one thing", branch: "new things" };
+  if (prompt.startsWith("You generate concise git branch names."))
+    return { branch: `Work on ${said.split(/\s+/).slice(0, 4).join(" ")}!` };
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

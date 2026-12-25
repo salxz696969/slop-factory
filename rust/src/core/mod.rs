@@ -5,6 +5,7 @@
 //! agent reports comes back through the same writer (`events.rs`).
 
 pub mod accounts;
+mod branch_names;
 mod claude;
 mod claude_end;
 mod codex;

@@ -43,15 +43,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Rust:** none.
 - **Where:** capabilities `voiceTranscription` and `cloudVoiceTranscription`.
 
-#### 9. The branch of a new worktree gets no name
-
-- **Steps:** choose "New worktree" under the message box and send a message.
-- **Today:** a model makes a name for the branch, as it does for the title. When that fails, the thread says "Could not rename the worktree branch, so it stays t3/…".
-- **Rust:** the branch stays `t3/…` without a word.
-- **Where:** `generateBranchName` in the original; nothing like it in `core/launch.rs`.
-- **Not seen:** the stand-ins only make titles, so a made branch name was not compared.
-- **Check:** `16-worktree`.
-
 #### 10. Finding files is stricter
 
 - **Steps:** type `@cart` in the message box, or press Ctrl+P and type `cart`.
@@ -90,7 +81,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Fixed since the first list
 
-On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since. Signing in and out in Settings, with every way that Claude and Codex offer, a wrong key, a refused code, and stopping halfway (`signin.mjs`, with stand-ins). One thing is quicker in Rust: another account with the same sign-in shows at once that it is signed out too. `/usage-limits`, `/feedback` (Codex sends a report to OpenAI) and `/secret`, with "Attach files or a secret" behind the paper clip; a key from a password manager is not offered. The advice to update Codex or Claude, and the old models of Codex behind "Show more" (`accounts.mjs`).
+On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since. Signing in and out in Settings, with every way that Claude and Codex offer, a wrong key, a refused code, and stopping halfway (`signin.mjs`, with stand-ins). One thing is quicker in Rust: another account with the same sign-in shows at once that it is signed out too. `/usage-limits`, `/feedback` (Codex sends a report to OpenAI) and `/secret`, with "Attach files or a secret" behind the paper clip; a key from a password manager is not offered. The advice to update Codex or Claude, and the old models of Codex behind "Show more" (`accounts.mjs`). A model makes the name for the branch of a new worktree, with all three ways of naming in the settings, and the thread says so when it fails; only the reason in that message has other words (`branches.mjs`).
 
 Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; a thread that ended with an error stays at its end; threads that went to the Archive before the newest 25 there are only counted when the app opens, and come when somebody opens the Archive or searches; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 
@@ -106,7 +97,7 @@ These looked different at first. They came from the way of testing, so nobody ne
 
 ### Not compared yet
 
-A page in the in-app browser (today's app downloads a browser for it first, and the sandbox has no network), pull requests (they need GitHub), a sign-in at the real Claude or OpenAI, the phone app, helper agents, a made branch name, a plan that has limits, Windows, and the real Claude and Codex. No button for commit or push is on the screens of either server.
+A page in the in-app browser (today's app downloads a browser for it first, and the sandbox has no network), pull requests (they need GitHub), a sign-in at the real Claude or OpenAI, the phone app, helper agents, Windows, and the real Claude and Codex. No button for commit or push is on the screens of either server.
 
 ### The same on both
 

@@ -293,6 +293,26 @@ const checks = {
     await other.finished(1);
     await refused(send(other), /does not support feedback uploads/);
   },
+  async aNewBranchGetsAName() {
+    const { git, projectId } = await project("names");
+    const start = async (text, branch) => {
+      const thread = new Thread("codex", "full-access", projectId);
+      const strategy = { ...inWorktree.workspaceStrategy, ...(branch && { branch }) };
+      await thread.launch(text, { workspaceStrategy: strategy });
+      await thread.finished(1);
+      const [{ branch: name }] = thread.rows("threads");
+      NodeAssert.match(git("branch", "--list", name).toString(), /\S/);
+      return { name, notices: thread.items("system_notice").map(({ title }) => title) };
+    };
+    const made = [await start("Ein Größe"), await start("Ein Größe"), await start("x", "my/own")];
+    NodeAssert.deepEqual(
+      made.map(({ name }) => name),
+      ["t3/work-on-ein-grosse", "t3/work-on-ein-grosse-1", "my/own"],
+    );
+    const { name, notices } = await start("notitle");
+    NodeAssert.match(name, /^t3\/[0-9a-f]{8}$/);
+    NodeAssert.deepEqual(notices, ["Branch not renamed"]);
+  },
   async pastedSecretsBecomeFiles() {
     const store = (value) => client.call("secrets.storePasted", { threadId: uuid(), value });
     const [one, two] = [await store(" first "), await store("second")];

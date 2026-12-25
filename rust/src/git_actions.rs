@@ -389,6 +389,7 @@ async fn written(
         &app.settings.get()["sourceControlWriterModelSelection"],
         &prompt,
         &schema,
+        "commit_message",
     )
     .await
     .map_err(|error| format!("The commit message could not be written: {error}"))?;
