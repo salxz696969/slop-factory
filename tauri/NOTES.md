@@ -26,7 +26,8 @@ sandbox. Popups and finding use parts of WebView2 that were not used before, so 
 **25 December, for the comparison:** it has the newest `main` (gray Archive that is closed at each start, close
 buttons on the right, visible account emails, a sign-in folder for each added account) and the server of
 `cloud/rust-app`, so signing in, Usage, warnings and branch names work as there. An added Codex account keeps its
-sign-in apart (`rust/src/core/codex_home.rs`). Tried with stand-ins on Linux only.
+sign-in apart (`rust/src/core/codex_home.rs`). Tried with stand-ins on Linux. The server of the Windows build
+also started in Wine, served its web app and ended with its input; the window needs a real Windows.
 
 The Windows build is on `cloud/tauri-build`. `START.txt` in it says how to start.
 
@@ -131,7 +132,7 @@ In Electron the server steers the page through Chrome's debugging protocol (`Des
 
 ## Tested
 
-- `node tauri/check.mjs [folder for pictures]`, about 15 seconds: the real server and web app in Chromium at
+- `node tauri/check.mjs [folder for pictures]`, about 25 seconds: the real server and web app in Chromium at
   125 % with a stand-in for the shell. Signing in, address, back, reload, zoom, tabs, menus, dialogs, hints,
   finding, shortcuts, links, popups, a page that is lost, hiding and showing the panel, switching threads,
   loading the app again, a second window, a strange website, and `--stop-with-input`. Also a thread in a window of
@@ -139,6 +140,10 @@ In Electron the server steers the page through Chrome's debugging protocol (`Des
 - Linux, the same program with WebKit in place of WebView2: start, signing in, the commands arriving from the
   app, the server ending with the window, and a thread in a window of its own.
 - `cargo test` and `clippy` for both programs, `rust/standins/check.mjs`, `vp run check` for the changed files.
+- `vp test run` in `apps/web`. What fails there fails on `main` too: `useRemoveProject.ts` in
+  `reactCompilerCoverage.test.ts`, `data-thread-details-card` in `themeCssHooks.test.ts`, and 18 browser tests:
+  eight of `Sidebar`, eight of `FilePreviewPanel`, one of `StyledDiffCodeView` and one of `ThreadTerminalDrawer`.
+  The sandbox has an older Chromium than the tests ask for, which may explain some of the 18.
 
 ## Compared with today's app
 

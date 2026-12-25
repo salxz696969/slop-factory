@@ -167,6 +167,10 @@ const checks = {
     await clickPage();
     await press("f", "KeyF", { ctrlKey: true });
     await holes(1);
+    // The bar is drawn a moment before it takes the keyboard, and this types faster than a person.
+    await until("a bar to type in", () =>
+      app.evaluate(() => document.activeElement?.matches("[role=search] input")),
+    );
     await app.keyboard.type("word");
     await until("the search", () => shell.actions("find").at(-1)?.action.text === "word");
     await tell(app, { type: "found", tab: tab(), active: 2, matches: 7 });
