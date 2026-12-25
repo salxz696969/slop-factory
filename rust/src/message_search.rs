@@ -51,6 +51,10 @@ fn is_paired(letter: char) -> bool {
         | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff)
 }
 
+pub fn folded(text: &str) -> String {
+    text.chars().map(fold).collect()
+}
+
 /// Without case and accents. One that would become several letters stays, so places stay the same.
 fn fold(letter: char) -> char {
     if letter.is_ascii() {

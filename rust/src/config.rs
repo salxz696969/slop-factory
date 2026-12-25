@@ -87,6 +87,7 @@ impl Identity {
                 "projectOrganization": true,
                 "threadGroups": true,
                 "shellThreadFamilies": true,
+                "shellOlderSettled": true,
                 "wsAckWindow": 4,
             },
         })
@@ -149,6 +150,7 @@ impl Identity {
                 },
                 "shellResumeCompletionMarker": true,
                 "shellThreadFamilies": true,
+                "shellOlderSettled": true,
                 "threadResumeCompletionMarker": true,
                 "threadSnapshotPagination": true,
                 "threadFind": true,
