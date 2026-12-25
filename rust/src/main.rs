@@ -19,6 +19,8 @@ mod paths;
 mod preferences;
 mod previews;
 mod registry;
+mod removals;
+mod reservations;
 mod review;
 mod rpc;
 mod search;
@@ -208,7 +210,7 @@ pub fn json_response(status: StatusCode, body: String) -> Response {
 pub fn unauthorized() -> Response {
     json_response(
         StatusCode::UNAUTHORIZED,
-        json!({ "_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": "invalid_credential", "traceId": "" })
+        json!({ "_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": "invalid_credential", "traceId": time::uuid() })
             .to_string(),
     )
 }
@@ -217,7 +219,7 @@ pub fn broken(error: Failure) -> Response {
     eprintln!("request failed: {}", db::reason(&error));
     json_response(
         StatusCode::INTERNAL_SERVER_ERROR,
-        json!({ "_tag": "EnvironmentInternalError", "code": "internal_error", "reason": "internal_error", "traceId": "" })
+        json!({ "_tag": "EnvironmentInternalError", "code": "internal_error", "reason": "internal_error", "traceId": time::uuid() })
             .to_string(),
     )
 }
@@ -234,7 +236,7 @@ pub fn scope_missing(scope: &str) -> Response {
     let mut body = auth::scope_required(scope);
     body["_tag"] = "EnvironmentScopeRequiredError".into();
     body["code"] = "insufficient_scope".into();
-    body["traceId"] = "".into();
+    body["traceId"] = time::uuid().into();
     json_response(StatusCode::FORBIDDEN, body.to_string())
 }
 
@@ -268,7 +270,7 @@ async fn pair(http: Http) -> Response {
     let Some(code) = body["credential"].as_str() else {
         return json_response(
             StatusCode::BAD_REQUEST,
-            json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": "invalid_request", "traceId": "" }).to_string(),
+            json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": "invalid_request", "traceId": time::uuid() }).to_string(),
         );
     };
     let session = match app.auth.pair(&app.db, &headers, code).await {
@@ -521,6 +523,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
     };
     print_pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
+    removals::go_on(&options.data_dir).await?;
     core::recover(&app).await?;
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));

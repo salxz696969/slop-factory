@@ -3,7 +3,7 @@
 use super::program;
 use crate::App;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +27,7 @@ pub const GONE: &str = "This account is not in the settings any more. Choose ano
 
 pub const CLAUDE: &str = "claudeAgent";
 pub const CODEX: &str = "codex";
+const ARGUMENTS: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 
 /// What a Claude that started this server leaves in the environment. With it, the Claude started
 /// here would act as part of that one. The list is that of `ClaudeHome.ts`.
@@ -140,12 +141,14 @@ pub fn all(settings: &Value) -> Vec<Account> {
 /// All accounts, ready to start their programs.
 pub fn known(app: &App) -> Vec<Account> {
     let mut accounts = all(&app.settings.get());
+    let everywhere = std::env::var(ARGUMENTS).ok();
     for account in &mut accounts {
         for (name, value) in &mut account.environment {
             if value.is_none() {
                 *value = crate::preferences::secret_of(&app.identity.data_dir, &account.id, name);
             }
         }
+        account.take_arguments(everywhere.as_deref());
     }
     accounts
 }
@@ -166,6 +169,19 @@ fn expand(path: &str) -> PathBuf {
 }
 
 impl Account {
+    /// As `resolveCodexLaunchArgs`: a variable of the account, or of this server, takes the place
+    /// of the arguments in the settings.
+    fn take_arguments(&mut self, everywhere: Option<&str>) {
+        if self.driver != CODEX {
+            return;
+        }
+        let own = self.environment.iter().rfind(|(name, _)| name == ARGUMENTS);
+        let words = own.map_or(everywhere, |(_, value)| value.as_deref());
+        if let Some(words) = words.filter(|words| !words.trim().is_empty()) {
+            self.arguments = shell_words::split(words).unwrap_or_default();
+        }
+    }
+
     /// Where its program is, or what to tell the person.
     pub fn program(&self) -> Result<PathBuf, String> {
         let what = if self.driver == CLAUDE {
@@ -179,6 +195,83 @@ impl Account {
                 self.binary
             )
         })
+    }
+
+    /// The `--settings` among the arguments of a Claude account. This server gives settings of its
+    /// own as well, and Claude takes only one of them.
+    pub fn claude_settings(&self, cwd: &Path) -> Result<Value, String> {
+        let mut found = None;
+        for (index, word) in self.arguments.iter().enumerate() {
+            if word == "--settings" {
+                found = Some(self.arguments.get(index + 1).map_or("", String::as_str));
+            } else if let Some(value) = word.strip_prefix("--settings=") {
+                found = Some(value);
+            }
+        }
+        let Some(value) = found.map(str::trim) else {
+            return Ok(Value::Object(Default::default()));
+        };
+        // The text can hold a sign-in, so no message repeats it.
+        let read = if value.starts_with('{') {
+            serde_json::from_str(value).ok()
+        } else {
+            std::fs::read_to_string(cwd.join(expand(value)))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+        };
+        read.filter(Value::is_object).ok_or_else(|| {
+            "The --settings in the launch arguments of this Claude account cannot be read."
+                .to_owned()
+        })
+    }
+
+    /// The arguments of a Claude account without its `--settings`.
+    pub fn claude_arguments(&self) -> Vec<String> {
+        let mut kept = Vec::new();
+        let mut words = self.arguments.iter();
+        while let Some(word) = words.next() {
+            if word == "--settings" {
+                words.next();
+            } else if !word.starts_with("--settings=") {
+                kept.push(word.clone());
+            }
+        }
+        kept
+    }
+
+    /// The arguments of a Codex account that also fit a single question, or the list of servers.
+    /// As `codexExecLaunchArgs` and `codexMcpListLaunchArgs`: they say where the text goes.
+    pub fn codex_arguments(&self, only_list: bool) -> Vec<String> {
+        const VALUES: [&str; 6] = ["--config", "-c", "--enable", "--disable", "--profile", "-p"];
+        let off = |feature: &str| {
+            matches!(feature, "apps" | "connectors" | "plugins")
+                || (!only_list && matches!(feature, "hooks" | "codex_hooks"))
+        };
+        let mut kept = Vec::new();
+        let mut words = self.arguments.iter().peekable();
+        while let Some(word) = words.next() {
+            let word = match word.as_bytes() {
+                [b'-', b'c' | b'p', next, ..] if *next != b'=' => {
+                    format!("{}={}", &word[..2], &word[2..])
+                }
+                _ => word.clone(),
+            };
+            let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+            let takes_value = VALUES.contains(&name) || (!only_list && name == "--local-provider");
+            if !only_list && matches!(word.as_str(), "--strict-config" | "--oss") {
+                kept.push(word);
+            } else if takes_value && word.len() > name.len() {
+                if !(name == "--enable" && off(&word[name.len() + 1..])) {
+                    kept.push(word);
+                }
+            } else if takes_value
+                && let Some(value) = words.next_if(|value| !value.starts_with('-'))
+                && !(name == "--enable" && off(value))
+            {
+                kept.extend([word, value.clone()]);
+            }
+        }
+        kept
     }
 
     /// Gives the program the environment of this account: this server's own, without what does not
@@ -213,6 +306,76 @@ impl Account {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_single_question_goes_where_the_account_says() {
+        let account = |words: &str| {
+            let config = json!({ "config": { "launchArgs": words } });
+            read("a", CODEX, &config)
+        };
+        let codex = account(
+            "-cmodel_provider=mine --profile work --yolo --enable hooks --enable=apps --enable fast --oss --config",
+        );
+        assert_eq!(
+            codex.codex_arguments(false),
+            [
+                "-c=model_provider=mine",
+                "--profile",
+                "work",
+                "--enable",
+                "fast",
+                "--oss"
+            ]
+        );
+        assert_eq!(
+            codex.codex_arguments(true),
+            [
+                "-c=model_provider=mine",
+                "--profile",
+                "work",
+                "--enable",
+                "hooks",
+                "--enable",
+                "fast"
+            ]
+        );
+        let claude = account(r#"--settings '{"env":{"ANTHROPIC_BASE_URL":"x"}}' --chrome"#);
+        assert_eq!(claude.claude_arguments(), ["--chrome"]);
+        let folder = Path::new("/");
+        let settings = claude.claude_settings(folder).unwrap();
+        assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "x");
+        assert_eq!(
+            account("--chrome").claude_settings(folder).unwrap(),
+            json!({})
+        );
+        let error = account("--settings='{\"key\":\"s3cret'").claude_settings(folder);
+        assert!(!error.unwrap_err().contains("s3cret"));
+    }
+
+    #[test]
+    fn a_variable_takes_the_place_of_the_arguments() {
+        let account = |driver, own: Value| {
+            let config = json!({ "config": { "launchArgs": "--oss" }, "environment": [own] });
+            read("a", driver, &config)
+        };
+        let own = |value: &str| json!({ "name": ARGUMENTS, "value": value });
+        for (driver, own, everywhere, expected) in [
+            (CODEX, own("-c 'a=b c'"), Some("--no"), vec!["-c", "a=b c"]),
+            (
+                CODEX,
+                json!({}),
+                Some("--profile x"),
+                vec!["--profile", "x"],
+            ),
+            (CODEX, own(" "), Some("--no"), vec!["--oss"]),
+            (CODEX, json!({}), None, vec!["--oss"]),
+            (CLAUDE, own("--no"), Some("--no"), vec!["--oss"]),
+        ] {
+            let mut account = account(driver, own);
+            account.take_arguments(everywhere);
+            assert_eq!(account.arguments, expected);
+        }
+    }
 
     #[test]
     fn reads_accounts_and_their_environment() {

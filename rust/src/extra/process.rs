@@ -150,12 +150,7 @@ async fn finish(
     })
 }
 
-/// `None` when the time ran out.
-pub async fn run(
-    mut command: Command,
-    input: Option<&[u8]>,
-    limits: Limits,
-) -> Result<Option<Finished>, Failure> {
+fn with_pipes(command: &mut Command, input: Option<&[u8]>) {
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -164,6 +159,15 @@ pub async fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+}
+
+/// `None` when the time ran out.
+pub async fn run(
+    mut command: Command,
+    input: Option<&[u8]>,
+    limits: Limits,
+) -> Result<Option<Finished>, Failure> {
+    with_pipes(&mut command, input);
     let mut child = command.spawn()?;
     let tree = Tree::of(&child);
     let ended = tokio::time::timeout(limits.time, finish(&mut child, input, limits.bytes)).await;
@@ -173,6 +177,100 @@ pub async fn run(
             finished.map(Some)
         }
         Err(_) => Ok(None),
+    }
+}
+
+/// Ends all that is left in a job, however its caller goes away.
+#[cfg(windows)]
+struct Job(Box<dyn process_wrap::tokio::TokioChildWrapper>);
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = self.0.start_kill();
+    }
+}
+
+/// Like `run`, for a program that must leave nothing behind, also when it ends by itself or this
+/// server is killed. On Windows it runs in a job, which ends with all that is in it.
+#[cfg(windows)]
+pub async fn run_whole(
+    mut command: Command,
+    input: Option<&[u8]>,
+    limits: Limits,
+) -> Result<Option<Finished>, Failure> {
+    use process_wrap::tokio::{CreationFlags, JobObject, KillOnDrop, TokioCommandWrap};
+    with_pipes(&mut command, input);
+    let mut wrapped = TokioCommandWrap::from(command);
+    let flags = windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(NO_WINDOW);
+    wrapped.wrap(CreationFlags(flags));
+    wrapped.wrap(JobObject);
+    wrapped.wrap(KillOnDrop);
+    let mut job = Job(wrapped.spawn()?);
+    let work = finish(job.0.inner_mut(), input, limits.bytes);
+    match tokio::time::timeout(limits.time, work).await {
+        Ok(finished) => finished.map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(not(windows))]
+pub use run as run_whole;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_job_leaves_nothing_behind() {
+        let mark = std::env::temp_dir().join(format!("slop-job-{}", std::process::id()));
+        let helper = std::env::current_exe().unwrap();
+        // This test program starts itself: the first starts the second and waits for it, or leaves
+        // it alone. That one holds the output open, so both run out of time.
+        for step in ["wait", "leave"] {
+            let _ = std::fs::remove_file(&mark);
+            let mut command = command(&helper, Path::new("."));
+            command
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "extra::process::windows_tests::helper",
+                ])
+                .env("SLOP_TEST_MARK", &mark)
+                .env("SLOP_TEST_STEP", step);
+            let limits = Limits {
+                time: Duration::from_millis(1500),
+                bytes: 1000,
+            };
+            assert!(run_whole(command, None, limits).await.unwrap().is_none());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert!(!mark.exists());
+        }
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn helper() {
+        let Ok(mark) = std::env::var("SLOP_TEST_MARK") else {
+            return;
+        };
+        let step = std::env::var("SLOP_TEST_STEP").unwrap_or_default();
+        if step == "mark" {
+            std::thread::sleep(Duration::from_secs(4));
+            std::fs::write(mark, "").unwrap();
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(std::env::args().skip(1))
+            .env("SLOP_TEST_STEP", "mark")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        if step == "wait" {
+            child.wait().unwrap();
+        }
     }
 }
 

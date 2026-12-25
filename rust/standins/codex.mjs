@@ -13,6 +13,11 @@ if (args.includes("--version")) {
 }
 
 if (args.includes("exec")) {
+  // As the real one with a model that has no Daybreak.
+  if (args.includes("daybreak=true") && args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")) {
+    console.error("This model does not support Daybreak.");
+    process.exit(1);
+  }
   const made = await title(NodeFS.readFileSync(0, "utf8"));
   if (made === undefined) {
     console.error("The stand-in makes no title.");
@@ -300,6 +305,16 @@ class Turn {
         });
         if (this.stopped) return;
         return this.sayText(result === "denied" ? "No network." : "I got the page.");
+      }
+      case "propose": {
+        const item = { type: "plan", id: `plan_${NodeCrypto.randomUUID()}`, text: "" };
+        this.started(item);
+        for (const delta of ["# The plan\n\nFirst this.\n\n", "Then that.\n\n", "- done"]) {
+          item.text += delta;
+          notify("item/plan/delta", this.scope({ itemId: item.id, delta }));
+          await sleep(500);
+        }
+        return this.completed(item);
       }
       case "linger": {
         // A command that goes on when its turn is stopped, as those of Codex do.

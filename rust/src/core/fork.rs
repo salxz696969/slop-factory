@@ -324,12 +324,20 @@ pub fn told(
     Ok(open.collect())
 }
 
-/// Whether a thread that still exists shows the runs of this one.
+/// Whether a thread that still exists shows the runs of this one, also through a deleted fork
+/// between them.
 pub fn has_live_forks(tx: &Connection, thread: &str) -> Result<bool, Failure> {
     Ok(tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
-           AND json_extract(payload_json, '$.forkedFrom.threadId') = ?1
-           AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)",
+        "WITH RECURSIVE
+           forks(id, source, deleted) AS MATERIALIZED (
+             SELECT thread_id, json_extract(payload_json, '$.forkedFrom.threadId'), deleted_at IS NOT NULL
+             FROM orchestration_v2_projection_threads
+             WHERE json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
+               AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1),
+           showing(id, deleted) AS (
+             SELECT id, deleted FROM forks WHERE source = ?1
+             UNION SELECT forks.id, forks.deleted FROM forks JOIN showing ON forks.source = showing.id)
+         SELECT EXISTS (SELECT 1 FROM showing WHERE NOT deleted)",
         [thread],
         |row| row.get(0),
     )?)

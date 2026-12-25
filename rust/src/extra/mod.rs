@@ -4,7 +4,7 @@
 pub mod agent_tools;
 pub mod checkpoints;
 mod paths;
-mod permissions;
+pub mod permissions;
 pub mod process;
 mod shell_command;
 mod thread_lookups;

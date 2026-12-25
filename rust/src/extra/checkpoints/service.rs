@@ -206,21 +206,28 @@ impl Checkpoints {
         record(turn, turn.ordinal, true, status, files, now)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "going back has no command yet"))]
-    /// Puts the files of a thread's folder back. All of them, or on a failure none.
-    pub async fn go_back(&self, thread_id: &str, cwd: &Path, ordinal: i64) -> Result<(), Failure> {
+    /// Puts the files of a thread's folder back. All of them, or on a failure none. With `again`,
+    /// a stop of the server cut it short before, and what is there now is kept as well.
+    pub async fn go_back(
+        &self,
+        thread_id: &str,
+        cwd: &Path,
+        ordinal: i64,
+        again: bool,
+    ) -> Result<(), Failure> {
         let scope = scope_id(thread_id);
+        let later = scope_ref(&scope, &format!("after-stop/{}", crate::time::uuid()));
+        let later = again.then_some(later);
         let (to, keep) = (reference(&scope, ordinal), scope_ref(&scope, "pre-rewind"));
         let (cwd, folder) = (cwd.to_owned(), self.folder(cwd));
         // On a task of its own, so that a caller that goes away does not stop it halfway.
         let work = tokio::spawn(async move {
             let _turn = folder.lock().await;
-            restore(&cwd, &to, &keep, &[]).await
+            restore(&cwd, &to, &keep, later.as_deref(), &[]).await
         });
         work.await?
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "going back has no command yet"))]
     /// Forgets the snapshots of turns that were taken back, whose numbers new turns will use.
     pub async fn forget(&self, thread_id: &str, cwd: &Path, ordinals: &[i64]) {
         let scope = scope_id(thread_id);
@@ -339,7 +346,10 @@ mod tests {
                 { "path": "new.txt", "kind": "modified", "additions": 1, "deletions": 0 },
             ])
         );
-        checkpoints.go_back("t:1", &folder.0, 0).await.unwrap();
+        checkpoints
+            .go_back("t:1", &folder.0, 0, false)
+            .await
+            .unwrap();
         assert_eq!(folder.read("a.txt").unwrap(), "one\n");
         assert_eq!(folder.read("new.txt"), None);
         assert_eq!(folder.read("secret.env").unwrap(), "kept\n");
@@ -364,11 +374,19 @@ mod tests {
         let status = folder.git(&["status", "--porcelain"]).await;
 
         // There is no such snapshot.
-        assert!(checkpoints.go_back("t:1", &folder.0, 7).await.is_err());
+        assert!(
+            checkpoints
+                .go_back("t:1", &folder.0, 7, false)
+                .await
+                .is_err()
+        );
         // Another Git command holds the index.
         let lock = folder.0.join(".git/index.lock");
         std::fs::write(&lock, "").unwrap();
-        let error = checkpoints.go_back("t:1", &folder.0, 0).await.unwrap_err();
+        let error = checkpoints
+            .go_back("t:1", &folder.0, 0, false)
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), super::super::git::LOCKED);
         std::fs::remove_file(&lock).unwrap();
 
@@ -376,6 +394,23 @@ mod tests {
         assert_eq!(folder.read("new.txt").unwrap(), "new\n");
         assert_eq!(folder.git(&["status", "--porcelain"]).await, status);
         assert_eq!(folder.git(&["show", ":a.txt"]).await, "staged\n");
+    }
+
+    #[tokio::test]
+    async fn a_second_attempt_keeps_what_was_done_since() {
+        let folder = Folder::repository().await;
+        let checkpoints = Checkpoints::default();
+        checkpoints.before_turn("t:1", &folder.0, 0).await;
+        folder.write("a.txt", "written since\n");
+        checkpoints
+            .go_back("t:1", &folder.0, 0, true)
+            .await
+            .unwrap();
+        assert_eq!(folder.read("a.txt").unwrap(), "one\n");
+        let refs = folder.git(&["for-each-ref", "--format=%(refname)"]).await;
+        let later = refs.lines().find(|name| name.contains("/after-stop/"));
+        let kept = format!("{}:a.txt", later.unwrap());
+        assert_eq!(folder.git(&["show", &kept]).await, "written since\n");
     }
 
     #[tokio::test]
@@ -389,7 +424,7 @@ mod tests {
         // An earlier attempt left the folder like this and could not put the work back.
         folder.write("a.txt", "half\n");
         let missing = reference(&scope_id("t:1"), 0) + "/not-there";
-        let broken = restore(&folder.0, &missing, &keep, &[]).await;
+        let broken = restore(&folder.0, &missing, &keep, None, &[]).await;
         assert!(broken.is_err());
         let kept = folder.git(&["show", &format!("{keep}:a.txt")]).await;
         assert_eq!(kept, "work\n");

@@ -207,14 +207,25 @@ impl Drop for Staged {
 
 /// Goes back to `reference`, or changes nothing. `keep` is the ref that holds the present state
 /// meanwhile. One that an earlier failure left is still the only copy, so it is never replaced.
+/// `later` keeps what a person did since an attempt that was cut short, and stays.
 pub async fn restore(
     cwd: &Path,
     reference: &str,
     keep: &str,
+    later: Option<&str>,
     exclude: &[String],
 ) -> Result<(), Failure> {
     if commit_of(cwd, reference).await?.is_none() {
         return Err("Checkpoint ref is unavailable.".into());
+    }
+    if let Some(later) = later {
+        if !matches!(
+            capture(cwd, later, None, exclude).await?,
+            Captured::Ready(_)
+        ) {
+            return Err("The present state of the folder could not be kept".into());
+        }
+        eprintln!("Going back was cut short. The files as they were at this start are in {later}");
     }
     let kept = commit_of(cwd, keep).await?.is_some();
     let staged = if kept {

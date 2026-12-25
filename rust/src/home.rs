@@ -8,11 +8,19 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 const SCHEMA: &str = include_str!("schema.sql");
+/// Lists of blanks in `schema.sql` that start with a space or a tab. Those stand at the end of a
+/// line there and get lost, and the original then finds no index for its own question.
+const BLANKS: [(&str, &str); 2] = [
+    ("'\n\r\u{b}\u{c}", "' \t\n\r\u{b}\u{c}"),
+    ("'\n\u{b}\u{c}\r", "'\t\n\u{b}\u{c}\r"),
+];
 const OWNER: &str = "server-owner.sqlite";
+/// Worktrees that a server is removing.
+pub const REMOVALS: &str = "removals";
 /// The database of an import that is not finished.
 const HALF_COPY: &str = "statev2.sqlite.importing";
 /// Files next to the database that belong to a running server, not to the data.
-const NOT_COPIED: [&str; 7] = [
+const NOT_COPIED: [&str; 8] = [
     "statev2.sqlite",
     "statev2.sqlite-wal",
     "statev2.sqlite-shm",
@@ -20,6 +28,7 @@ const NOT_COPIED: [&str; 7] = [
     HALF_COPY,
     "server-runtime.json",
     "logs",
+    REMOVALS,
 ];
 
 /// The folder as the system writes it, also when its last parts do not exist yet.
@@ -135,10 +144,35 @@ pub fn prepare(data_dir: &Path) -> Result<(), Failure> {
         let _ = std::fs::remove_file(&building);
         let connection = Connection::open(&building)?;
         connection.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; PRAGMA foreign_keys = OFF;")?;
-        connection.execute_batch(SCHEMA)?;
+        connection.execute_batch(&with_blanks(SCHEMA))?;
         connection.close().map_err(|(_, error)| error)?;
         std::fs::rename(&building, &database)?;
     }
+    put_blanks_back(&mut Connection::open(&database)?)
+}
+
+fn with_blanks(sql: &str) -> String {
+    BLANKS.iter().fold(sql.to_owned(), |sql, (lost, whole)| {
+        sql.replace(lost, whole)
+    })
+}
+
+/// Mends a folder that an earlier version of this server made without those blanks.
+fn put_blanks_back(connection: &mut Connection) -> Result<(), Failure> {
+    let transaction = connection.transaction()?;
+    let damaged: Vec<(String, String, String)> = transaction
+        .prepare(
+            "SELECT type, name, sql FROM sqlite_schema
+             WHERE type IN ('index', 'trigger') AND (instr(sql, ?1) OR instr(sql, ?2))",
+        )?
+        .query_map(BLANKS.map(|(lost, _)| lost), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (kind, name, sql) in damaged {
+        transaction.execute_batch(&format!("DROP {kind} \"{name}\"; {}", with_blanks(&sql)))?;
+    }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -296,6 +330,51 @@ fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_original_finds_its_index_in_a_folder_made_here() {
+        let folder = std::env::temp_dir().join(time::uuid());
+        std::fs::create_dir_all(&folder).unwrap();
+        prepare(&folder).unwrap();
+        let open = || Connection::open(folder.join("statev2.sqlite")).unwrap();
+        // The condition of `deferredCommandMessage.ts`, which has to match to the letter.
+        let blanks: String = (0..=0xffff_u32)
+            .filter_map(char::from_u32)
+            .filter(|letter| {
+                (letter.is_whitespace() && *letter != '\u{85}') || *letter == '\u{feff}'
+            })
+            .collect::<String>()
+            .replace("\t\n\u{b}\u{c}\r ", " \t\n\r\u{b}\u{c}");
+        let question = format!(
+            "SELECT payload_json FROM orchestration_v2_projection_messages
+             INDEXED BY orchestration_v2_projection_messages_deferred_command_idx
+             WHERE thread_id = 't' AND role = 'user' AND json_valid(payload_json)
+               AND trim(json_extract(payload_json, '$.text'), '{blanks}') GLOB '/*'"
+        );
+        open().prepare(&question).unwrap();
+        // The folder of an earlier version, which had lost the first two blanks.
+        let index = "orchestration_v2_projection_messages_deferred_command_idx";
+        let sql = |name: &str| -> String {
+            open()
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE name = ?1",
+                    [name],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let whole = sql(index);
+        let damaged = whole.replace(BLANKS[0].1, BLANKS[0].0);
+        assert_ne!(whole, damaged);
+        open()
+            .execute_batch(&format!("DROP INDEX {index}; {damaged}"))
+            .unwrap();
+        assert!(open().prepare(&question).is_err());
+        prepare(&folder).unwrap();
+        assert_eq!(sql(index), whole);
+        open().prepare(&question).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn my_laptop_moves_along_and_the_original_stays() {

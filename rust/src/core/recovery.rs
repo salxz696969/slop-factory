@@ -10,7 +10,7 @@ use super::turn::{Turn, failure, merge};
 use crate::App;
 use crate::db::Failure;
 use crate::time;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
@@ -176,8 +176,12 @@ const MOST_LOSSES: i64 = 3;
 /// How long the first message of a thread, if it was never sent, may wait for the next start.
 const FRESH_MS: i64 = 5 * 60 * 1000;
 
-fn may_go_on(app: &App) -> bool {
-    app.settings.get()["continueThreadsAfterServerUpdate"] != false
+/// A project can have its own choice.
+fn may_go_on(settings: &Value, thread: &Value) -> bool {
+    let name = "continueThreadsAfterServerUpdate";
+    let own = &settings["projectSettingsOverrides"][text(thread, "projectId")][name];
+    let choice = if own.is_null() { &settings[name] } else { own };
+    *choice != false
 }
 
 /// Before the agents are closed: writes down which turns are cut off, so that the next start goes
@@ -223,6 +227,7 @@ pub async fn recover(app: &App) -> Result<(), Failure> {
         })
         .await?;
     titles::left_over(app).await?;
+    super::rewind::left_over(app).await?;
     for turn in captures {
         runs::after(app, turn);
     }
@@ -239,7 +244,7 @@ pub async fn recover(app: &App) -> Result<(), Failure> {
 
 /// Settles every thread that was busy. Gives back how many replies were cut off.
 async fn settle(app: &App, when: When) -> Result<usize, Failure> {
-    let goes_on = may_go_on(app);
+    let settings = app.settings.get();
     app.db
         .write(move |tx| {
             let mut statement = tx.prepare(
@@ -252,18 +257,18 @@ async fn settle(app: &App, when: When) -> Result<usize, Failure> {
             let threads: Vec<String> = statement.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
             let mut cut = 0;
             for thread in threads {
-                cut += settle_thread(tx, &thread, when, goes_on)?;
+                cut += settle_thread(tx, &thread, when, &settings)?;
             }
             let now = time::now();
             let why = format!("Cancelled because the server {} before the provider work completed.", when.verb());
             // Nobody knows what a program did with work that was handed to it.
             tx.execute(
                 "UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', updated_at = ?1, completed_at = ?1, last_error = ?2
-                 WHERE status IN ('pending', 'running') AND effect_type NOT IN ('checkpoint.capture', ?3, ?4)
+                 WHERE status IN ('pending', 'running') AND effect_type NOT IN ('checkpoint.capture', ?3, ?4, ?5)
                    AND NOT (effect_type = 'provider-turn.start' AND EXISTS (
                      SELECT 1 FROM orchestration_v2_projection_runs r
                      WHERE r.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId') AND r.status = 'starting'))",
-                rusqlite::params![now, why, CONTINUE, titles::WORK],
+                params![now, why, CONTINUE, titles::WORK, super::rewind::WORK],
             )?;
             tx.execute(
                 "UPDATE orchestration_v2_effect_outbox SET status = 'pending', updated_at = ?1 WHERE status = 'running'",
@@ -274,8 +279,21 @@ async fn settle(app: &App, when: When) -> Result<usize, Failure> {
         .await
 }
 
-/// Whether the start of a run is written down, was never tried and is not old.
+/// Whether the start of a run is written down, and can still happen at the next start. The first
+/// message of a thread must be new and never tried. A run that goes on after a restart has no
+/// person who would send its message again, so it stays, but not for ever.
 fn waits(tx: &Connection, run: &Value) -> Result<bool, Failure> {
+    if !run["restartContinuationOfRunId"].is_null() {
+        return Ok(tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')
+               AND effect_type = 'provider-turn.start' AND json_extract(payload_json, '$.runId') = ?1 AND attempt_count <= ?2)",
+            params![text(run, "id"), MOST_LOSSES],
+            |row| row.get(0),
+        )?);
+    }
+    if run["ordinal"] != 1 {
+        return Ok(false);
+    }
     let recent = time::iso(time::now_ms() - FRESH_MS);
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE status = 'pending' AND attempt_count = 0
@@ -285,10 +303,16 @@ fn waits(tx: &Connection, run: &Value) -> Result<bool, Failure> {
     )?)
 }
 
-fn settle_thread(tx: &Transaction, id: &str, when: When, goes_on: bool) -> Result<usize, Failure> {
+fn settle_thread(
+    tx: &Transaction,
+    id: &str,
+    when: When,
+    settings: &Value,
+) -> Result<usize, Failure> {
     let Some(thread) = get(tx, Table::Threads, id)? else {
         return Ok(0);
     };
+    let goes_on = may_go_on(settings, &thread);
     let now = time::now();
     let (mut events, mut back, mut lost) = (Vec::new(), Vec::new(), Vec::new());
     for run in list(
@@ -305,8 +329,16 @@ fn settle_thread(tx: &Transaction, id: &str, when: When, goes_on: bool) -> Resul
             lost.push((run, turn));
             continue;
         }
-        // The very first message of a thread is simply sent at the next start.
-        if goes_on && run["ordinal"] == 1 && waits(tx, &run)? {
+        if goes_on && waits(tx, &run)? {
+            // Counted here, because one that takes the server down never gets to its end.
+            if when == When::Start {
+                tx.execute(
+                    "UPDATE orchestration_v2_effect_outbox SET attempt_count = attempt_count + 1
+                     WHERE effect_type = 'provider-turn.start' AND status IN ('pending', 'running')
+                       AND json_extract(payload_json, '$.runId') = ?1",
+                    [text(&run, "id")],
+                )?;
+            }
             continue;
         }
         let message = get(tx, Table::Messages, text(&run, "userMessageId"))?;
@@ -382,7 +414,7 @@ fn settle_thread(tx: &Transaction, id: &str, when: When, goes_on: bool) -> Resul
                 "INSERT INTO orchestration_v2_effect_outbox (effect_id, command_id, thread_id, effect_type,
                    payload_json, status, attempt_count, available_at, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?6, ?6) ON CONFLICT(effect_id) DO NOTHING",
-                rusqlite::params![
+                params![
                     format!("effect:restart-continuation:{run}"),
                     format!("command:restart-prepare:{run}"),
                     id,
@@ -723,7 +755,8 @@ pub fn place_unread(tx: &Transaction, thread: &str, run: &Value) -> Result<(), F
 /// Tells the agent to go on with a turn that a restart cut off. Gives back the new run.
 async fn go_on(app: &App, thread: &str, payload: &Value) -> Result<Option<String>, Failure> {
     let (id, source) = (thread.to_owned(), text(payload, "sourceRunId").to_owned());
-    let wanted = may_go_on(app) && payload["processLossCount"].as_i64().unwrap_or(0) <= MOST_LOSSES;
+    let settings = app.settings.get();
+    let few = payload["processLossCount"].as_i64().unwrap_or(0) <= MOST_LOSSES;
     app.db
         .write(move |tx| {
             let effect = format!("effect:restart-continuation:{source}");
@@ -742,7 +775,7 @@ async fn go_on(app: &App, thread: &str, payload: &Value) -> Result<Option<String
             let newer = list(tx, Table::Runs, &id, "AND status <> 'queued'")?
                 .iter()
                 .any(|other| runs::is_active(other) || (other["ordinal"].as_i64() > ordinal && !other["startedAt"].is_null()));
-            if !wanted
+            if !(few && may_go_on(&settings, &thread))
                 || newer
                 || run["status"] != "cancelled"
                 || !can_go_on(tx, &thread, &run)?

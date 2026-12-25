@@ -7,10 +7,6 @@ mod diff;
 mod git;
 mod order;
 mod query;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for going back, which has no command yet")
-)]
 mod restore;
 pub mod service;
 
@@ -34,7 +30,7 @@ mod tests {
         let text = |name: &str| asked[name].as_str().unwrap_or_default();
         let (cwd, to) = (Path::new(text("cwd")), text("to"));
         if text("op") == "restore" {
-            restore(cwd, to, "refs/t3/test/pre-rewind", &[]).await?;
+            restore(cwd, to, "refs/t3/test/pre-rewind", None, &[]).await?;
             return Ok(json!({}));
         }
         let files = match capture(cwd, to, asked["from"].as_str(), &[]).await? {

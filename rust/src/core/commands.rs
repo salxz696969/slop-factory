@@ -5,7 +5,7 @@ use super::accounts::Account;
 use super::events::{self, Event, Receipt, Table, get, get_of, leave_work, list};
 use super::runs::{self, text};
 use super::turn::merge;
-use super::{Core, fork, ids, prompt, titles};
+use super::{Core, fork, ids, prompt, rewind, titles};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Outcome, Registry};
@@ -38,6 +38,8 @@ pub enum Then {
     CloseTerminals,
     /// Ends every terminal of the thread, busy or not, and forgets what they printed.
     DeleteTerminals,
+    /// Goes back to an earlier point, as the command with this id asked.
+    Rewind(String),
     Purge,
 }
 
@@ -55,12 +57,12 @@ struct Deciding<'a> {
 }
 
 pub fn register(registry: &mut Registry) {
-    registry.method(
+    registry.lasting(
         "orchestration.dispatchCommand",
         "orchestration:operate",
         |call| async move { dispatch(call).await },
     );
-    registry.method(
+    registry.lasting(
         "orchestration.forceStopThread",
         "orchestration:operate",
         |call| async move { force_stop(call).await },
@@ -363,6 +365,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 let thread = thread.to_owned();
                 tokio::task::spawn_blocking(move || terminals.close_on_settle(&thread));
             }
+            Then::Rewind(request) => rewind::carry_out(app, thread, &request),
             Then::DeleteTerminals => {
                 let terminals = app.shared::<crate::terminal::Terminals>();
                 let thread = thread.to_owned();
@@ -778,7 +781,8 @@ pub fn new_conversation(
     })
 }
 
-const KNOWN: [&str; 33] = [
+const KNOWN: [&str; 34] = [
+    "checkpoint.rollback",
     "thread.fork",
     "thread.merge_back",
     "thread.user-input.dismiss",
@@ -894,6 +898,7 @@ impl Deciding<'_> {
                     | "thread.pin"
                     | "queue.resume"
                     | "queued-run.start"
+                    | "checkpoint.rollback"
             )
         {
             return Ok(Err(format!("Thread {id} is archived.")));
@@ -904,6 +909,15 @@ impl Deciding<'_> {
         let now = json!(self.now);
         match kind {
             "message.dispatch" => return self.message(),
+            "checkpoint.rollback" => {
+                return Ok(match rewind::decide(self.tx, &self.thread, self.command)? {
+                    Ok((mut events, then)) => {
+                        self.events.append(&mut events);
+                        Ok(then)
+                    }
+                    Err(message) => Err(message),
+                });
+            }
             "thread.stop" => return self.stop(None, "Stopped by user", true),
             "run.interrupt" => {
                 let run = self.asked("runId").as_str().unwrap_or_default().to_owned();
@@ -1121,6 +1135,9 @@ impl Deciding<'_> {
             }
             "thread.model-selection.set" => {
                 let selection = self.asked("modelSelection").clone();
+                if self.is_going_back(&selection)? {
+                    return Ok(Err(rewind::WAIT.to_owned()));
+                }
                 self.select(&selection);
             }
             "provider-session.detach" => {
@@ -1238,6 +1255,14 @@ impl Deciding<'_> {
         self.events = deciding.events;
         self.thread = deciding.thread;
         decision
+    }
+
+    /// Whether a choice means another account while the thread still goes back.
+    fn is_going_back(&self, selection: &Value) -> Result<bool, Failure> {
+        let id = text(&self.thread, "id");
+        Ok(selection.is_object()
+            && selection["instanceId"] != self.thread["modelSelection"]["instanceId"]
+            && rewind::is_pending(self.tx, id, None)?)
     }
 
     /// Chooses a model for what comes next. Another account is another agent.
@@ -1435,6 +1460,9 @@ impl Deciding<'_> {
             );
         }
         if !waits {
+            if self.is_going_back(&selection)? {
+                return Ok(Err(rewind::WAIT.to_owned()));
+            }
             self.select(&selection);
             // A person who writes again wants the rest to go on as well.
             for mut run in queued.drain(..) {

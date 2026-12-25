@@ -16,10 +16,10 @@ use std::path::Path;
 
 pub fn register(registry: &mut Registry) {
     let operate = "orchestration:operate";
-    registry.method("projects.mutate", operate, |call| async move {
+    registry.lasting("projects.mutate", operate, |call| async move {
         mutate(call).await
     });
-    registry.method("projects.ensureScratch", operate, |call| async move {
+    registry.lasting("projects.ensureScratch", operate, |call| async move {
         let id = ensure_scratch(&call.app).await?;
         Ok(Ok(json!({ "projectId": id }).to_string()))
     });

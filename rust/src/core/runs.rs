@@ -132,6 +132,7 @@ pub fn start(app: &App, thread: &str, run: &str) {
 }
 
 async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
+    super::rewind::done_before(app, thread, run).await?;
     let core = app.shared::<Core>();
     let slot = core.slot(thread);
     let mut agent = slot.lock().await;
@@ -148,9 +149,16 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
     let Some(plan) = app.db.read(move |tx| plan(tx, &thread_id, &run_id)).await? else {
         return Ok(());
     };
+    // It can be turned off while a message waits.
+    let (project, instance) = (text(&plan.thread, "projectId"), &*plan.turn.instance);
+    if !super::accounts::is_on(&super::accounts::known(app), project, instance) {
+        return Err(super::accounts::off(project, instance).into());
+    }
     if !Path::new(&plan.turn.cwd).is_dir() {
         return Err(format!("The folder {} does not exist.", plan.turn.cwd).into());
     }
+    // Another thread may be putting files back there.
+    let _beside = crate::reservations::beside(Path::new(&plan.turn.cwd)).await;
     app.shared::<Checkpoints>()
         .before_turn(thread, Path::new(&plan.turn.cwd), plan.turn.run_ordinal - 1)
         .await;
@@ -533,7 +541,7 @@ pub fn after(app: &App, turn: Turn) {
 }
 
 /// The caller holds the slot of the thread. A failure is written down, so nothing waits for it.
-async fn capture(app: &App, turn: &Turn) {
+pub async fn capture(app: &App, turn: &Turn) {
     let Err(error) = take_snapshot(app, turn).await else {
         return;
     };
@@ -677,7 +685,9 @@ fn take_next(
         .filter(|run| run["status"] == "queued")
         .min_by_key(|run| run["queuePosition"].as_i64());
     let Some(run) = waiting else { return Ok(None) };
-    if runs.iter().any(is_active) || run["queueHeld"] == true {
+    // Going back ends with a look at what waits.
+    let goes_back = super::rewind::is_pending(tx, thread_id, None)?;
+    if goes_back || runs.iter().any(is_active) || run["queueHeld"] == true {
         return Ok(None);
     }
     let now = time::now();

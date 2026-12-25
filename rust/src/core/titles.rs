@@ -8,19 +8,19 @@ use super::turn::merge;
 use super::{models, program};
 use crate::App;
 use crate::db::Failure;
+use crate::extra::process;
 use crate::time;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
-use std::path::Path;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 
 pub const WORK: &str = "thread-title.generate";
 /// The row shimmers until then, so a slow model has no longer than this for a first title.
 const FIRST_LIMIT: Duration = Duration::from_secs(45);
 const LIMIT: Duration = Duration::from_secs(180);
 const MOST_TEXT: usize = 8_000;
+const MOST_OUTPUT: usize = 4 * 1024 * 1024;
 const LONGEST: usize = 120;
 
 /// Marks a thread as waiting for a title. `kind` says from what it is made.
@@ -318,27 +318,18 @@ async fn run(
 ) -> Result<String, String> {
     let mut command = program::command(&account.program()?);
     account.prepare(&mut command);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
-    let mut child = command
-        .args(arguments)
-        .current_dir(folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A program that ended already says why in its output.
-        let _ = stdin.write_all(input.as_bytes()).await;
-    }
-    let output = tokio::time::timeout(LIMIT, child.wait_with_output())
+    process::own_group(&mut command);
+    command.args(arguments).current_dir(folder);
+    let limits = process::Limits {
+        time: LIMIT,
+        bytes: MOST_OUTPUT,
+    };
+    let output = process::run_whole(command, Some(input.as_bytes()), limits)
         .await
-        .map_err(|_| "The program did not answer in time.")?
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .ok_or("The program did not answer in time.")?;
     let shown = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.success() {
+    if output.code == Some(0) {
         return Ok(shown);
     }
     let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -362,7 +353,8 @@ async fn claude(
     folder: &Path,
 ) -> Result<Value, String> {
     let choice = models::choice(choice);
-    let mut settings = json!({ "disableAllHooks": true });
+    let mut settings = account.claude_settings(folder)?;
+    settings["disableAllHooks"] = json!(true);
     merge(&mut settings, &choice.settings);
     let mut arguments = words(&[
         "-p",
@@ -402,6 +394,15 @@ async fn claude(
     Ok(made)
 }
 
+/// A file that is only there while a text is made, also when nobody waits for that any more.
+struct Passing(PathBuf);
+
+impl Drop for Passing {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn codex(
     app: &App,
     account: &Account,
@@ -420,7 +421,12 @@ async fn codex(
     ]);
     // Other servers of the person could act on what is in the message, so they are turned off one
     // by one. When they cannot be listed there is no title.
-    let list = [off.clone(), words(&["mcp", "list", "--json"])].concat();
+    let list = [
+        account.codex_arguments(true),
+        off.clone(),
+        words(&["mcp", "list", "--json"]),
+    ]
+    .concat();
     let listed = run(account, &list, folder, "").await?;
     let servers: Vec<Value> = serde_json::from_str(&listed)
         .map_err(|_| "Codex could not list its MCP servers to turn them off for this request.")?;
@@ -430,28 +436,49 @@ async fn codex(
         .filter_map(|server| server["name"].as_str())
         .collect();
     let id = time::uuid();
-    let (rules, answer) = (
-        folder.join(format!("{id}.schema.json")),
-        folder.join(format!("{id}.answer.json")),
-    );
-    std::fs::write(&rules, schema.to_string()).map_err(|error| error.to_string())?;
+    let rules = Passing(folder.join(format!("{id}.schema.json")));
+    let answer = Passing(folder.join(format!("{id}.answer.json")));
+    std::fs::write(&rules.0, schema.to_string()).map_err(|error| error.to_string())?;
     let mut arguments = words(&["exec"]);
+    let table: Vec<_> = servers
+        .iter()
+        .map(|name| format!("{}={{enabled=false}}", json!(name)))
+        .collect();
+    let table = words(&["--config", &format!("mcp_servers={{{}}}", table.join(","))]);
+    // Where the account's own arguments send the text, such as another address or a profile.
+    let own = account.codex_arguments(false);
+    let own_table = own.iter().any(|word| {
+        word.split_once("mcp_servers")
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('='))
+    });
     if !servers.is_empty() {
-        let table: Vec<_> = servers
-            .iter()
-            .map(|name| format!("{}={{enabled=false}}", json!(name)))
-            .collect();
-        arguments.extend(words(&[
-            "--config",
-            &format!("mcp_servers={{{}}}", table.join(",")),
-        ]));
+        arguments.extend(table.clone());
     }
+    arguments.extend(own);
     arguments.extend(off);
+    if !servers.is_empty() && own_table {
+        arguments.extend(table);
+    }
     for name in servers.iter().filter(|name| !name.contains(['.', '='])) {
         arguments.extend(words(&[
             "--config",
             &format!("mcp_servers.{name}.enabled=false"),
         ]));
+    }
+    // `daybreak=true` of the person fails with models that do not have it. With strict rules, a
+    // Codex before 0.161 refuses the word itself.
+    let strict = arguments.iter().any(|word| word == "--strict-config");
+    let version = if strict {
+        let program = account.program()?;
+        let asking = super::providers::version(&program, account);
+        let asked = tokio::time::timeout(Duration::from_secs(10), asking).await;
+        asked.unwrap_or_default()
+    } else {
+        None
+    };
+    if !strict || version.is_some_and(|version| models::new_enough(Some(&version), Some("0.161.0")))
+    {
+        arguments.extend(words(&["--config", "daybreak=false"]));
     }
     let model = super::providers::codex_model_for(app, account, text(choice, "model"));
     let options = choice["options"].as_array().into_iter().flatten();
@@ -475,16 +502,13 @@ async fn codex(
         "--config",
         "features.hooks=false",
         "--output-schema",
-        &rules.to_string_lossy(),
+        &rules.0.to_string_lossy(),
         "--output-last-message",
-        &answer.to_string_lossy(),
+        &answer.0.to_string_lossy(),
         "-",
     ]));
     let ran = run(account, &arguments, folder, prompt).await;
-    let made = std::fs::read_to_string(&answer).unwrap_or_default();
-    for file in [&rules, &answer] {
-        let _ = std::fs::remove_file(file);
-    }
+    let made = std::fs::read_to_string(&answer.0).unwrap_or_default();
     ran?;
     serde_json::from_str(&made).map_err(|_| "Codex returned unexpected output.".into())
 }

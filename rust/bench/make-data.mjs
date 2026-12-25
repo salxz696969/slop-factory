@@ -1,27 +1,31 @@
 // Makes a large test database from a small one: 300 threads, and one thread of 400 turns.
 //   node make-data.mjs <data folder with statev2.sqlite> <new folder>
 // Give it a test data folder that has one finished Replay thread, not the one you work in.
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { backup, DatabaseSync } from "node:sqlite";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 const [source, target] = process.argv.slice(2);
-if (!source || !target || fs.existsSync(target)) {
+if (!source || !target || NodeFS.existsSync(target)) {
   console.error("Usage: node make-data.mjs <data folder> <folder that does not exist yet>");
   process.exit(1);
 }
-const data = path.join(target, "userdata");
-fs.mkdirSync(data, { recursive: true });
-const original = new DatabaseSync(path.join(source, "statev2.sqlite"), { readOnly: true });
-await backup(original, path.join(data, "statev2.sqlite"));
+const data = NodePath.join(target, "userdata");
+NodeFS.mkdirSync(data, { recursive: true });
+const original = new NodeSqlite.DatabaseSync(NodePath.join(source, "statev2.sqlite"), {
+  readOnly: true,
+});
+await NodeSqlite.backup(original, NodePath.join(data, "statev2.sqlite"));
 original.close();
-fs.cpSync(path.join(source, "secrets"), path.join(data, "secrets"), { recursive: true });
+NodeFS.cpSync(NodePath.join(source, "secrets"), NodePath.join(data, "secrets"), {
+  recursive: true,
+});
 for (const file of ["environment-id", "settings.json", "keybindings.json"]) {
-  if (fs.existsSync(path.join(source, file)))
-    fs.copyFileSync(path.join(source, file), path.join(data, file));
+  if (NodeFS.existsSync(NodePath.join(source, file)))
+    NodeFS.copyFileSync(NodePath.join(source, file), NodePath.join(data, file));
 }
 
-const db = new DatabaseSync(path.join(data, "statev2.sqlite"));
+const db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"));
 const P = "orchestration_v2_projection_";
 const template = db
   .prepare(
@@ -107,7 +111,11 @@ function addThread(thread, number, turns, title) {
         next.payload_json = JSON.stringify(mapStrings(JSON.parse(row.payload_json), rename));
       if (table === "threads") {
         next.title = title;
-        next.payload_json = JSON.stringify({ ...JSON.parse(next.payload_json), title });
+        const payload = { ...JSON.parse(next.payload_json), title };
+        // Every thread of "My laptop" has a folder of its own. Sharing one is a lot of extra work
+        // for the original, which looks at all threads of a folder when one of them is archived.
+        if (payload.worktreePath) payload.worktreePath += `-${number}`;
+        next.payload_json = JSON.stringify(payload);
       }
       insert(P + table, next);
     }

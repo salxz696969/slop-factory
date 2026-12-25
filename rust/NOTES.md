@@ -2,30 +2,34 @@
 
 ## Where things are
 
-| File             | What                                                                          |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `main.rs`        | Commands, start-up, sign-in. `modules()` lists every module in one place      |
-| `registry.rs`    | WebSocket methods, HTTP routes and shared state of the modules                |
-| `db.rs`          | `read` and `write`, each one transaction                                      |
-| `home.rs`        | The data folder: which are allowed, the lock, a new one, `import`             |
-| `settings.rs`    | Reads `settings.json`; `preferences.rs` changes it and shows it to the app    |
-| `shortcuts.rs`   | `keybindings.json`                                                            |
-| `clients.rs`     | Pairing links and signed-in devices                                           |
-| `activity.rs`    | The activity log and the idea box                                             |
-| `core/`          | Threads and agents, see below                                                 |
-| `config.rs`      | What the app gets when it opens (`subscribeServerConfig`)                     |
-| `rpc.rs`         | The WebSocket protocol, the thread list and thread streams                    |
-| `paths.rs`       | Reading paths from a client, links, and the files that are never shown        |
-| `assets/`        | Signed addresses for pictures, PDFs and pages; `media.rs` knows types         |
-| `attachments.rs` | Uploads, and copying them to a thread                                         |
-| `files.rs`       | Folders and files of a project; `workspaces.rs` knows which folders are known |
-| `search.rs`      | Finding files by name and by what is in them                                  |
-| `review.rs`      | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch   |
-| `previews.rs`    | The tabs of the in-app browser. The pages are in the window that shows them   |
-| `web.rs`         | The built web app, with `--web-dir`                                           |
-| `terminal/`      | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions           |
-| `time.rs`        | Times, random bytes and ids                                                   |
-| `schema.sql`     | The empty database of migration 179. Made from the TypeScript server          |
+| File                | What                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `main.rs`           | Commands, start-up, sign-in. `modules()` lists every module in one place                                        |
+| `registry.rs`       | WebSocket methods, HTTP routes and shared state of the modules                                                  |
+| `db.rs`             | `read` and `write`, each one transaction                                                                        |
+| `home.rs`           | The data folder: which are allowed, the lock, a new one, `import`                                               |
+| `settings.rs`       | Reads `settings.json`; `preferences.rs` changes it and shows it to the app                                      |
+| `shortcuts.rs`      | `keybindings.json`                                                                                              |
+| `clients.rs`        | Pairing links and signed-in devices                                                                             |
+| `activity.rs`       | The activity log and the idea box                                                                               |
+| `core/`             | Threads and agents, see below                                                                                   |
+| `config.rs`         | What the app gets when it opens (`subscribeServerConfig`)                                                       |
+| `rpc.rs`            | The WebSocket protocol, the thread list and thread streams                                                      |
+| `paths.rs`          | Reading paths from a client, links, and the files that are never shown                                          |
+| `assets/`           | Signed addresses for pictures, PDFs and pages; `media.rs` knows types                                           |
+| `attachments.rs`    | Uploads, and copying them to a thread                                                                           |
+| `files.rs`          | Folders and files of a project; `workspaces.rs` knows which folders are known                                   |
+| `search.rs`         | Finding files by name and by what is in them                                                                    |
+| `git_actions.rs`    | Commit, push, pull, and removing the folder of a worktree                                                       |
+| `removals.rs`       | Removals of worktrees, written down so that a start can go on with them                                         |
+| `reservations.rs`   | Who works in which folder, so that no agent starts while files go back                                          |
+| `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
+| `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
+| `previews.rs`       | The tabs of the in-app browser. The pages are in the window that shows them                                     |
+| `web.rs`            | The built web app, with `--web-dir`                                                                             |
+| `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
+| `time.rs`           | Times, random bytes and ids                                                                                     |
+| `schema.sql`        | The empty database of migration 179. Made from the TypeScript server; `home.rs` puts back blanks its lines lose |
 
 ## How to add a module
 
@@ -41,6 +45,9 @@ registry.method("projects.writeFile", "filesystem:write", |call| async move {
     }
     Ok(Ok(json!({ "relativePath": "a" }).to_string())) // JSON text
 });
+
+// The same for what changes something: it goes to its end when the window is closed meanwhile.
+registry.lasting("projects.mutate", "orchestration:operate", |call| async move { … });
 
 // A stream: send chunks, then return when it ends. `chunk` is false once the client is gone.
 registry.method("terminal.attach", "terminal:operate", |call| async move {
@@ -94,19 +101,29 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   a model for a title.
 - `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
   said before. `find.rs` is Ctrl+F in a thread.
+- `rewind.rs` goes back to an earlier point ("Edit from here"): the files first, then the records. Files go
+  back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
+- Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
+- A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
   `cmd.exe` would change special characters, and it ends a program with all its children.
 
 **Stand-ins.** `standins/claude.mjs` and `standins/codex.mjs` speak the protocols of the real programs
 as the recorded transcripts in `apps/server/testkit` show them. A word in the message chooses what
 they do: `tools`, `approve`, `question`, `todo`, `slow`, `error`, `limit`, `die`, `notitle`, or
-`stream 400 20` for 400 words, one every 20 ms. Put their full paths in `settings.json`, never only
+`stream 400 20` for 400 words, one every 20 ms. Only Claude: `removal` and `rule` for calls it holds back
+with full access. Only Codex: `network`, `propose` for a plan, `refuse` for a turn it does not take, `linger`
+for a command that goes on after a stop, and `deaf` for a message it never reads. Put their full paths in `settings.json`, never only
 the name: a login shell in the cloud finds the real `claude` first. `drive.mjs` holds the same
 conversations on either server and writes down the events, so `diff` shows what is not the same.
 
 **Settings that the app may change** are those with a default in `settings-defaults.json`, except the
 list `NOT_HERE` in `preferences.rs`. That file is `DEFAULT_SERVER_SETTINGS` of `packages/contracts`
 encoded as JSON; make it again after an update of the original.
+
+**`standins/check.mjs`** starts a server on a new folder and tries what the review found, all at once in
+about ten seconds: `node standins/check.mjs`, or with names of checks. Add one for every mistake that
+comes back only on a running server.
 
 ## Settings and configuration
 
@@ -130,6 +147,9 @@ outside the write transaction, call `attachments::claim(data_dir, thread_id, &at
 copies the uploads to the thread and gives back the attachments to store; an `Err` is text for the
 person. If storing then fails, call `attachments::release(&claimed.files)`. For an agent,
 `attachments::path_of(data_dir, &attachment)` is the file and `is_picture` says if it can be shown.
+
+The data folder is closed to other users of the computer. An import copies the text of terminals, holds the
+lock of the new folder and names the database last, so a folder that was cut short is never opened.
 
 ## Checkpoints, for the changes of a turn
 
@@ -155,4 +175,6 @@ console are not there. The tests run in it as well: `cargo test --no-run --targe
 x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
 Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
 the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
-that opens `CONIN$` and `CONOUT$` for `cmd.exe`.
+that opens `CONIN$` and `CONOUT$` for `cmd.exe`. A server that is killed in the very moment in which
+it starts a program can leave that program behind, suspended and doing nothing: `process-wrap` makes it
+suspended and only then puts it in the job that ends with the server.
