@@ -173,6 +173,7 @@ impl App {
         // Escape closes only the menu that is open over the page.
         let menu = egui::Popup::is_any_open(ui.ctx());
         let busy = menu
+            || self.update.open
             || self.machine.makes_link()
             || self.new_account.is_some()
             || self.idea.open

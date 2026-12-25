@@ -451,6 +451,7 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub upstream: crate::upstream::Upstream,
+    pub update: crate::update::Updates,
     pub palette: Palette,
     pub switcher: Option<crate::switcher::Switcher>,
     /// The threads as they were visited, the last one first.
@@ -593,6 +594,7 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             upstream: Default::default(),
+            update: Default::default(),
             palette: Palette::default(),
             switcher: None,
             recent: Vec::new(),
@@ -1503,6 +1505,7 @@ impl App {
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
                 self.palette = Palette::default();
                 self.switcher = None;
+                self.update.open = false;
                 self.file_picker = Default::default();
                 self.stored.floating.aside = true;
             }
@@ -1663,6 +1666,7 @@ impl App {
         self.idea_window(ui);
         self.enlarged_picture(ui);
         self.ask_question(ui);
+        self.update_window(ui);
         self.rewind_window(ui);
         crate::copied::show(ui);
         self.follow_thread_links(ui.ctx());

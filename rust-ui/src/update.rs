@@ -1,0 +1,669 @@
+//! A newer release of this program: finding it on GitHub, downloading it and changing to it.
+//!
+//! Windows does not let a program that runs be written over, but it may get another name. So the windows close as
+//! always, which ends the agents and writes everything down. Then this program, without a window, puts the new one
+//! in its place, starts it and waits until it is connected. If that does not happen, the old one opens again.
+
+use crate::app::App;
+use crate::clock;
+use crate::composer::{button, take_shortcut};
+use crate::model::Status;
+use crate::theme::{self, MUTED, PRIMARY, TEXT, sm, tint, xs};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportCommand, ViewportId, pos2, vec2};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The number of this release, which `build.rs` names.
+pub const RELEASE: &str = env!("SLOP_FACTORY_RELEASE");
+
+const LIST: &str = "https://api.github.com/repos/salxz696969/slop-factory/releases?per_page=20";
+/// Only files from here are started.
+const FILES: &str = "https://github.com/salxz696969/slop-factory/releases/download/";
+/// Names another list, to try an update before there is a release.
+const TRIAL: &str = "SLOP_FACTORY_RELEASES";
+
+/// The names beside the program: what was downloaded, and the version before this one.
+const NEXT: &str = "slop-factory.download";
+const BEFORE: &str = "slop-factory-before.exe";
+/// A file in the folder of the window while a program that was just started has not connected yet.
+const NOTE: &str = "updating";
+
+const EVERY: i64 = 6 * 3_600_000;
+const AFTER_FAILURE: i64 = 10 * 60_000;
+/// So long no thread may work, because one that ends can start the next.
+const CALM: i64 = 3_000;
+const LONGEST_LOOK: Duration = Duration::from_secs(30);
+const LONGEST_LOAD: Duration = Duration::from_secs(30 * 60);
+const LONGEST_START: Duration = Duration::from_secs(90);
+
+/// Set when the windows close for an update, and read once they are gone.
+static CHANGES: Mutex<bool> = Mutex::new(false);
+
+#[derive(Clone, Debug, PartialEq)]
+struct Offer {
+    number: u32,
+    address: String,
+    sha: String,
+    size: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Stage {
+    #[default]
+    Rest,
+    /// So many bytes are here.
+    Loading(u64),
+    Ready,
+}
+
+#[derive(Clone, Default)]
+struct State {
+    /// The server runs in this program, so it can be changed.
+    able: bool,
+    offer: Option<Offer>,
+    stage: Stage,
+    /// The person wants the update, and does not only look at it.
+    wanted: bool,
+    /// Threads that work are stopped for it.
+    force: bool,
+    closing: bool,
+    looking: bool,
+    /// When to look again.
+    next_look: i64,
+    said: Option<String>,
+}
+
+/// What all windows know of the update, and whether this one shows it.
+#[derive(Default)]
+pub struct Updates {
+    shared: Arc<Mutex<State>>,
+    pub open: bool,
+    /// Since when no thread works.
+    calm: Option<i64>,
+    told: bool,
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Updates {
+    /// The same for another window.
+    pub fn share(&self) -> Self {
+        Updates { shared: self.shared.clone(), ..Updates::default() }
+    }
+
+    /// All windows close now, and none takes the place of the first one.
+    pub fn is_closing(&self) -> bool {
+        lock(&self.shared).closing
+    }
+
+    pub fn is_able(&self) -> bool {
+        lock(&self.shared).able
+    }
+
+    fn state(&self) -> State {
+        lock(&self.shared).clone()
+    }
+}
+
+fn can_update() -> bool {
+    cfg!(all(windows, not(debug_assertions))) || std::env::var_os(TRIAL).is_some()
+}
+
+fn agent(limit: Duration) -> ureq::Agent {
+    let config = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10)));
+    config.timeout_global(Some(limit)).max_idle_connections(0).build().into()
+}
+
+/// The newest release after this number that has a program with a known hash.
+fn newest(list: &Value, own: u32, files: &str) -> Option<Offer> {
+    let offer = |release: &Value| {
+        let number: u32 = release["tag_name"].as_str()?.strip_prefix("rust-v")?.parse().ok()?;
+        let file = release["assets"].as_array()?.iter().find(|file| file["name"] == "slop-factory.exe")?;
+        let address = file["browser_download_url"].as_str()?.to_owned();
+        let sha = file["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
+        let fits = number > own && address.starts_with(files) && sha.len() == 64;
+        fits.then_some(Offer { number, address, sha, size: file["size"].as_u64()? })
+    };
+    let releases = list.as_array()?.iter().filter(|it| it["draft"] != true && it["prerelease"] != true);
+    releases.filter_map(offer).max_by_key(|offer| offer.number)
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hash_of(file: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(file)?, &mut hash)?;
+    Ok(hex(hash))
+}
+
+fn look() -> Result<Option<Offer>, String> {
+    let trial = std::env::var(TRIAL).ok();
+    let (list, files) = trial.as_deref().map_or((LIST, FILES), |list| (list, ""));
+    let answer = agent(LONGEST_LOOK).get(list).call();
+    let text = answer.and_then(|mut answer| answer.body_mut().with_config().limit(4 << 20).read_to_string());
+    let text = text.map_err(|error| format!("GitHub did not answer: {error}"))?;
+    let list: Value = serde_json::from_str(&text).map_err(|_| "The list of releases could not be read.")?;
+    let Some(offer) = newest(&list, RELEASE.parse().unwrap_or(u32::MAX), files) else { return Ok(None) };
+    // Without a new number in `build.rs` the newest program would offer itself again and again.
+    let own = std::env::current_exe().and_then(|own| hash_of(&own));
+    Ok(Some(offer).filter(|offer| own.is_ok_and(|own| own != offer.sha)))
+}
+
+/// Downloads the program. What is not exactly the file of the release does not stay.
+fn load(offer: &Offer, to: &Path, tell: impl Fn(u64)) -> Result<(), String> {
+    let unsaved = |error: io::Error| format!("The new version could not be saved: {error}");
+    let answer = agent(LONGEST_LOAD).get(&offer.address).call();
+    let mut answer = answer.map_err(|error| format!("The download did not begin: {error}"))?;
+    let mut from = answer.body_mut().as_reader();
+    let mut file = File::create(to).map_err(unsaved)?;
+    let (mut hash, mut done, mut part) = (Sha256::new(), 0, vec![0; 1 << 16]);
+    while done <= offer.size {
+        let count = from.read(&mut part).map_err(|error| format!("The download stopped: {error}"))?;
+        if count == 0 {
+            break;
+        }
+        done += count as u64;
+        hash.update(&part[..count]);
+        file.write_all(&part[..count]).map_err(unsaved)?;
+        tell(done);
+    }
+    file.sync_all().map_err(unsaved)?;
+    drop(file);
+    if done == offer.size && hex(hash) == offer.sha {
+        return Ok(());
+    }
+    let _ = fs::remove_file(to);
+    Err("What arrived is not the file of the release, so it was deleted. Try it again.".into())
+}
+
+/// A scanner for viruses can hold a file for a moment.
+fn patiently(mut run: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 0..20 {
+        if run().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    run()
+}
+
+/// Keeps the threads as they are before the new version sees them, in the place of the copy of the last update.
+fn back_up(data: &Path) -> io::Result<()> {
+    let above = data.parent().ok_or_else(|| io::Error::other("the data has no folder around it"))?;
+    let (fresh, kept) = (above.join("before-update.new"), above.join("before-update"));
+    let _ = fs::remove_dir_all(&fresh);
+    fs::create_dir_all(&fresh)?;
+    for name in ["statev2.sqlite", "statev2.sqlite-wal", "statev2.sqlite-shm", "settings.json"] {
+        if data.join(name).exists() {
+            fs::copy(data.join(name), fresh.join(name))?;
+        }
+    }
+    if kept.exists() {
+        patiently(|| fs::remove_dir_all(&kept))?;
+    }
+    patiently(|| fs::rename(&fresh, &kept))
+}
+
+/// Waits until the program that was started takes the note away. One that ends well was closed by the person.
+fn comes_up(mut child: Child, note: &Path, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    while note.exists() {
+        if let Ok(Some(status)) = child.try_wait() {
+            return status.success();
+        }
+        if Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
+}
+
+/// Puts the new program in the place of this one and starts it. When this fails, the old one is in its place again.
+fn change(own: &Path, note: &Path, limit: Duration, start: impl Fn(&Path) -> io::Result<Child>) -> io::Result<()> {
+    let (next, before) = (own.with_file_name(NEXT), own.with_file_name(BEFORE));
+    patiently(|| fs::rename(own, &before))?;
+    let started = patiently(|| fs::rename(&next, own)).and_then(|()| fs::write(note, "new")).and_then(|()| start(own));
+    let problem = match started {
+        Ok(child) if comes_up(child, note, limit) => return Ok(()),
+        Ok(_) => io::Error::other("The new version did not open."),
+        Err(error) => error,
+    };
+    patiently(|| fs::rename(&before, own))?;
+    Err(problem)
+}
+
+/// Changes the program, if the windows were closed for that. The windows and the server must be gone.
+pub fn finish(data: &Path, state: &Path) {
+    if !std::mem::take(&mut *lock(&CHANGES)) {
+        return;
+    }
+    let Ok(own) = std::env::current_exe() else { return };
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let start = |program: &Path| Command::new(program).args(&arguments).spawn();
+    let note = state.join(NOTE);
+    if let Err(problem) = back_up(data).and_then(|()| change(&own, &note, LONGEST_START, start)) {
+        let _ = fs::write(&note, format!("old\n{problem}"));
+        let _ = start(&own).or_else(|_| start(&own.with_file_name(BEFORE)));
+    }
+}
+
+/// How the update went, once after it. Taking the note away tells the program before this one that it can end.
+fn outcome(state: &Path) -> Option<String> {
+    let text = fs::read_to_string(state.join(NOTE)).ok()?;
+    let _ = fs::remove_file(state.join(NOTE));
+    Some(match text.strip_prefix("old") {
+        Some(problem) => {
+            format!("The update did not work, so this is the version from before. {}", problem.trim())
+        }
+        None => format!("Slop Factory was updated to version {RELEASE}."),
+    })
+}
+
+fn threads(count: usize) -> String {
+    if count == 1 { "1 thread is working".to_owned() } else { format!("{count} threads are working") }
+}
+
+impl App {
+    /// The threads that closing the program would cut off.
+    fn working_threads(&self) -> usize {
+        let threads = self.shell.threads.values().filter(|thread| thread.deleted_at.is_none());
+        let threads = threads.filter(|it| it.lineage.relationship_to_parent.as_deref() != Some("subagent"));
+        threads.filter(|thread| thread.is_running() || thread.status() == Status::Waiting).count()
+    }
+
+    /// Looks for a release now and then, and closes all windows once one is there and wanted. Only for the first
+    /// window, also while it is minimized.
+    pub fn follow_update(&mut self) {
+        if self.inside.is_none() || !self.connected {
+            return;
+        }
+        if !std::mem::replace(&mut self.update.told, true)
+            && let Some(words) = outcome(&self.stored.folder)
+        {
+            self.say(words);
+        }
+        if !can_update() {
+            return;
+        }
+        let now = clock::now();
+        let state = self.update.state();
+        if !state.able {
+            lock(&self.update.shared).able = true;
+        }
+        if now >= state.next_look && !state.looking {
+            self.look_for_update(false);
+        }
+        if state.closing {
+            self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            return;
+        }
+        if state.stage != Stage::Ready || !state.wanted {
+            self.update.calm = None;
+            return;
+        }
+        if self.is_time_to_update(now, state.force) {
+            lock(&self.update.shared).closing = true;
+            *lock(&CHANGES) = true;
+            self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(500));
+    }
+
+    fn is_time_to_update(&mut self, now: i64, force: bool) -> bool {
+        if !self.shell.loaded || self.working_threads() > 0 {
+            self.update.calm = None;
+            return force;
+        }
+        let since = *self.update.calm.get_or_insert(now);
+        force || now - since >= CALM
+    }
+
+    /// `asked` when the person wants to know, so that they hear also that there is nothing.
+    fn look_for_update(&self, asked: bool) {
+        let (shared, ctx) = (self.update.shared.clone(), self.ctx.clone());
+        {
+            let mut state = lock(&shared);
+            (state.looking, state.next_look) = (true, clock::now() + EVERY);
+            if asked {
+                state.said = None;
+            }
+        }
+        std::thread::spawn(move || {
+            let found = look();
+            let mut state = lock(&shared);
+            state.looking = false;
+            let words = match found {
+                Ok(offer) => {
+                    let words = offer.is_none().then(|| "This is the newest version.".to_owned());
+                    if state.stage == Stage::Rest {
+                        state.offer = offer;
+                    }
+                    words
+                }
+                Err(problem) => {
+                    state.next_look = clock::now() + AFTER_FAILURE;
+                    Some(problem)
+                }
+            };
+            if asked {
+                state.said = words;
+            }
+            drop(state);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        });
+    }
+
+    fn begin_update(&self, force: bool) {
+        let (shared, ctx) = (self.update.shared.clone(), self.ctx.clone());
+        let mut state = lock(&shared);
+        let Some(offer) = state.offer.clone() else { return };
+        (state.wanted, state.force, state.said) = (true, force, None);
+        let loads = state.stage == Stage::Rest;
+        if loads {
+            state.stage = Stage::Loading(0);
+        }
+        drop(state);
+        ctx.request_repaint_of(ViewportId::ROOT);
+        if !loads {
+            return;
+        }
+        std::thread::spawn(move || {
+            let own = std::env::current_exe().map_err(|error| error.to_string());
+            let loaded = own.and_then(|own| {
+                load(&offer, &own.with_file_name(NEXT), |done| lock(&shared).stage = Stage::Loading(done))
+            });
+            let mut state = lock(&shared);
+            match loaded {
+                Ok(()) => state.stage = Stage::Ready,
+                Err(problem) => (state.stage, state.wanted, state.said) = (Stage::Rest, false, Some(problem)),
+            }
+            drop(state);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        });
+    }
+
+    /// From the list of commands: shows the new version, or looks for one.
+    pub fn open_update(&mut self) {
+        if self.update.state().offer.is_some() {
+            self.update.open = true;
+        } else {
+            self.open_sheet(crate::pages::Sheet::Settings);
+            self.look_for_update(true);
+        }
+    }
+
+    /// The button at the foot of the thread list, once there is a new version.
+    pub fn update_button(&mut self, ui: &Ui, left: f32, top: f32) {
+        let state = self.update.state();
+        let Some(offer) = state.offer.filter(|_| state.able) else { return };
+        let words = match state.stage {
+            _ if !state.wanted => "Update".to_owned(),
+            Stage::Loading(done) => format!("{}%", done * 100 / offer.size.max(1)),
+            _ => "Waiting".to_owned(),
+        };
+        if state.wanted {
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+        let words = xs(TEXT).weight(500.0).lay(ui.painter(), &words, 80.0);
+        let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 16.0, 24.0));
+        let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
+        theme::fill(ui.painter(), rect, 8.0, if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY });
+        ui.painter().galley(rect.center() - words.size() / 2.0, words, TEXT);
+        crate::keyboard::ring(ui.painter(), &response, 8.0);
+        let about = format!("Slop Factory {} is out", offer.number);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+            self.update.open = true;
+        }
+    }
+
+    /// The card on the settings. Gives where it ends.
+    pub fn update_line(&mut self, ui: &Ui, left: f32, width: f32, top: f32) -> f32 {
+        let state = self.update.state();
+        let painter = ui.painter();
+        let place = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
+        let frame = painter.add(egui::Shape::Noop);
+        sm(TEXT).weight(500.0).at(painter, pos2(left + 17.0, top + 12.0), &format!("Slop Factory {RELEASE}"));
+        let words = match (&state.offer, state.said) {
+            _ if state.looking => "Looking for a new version…".to_owned(),
+            (_, Some(said)) => said,
+            (Some(offer), None) => format!("Version {} is out.", offer.number),
+            (None, None) => "New versions come from GitHub, and are looked for by themselves.".to_owned(),
+        };
+        let words = xs(MUTED).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
+        let bottom = top + 48.0 + words.size().y;
+        painter.galley(pos2(left + 17.0, top + 35.0), words, MUTED);
+        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::PANEL));
+        let rect = Rect::from_min_size(pos2(left + width - 90.0, (top + bottom) / 2.0 - 14.0), vec2(74.0, 28.0));
+        if state.offer.is_some() {
+            if button(ui, rect, "Update", "update the app", true).clicked() {
+                self.update.open = true;
+            }
+        } else if button(ui, rect, "Check", "look for a new version", false).clicked() && !state.looking {
+            self.look_for_update(true);
+        }
+        bottom
+    }
+
+    /// Says what the update does, and how far it is.
+    pub fn update_window(&mut self, ui: &mut Ui) {
+        if !self.update.open {
+            return;
+        }
+        let state = self.update.state();
+        let Some(offer) = state.offer else {
+            self.update.open = false;
+            return;
+        };
+        let working = self.working_threads();
+        let mut about = match state.stage {
+            _ if state.closing => "Closing…".to_owned(),
+            Stage::Loading(done) if state.wanted => {
+                format!("Downloading: {} of {} MB.", done / 1_000_000, offer.size / 1_000_000)
+            }
+            Stage::Ready if state.wanted => "The new version is downloaded.".to_owned(),
+            _ => "The app downloads the new version, closes, and opens again with the same windows. Your threads are \
+                  backed up first. Terminals and what runs in them are closed."
+                .to_owned(),
+        };
+        if working > 0 && !state.closing && !(state.wanted && state.force) {
+            about += &format!("\n\n{}. ", threads(working));
+            about += if state.wanted {
+                "The app closes by itself once nothing works any more."
+            } else {
+                "If you update now, that work stops, and most of it goes on by itself in the new version."
+            };
+        }
+        if let Some(said) = &state.said {
+            about += &format!("\n\n{said}");
+        }
+        // From the right. The first one is blue.
+        let buttons: &[&str] = match (state.wanted, working > 0) {
+            _ if state.closing => &[],
+            (false, false) => &["Update", "Later"],
+            (false, true) => &["When they finish", "Update now", "Later"],
+            (true, true) if !state.force => &["Hide", "Update now", "Stop"],
+            (true, _) => &["Hide", "Stop"],
+        };
+        let mut pressed = None;
+        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
+            pressed = Some("Later");
+        }
+        let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(theme::PANEL, 16));
+        let wide = crate::room::width(ui.ctx(), 512.0);
+        modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+            let painter = ui.painter().clone();
+            let title = format!("Update to Slop Factory {}", offer.number);
+            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
+            let about = sm(MUTED).wrap(&painter, &about, wide - 48.0);
+            let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
+            let after = rect.top() + 32.0 + title.size().y;
+            painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
+            painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);
+            let mut right = rect.right() - 24.0;
+            for (place, name) in buttons.iter().enumerate() {
+                let words = sm(TEXT).weight(500.0).lay(&painter, name, 200.0);
+                let size = vec2(words.size().x + 24.0, 32.0);
+                let place_of = Rect::from_min_size(pos2(right - size.x, rect.bottom() - 52.0), size);
+                let response = button(ui, place_of, name, name, place == 0);
+                if place == 0 {
+                    crate::keyboard::begin_at(ui, &response);
+                }
+                if response.clicked() {
+                    pressed = Some(*name);
+                }
+                right -= size.x + 8.0;
+            }
+        });
+        if state.wanted {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        match pressed {
+            Some("Update" | "When they finish") => self.begin_update(false),
+            Some("Update now") => self.begin_update(true),
+            Some("Stop") => lock(&self.update.shared).wanted = false,
+            Some(_) => self.update.open = false,
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("slop-factory-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn only_a_newer_release_of_this_program_is_offered() {
+        let release = |tag: &str, address: &str| {
+            json!({ "tag_name": tag, "draft": false, "prerelease": false, "assets": [{
+                "name": "slop-factory.exe", "size": 5, "digest": format!("sha256:{}", "A".repeat(64)),
+                "browser_download_url": format!("{address}{tag}/slop-factory.exe"),
+            }] })
+        };
+        let mut trial = release("rust-v12", FILES);
+        trial["prerelease"] = true.into();
+        let mut unknown = release("rust-v13", FILES);
+        unknown["assets"][0]["digest"] = Value::Null;
+        let list = json!([
+            release("rust-v3", FILES), release("rust-v10", FILES), release("electron-v50", FILES), trial, unknown,
+            release("rust-v11", "https://example.com/"),
+        ]);
+        let offer = newest(&list, 2, FILES).unwrap();
+        assert_eq!((offer.number, offer.size, offer.sha), (10, 5, "a".repeat(64)));
+        assert_eq!(newest(&list, 10, FILES), None);
+        assert_eq!(newest(&json!({ "message": "rate limit" }), 2, FILES), None);
+    }
+
+    #[test]
+    fn a_download_stays_only_when_it_is_the_file_of_the_release() {
+        let folder = folder("download");
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/slop-factory.exe", door.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in door.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello");
+            }
+        });
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".to_owned();
+        let good = Offer { number: 3, address, sha, size: 5 };
+        let file = folder.join(NEXT);
+        assert_eq!(load(&good, &file, |_| {}), Ok(()));
+        assert_eq!((fs::read(&file).unwrap(), hash_of(&file).unwrap()), (b"hello".to_vec(), good.sha.clone()));
+        assert!(load(&Offer { sha: "0".repeat(64), ..good }, &file, |_| {}).is_err());
+        assert!(!file.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_open_gives_its_place_back() {
+        let folder = folder("change");
+        let (own, note) = (folder.join("slop-factory.exe"), folder.join(NOTE));
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        let run = |script: String| move |_: &Path| Command::new("sh").args(["-c", &script]).spawn();
+        let limit = Duration::from_millis(600);
+        let opens = format!("sleep 0.2; rm '{}'; sleep 5", note.display());
+        for (script, works) in [("exit 1".to_owned(), false), ("exec sleep 30".to_owned(), false), (opens, true)] {
+            fs::write(&own, "old").unwrap();
+            fs::write(folder.join(NEXT), "new").unwrap();
+            assert_eq!(change(&own, &note, limit, run(script)).is_ok(), works);
+            assert_eq!(read("slop-factory.exe"), if works { "new" } else { "old" });
+        }
+        assert_eq!(read(BEFORE), "old");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_threads_are_kept_and_the_note_is_said_once() {
+        let folder = folder("backup");
+        let data = folder.join("userdata");
+        fs::create_dir_all(&data).unwrap();
+        for text in ["one", "two"] {
+            fs::write(data.join("statev2.sqlite"), text).unwrap();
+            back_up(&data).unwrap();
+            assert_eq!(fs::read_to_string(folder.join("before-update/statev2.sqlite")).unwrap(), text);
+        }
+        fs::write(folder.join(NOTE), "old\nNo room.").unwrap();
+        assert!(outcome(&folder).unwrap().ends_with("from before. No room."));
+        assert_eq!(outcome(&folder), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_update_waits_for_threads_unless_it_is_forced() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let work = |app: &mut App, status: &str| {
+            let thread = app.shell.threads.get_mut("b").unwrap();
+            (thread.latest_run_id, thread.status) = (Some("r".into()), status.into());
+        };
+        work(&mut app, "running");
+        assert_eq!((app.is_time_to_update(0, false), app.is_time_to_update(0, true)), (false, true));
+        work(&mut app, "completed");
+        assert!(!app.is_time_to_update(10_000, false));
+        // A message that waited starts the next run.
+        work(&mut app, "running");
+        assert!(!app.is_time_to_update(12_000, false));
+        work(&mut app, "completed");
+        assert!(!app.is_time_to_update(20_000, false) && app.is_time_to_update(20_000 + CALM, false));
+
+        // Every state of the window can be drawn.
+        let offer = Offer { number: 9, address: String::new(), sha: String::new(), size: 40_000_000 };
+        for stage in [Stage::Rest, Stage::Loading(20_000_000), Stage::Ready] {
+            for wanted in [false, true] {
+                let state = State { able: true, offer: Some(offer.clone()), stage, wanted, ..State::default() };
+                *lock(&app.update.shared) = state;
+                app.update.open = true;
+                let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0));
+                let input = egui::RawInput { screen_rect: Some(area), ..Default::default() };
+                app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+                assert!(app.update.open && app.notice.is_none());
+            }
+        }
+    }
+}

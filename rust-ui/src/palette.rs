@@ -40,6 +40,7 @@ enum Run {
     Delete,
     Regenerate,
     Sheet(Sheet),
+    Update,
     Idea,
     Project(String),
     Thread(String),
@@ -247,6 +248,10 @@ impl App {
         add(icons::ACTIVITY, "Open activity and ideas", "", words, Run::Sheet(Sheet::Activity));
         let words = "upstream release review rewrite rust queue news";
         add(icons::DOWNLOAD, "Open T3 Code updates", "", words, Run::Sheet(Sheet::Upstream));
+        if self.update.is_able() {
+            let words = "new version release check download upgrade restart";
+            add(icons::DOWNLOAD, "Update Slop Factory", "", words, Run::Update);
+        }
         add(icons::LIGHTBULB, "Write down an idea", "", "idea note suggest feature wish", Run::Idea);
         let name = if self.has_tips() { "Turn tips off" } else { "Turn tips on" };
         let words = "tip hint suggest shortcut recommend line above message box show hide";
@@ -772,6 +777,7 @@ impl App {
                 self.command("The title was not made again", command);
             }
             Run::Sheet(sheet) => self.open_sheet(sheet),
+            Run::Update => self.open_update(),
             Run::Idea => {
                 self.log_command("idea.write", None);
                 self.open_idea_box();

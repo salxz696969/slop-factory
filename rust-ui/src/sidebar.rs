@@ -157,6 +157,11 @@ impl App {
         let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
         ui.painter().circle_filled(pos2(33.0, foot + 15.0), 3.0, tint(theme::PRIMARY, news));
 
+        // The words for taking something back need this place for some seconds.
+        if self.undo.list(self.now).is_empty() {
+            self.update_button(ui, 84.0, foot + 12.0);
+        }
+
         let mut end = area.right() - 9.0;
         if self.pressure_warning(ui, end, foot + 10.0) {
             end -= 32.0;

@@ -102,6 +102,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages                |
 | `covers.rs`        | Finds what is drawn over a page, for the holes in it                                  |
 | `addresses.rs`     | What is typed in the address field: an address or words to search for                 |
+| `update.rs`        | A newer release: finding, downloading and changing to it, and going back if it fails  |
 | `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`                     |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`          |
 
@@ -298,6 +299,23 @@ on `main`. Only a client with `access:write` may ask, and only the first window 
 
 The tests use a bare repo and a small web server. To try the window, map the address of the repo to a bare one with `insteadOf` in the
 `.gitconfig` of the clean room, and put a made-up `review.json` in the folder `upstream`.
+
+## Updates of this app
+
+`update.rs` looks at the releases of this repo every six hours. A newer `rust-v<number>` shows "Update" at the foot of the
+thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
+
+- **With each release raise `RELEASE` in `build.rs`** and give the tag `rust-v` with the same number. The file must be called
+  `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.
+- **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version
+  (`rust/src/core/recovery.rs`).
+- **The program changes itself once its windows are gone:** it copies the threads to `before-update` beside the data, gives itself
+  the name `slop-factory-before.exe`, puts the download in its place and starts it. The new program takes the file `updating`
+  in the folder of the window away when it is connected. If that takes more than 90 seconds, or it ends with an error, the old
+  one opens again. The threads are not put back by itself, because work may have gone on in them.
+- **Trying it without a release:** set `SLOP_FACTORY_RELEASES` to the address of a list like that of GitHub. Without it only
+  files of this repo are taken. Programs that are not for Windows or not built for release never look.
+- To try on real Windows: a minimized window, two windows, and a page of the browser that is open.
 
 ## Speed and memory
 

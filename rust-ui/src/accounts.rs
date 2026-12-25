@@ -98,6 +98,8 @@ impl App {
             let left = area.center().x - width / 2.0;
             let bottom = self.priority_card(ui, left, width, bottom + 32.0);
             let bottom = self.machine_page(ui, left, width, bottom + 32.0);
+            let bottom =
+                if self.update.is_able() { self.update_line(ui, left, width, bottom + 32.0) } else { bottom };
             let bottom = self.upstream_line(ui, left, width, bottom + 32.0);
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
