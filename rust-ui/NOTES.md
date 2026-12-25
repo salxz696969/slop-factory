@@ -72,6 +72,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                            |
 | `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong |
 | `browser_view.rs`  | What is around a page: address field, menu, start page, finding words       |
+| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages      |
 | `covers.rs`        | Finds what is drawn over a page, for the holes in it                        |
 | `addresses.rs`     | What is typed in the address field: an address or words to search for       |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe` |
@@ -225,8 +226,23 @@ Each tab is a real page of WebView2 in a child window above the picture that egu
   only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
 - Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
 
+- **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
+  `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
+  the window that has the page (`page_host.rs`), which passes each step to WebView2 as a command of the protocol for
+  developers. No port is open for it. An agent waits while the person has the keyboard in that page. It is offered these
+  tools when a window is open as it starts and "Agent browser access" is on, which is the usual setting.
+- With `--server` and the TypeScript server, agents have the browser of that server, and its pages do not show here.
+
+Tried: tests with stand-in pages; the window on Linux with them, at 100 and 120 percent; an agent's key through a real
+server and window to such a page; `page.js` in Chromium (`rust/bench/check-page-script.mjs`); and in Wine the program
+finds its window, starts Microsoft's loader and says that WebView2 is missing. **Never tried: a real WebView2.**
+
 Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
-elements, and no agents. Agents cannot use this browser yet: see `tauri/NOTES.md`, "Agents", for what that needs.
+elements. Agents cannot upload files, answer dialogs of a page, resize or record. While the window is minimized, pictures
+of a page can fail. The tabs of a new thread that was never sent are gone when another thread is opened.
+
+What the first page adds to the memory could not be measured here. In the program itself it is the loader and the library of
+WebView2; the large part are the processes `msedgewebview2.exe`, as in the Tauri version. Write the number here.
 
 ### The browser on the laptop
 
@@ -242,7 +258,9 @@ elements, and no agents. Agents cannot use this browser yet: see `tauri/NOTES.md
    with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
 7. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
 8. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
-9. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
+9. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
+   what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
+10. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
 
 ## Next
 

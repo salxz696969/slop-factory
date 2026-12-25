@@ -119,7 +119,7 @@ Missing parts make a program look lighter than it is, so this list is complete a
 - Pull requests: the panel, the list, comments, checks, making one, starting a thread from one.
 - Moving a thread to another folder or making a project from it, groups and tags. A fork or side chat works, but its agent reads what was said before as text instead of taking over the conversation, which costs some more tokens.
 - "Edit from here" works, but the agent then reads what was said before as text, as after a fork. Files go back only in a thread with a worktree of its own, as in the original.
-- Tools of this app for the agents: starting other threads and looking at the browser. The two that read projects work. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
+- Tools of this app for the agents: starting other threads, and with the browser uploading, answering dialogs, resizing and recording. The two that read projects work, and the browser itself while a window of `rust-ui` is open. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
 - Helper agents shown apart, and stopping one of them.
 - Suggested next messages, summarizing a long conversation by itself, "Account priority", usage limits, and waiting for a limit to end.
 - Signing in and out of an account, installing or updating an agent, `/feedback`.
