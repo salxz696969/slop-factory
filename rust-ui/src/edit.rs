@@ -76,6 +76,10 @@ impl Edit {
         Edit { text, saved, windows_lines, saving: None, replace: false, sent: Vec::new(), drawn: None }
     }
 
+    pub fn contents(&self) -> String {
+        self.on_disk(&self.text)
+    }
+
     pub fn unsaved(&self) -> Unsaved {
         let Edit { text, saved, windows_lines, .. } = self;
         Unsaved { text: text.clone(), saved: saved.clone(), windows_lines: *windows_lines }
@@ -193,6 +197,14 @@ impl App {
         for place in unused {
             self.edits.remove(&place);
         }
+        // Laid out, a file takes a hundred times the memory of its text, so only the one on the screen is.
+        let shown = match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::File(path)) => place_of(&self.view_folder(), path),
+            _ => String::new(),
+        };
+        for (_, edit) in self.edits.iter_mut().filter(|(place, _)| **place != shown) {
+            edit.drawn = None;
+        }
     }
 
     /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.
@@ -214,12 +226,13 @@ impl App {
         let lines = edit.text.matches('\n').count() + 1;
         let side = lines.to_string().len().max(2) as f32 * 7.8 + 28.0;
         let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
-        let id = ui.scope_id().with(("edit", path));
+        // What can be undone belongs to the file of this folder, not to all of this name.
+        let id = ui.scope_id().with(("edit", &file));
         if ui.memory(|memory| memory.has_focus(id)) {
             wanted |= ui.input_mut(|input| take_shortcut(input, Modifiers::COMMAND, Key::S));
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        let mut scroll = egui::ScrollArea::both().id_salt(("edit", path)).auto_shrink(false);
+        let mut scroll = egui::ScrollArea::both().id_salt(("edit", &file)).auto_shrink(false);
         if let Some((_, line)) = self.viewers.goto.take_if(|(file, _)| file == path) {
             scroll = scroll.vertical_scroll_offset(crate::viewers::offset_of(line, LINE, body.height()));
         }

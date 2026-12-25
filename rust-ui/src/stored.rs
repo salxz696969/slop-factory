@@ -1,7 +1,7 @@
 //! What the window remembers between two starts. The web app keeps the same in the browser.
 
 use crate::attach::Kept;
-use crate::drafts::Editing;
+use crate::drafts::{Answers, Editing};
 use crate::edit::Unsaved;
 use crate::viewers::View;
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,10 @@ pub struct Stored {
     pub records: BTreeMap<String, Value>,
     /// The waiting message that is changed in the box of a thread.
     pub editing: BTreeMap<String, Editing>,
+    /// What was picked for the questions of an agent, by `answer_key`.
+    pub answers: BTreeMap<String, Answers>,
+    /// Files of earlier messages that are still to come back, by draft.
+    pub restoring: BTreeMap<String, Vec<Value>>,
     /// An idea that was typed and not saved.
     pub idea: String,
     /// The files of drafts.

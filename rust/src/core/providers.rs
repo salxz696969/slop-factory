@@ -2,6 +2,7 @@
 //! models they offer. The other agents of the original are not here, so they are not listed.
 
 use super::accounts::{self, Account};
+use super::limits;
 use super::models;
 use super::program::{self, Output, Program};
 use super::runs::text;
@@ -12,8 +13,9 @@ use crate::db::Failure;
 use crate::registry::Registry;
 use crate::time;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Made from what the original server says.
@@ -27,14 +29,98 @@ pub fn capabilities(driver: &str) -> Value {
 #[derive(Default)]
 pub struct Providers {
     seen: Mutex<Vec<Value>>,
+    /// The model of Claude that has a limit of its own, by account.
+    own_models: Mutex<HashMap<String, String>>,
 }
 
 impl Providers {
+    fn seen(&self) -> MutexGuard<'_, Vec<Value>> {
+        self.seen.lock().unwrap_or_else(|held| held.into_inner())
+    }
+
     fn list(&self) -> Vec<Value> {
-        self.seen
+        self.seen().clone()
+    }
+
+    /// What the app gets. Every account of an agent that knows its limits has a command for them.
+    fn shown(&self) -> Vec<Value> {
+        let mut list = self.list();
+        let knows = |one: &&Value| one["enabled"] == true && one["usageLimits"].is_object();
+        let drivers: Vec<Value> = list
+            .iter()
+            .filter(knows)
+            .map(|one| one["driver"].clone())
+            .collect();
+        for one in list
+            .iter_mut()
+            .filter(|one| drivers.contains(&one["driver"]))
+        {
+            if let Some(commands) = one["slashCommands"].as_array_mut() {
+                commands.retain(|command| command["name"] != "usage-limits");
+                commands.push(json!({
+                    "name": "usage-limits", "description": "Show this provider's usage limits",
+                }));
+            }
+        }
+        list
+    }
+
+    fn own_models(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.own_models
             .lock()
             .unwrap_or_else(|held| held.into_inner())
-            .clone()
+    }
+}
+
+fn tell(app: &App) {
+    let providers = app.shared::<super::Core>().providers.shown();
+    app.config.send(&json!({
+        "version": 1, "type": "providerStatuses", "payload": { "providers": providers },
+    }));
+}
+
+/// An agent said while it worked how much of its plan is used.
+pub fn limits_changed(app: &App, account: &str, windows: Vec<Value>) {
+    let core = app.shared::<super::Core>();
+    let changed = {
+        let mut seen = core.providers.seen();
+        let provider = seen.iter_mut().find(|one| one["instanceId"] == account);
+        let changed = provider.and_then(|one| {
+            let limits = limits::changed(&one["usageLimits"], windows)?;
+            one["usageLimits"] = limits;
+            Some(())
+        });
+        changed.is_some()
+    };
+    if changed {
+        tell(app);
+    }
+}
+
+/// The same from Claude, in its own words.
+pub fn claude_limits(app: &App, account: &str, info: &Value) {
+    let own = app
+        .shared::<super::Core>()
+        .providers
+        .own_models()
+        .get(account)
+        .cloned();
+    let window = limits::claude_event(info, own.as_deref());
+    limits_changed(app, account, window.into_iter().collect());
+}
+
+/// Looks at some accounts again from time to time, as long as a window is open.
+pub async fn keep_looking(app: App) {
+    loop {
+        tokio::time::sleep(limits::PAUSE).await;
+        if app.config.has_windows() {
+            let seen = app.shared::<super::Core>().providers.list();
+            let due = seen.iter().filter(|one| limits::looks_again(one));
+            let due: Vec<String> = due.map(|one| text(one, "instanceId").to_owned()).collect();
+            if !due.is_empty() {
+                look_at(&app, |account| due.contains(&account.id), false).await;
+            }
+        }
     }
 }
 
@@ -56,40 +142,79 @@ pub fn codex_model_for(app: &App, account: &Account, wanted: &str) -> String {
 
 pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     config.add(|app, _, config| {
-        config["providers"] = json!(app.shared::<super::Core>().providers.list());
+        config["providers"] = json!(app.shared::<super::Core>().providers.shown());
     });
     registry.method(
         "server.refreshProviders",
         "orchestration:read",
         |call| async move {
-            refresh(&call.app).await;
-            let providers = call.app.shared::<super::Core>().providers.list();
+            let (asked, one) = (&call.payload, call.payload["instanceId"].as_str());
+            if asked["modelCatalogOnly"] == true {
+                return Ok(Ok(json!({ "providers": [] }).to_string()));
+            }
+            let wanted = |account: &Account| one.is_none_or(|one| account.id == one);
+            if asked["limitsOnly"] == true {
+                look_at(&call.app, wanted, true).await;
+                return Ok(Ok(json!({ "providers": [] }).to_string()));
+            }
+            look_at(&call.app, wanted, false).await;
+            let providers = call.app.shared::<super::Core>().providers.shown();
             Ok(Ok(json!({ "providers": providers }).to_string()))
         },
     );
 }
 
-/// Looks at both programs and tells the open windows.
+/// Looks at all programs and tells the open windows.
 pub async fn refresh(app: &App) {
+    look_at(app, |_| true, false).await;
+}
+
+/// Looks at some accounts. With `only_limits`, nothing else of them changes.
+async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool) {
     let core = app.shared::<super::Core>();
     let accounts = accounts::known(app);
-    let looks = accounts.iter().map(|account| look(app, account));
-    let mut found = futures_util::future::join_all(looks).await;
-    found.extend(others(&app.settings.get()));
+    let looks = accounts.iter().map(async |account| {
+        let before = core.providers.list();
+        let before = before
+            .into_iter()
+            .find(|one| one["instanceId"] == account.id.as_str());
+        if before.is_some() && !wanted(account) {
+            return None;
+        }
+        let mut now = look(app, account).await;
+        if let Some(before) = before.filter(|before| before["driver"] == now["driver"]) {
+            let has_limits = now["usageLimits"].is_object();
+            if has_limits && now["auth"]["email"] == before["auth"]["email"] {
+                now["usageLimits"] =
+                    limits::after_look(&before["usageLimits"], now["usageLimits"].take());
+            }
+            if only_limits {
+                let mut same = before;
+                if has_limits {
+                    same["usageLimits"] = now["usageLimits"].take();
+                    same["auth"] = now["auth"].take();
+                }
+                now = same;
+            }
+        }
+        Some(now)
+    });
+    let found = futures_util::future::join_all(looks).await;
+    let mut others = others(&app.settings.get());
     let changed = {
-        let mut seen = core
-            .providers
-            .seen
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
-        let changed = *seen != found;
-        seen.clone_from(&found);
+        let mut seen = core.providers.seen();
+        let mut next: Vec<Value> = Vec::new();
+        for (account, found) in accounts.iter().zip(found) {
+            let same = |one: &&Value| one["instanceId"] == account.id.as_str();
+            next.extend(found.or_else(|| seen.iter().find(same).cloned()));
+        }
+        next.append(&mut others);
+        let changed = *seen != next;
+        *seen = next;
         changed
     };
     if changed {
-        app.config.send(&json!({
-            "version": 1, "type": "providerStatuses", "payload": { "providers": found },
-        }));
+        tell(app);
     }
 }
 
@@ -172,7 +297,14 @@ async fn look(app: &App, account: &Account) -> Value {
         if driver == "codex" {
             codex(&program, account).await
         } else {
-            claude(&program, account, &app.identity.data_dir).await
+            let (mut found, own_model) = claude(&program, account, &app.identity.data_dir).await?;
+            let core = app.shared::<super::Core>();
+            let mut own_models = core.providers.own_models();
+            match own_model {
+                Some(model) => own_models.insert(account.id.clone(), model),
+                None => own_models.remove(&account.id),
+            };
+            Ok(found.take())
         }
     })
     .await;
@@ -233,7 +365,12 @@ async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result
     Err("The program ended before it answered.".into())
 }
 
-async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Value, Failure> {
+/// What a Claude account is, and which of its models has a limit of its own.
+async fn claude(
+    program: &Path,
+    account: &Account,
+    data_dir: &Path,
+) -> Result<(Value, Option<String>), Failure> {
     let version = version(program, account).await;
     let mut command = program::command(program);
     command
@@ -257,7 +394,25 @@ async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Va
         "type": "control_request", "request_id": "look", "request": { "subtype": "initialize" },
     }));
     let answer = wait_for(&mut output, |message| message["type"] == "control_response").await;
+    // Nothing is sent to the model. Without `skip_behaviors` Claude reads all transcripts first.
+    let usage = if answer.is_ok() {
+        running.send(&json!({
+            "type": "control_request", "request_id": "usage",
+            "request": { "subtype": "get_usage", "skip_behaviors": true },
+        }));
+        let usage = wait_for(&mut output, |message| {
+            message["type"] == "control_response" && message["response"]["request_id"] == "usage"
+        });
+        tokio::time::timeout(QUICK, usage)
+            .await
+            .ok()
+            .and_then(Result::ok)
+    } else {
+        None
+    };
     running.kill().await;
+    let usage = usage.filter(|usage| usage["response"]["subtype"] == "success");
+    let usage = usage.as_ref().map(|usage| &usage["response"]["response"]);
     let answer = answer.map_err(|error| {
         let complaint = running.complaint();
         complaint
@@ -301,7 +456,9 @@ async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Va
         "slashCommands": commands,
         "updateRequiredModels": [],
     });
-    if !signed_in {
+    if signed_in {
+        out["usageLimits"] = limits::of_claude(usage);
+    } else {
         out["message"] = json!("Claude is not signed in. Run `claude` in a terminal and sign in.");
     }
     let newer = models::too_new(out["version"].as_str());
@@ -317,7 +474,7 @@ async fn claude(program: &Path, account: &Account, data_dir: &Path) -> Result<Va
     if let Some(auth) = out["auth"].as_object_mut() {
         auth.retain(|_, value| !value.is_null());
     }
-    Ok(out)
+    Ok((out, limits::own_model(usage)))
 }
 
 /// The plans under the names that people know. As `codexPlanLabel`.
@@ -457,6 +614,50 @@ fn codex_model(model: &Value) -> Value {
     out
 }
 
+/// For what is nice to know, but must not hold up the rest.
+const QUICK: Duration = Duration::from_secs(4);
+
+/// The limits of the plan, and the plan and the workspace that they belong to. No limits when it works
+/// with another service.
+async fn codex_limits(
+    running: &Program,
+    output: &mut Output,
+    who: &Value,
+) -> (Value, Option<String>, Option<String>) {
+    let mut ask = async |id: i64, method: &str, params: Value| {
+        running.send(&json!({ "id": id, "method": method, "params": params }));
+        let answer = wait_for(output, |message| message["id"] == id);
+        tokio::time::timeout(QUICK, answer).await.ok()?.ok()
+    };
+    let config = ask(4, "config/read", json!({ "includeLayers": false })).await;
+    let config = config.filter(|answer| answer["error"].is_null());
+    if !config.is_some_and(|config| limits::uses_plan(who, &config["result"]["config"])) {
+        return (limits::unavailable("unsupported", None), None, None);
+    }
+    let failed = |message: &str| {
+        (
+            limits::unavailable("probeFailed", Some(message)),
+            None,
+            None,
+        )
+    };
+    match ask(5, "account/rateLimits/read", Value::Null).await {
+        None => failed("Codex did not answer the usage request."),
+        Some(answer) if !answer["error"].is_null() => failed(&format!(
+            "Codex could not read usage (JSON-RPC {}).",
+            answer["error"]["code"]
+        )),
+        Some(answer) => {
+            let answer = &answer["result"];
+            let plan = answer["rateLimits"]["planType"].as_str();
+            let plan = plan.filter(|plan| *plan != "unknown").map(str::to_owned);
+            let workspace = answer["accountId"].as_str().map(str::trim);
+            let workspace = workspace.filter(|id| !id.is_empty()).map(str::to_owned);
+            (limits::of_codex(answer), plan, workspace)
+        }
+    }
+}
+
 async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let version = version(program, account).await;
     let mut command = program::command(program);
@@ -474,11 +675,12 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
         let who = wait_for(&mut output, |message| message["id"] == 2).await?;
         running.send(&json!({ "id": 3, "method": "model/list", "params": {} }));
         let models = wait_for(&mut output, |message| message["id"] == 3).await?;
-        Ok::<_, Failure>((who, models))
+        let limits = codex_limits(&running, &mut output, &who["result"]).await;
+        Ok::<_, Failure>((who, models, limits))
     }
     .await;
     running.kill().await;
-    let (who, models) = looked?;
+    let (who, models, (limits, plan, workspace)) = looked?;
     let who = &who["result"];
     let signed_in = who["account"].is_object() || who["requiresOpenaiAuth"] == false;
     let models: Vec<Value> = models["result"]["data"]
@@ -490,7 +692,8 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
         .collect();
     let kind = text(&who["account"], "type");
     let label = match (kind, who["account"]["planType"].as_str()) {
-        ("chatgpt", plan) => codex_plan(plan.unwrap_or_default()),
+        // The sign-in can be older than a change of plan.
+        ("chatgpt", old) => codex_plan(plan.as_deref().or(old).unwrap_or_default()),
         ("apiKey", _) => "OpenAI API Key".to_owned(),
         ("amazonBedrock", _) => "Amazon Bedrock".to_owned(),
         ("gcp", _) => "Google Cloud Vertex AI".to_owned(),
@@ -508,9 +711,15 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
         if who["account"]["email"].is_string() {
             out["auth"]["email"] = who["account"]["email"].clone();
         }
+        if let Some(workspace) = workspace {
+            out["auth"]["workspaceId"] = json!(workspace);
+        }
     }
+    out["usageLimits"] = limits;
     if !signed_in {
-        out["message"] = json!("Codex is not signed in. Run `codex login` in a terminal.");
+        let message = "Codex is not signed in. Run `codex login` in a terminal.";
+        out["message"] = json!(message);
+        out["usageLimits"] = limits::unavailable("probeFailed", Some(message));
     }
     Ok(out)
 }

@@ -274,6 +274,32 @@ impl Account {
         kept
     }
 
+    /// What a variable is for this account's program.
+    pub fn variable(&self, name: &str) -> Option<String> {
+        let same = |own: &str| own == name || (cfg!(windows) && own.eq_ignore_ascii_case(name));
+        match self.environment.iter().rfind(|(own, _)| same(own)) {
+            Some((_, value)) => value.clone(),
+            None => std::env::var(name).ok(),
+        }
+    }
+
+    /// The agent's own folder, also when it is the usual one.
+    pub fn home_folder(&self) -> PathBuf {
+        let (name, usual) = if self.driver == CLAUDE {
+            ("CLAUDE_CONFIG_DIR", ".claude")
+        } else {
+            ("CODEX_HOME", ".codex")
+        };
+        let from_variable = || {
+            let value = self.variable(name)?;
+            let value = value.trim();
+            (!value.is_empty()).then(|| expand(value))
+        };
+        let folder = self.home.clone().or_else(from_variable);
+        let folder = folder.unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(usual));
+        std::path::absolute(&folder).unwrap_or(folder)
+    }
+
     /// Gives the program the environment of this account: this server's own, without what does not
     /// belong there.
     pub fn prepare(&self, command: &mut Command) {

@@ -15,6 +15,9 @@ pub const COMMENT: f32 = 40.0;
 pub struct Draft {
     pub path: String,
     pub line: usize,
+    /// The number of that line and what it says, to find it again when the changes are read again.
+    range: String,
+    code: String,
     text: String,
     fresh: bool,
 }
@@ -92,6 +95,10 @@ fn range_of(line: &Line) -> Option<String> {
         Kind::Removed => format!("-{old}"),
         Kind::Same => new.to_string(),
     })
+}
+
+fn code_of(line: &Line) -> &str {
+    if let Line::Text { text, .. } = line { text } else { "" }
 }
 
 /// What stands below a row: comments of the message box, and the one being written.
@@ -203,8 +210,37 @@ pub enum Written {
 }
 
 impl Draft {
-    pub fn new(path: &str, line: usize) -> Self {
-        Draft { path: path.to_owned(), line, text: String::new(), fresh: true }
+    pub fn new(path: &str, line: usize, of: &Line) -> Self {
+        let (range, code) = (range_of(of).unwrap_or_default(), code_of(of).to_owned());
+        Draft { path: path.to_owned(), line, range, code, text: String::new(), fresh: true }
+    }
+
+    /// One comment is written at a time, and one with words does not go for a click on another line.
+    pub fn is_begun(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
+    pub fn focus(&mut self) {
+        self.fresh = true;
+    }
+
+    pub fn text(self) -> String {
+        self.text
+    }
+
+    /// Finds the line in changes that were read again. Gives whether it is still there.
+    pub fn follow(&mut self, files: &[File]) -> bool {
+        let Some(file) = files.iter().find(|file| file.path == self.path) else { return false };
+        let same = file
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| matches!(line, Line::Text { .. }) && code_of(line) == self.code);
+        let exact = |line: &Line| range_of(line).as_deref() == Some(&self.range);
+        let nearest = same.min_by_key(|(place, line)| (!exact(line), place.abs_diff(self.line)));
+        let Some((place, line)) = nearest else { return false };
+        (self.line, self.range) = (place, range_of(line).unwrap_or_default());
+        true
     }
 
     /// The field for a comment below its line.
@@ -295,6 +331,16 @@ mod tests {
         let wanted = [(Some(0), Some(0)), (Some(1), Some(2)), (None, Some(3)), (Some(4), Some(4))];
         assert_eq!(pairs, wanted.map(|(before, after)| Row::Pair(before, after)));
         assert_eq!(rows(&file, false).len(), 5);
+    }
+
+    #[test]
+    fn a_comment_follows_its_line() {
+        let mut file = file();
+        let mut draft = Draft::new("x.rs", 2, &file.lines[2]);
+        file.lines.insert(0, Line::Gap("new".into()));
+        assert!(draft.follow(std::slice::from_ref(&file)) && draft.line == 3);
+        file.lines.remove(3);
+        assert!(!draft.follow(&[file]));
     }
 
     #[test]

@@ -397,13 +397,14 @@ fn cursor(app: &App, payload: &Value) -> Option<i64> {
 async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
     let mut live = app.db.events();
     let runs = app.identity.runs.clone();
-    let without_idle = payload["omitIdleSubagents"] == true;
+    let without = shell::Without {
+        idle: payload["omitIdleSubagents"] == true,
+        older: payload["omitOlderSettled"] == true,
+    };
     let after = cursor(app, payload);
     let (mut follower, first, resumed) = app
         .db
-        .read(move |connection| {
-            shell::Follower::open(connection, runs.newest(), after, without_idle)
-        })
+        .read(move |connection| shell::Follower::open(connection, runs.newest(), after, without))
         .await?;
     let through = resumed.then_some(follower.last);
     let opening = first.join(",") + &synchronized(app, payload, through);

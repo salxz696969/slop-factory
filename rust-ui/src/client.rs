@@ -127,7 +127,7 @@ async fn stay_connected(
                 () = tokio::time::sleep_until(end) => break,
                 order = orders.recv() => match order {
                     Some(Order::Request { id, .. }) => {
-                        if !send(Event::Done(id, Err("Not connected to the server.".into()))) {
+                        if !send(Event::Done(id, Err(AWAY.into()))) {
                             return;
                         }
                     }
@@ -267,6 +267,8 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
     alive
 }
 
+/// Nothing was sent.
+pub const AWAY: &str = "Not connected to the server.";
 /// Nobody knows whether a request arrived.
 pub const LOST: &str = "The connection to the server was lost.";
 

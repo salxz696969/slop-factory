@@ -189,11 +189,23 @@ fn is_shown(item: &Item) -> bool {
     }
 }
 
+/// The answer to a question comes as a message too, and already stands behind the question.
+fn repeats_answer(open: &Conversation, item: &Item) -> bool {
+    let request = item.message_id.as_deref().and_then(|id| id.strip_prefix("async-answer:"));
+    let is_answer = |other: &Item| is_answered(other) && other.request_id.as_deref() == request;
+    request.is_some() && open.items.iter().any(is_answer)
+}
+
+fn is_answered(item: &Item) -> bool {
+    item.more.get("questionAnswer").is_some_and(|answer| !answer.is_null())
+}
+
 /// The lines of a conversation, from its entries and what the person opened.
 pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
     let mut rows = Vec::new();
     let shown: Vec<usize> = (0..open.items.len())
         .filter(|place| is_shown(&open.items[*place]) && !open.is_taken_back(&open.items[*place]))
+        .filter(|place| !repeats_answer(open, &open.items[*place]))
         .collect();
     let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);
     let mut at = 0;
@@ -273,7 +285,10 @@ fn turn(
     let folds = !(stopped && is_newest);
     let split = answer.unwrap_or(rest.len());
     let stays = |place: &usize| {
-        matches!(item(place).kind.as_str(), "error" | "system_notice" | "run_interrupt_result" | "notification")
+        let item = item(place);
+        matches!(item.kind.as_str(), "error" | "system_notice" | "run_interrupt_result" | "notification")
+            // What the person answered belongs to the conversation, not to the work.
+            || is_answered(item)
     };
     let hidden: Vec<usize> = rest[..split].iter().filter(|place| !stays(place)).copied().collect();
     if folds && !hidden.is_empty() {
@@ -584,11 +599,11 @@ impl App {
         if let (Some(cursor), Some(thread), true) = (&self.conversation.history, &self.open, wanted && !waits) {
             let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
             let path = format!("/api/orchestration/threads/{thread}/history?cursor={cursor}");
-            let (address, ctx) = (self.address.clone(), self.ctx.clone());
+            let (address, wake) = (self.address.clone(), crate::windows::waker(&self.ctx));
             let (send, answer) = mpsc::channel();
             std::thread::spawn(move || {
                 let _ = send.send(client::get(&address, &cookie, &path));
-                ctx.request_repaint();
+                wake();
             });
             self.timeline.older = Some(Older { cursor: cursor.clone(), answer });
         }

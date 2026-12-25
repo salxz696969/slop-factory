@@ -367,12 +367,110 @@ impl Held {
     }
 }
 
+/// What an app wants to do without, because it asks for it when somebody looks.
+#[derive(Clone, Copy, Default)]
+pub struct Without {
+    /// Helpers that rest.
+    pub idle: bool,
+    /// Threads that went to the Archive before the newest there.
+    pub older: bool,
+}
+
+/// This many of the Archive come with the list.
+const NEWEST_SETTLED: usize = 25;
+
+#[derive(Default)]
+struct Older {
+    /// The ids to leave out, as a list in JSON.
+    left_out: String,
+    before: String,
+    /// All of them in each project, also those that stay for another reason.
+    counts: Vec<(String, i64)>,
+}
+
+/// The older threads of the Archive, as `omitOlderSettledShells` picks them. Those stay that are
+/// pinned, asleep or at work, and those above a side chat or a helper that is in the list.
+fn older(connection: &Connection, now: &str) -> Result<Older, Failure> {
+    let mut busy = connection.prepare_cached(
+        "SELECT thread_id FROM orchestration_v2_projection_runs
+         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+         UNION SELECT thread_id FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending'",
+    )?;
+    let busy: HashSet<String> = busy
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut all = connection.prepare_cached(
+        "SELECT t.thread_id, t.project_id, json_extract(t.payload_json, '$.lineage', '$.settledOverride',
+           '$.settledAt', '$.pinnedAt', '$.snoozedUntil', '$.delegatedFrom')
+         FROM orchestration_v2_projection_threads t WHERE t.deleted_at IS NULL AND t.archived_at IS NULL",
+    )?;
+    let mut rows = all.query([])?;
+    let mut settled: Vec<((String, String), String, bool, bool)> = Vec::new();
+    let mut helpers: HashMap<String, (Option<String>, String)> = HashMap::new();
+    let mut above: HashSet<String> = HashSet::new();
+    while let Some(row) = rows.next()? {
+        let (id, project): (String, String) = (row.get(0)?, row.get(1)?);
+        let fields: serde_json::Value = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
+        let lineage = &fields[0];
+        let of = |name: &str| lineage[name].as_str().map(str::to_owned);
+        if lineage["relationshipToParent"] == "subagent" {
+            let root = of("rootThreadId").unwrap_or_default();
+            helpers.insert(id, (of("parentThreadId"), root));
+        } else if lineage["sideChat"] == true || lineage["workflowStep"] == true {
+            above.extend(of("parentThreadId"));
+            above.extend(of("rootThreadId"));
+        } else if fields[1] == "settled"
+            && let Some(at) = fields[2].as_str()
+        {
+            let stays = !fields[3].is_null()
+                || fields[4].as_str().is_some_and(|until| until > now)
+                || busy.contains(&id);
+            // One that came from another computer never counts: only the app knows its place.
+            let foreign = !fields[5].is_null();
+            settled.push(((id, project), at.to_owned(), stays, foreign));
+        }
+    }
+    let parents: HashSet<&String> = helpers
+        .values()
+        .filter_map(|(parent, _)| parent.as_ref())
+        .collect();
+    for (id, (parent, root)) in &helpers {
+        if busy.contains(id) || parents.contains(id) {
+            above.extend(parent.clone());
+            above.insert(root.clone());
+        }
+    }
+    settled.sort_by(|a, b| b.1.cmp(&a.1));
+    let cut = settled.get(NEWEST_SETTLED - 1).or(settled.last());
+    let before = cut.map_or_else(|| now.to_owned(), |cut| cut.1.clone());
+    let mut found = Older {
+        before,
+        ..Older::default()
+    };
+    let mut left_out = Vec::new();
+    for ((id, project), at, stays, foreign) in settled {
+        if at >= found.before || foreign {
+            continue;
+        }
+        match found.counts.iter_mut().find(|(known, _)| *known == project) {
+            Some((_, count)) => *count += 1,
+            None => found.counts.push((project, 1)),
+        }
+        if !stays && !above.contains(&id) {
+            left_out.push(id);
+        }
+    }
+    found.left_out = serde_json::Value::from(left_out).to_string();
+    Ok(found)
+}
+
 /// The thread list as one app follows it.
 pub struct Follower {
     /// The app knows everything up to here.
     pub last: i64,
     event_log_id: String,
     held: Option<Held>,
+    without_older: bool,
 }
 
 impl Follower {
@@ -381,12 +479,13 @@ impl Follower {
         connection: &Connection,
         event_log_id: &str,
         after: Option<i64>,
-        without_idle: bool,
+        without: Without,
     ) -> Result<(Self, Vec<String>, bool), Failure> {
         let mut follower = Follower {
             last: 0,
             event_log_id: event_log_id.to_owned(),
-            held: without_idle.then(Held::default),
+            held: without.idle.then(Held::default),
+            without_older: without.older,
         };
         if let Some(after) = after
             && can_catch_up(connection, after)?
@@ -402,9 +501,17 @@ impl Follower {
     /// The whole list. Archived threads are in a list of their own.
     fn snapshot(&mut self, connection: &Connection) -> Result<String, Failure> {
         self.last = thread::snapshot_sequence(connection)?;
-        let sql = threads_sql() + " AND t.archived_at IS NULL ORDER BY t.updated_at, t.thread_id";
+        let older = if self.without_older {
+            Some(older(connection, &crate::time::now())?)
+        } else {
+            None
+        };
+        let sql = threads_sql()
+            + " AND t.archived_at IS NULL AND t.thread_id NOT IN (SELECT value FROM json_each(?1))
+               ORDER BY t.updated_at, t.thread_id";
         let mut statement = connection.prepare_cached(&sql)?;
-        let mut rows = statement.query([])?;
+        let left_out = older.as_ref().map_or("[]", |older| older.left_out.as_str());
+        let mut rows = statement.query([left_out])?;
         let mut threads = Vec::new();
         while let Some(row) = rows.next()? {
             threads.push(thread_shell(row)?);
@@ -414,8 +521,18 @@ impl Follower {
             *held = Held::all(&threads);
         }
         let threads: Vec<_> = threads.into_iter().map(|thread| thread.json).collect();
+        let counted = older.map_or_else(String::new, |older| {
+            let counts = older.counts.iter().map(
+                |(project, count)| serde_json::json!({ "projectId": project, "count": count }),
+            );
+            let counts: Vec<_> = counts.collect();
+            let older = serde_json::json!({
+                "before": older.before, "asOfSequence": self.last, "counts": counts,
+            });
+            format!(r#","olderSettled":{older}"#)
+        });
         Ok(format!(
-            r#"{{"kind":"snapshot","snapshot":{{"schemaVersion":2,"snapshotSequence":{},"threads":[{}],"archivedThreads":[],"eventLogId":"{}","projects":[{}]}}}}"#,
+            r#"{{"kind":"snapshot","snapshot":{{"schemaVersion":2,"snapshotSequence":{},"threads":[{}],"archivedThreads":[],"eventLogId":"{}","projects":[{}]{counted}}}}}"#,
             self.last,
             threads.join(","),
             self.event_log_id,
@@ -596,7 +713,7 @@ pub mod tests {
         let (folder, connection) = database();
         thread(&connection, "top", None);
         thread(&connection, "other", None);
-        let open = |after| Follower::open(&connection, "log", after, false).unwrap();
+        let open = |after| Follower::open(&connection, "log", after, Without::default()).unwrap();
         let (mut follower, first, resumed) = open(None);
         assert!(!resumed);
         assert_eq!(seen(&first), [item("snapshot", &["other", "top"])]);
@@ -636,12 +753,60 @@ pub mod tests {
     }
 
     #[test]
+    fn older_threads_of_the_archive_are_counted_and_left_out() {
+        let (folder, connection) = database();
+        thread(&connection, "open", None);
+        for number in 10..40 {
+            let id = format!("t{number}");
+            thread(&connection, &id, None);
+            let change = format!(
+                "UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+                   '$.settledOverride', 'settled', '$.settledAt', '2026-01-{number}') WHERE thread_id = ?1"
+            );
+            connection.execute(&change, [&id]).unwrap();
+        }
+        // Pinned, at work, and above a helper that works.
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_threads
+                 SET payload_json = json_set(payload_json, '$.pinnedAt', 'a') WHERE thread_id = 't10'",
+                [],
+            )
+            .unwrap();
+        run(&connection, "t11", "running");
+        thread(&connection, "helper", Some("t12"));
+        run(&connection, "helper", "running");
+        let without = Without {
+            idle: true,
+            older: true,
+        };
+        let (_, first, _) = Follower::open(&connection, "log", None, without).unwrap();
+        let ids = &seen(&first)[0].1;
+        // 25 of 30, the three above, the open one and the helper.
+        assert_eq!(ids.len(), 30);
+        for id in ["t10", "t11", "t12", "t15", "open", "helper"] {
+            assert!(ids.iter().any(|one| one == id), "{id}");
+        }
+        assert!(!ids.iter().any(|one| one == "t13" || one == "t14"));
+        let snapshot: Value = serde_json::from_str(&first[0]).unwrap();
+        let older = &snapshot["snapshot"]["olderSettled"];
+        assert_eq!(older["before"], "2026-01-15");
+        assert_eq!(older["counts"], json!([{ "projectId": "p", "count": 5 }]));
+        drop(connection);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_resting_helper_comes_with_those_above_it_when_it_works() {
         let (folder, connection) = database();
         thread(&connection, "top", None);
         thread(&connection, "helper", Some("top"));
         thread(&connection, "deep", Some("helper"));
-        let (mut follower, first, _) = Follower::open(&connection, "log", None, true).unwrap();
+        let without = Without {
+            idle: true,
+            older: false,
+        };
+        let (mut follower, first, _) = Follower::open(&connection, "log", None, without).unwrap();
         assert_eq!(seen(&first), [item("snapshot", &["top"])]);
         run(&connection, "deep", "running");
         // The app does not have the one between them.

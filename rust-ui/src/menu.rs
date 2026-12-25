@@ -59,6 +59,17 @@ pub struct Run {
 #[derive(Default)]
 pub struct Runs(HashMap<String, Run>);
 
+impl Runs {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Ends all commands, and gives them as they were typed with the drafts they came from.
+    pub fn take_all(&mut self) -> Vec<(String, String)> {
+        self.0.drain().map(|(key, run)| (key, format!("!{}", run.command))).collect()
+    }
+}
+
 /// `$5` and `$10k` are money, not skills.
 fn is_money(query: &str) -> bool {
     query.trim_start_matches('.').starts_with(|letter: char| letter.is_ascii_digit())
@@ -404,10 +415,10 @@ impl App {
         let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
         let body = json!({ "cwd": self.view_folder(), "command": command });
         let (send, outcome) = mpsc::channel();
-        let (kept, ctx) = (connection.try_clone().ok(), self.ctx.clone());
+        let (kept, wake) = (connection.try_clone().ok(), crate::windows::waker(&self.ctx));
         std::thread::spawn(move || {
             let _ = send.send(run(connection, &host, &cookie, &body));
-            ctx.request_repaint();
+            wake();
         });
         self.stored.drafts.remove(&key);
         self.log(json!({ "type": "command", "name": "shell-command" }));

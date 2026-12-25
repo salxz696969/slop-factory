@@ -59,7 +59,7 @@ All of it was tried on Linux. The program from `20f8dc9e` was only started, type
 ## What is missing
 
 See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, speech, signing in and
-out. Costs and tokens are shown only with the TypeScript server, because the Rust server does not count them. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+out. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 

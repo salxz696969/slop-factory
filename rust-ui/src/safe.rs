@@ -24,6 +24,7 @@ static OPEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Notes each failure in this folder.
 pub fn note_problems(folder: &Path) {
     let file = folder.join(PROBLEMS);
+    let _ = std::fs::create_dir_all(folder);
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |problem| {
         usual(problem);

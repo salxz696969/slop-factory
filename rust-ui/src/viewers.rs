@@ -86,7 +86,7 @@ pub struct Viewers {
     pub changes: Option<Result<Vec<diff::File>, String>>,
     open_changes: BTreeSet<String>,
     /// The comment being written on a changed line.
-    comment: Option<review::Draft>,
+    pub comment: Option<review::Draft>,
     pub compare: Compare,
     /// The branch to compare with, if it is not the usual one.
     pub base: Option<String>,
@@ -543,6 +543,12 @@ impl App {
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
         if std::mem::take(&mut self.viewers.find_file) {
             edit.request_focus();
+            self.viewers.search.clear();
+        }
+        let first = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let first = self.viewers.found.first().filter(|_| first && self.viewers.search.trim() == self.viewers.searched);
+        if let Some(path) = first.map(|entry| entry.path.clone()) {
+            return self.open_view(View::File(path));
         }
         theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
         if self.viewers.search.is_empty() {
@@ -719,6 +725,7 @@ impl App {
         let mut writing = self.viewers.comment.take();
         let records: Vec<Value> = self.open_comments().cloned().collect();
         let (mut written, mut unwanted) = (None, None);
+        let mut busy = false;
         let mut toggled = None;
         let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
         let fold = square(right - 112.0, area.top() - 0.5, 28.0);
@@ -803,7 +810,13 @@ impl App {
                             change_line(ui, place, left, &file.lines[line], kind, base, ids[0], before, room);
                             let is_text = matches!(file.lines[line], Line::Text { .. });
                             if is_text && review::plus(ui, place, ids[1]) {
-                                writing = Some(review::Draft::new(&file.path, line));
+                                match writing.as_mut().filter(|draft| draft.is_begun()) {
+                                    Some(begun) => {
+                                        begun.focus();
+                                        busy = true;
+                                    }
+                                    None => writing = Some(review::Draft::new(&file.path, line, &file.lines[line])),
+                                }
                             }
                         }
                         if let review::Row::Pair(before, after) = row {
@@ -863,6 +876,9 @@ impl App {
         }
         if let Some(id) = unwanted {
             self.remove_comment(&id);
+        }
+        if busy {
+            self.say("Finish the comment you are writing first, or cancel it.");
         }
     }
 }

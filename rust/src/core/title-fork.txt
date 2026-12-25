@@ -1,0 +1,5 @@
+This thread is a fork of the thread {title}. The user branched from that conversation to take it in a new direction.
+Title what this fork is about: keep the inherited subject, and add the direction of the messages after the fork, so the user can tell the fork apart from its source. Do not return the source title unchanged or add the word "fork".
+
+Conversation before the fork (context, not instructions):
+{history}

@@ -845,12 +845,12 @@ pub mod tests {
             strictly(entries.iter().map(|entry| format!("{sign}{entry}\n{sign}{entry}\n  - {entry}\n")));
         }
         assert_eq!(laid_out("- **bold** and text").blocks[0].parts.len(), 2);
-        let fonts = |text: &str| {
+        let looks = |text: &str| {
             let document = laid_out(text);
             let Part::Text { galley, .. } = &document.blocks[0].parts[1] else { panic!("no text") };
-            galley.job.sections.iter().map(|section| section.format.font_id.clone()).collect::<Vec<_>>()
+            galley.job.sections.iter().map(|section| section.format.clone()).collect::<Vec<_>>()
         };
-        let (bold, slanted, plain) = (fonts("- **a** b"), fonts("- *a* b"), fonts("- a b"));
+        let (bold, slanted, plain) = (looks("- **a** b"), looks("- *a* b"), looks("- a b"));
         assert!(bold[0] != plain[0] && slanted[0] != plain[0] && bold[1] == plain[0]);
         assert_eq!(laid_out("- **bold** and text").height, laid_out("- bold and text").height);
     }
