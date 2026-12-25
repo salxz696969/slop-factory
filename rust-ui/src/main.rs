@@ -26,6 +26,7 @@ mod highlight;
 mod inside;
 mod light;
 mod limits;
+mod links;
 mod log;
 mod markdown;
 mod menu;
@@ -73,7 +74,8 @@ Options:
   --state-dir <folder>   Where the window keeps its tabs, drafts and sign-in. Default: beside the data
   --size <width>x<height>
   --text-size <percent>  Instead of the text size of Windows
-  --status-port <number> Tells a measuring program on this computer what the window shows. Off unless given";
+  --status-port <number> Tells a measuring program on this computer what the window shows. Off unless given
+  --status-key <text>    With it that port also gives the session, to a program that asks with ?key=<text>";
 
 pub enum Server {
     Inside { data_dir: PathBuf, port: u16 },
@@ -88,6 +90,8 @@ pub struct Options {
     /// How much larger everything is drawn, if it was given.
     pub text_scale: Option<f32>,
     pub status_port: Option<u16>,
+    /// Who knows it gets the session from that port.
+    pub status_key: Option<String>,
 }
 
 enum Command {
@@ -105,7 +109,7 @@ fn command() -> Result<Command, String> {
     let (mut server, mut data_dir, mut state_dir) = (None, None, None);
     let mut port = 14073;
     let mut size = None;
-    let (mut text_scale, mut status_port) = (None, None);
+    let (mut text_scale, mut status_port, mut status_key) = (None, None, None);
     let mut arguments = arguments.into_iter();
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
@@ -116,6 +120,7 @@ fn command() -> Result<Command, String> {
             "--state-dir" => state_dir = Some(PathBuf::from(value)),
             "--text-size" => text_scale = Some(text_size::scale_of(value.parse().map_err(|_| USAGE)?)),
             "--status-port" => status_port = Some(value.parse().map_err(|_| USAGE)?),
+            "--status-key" => status_key = Some(value),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or(USAGE)?;
                 size = Some([width.parse().map_err(|_| USAGE)?, height.parse().map_err(|_| USAGE)?]);
@@ -137,7 +142,9 @@ fn command() -> Result<Command, String> {
     if state_dir.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".t3")) {
         return Err("The folder .t3 belongs to the normal Slop Factory. Choose another one.".into());
     }
-    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port }))
+    // A link can lead there under another name, and the system knows the real one.
+    let state_dir = slop_factory_server::check_allowed(&state_dir).map_err(|error| error.to_string())?;
+    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port, status_key }))
 }
 
 /// Says in a window why the program cannot start, because on Windows it has no console.
@@ -215,7 +222,7 @@ fn main() -> std::process::ExitCode {
         window(size, full, scale),
         Box::new(move |context| {
             context.egui_ctx.set_zoom_factor(scale);
-            let status = status::Status::listen(options.status_port, &context.egui_ctx)?;
+            let status = status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
             Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
         }),
     );

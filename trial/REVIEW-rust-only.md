@@ -1,4 +1,6 @@
-Findings 13 to 20, 29 and 32 to 34 are being done on cloud/rust-full-rest.
+Findings 1 to 17, 21 to 34 are done on cloud/rust-full since `cb959637`, also 13 to 17, 29 and 32 to 34, which were
+announced for cloud/rust-full-rest: nothing more to do there for these. Findings 18, 19 and 20 are taken from
+cloud/rust-full-rest next, so please leave its commit `f29bf664` as it is.
 
 # Rust-only app review
 

@@ -10,10 +10,14 @@ use eframe::egui::{
     vec2,
 };
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::num::NonZeroU16;
 
 const SIZE: f32 = 13.0;
 const LINE: f32 = 18.0;
+/// The server takes no longer text at once, in UTF-16 units.
+const MOST_AT_ONCE: usize = 65_536;
+const PASTE: [&str; 2] = ["\x1b[200~", "\x1b[201~"];
 /// Lines that can be scrolled back to. The server keeps more.
 const HISTORY: usize = 2_000;
 const CURSOR: Color32 = rgb(0xc0caf5);
@@ -151,11 +155,73 @@ impl Terminal {
     }
 }
 
+/// A text for a terminal that is too long for one request. Its pieces go one after another, and what is
+/// typed meanwhile waits behind them.
+#[derive(Default)]
+pub struct Writes {
+    waiting: VecDeque<(String, Option<&'static str>, &'static str)>,
+    /// The kind of the text whose first piece went and whose last one did not.
+    open: Option<&'static str>,
+}
+
+/// Cuts a text where the server's limit is, never inside a letter.
+fn pieces(text: &str, most: usize) -> Vec<&str> {
+    let mut found = Vec::new();
+    let (mut start, mut units) = (0, 0);
+    for (place, letter) in text.char_indices() {
+        if units + letter.len_utf16() > most {
+            found.push(&text[start..place]);
+            (start, units) = (place, 0);
+        }
+        units += letter.len_utf16();
+    }
+    found.push(&text[start..]);
+    found
+}
+
+impl Writes {
+    fn add(&mut self, text: &str, most: usize) {
+        let pasted = text.starts_with(PASTE[0]) && text.ends_with(PASTE[1]);
+        let kind = if pasted { "bracketedPaste" } else { "plainWrite" };
+        let all = pieces(text, most);
+        let last = all.len() - 1;
+        for (place, piece) in all.into_iter().enumerate() {
+            let phase = match place {
+                _ if last == 0 => None,
+                0 => Some("start"),
+                place if place == last => Some("end"),
+                _ => Some("continue"),
+            };
+            self.waiting.push_back((piece.to_owned(), phase, kind));
+        }
+    }
+
+    fn next(&mut self) -> Option<Value> {
+        let (data, phase, kind) = self.waiting.pop_front()?;
+        let mut write = json!({ "data": data });
+        if let Some(phase) = phase {
+            write[kind] = phase.into();
+            self.open = (phase != "end").then_some(kind);
+        }
+        Some(write)
+    }
+
+    /// Forgets what waits. Gives what tells the shell that a paste ends here.
+    fn stop(&mut self) -> Option<Value> {
+        self.waiting.clear();
+        let kind = self.open.take()?;
+        let data = if kind == "bracketedPaste" { PASTE[1] } else { "" };
+        Some(json!({ "data": data, kind: "abort" }))
+    }
+}
+
 /// The terminals of the open thread and how the strip is shown.
 pub struct Terminals {
     pub height: f32,
     pub shown: bool,
     list: Vec<Terminal>,
+    /// The thread they belong to. Every thread has a `term-1`.
+    owner: String,
     /// The one that gets the keys.
     active: String,
     pub focus: bool,
@@ -171,12 +237,15 @@ pub fn name_of(terminals: &Terminals, id: &str) -> String {
     label.filter(|label| !label.is_empty()).unwrap_or_else(number)
 }
 
+const ACTION: Topic = Topic::Action("The terminal did not get what you typed");
+
 impl Default for Terminals {
     fn default() -> Self {
         Terminals {
             height: 280.0,
             shown: false,
             list: Vec::new(),
+            owner: String::new(),
             active: String::new(),
             focus: false,
             has_keyboard: false,
@@ -289,6 +358,7 @@ impl App {
     pub fn reopen_terminals(&mut self) {
         let Some(owner) = self.terminal_owner() else { return };
         self.terminals.list.clear();
+        self.terminals.owner.clone_from(&owner);
         let mut known: Vec<String> =
             self.known_terminals.iter().filter(|(thread, _)| *thread == owner).map(|(_, id)| id.clone()).collect();
         if known.is_empty() {
@@ -312,19 +382,81 @@ impl App {
     /// The shell runs, so its output can be followed.
     pub fn attach_terminal(&mut self, owner: String, id: String, outcome: Result<Value, String>) {
         match outcome {
+            // Another thread is on the screen, or its output comes already.
+            Ok(_) if !self.has_terminal(&owner, &id) || self.follows(&owner, &id) => {}
             Ok(_) => {
                 let attach = json!({ "threadId": owner, "terminalId": id, "maxHistoryBytes": 524_288 });
                 self.ask("terminal.attach", attach, Topic::Terminal(owner, id));
             }
             Err(problem) => {
-                if let Some(terminal) = self.terminals.list.iter_mut().find(|terminal| terminal.id == id) {
+                let shown = self.terminals.owner == owner;
+                let terminal = self.terminals.list.iter_mut().find(|terminal| shown && terminal.id == id);
+                if let Some(terminal) = terminal {
                     terminal.ended = Some(problem);
                 }
             }
         }
     }
 
+    fn has_terminal(&self, owner: &str, id: &str) -> bool {
+        self.terminals.owner == owner && self.terminals.list.iter().any(|terminal| terminal.id == id)
+    }
+
+    fn follows(&self, owner: &str, id: &str) -> bool {
+        let same = |topic: &Topic| matches!(topic, Topic::Terminal(thread, known) if thread == owner && known == id);
+        self.topics.values().any(|asked| same(&asked.topic))
+    }
+
+    /// Hands what was typed or pasted to the shell, in the order it came.
+    fn write_terminal(&mut self, owner: &str, id: &str, text: &str) {
+        let key = (owner.to_owned(), id.to_owned());
+        let busy = self.writes.contains_key(&key);
+        // Ctrl+C and Ctrl+D do not wait for a paste. They end it.
+        if text.contains(['\x03', '\x04']) && text.len() <= MOST_AT_ONCE {
+            if let Some(end) = self.writes.get_mut(&key).and_then(Writes::stop) {
+                self.write_piece(&key, end, Topic::Quiet);
+            }
+            return self.write_piece(&key, json!({ "data": text }), ACTION);
+        }
+        if !busy && text.encode_utf16().count() <= MOST_AT_ONCE {
+            return self.write_piece(&key, json!({ "data": text }), ACTION);
+        }
+        self.writes.entry(key.clone()).or_default().add(text, MOST_AT_ONCE);
+        if !busy {
+            self.write_next(key);
+        }
+    }
+
+    fn write_piece(&mut self, (owner, id): &(String, String), mut write: Value, topic: Topic) {
+        (write["threadId"], write["terminalId"]) = (owner.as_str().into(), id.as_str().into());
+        self.ask("terminal.write", write, topic);
+    }
+
+    fn write_next(&mut self, key: (String, String)) {
+        match self.writes.get_mut(&key).and_then(Writes::next) {
+            Some(write) => {
+                let topic = Topic::Written(key.0.clone(), key.1.clone());
+                self.write_piece(&key, write, topic);
+            }
+            None => drop(self.writes.remove(&key)),
+        }
+    }
+
+    pub fn hear_written(&mut self, owner: String, id: String, outcome: Result<Value, String>) {
+        let key = (owner, id);
+        if let Err(problem) = outcome {
+            if let Some(end) = self.writes.remove(&key).and_then(|mut writes| writes.stop()) {
+                self.write_piece(&key, end, Topic::Quiet);
+            }
+            return self.say(format!("The terminal did not get all of what you pasted. {problem}"));
+        }
+        self.write_next(key);
+    }
+
     pub fn hear_terminal(&mut self, owner: &str, id: &str, messages: &[Value]) {
+        if self.terminals.owner != owner {
+            return;
+        }
         let Some(terminal) = self.terminals.list.iter_mut().find(|terminal| terminal.id == id) else { return };
         let answers: Vec<String> = messages.iter().flat_map(|message| terminal.apply(message)).collect();
         for data in answers {
@@ -438,7 +570,8 @@ impl App {
     fn close_terminal(&mut self, owner: &str, id: &str, left: Option<String>) {
         let Some(place) = self.terminals.list.iter().position(|terminal| terminal.id == id) else { return };
         self.terminals.list.remove(place);
-        self.stop_topics(|topic| matches!(topic, Topic::Terminal(_, known) if known == id));
+        self.stop_topics(|topic| matches!(topic, Topic::Terminal(thread, known) if thread == owner && known == id));
+        self.writes.remove(&(owner.to_owned(), id.to_owned()));
         let close = json!({ "threadId": owner, "terminalId": id, "deleteHistory": true });
         self.ask("terminal.close", close, Topic::Action("The terminal did not close"));
         self.known_terminals.retain(|(thread, known)| thread != owner || known != id);
@@ -542,8 +675,7 @@ impl App {
             if terminal.ended.is_some() {
                 return;
             }
-            let write = json!({ "threadId": owner, "terminalId": id, "data": write });
-            self.ask("terminal.write", write, Topic::Action("The terminal did not get what you typed"));
+            self.write_terminal(owner, &id, &write);
         }
     }
 }
@@ -691,6 +823,61 @@ mod tests {
         assert_eq!(key_bytes(Key::C, ctrl, false).as_deref(), Some("\x03"));
         assert_eq!(key_bytes(Key::Enter, none, false).as_deref(), Some("\r"));
         assert_eq!(key_bytes(Key::A, none, false), None);
+    }
+
+    #[test]
+    fn output_goes_only_to_the_terminal_of_its_thread() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.toggle_terminals();
+        let (first, asked) = wire.asked("terminal.open");
+        assert_eq!((asked["threadId"].as_str(), asked["terminalId"].as_str()), (Some("a"), Some("term-1")));
+        app.show_thread("b");
+        let (second, _) = wire.asked("terminal.open");
+        app.finish(first, Ok(Value::Null));
+        app.finish(second, Ok(Value::Null));
+        assert_eq!(wire.asked("terminal.attach").1["threadId"], "b");
+        assert!(!wire.open.iter().any(|(_, tag, _)| *tag == "terminal.attach"));
+        let said = |app: &App| app.terminals.list[0].parser.screen().contents().trim().to_owned();
+        app.hear_terminal("a", "term-1", &[json!({ "type": "output", "data": "of a" })]);
+        assert_eq!(said(&app), "");
+        app.hear_terminal("b", "term-1", &[json!({ "type": "output", "data": "of b" })]);
+        assert_eq!(said(&app), "of b");
+    }
+
+    #[test]
+    fn a_long_paste_goes_in_pieces_and_in_order() {
+        assert_eq!(pieces("a😀b", 2), ["a", "😀", "b"]);
+        let (mut app, mut wire) = crate::app::fake::window();
+        let paste = format!("{}{}{}", PASTE[0], "x".repeat(MOST_AT_ONCE * 2), PASTE[1]);
+        app.write_terminal("a", "term-1", &paste);
+        // What is typed meanwhile waits, also when another thread is on the screen.
+        app.write_terminal("a", "term-1", "y");
+        app.show_thread("b");
+        let mut all = String::new();
+        let mut phases = Vec::new();
+        for _ in 0..4 {
+            let (id, write) = wire.asked("terminal.write");
+            assert!(wire.open.iter().all(|(_, tag, _)| *tag != "terminal.write"));
+            all.push_str(write["data"].as_str().unwrap());
+            phases.push(write["bracketedPaste"].as_str().map(str::to_owned));
+            app.finish(id, Ok(Value::Null));
+        }
+        assert_eq!(all, format!("{paste}y"));
+        assert_eq!(
+            phases,
+            ["start", "continue", "end"]
+                .map(|phase| Some(phase.to_owned()))
+                .into_iter()
+                .chain([None])
+                .collect::<Vec<_>>()
+        );
+        assert!(app.writes.is_empty());
+        // Ctrl+C ends a paste that is under way.
+        app.write_terminal("a", "term-1", &paste);
+        app.write_terminal("a", "term-1", "\x03");
+        wire.asked("terminal.write");
+        assert_eq!(wire.asked("terminal.write").1["bracketedPaste"], "abort");
+        assert_eq!(wire.asked("terminal.write").1["data"], "\x03");
     }
 
     #[test]

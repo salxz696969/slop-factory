@@ -350,18 +350,36 @@ impl App {
     /// Opens a thread that a link names, instead of handing the link to the browser.
     pub fn follow_thread_links(&mut self, ctx: &egui::Context) {
         let mut wanted = None;
+        let mut elsewhere = false;
+        let mut file = None;
         ctx.output_mut(|output| {
             output.commands.retain(|command| {
                 let egui::OutputCommand::OpenUrl(link) = command else { return true };
-                let thread = thread_of(&link.url).filter(|thread| self.shell.threads.contains_key(thread));
+                if let Some(address) = link.url.strip_prefix(crate::links::FILE) {
+                    file = Some(address.to_owned());
+                    return false;
+                }
+                let named = thread_of(&link.url);
+                // Another computer can have a copy of a thread here, and the link means that one.
+                let here = |computer: &Option<String>| {
+                    computer.as_ref().is_none_or(|computer| *computer == self.config.environment)
+                };
+                elsewhere |= named.as_ref().is_some_and(|(computer, _)| !here(computer));
+                let thread = named.filter(|(computer, _)| here(computer)).map(|(_, thread)| thread);
+                let thread = thread.filter(|thread| self.shell.threads.contains_key(thread));
                 // The browser knows nothing of links that only this app has.
                 let stays = thread.is_none() && !link.url.starts_with("t3-");
                 wanted = thread.or(wanted.take());
                 stays
             });
         });
-        if let Some(thread) = wanted {
-            self.go_to_thread(&thread);
+        if let Some(file) = file {
+            self.open_file_link(&file);
+        }
+        match wanted {
+            Some(thread) => self.go_to_thread(&thread),
+            None if elsewhere => self.say("This link is for a thread on another computer."),
+            None => {}
         }
     }
 }
@@ -373,7 +391,7 @@ fn encoded(text: &str) -> String {
     text.bytes().map(|byte| if safe(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
-fn decoded(text: &str) -> Option<String> {
+pub fn decoded(text: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut rest = text.as_bytes();
     while let Some((first, after)) = rest.split_first() {
@@ -389,12 +407,13 @@ fn decoded(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The thread that a link names.
-pub fn thread_of(link: &str) -> Option<String> {
+/// The thread that a link names, and the server it is on if the link says so.
+pub fn thread_of(link: &str) -> Option<(Option<String>, String)> {
     if let Some(path) = link.strip_prefix(HOSTED).or_else(|| link.strip_prefix("t3-thread://v2/")) {
-        return decoded(path.split_once('/')?.1);
+        let (computer, thread) = path.split_once('/')?;
+        return Some((Some(decoded(computer)?), decoded(thread)?));
     }
-    decoded(link.strip_prefix("t3-thread://v1/")?)
+    Some((None, decoded(link.strip_prefix("t3-thread://v1/")?)?))
 }
 
 #[cfg(test)]
@@ -432,9 +451,10 @@ mod tests {
     #[test]
     fn links_to_threads_are_read() {
         assert_eq!(encoded("a b/ü"), "a%20b%2F%C3%BC");
-        assert_eq!(thread_of("https://app.t3.codes/threads/home/a%20b%2F%C3%BC").as_deref(), Some("a b/ü"));
-        assert_eq!(thread_of("t3-thread://v1/x").as_deref(), Some("x"));
-        assert_eq!(thread_of("t3-thread://v2/home/x").as_deref(), Some("x"));
+        let there = |thread: &str| Some((Some("home".to_owned()), thread.to_owned()));
+        assert_eq!(thread_of("https://app.t3.codes/threads/home/a%20b%2F%C3%BC"), there("a b/ü"));
+        assert_eq!(thread_of("t3-thread://v1/x"), Some((None, "x".into())));
+        assert_eq!(thread_of("t3-thread://v2/home/x"), there("x"));
         assert_eq!(thread_of("https://app.t3.codes/threads/home"), None);
         assert_eq!(thread_of("https://example.com/threads/a/b"), None);
     }

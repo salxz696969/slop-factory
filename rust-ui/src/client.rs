@@ -27,8 +27,14 @@ pub enum Event {
 
 #[derive(Debug)]
 pub enum Order {
-    Request { id: u64, tag: &'static str, payload: Value },
+    Request {
+        id: u64,
+        tag: &'static str,
+        payload: Value,
+    },
     Cancel(u64),
+    /// The window has taken in a chunk of this stream.
+    Heard(u64),
 }
 
 pub struct Client {
@@ -81,6 +87,12 @@ impl Client {
     pub fn cancel(&self, id: u64) {
         let _ = self.orders.send(Order::Cancel(id));
     }
+
+    /// Says that a chunk was taken in. The server sends only so many ahead, so a window that does not get to
+    /// it, for example because it is hidden, does not fill the memory.
+    pub fn heard(&self, id: u64) {
+        let _ = self.orders.send(Order::Heard(id));
+    }
 }
 
 async fn stay_connected(
@@ -119,7 +131,7 @@ async fn stay_connected(
                             return;
                         }
                     }
-                    Some(Order::Cancel(_)) => {}
+                    Some(Order::Cancel(_) | Order::Heard(_)) => {}
                     None => return,
                 },
             }
@@ -167,6 +179,15 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
                         out.push(json!({ "_tag": "Interrupt", "requestId": id }));
                     }
                 }
+                Some(Order::Heard(id)) => {
+                    if let Some((tag, chunks)) = open.get_mut(&id) {
+                        *chunks += 1;
+                        // The output of a terminal is confirmed piece by piece.
+                        if tag.starts_with("terminal.") || *chunks % ACK_WINDOW == 0 {
+                            out.push(json!({ "_tag": "Ack", "requestId": id }));
+                        }
+                    }
+                }
                 None => break false,
             },
             _ = ping.tick() => {
@@ -204,18 +225,15 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
                     };
                     match frame["_tag"].as_str() {
                         Some("Chunk") => {
-                            let Some((tag, chunks)) = open.get_mut(&id) else { continue };
+                            if !open.contains_key(&id) {
+                                continue;
+                            }
                             let values = match frame["values"].take() {
                                 Value::Array(values) => values,
                                 _ => Vec::new(),
                             };
                             if !send(Event::Values(id, values)) {
                                 break 'talking false;
-                            }
-                            *chunks += 1;
-                            // The output of a terminal is confirmed piece by piece.
-                            if tag.starts_with("terminal.") || *chunks % ACK_WINDOW == 0 {
-                                out.push(json!({ "_tag": "Ack", "requestId": id }));
                             }
                         }
                         Some("Exit") => {
@@ -290,8 +308,9 @@ pub fn sign_in(address: &str, code: &str) -> Result<String, String> {
 }
 
 /// A plain request, for the few things that do not go through the socket.
-pub fn post(address: &str, cookie: &str, path: &str, body: &Value) -> Result<Value, String> {
-    let sent = ureq::post(format!("{address}{path}"))
+pub fn post(address: &str, cookie: &str, path: &str, body: &Value, most: Duration) -> Result<Value, String> {
+    let request = ureq::post(format!("{address}{path}")).config().timeout_global(Some(most)).build();
+    let sent = request
         .header("content-type", "application/json")
         .header("origin", address)
         .header("cookie", cookie)

@@ -10,11 +10,90 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// The session with each server, by its address. Whoever has one can use the server, so on Windows the file
+/// holds them only as this user of the computer can read them. Elsewhere only this user can open the file.
+#[derive(Clone, Default)]
+pub struct Sessions {
+    open: BTreeMap<String, String>,
+    /// The same for the file. Windows makes another text of it each time, so each is made once.
+    sealed: BTreeMap<String, String>,
+}
+
+#[cfg(windows)]
+const SEALED: &str = "windows:";
+
+#[cfg(windows)]
+fn seal(secret: &str) -> Option<String> {
+    let bytes = windows_dpapi::encrypt_data(secret.as_bytes(), windows_dpapi::Scope::User, None).ok()?;
+    Some(SEALED.to_owned() + &bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
+#[cfg(windows)]
+fn unseal(text: &str) -> Option<String> {
+    // Earlier versions wrote it as it is. It is sealed with the next change of the file.
+    let Some(hex) = text.strip_prefix(SEALED) else { return Some(text.to_owned()) };
+    let byte = |place: usize| u8::from_str_radix(hex.get(place..place + 2)?, 16).ok();
+    let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(byte).collect();
+    String::from_utf8(windows_dpapi::decrypt_data(&bytes?, windows_dpapi::Scope::User, None).ok()?).ok()
+}
+
+#[cfg(not(windows))]
+fn seal(secret: &str) -> Option<String> {
+    Some(secret.to_owned())
+}
+
+#[cfg(not(windows))]
+fn unseal(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+impl Sessions {
+    pub fn get(&self, address: &str) -> Option<&String> {
+        self.open.get(address)
+    }
+
+    pub fn insert(&mut self, address: String, session: String) {
+        // Without the help of Windows it is not written down, and the next start signs in again.
+        match seal(&session) {
+            Some(sealed) => self.sealed.insert(address.clone(), sealed),
+            None => self.sealed.remove(&address),
+        };
+        self.open.insert(address, session);
+    }
+
+    pub fn remove(&mut self, address: &str) {
+        self.open.remove(address);
+        self.sealed.remove(address);
+    }
+}
+
+impl Serialize for Sessions {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        self.sealed.serialize(to)
+    }
+}
+
+impl<'de> Deserialize<'de> for Sessions {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let mut sessions = Sessions::default();
+        for (address, text) in BTreeMap::<String, String>::deserialize(from)? {
+            // What another user or computer sealed is of no use here.
+            let Some(session) = unseal(&text) else { continue };
+            if text == session {
+                sessions.insert(address, session);
+            } else {
+                sessions.sealed.insert(address.clone(), text);
+                sessions.open.insert(address, session);
+            }
+        }
+        Ok(sessions)
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stored {
-    /// The session with each server, by its address. Whoever reads this can use the server.
-    pub sessions: BTreeMap<String, String>,
+    pub sessions: Sessions,
     /// The projects with a tab, in order. The laptop's tab is always there.
     pub tabs: Vec<String>,
     pub active: Option<String>,
@@ -92,7 +171,7 @@ impl Stored {
     /// This window as the file of the first one remembers it.
     pub fn as_other(&self) -> Stored {
         Stored {
-            sessions: BTreeMap::new(),
+            sessions: Sessions::default(),
             others: Vec::new(),
             file: PathBuf::new(),
             folder: PathBuf::new(),
@@ -158,6 +237,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("slop-factory-stored-{}", std::process::id()));
         let mut stored = Stored::read(&folder);
         stored.tabs = vec!["a".into()];
+        stored.sessions.insert("http://a".into(), "t3_session=secret".into());
         stored.drafts.insert("t".into(), "ខ្មែរ".into());
         assert!(stored.save().unwrap() && !stored.save().unwrap());
         // What could not be written is tried again, and not taken for written.
@@ -169,6 +249,9 @@ mod tests {
         let again = Stored::read(&folder);
         assert!(again.collapsed.contains("c"));
         assert_eq!(again.tabs, ["a"]);
+        assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
+        #[cfg(windows)]
+        assert!(!again.written.contains("secret") && again.written.contains(SEALED));
         assert_eq!(again.drafts["t"], "ខ្មែរ");
         std::fs::remove_dir_all(folder).unwrap();
     }
