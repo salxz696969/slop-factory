@@ -206,6 +206,8 @@ pub struct Browser {
     pub active: bool,
     /// A key of this picture was pressed in a page, which has lost the keyboard to the app because of it.
     key_from_page: bool,
+    /// How many keys of this picture came from pages.
+    page_keys: usize,
     /// The thread and the view that were on the screen in the last picture.
     front: Option<(Option<String>, Option<View>)>,
     /// The site that the activity log knows of last.
@@ -227,6 +229,7 @@ impl Default for Browser {
             to_page: None,
             active: false,
             key_from_page: false,
+            page_keys: 0,
             front: None,
             last_site: None,
         }
@@ -293,7 +296,8 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 17] = [
+const OVER_PAGE: [&str; 20] = [
+    crate::shortcuts::CHAT,
     "sidebar.toggle",
     "rightPanel.toggle",
     "rightPanel.toggleMaximized",
@@ -310,6 +314,8 @@ const OVER_PAGE: [&str; 17] = [
     "chat.new",
     "chat.newWithoutProject",
     "window.new",
+    "project.folder",
+    "project.close",
     "commandPalette.toggle",
 ];
 
@@ -387,7 +393,22 @@ impl App {
             keys.extend(chords(key, both));
         }
         keys.extend(chords(Key::T, Modifiers::CTRL));
-        webview::want_keys(keys);
+        let leaves = |chord: &Chord| {
+            let command = key_of(*chord).and_then(|key| self.command_in_page(key, modifiers_of(*chord)));
+            !stays_in_page(*chord, command.as_deref())
+        };
+        webview::want_keys(keys.into_iter().map(|chord| (chord, leaves(&chord))));
+    }
+
+    fn command_in_page(&self, key: Key, modifiers: Modifiers) -> Option<String> {
+        self.shortcuts.command_of(key, modifiers, &["previewFocus", "rightPanelOpen"])
+    }
+
+    /// No page has the keyboard or is about to get it.
+    pub fn leave_pages(&mut self) {
+        (self.browser.to_page, self.browser.to_address, self.browser.typed) = (None, false, None);
+        self.keyboard.stays_in_box = true;
+        self.take_keyboard_back();
     }
 
     fn set_up_pages(&self) {
@@ -518,6 +539,7 @@ impl App {
         self.browser.shown = None;
         self.browser.active = false;
         self.browser.key_from_page = false;
+        self.browser.page_keys = 0;
         if self.browser.has_pages()
             && let Some(window) = self.browser.window()
         {
@@ -565,6 +587,7 @@ impl App {
             Event::Focus | Event::FocusAlone if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
             Event::FocusAlone if disturbs => self.take_keyboard_back(),
             Event::Focus | Event::FocusAlone => {
+                self.keyboard.stays_in_box = false;
                 self.leave_field();
                 self.share_keys();
                 self.area = Area::View;
@@ -580,7 +603,7 @@ impl App {
                 let Some(key) = key_of(chord) else { return };
                 let modifiers = modifiers_of(chord);
                 self.area = Area::View;
-                let command = self.shortcuts.command_of(key, modifiers, &["previewFocus", "rightPanelOpen"]);
+                let command = self.command_in_page(key, modifiers);
                 if !stays_in_page(chord, command.as_deref())
                     && let Some(window) = self.browser.window()
                 {
@@ -588,8 +611,12 @@ impl App {
                     self.browser.key_from_page = true;
                 }
                 let physical_key = Some(key);
+                // What the window heard itself was typed after the page lost the keyboard.
+                let at = self.browser.page_keys;
+                self.browser.page_keys += 1;
                 ui.input_mut(|input| {
-                    input.events.push(egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers })
+                    let event = egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers };
+                    input.events.insert(at.min(input.events.len()), event);
                 });
             }
             Event::Opened { page, url } => {
@@ -887,6 +914,7 @@ impl App {
             }
         }
         if let Some(page) = focus {
+            self.keyboard.stays_in_box = false;
             webview::act(page, Action::Focus);
         }
         if shown.is_some() {
@@ -1068,6 +1096,8 @@ mod tests {
         ] {
             assert!(webview_wants(id, ours), "{ours:?}");
         }
+        assert!(!gets_keys(id), "most of them take the keyboard at once");
+        say(id, Event::Focus);
         webview::news(id);
         // Making the chat wider can be repeated: the page keeps the keyboard.
         assert!(press(id, chord(0x25, true, true, false)));
@@ -1316,6 +1346,169 @@ mod tests {
             write(&mut app, id, "Cars");
             assert_eq!((look(&app).as_str(), app.stored.draft("a")), ("Cars", ""), "{name}");
         }
+    }
+
+    /// The main chat with "wo|rd" in its box, where the bar is the cursor, and a page beside it.
+    fn with_draft() -> (App, fake::Wire, PageId) {
+        let (mut app, wire, id) = in_page();
+        for thread in app.shell.threads.values_mut() {
+            thread.latest_run_id = Some("r".into());
+        }
+        app.take_keyboard_back();
+        app.go_to_chat_now();
+        draw(&mut app);
+        write(&mut app, id, "word");
+        for _ in 0..2 {
+            draw_with(&mut app, 1.0, vec![key(Key::ArrowLeft, Modifiers::NONE)]);
+        }
+        (app, wire, id)
+    }
+
+    /// The key with the letter that some systems send beside it, and more letters before the next picture.
+    fn chat_key_and(words: &str) -> Vec<egui::Event> {
+        let mut events = vec![key(Key::C, Modifiers::ALT), egui::Event::Text("c".into())];
+        events.extend(words.chars().map(|sign| egui::Event::Text(sign.into())));
+        events
+    }
+
+    const CHAT: Chord = Chord { key: b'C' as u32, ctrl: false, alt: true, shift: false };
+
+    #[test]
+    fn one_key_goes_back_to_the_main_chat_from_everywhere() {
+        type Open = fn(&mut App);
+        let places: [(&str, Open); 27] = [
+            ("the box itself", |_| {}),
+            ("address", |app| assert!(app.page_command("preview.focusUrl"))),
+            ("find in a page", |app| assert!(app.page_command("preview.find"))),
+            ("find in the thread", |app| app.open_find()),
+            ("search", |app| app.open_search()),
+            ("name of a thread", |app| app.rename_open()),
+            ("palette", |app| app.open_palette()),
+            ("projects", |app| app.open_projects()),
+            ("words in files", |app| app.open_contents(false)),
+            ("file by its name", |app| app.open_file_picker()),
+            ("idea", |app| app.open_idea_box()),
+            ("folder", |app| app.open_add_project()),
+            ("icon", |app| app.open_icon_picker("p")),
+            ("models", |app| app.composer.show_models = true),
+            ("menu", |app| app.composer.opens = Some("mode")),
+            ("settings", |app| app.open_sheet(crate::pages::Sheet::Settings)),
+            ("new account", |app| {
+                app.open_sheet(crate::pages::Sheet::Settings);
+                app.open_new_account();
+            }),
+            ("usage", |app| app.open_sheet(crate::pages::Sheet::Usage)),
+            ("activity", |app| app.open_sheet(crate::pages::Sheet::Activity)),
+            ("picture", |app| app.enlarged = Some(("x".into(), false))),
+            ("files", |app| {
+                app.open_view(View::Files);
+                app.viewers.find_file = true;
+            }),
+            ("file", |app| {
+                app.open_view(View::File("a.rs".into()));
+                app.refresh_edit("a.rs", Some("let a = 1;"));
+            }),
+            ("changes", |app| app.open_view(View::Changes)),
+            ("side chat", |app| app.open_view(View::Side("b".into()))),
+            ("terminal", |app| app.toggle_terminals()),
+            ("maximized panel", |app| app.viewers.full = true),
+            ("new tab", |app| app.choosing = true),
+        ];
+        for (name, open) in places {
+            let (mut app, mut wire, _) = with_draft();
+            let views = |app: &App| app.viewers.tabs.len();
+            open(&mut app);
+            draw(&mut app);
+            // Where the editor, the changes, the side chat and a terminal are.
+            let deep = ["file", "changes", "side chat", "terminal"].contains(&name);
+            if deep {
+                let at = match name {
+                    "terminal" => pos2(700.0, 780.0),
+                    "side chat" => pos2(500.0, 790.0),
+                    _ => pos2(500.0, 400.0),
+                };
+                click(&mut app, at);
+                draw(&mut app);
+                let elsewhere = app.ctx.memory(|memory| !memory.has_focus(app.message_box()));
+                assert!(elsewhere, "{name} has the keyboard");
+            }
+            let before = (views(&app), app.terminals.shown);
+            draw_with(&mut app, 1.0, chat_key_and("xyz"));
+            assert_eq!(app.stored.draft("a"), "woxyzrd", "{name}");
+            draw(&mut app);
+            assert!(app.ctx.memory(|memory| memory.has_focus(app.message_box())), "{name}");
+            draw_with(&mut app, 1.0, vec![egui::Event::Text("!".into())]);
+            assert_eq!(app.stored.draft("a"), "woxyz!rd", "{name}");
+            assert_eq!((views(&app), app.terminals.shown), before, "{name}: what is open stays open");
+            assert!(!app.is_covered(&app.ctx) && !app.viewers.full && !app.choosing, "{name}");
+            for kind in ["message.dispatch", "thread.stop"] {
+                assert!(!wire.has_asked("orchestration.dispatchCommand", kind), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_key_works_in_a_page_that_has_the_keyboard_and_keeps_it_away() {
+        let (mut app, _wire, id) = with_draft();
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(gets_keys(id));
+        assert!(press(id, CHAT));
+        // Before the next picture: the letters go to the window at once, and stand behind the key.
+        assert!(!gets_keys(id));
+        draw_with(&mut app, 1.0, "xyz".chars().map(|sign| egui::Event::Text(sign.into())).collect());
+        assert_eq!(app.stored.draft("a"), "woxyzrd");
+        // The page takes the keyboard by itself, at once and long after the last letter.
+        for typed_before in [0, 60_000] {
+            app.keyboard.typed_at -= typed_before;
+            say(id, Event::FocusAlone);
+            draw(&mut app);
+            assert!(!gets_keys(id));
+        }
+        steal(id);
+        draw(&mut app);
+        assert!(!gets_keys(id));
+        draw_with(&mut app, 1.0, vec![egui::Event::Text("!".into())]);
+        assert_eq!(app.stored.draft("a"), "woxyz!rd");
+        // A click into it still works.
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(gets_keys(id));
+    }
+
+    #[test]
+    fn what_was_typed_before_the_key_stays_where_it_was_typed() {
+        let (mut app, _wire, _) = with_draft();
+        app.open_idea_box();
+        draw(&mut app);
+        let mut events = vec![egui::Event::Text("i".into()), egui::Event::Text("d".into())];
+        events.extend(chat_key_and("xy"));
+        draw_with(&mut app, 1.0, events);
+        draw_with(&mut app, 1.0, vec![egui::Event::Text("z".into())]);
+        assert_eq!((app.idea.text.as_str(), app.stored.draft("a")), ("id", "woxyzrd"));
+    }
+
+    #[test]
+    fn a_question_that_needs_a_yes_or_no_stays_and_gets_no_answer() {
+        let (mut app, mut wire, _) = with_draft();
+        app.question = Some(crate::actions::Question::DeleteThread { id: "b".into(), title: "b".into() });
+        draw(&mut app);
+        draw_with(&mut app, 1.0, chat_key_and(""));
+        draw(&mut app);
+        assert!(app.question.is_some() && app.stored.draft("a") == "word");
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
+    }
+
+    #[test]
+    fn the_key_can_be_another_one() {
+        let (mut app, _wire, id) = with_draft();
+        let shortcut = serde_json::json!({ "key": "j", "altKey": true });
+        app.shortcuts.learn(&serde_json::json!([{ "command": "chat.focus", "shortcut": shortcut }]));
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(!press(id, CHAT) && press(id, Chord { key: b'J'.into(), ..CHAT }));
+        draw(&mut app);
+        assert!(!gets_keys(id));
     }
 
     #[test]

@@ -124,6 +124,7 @@ impl App {
         // Its window can become another one, when the first window closes.
         side.draws_in(ui.ctx().viewport_id());
         let painter = ui.painter().clone();
+        theme::fill(&painter, area, 0.0, theme::SIDE);
         let head = area.with_max_y(area.top() + 36.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
         let title = Some(side.conversation.thread.title.clone()).filter(|title| !title.is_empty());

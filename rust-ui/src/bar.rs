@@ -7,32 +7,27 @@ use crate::strip::Strip;
 use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
+/// The tab for work that belongs to no project.
+pub const HOME: &str = "Home";
+
+/// A project tab that is being moved with the mouse.
+pub struct TabDrag {
+    project: String,
+    /// How far the mouse is from the left end of the tab.
+    grab: f32,
+    /// The order before, for Escape.
+    before: Vec<String>,
+}
+
 /// A square button without a frame, as `ghost` in the web app.
 pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
-    icon_button_with(ui, rect, name, color, |painter, center, color| icon.draw(painter, center, size, color))
-}
-
-/// The same with an arrow that points down when `open` is 1 and right when it is 0.
-pub fn turning_button(ui: &Ui, rect: Rect, name: &str, size: f32, color: Color32, open: f32) -> Response {
-    icon_button_with(ui, rect, name, color, |painter, center, color| {
-        crate::motion::chevron(painter, center, size, color, open);
-    })
-}
-
-fn icon_button_with(
-    ui: &Ui,
-    rect: Rect,
-    name: &str,
-    color: Color32,
-    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
-) -> Response {
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("icon", name)), Sense::click());
     let near = crate::motion::lit(ui, &response, response.hovered());
     if near > 0.0 {
         theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
     }
-    draw(ui.painter(), rect.center(), crate::motion::blend(color, TEXT, near));
+    icon.draw(ui.painter(), rect.center(), size, crate::motion::blend(color, TEXT, near));
     crate::motion::press(ui, &response, since);
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
@@ -88,7 +83,7 @@ impl App {
 
     pub fn project_name(&self, project: &str) -> String {
         if self.is_laptop(project) {
-            return "My laptop".into();
+            return HOME.into();
         }
         self.shell.project(project).map(|project| project.title.clone()).unwrap_or_default()
     }
@@ -120,32 +115,59 @@ impl App {
         let laptop = self.laptop.clone().unwrap_or_default();
         let waiting = self.shell.waiting(&laptop);
         let active = self.stored.active.is_none() && !choosing;
-        let (response, width) = self.tab(ui, left, None, &laptop, "My laptop", waiting, active);
+        let (response, width) = self.tab(ui, left, false, &laptop, HOME, waiting, active);
         if response.clicked() {
             self.show_project(None);
         }
         let place = |left: f32, width: f32| Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0));
         let mut front = active.then(|| (0, place(left, width)));
         left += width + 4.0;
-        for (number, project) in self.stored.tabs.clone().into_iter().enumerate() {
-            let name = self.project_name(&project);
-            let waiting = self.shell.waiting(&project);
-            let active = self.stored.active.as_ref() == Some(&project) && !choosing;
-            let (response, width) = self.tab(ui, left, Some(24.0), &project, &name, waiting, active);
-            if active {
-                front = Some((number + 1, place(left, width)));
+        let tabs = self.stored.tabs.clone();
+        let named = |project: &String| (self.project_name(project), self.shell.waiting(project));
+        let named: Vec<(String, usize)> = tabs.iter().map(named).collect();
+        let widths: Vec<f32> = named.iter().map(|(name, waiting)| tab_width(ui.painter(), name, *waiting)).collect();
+        let shown = |project: &String| self.stored.active.as_ref() == Some(project) && !choosing;
+        let shown: Vec<bool> = tabs.iter().map(shown).collect();
+        let moved = self.dragged_tab(ui, &tabs, &widths, left, room);
+        // The tab under the mouse is drawn last, so it lies over the others.
+        let mut order: Vec<usize> = (0..tabs.len()).collect();
+        order.sort_by_key(|number| moved.is_some_and(|(it, _)| it == *number));
+        let starts: Vec<f32> =
+            widths.iter().scan(left, |at, width| Some(std::mem::replace(at, *at + width + 4.0))).collect();
+        for number in order {
+            let (project, (name, waiting), width) = (&tabs[number], &named[number], widths[number]);
+            if shown[number] {
+                front = Some((number + 1, place(starts[number], width)));
             }
-            if response.middle_clicked() {
-                self.close_tab(&project);
+            // Tabs move aside smoothly, and scrolling the row is no such movement.
+            let id = egui::Id::unique(("place of a tab", project)).with(ui.ctx().viewport_id());
+            let from = strip.left();
+            let at = match moved.filter(|(it, _)| *it == number) {
+                Some((_, at)) => from + crate::motion::hold(ui.ctx(), id, at - from),
+                None => from + crate::motion::toward(ui.ctx(), id, starts[number] - from, crate::motion::COLORS),
+            };
+            let held = moved.is_some_and(|(it, _)| it == number);
+            if held && !shown[number] {
+                theme::fill(ui.painter(), place(at, width), 8.0, theme::ACTIVE);
+            }
+            let (response, _) = self.tab(ui, at, true, project, name, *waiting, shown[number]);
+            let cross = tab_cross(ui, place(at, width), project, &format!("Close {name}"), TEXT);
+            if response.drag_started_by(egui::PointerButton::Primary)
+                && let Some(from) = ui.input(|input| input.pointer.press_origin())
+            {
+                self.tab_drag = Some(TabDrag { project: project.clone(), grab: from.x - at, before: tabs.clone() });
+            }
+            // The cross lies over the tab and would keep these clicks from it.
+            if cross.clicked() || cross.middle_clicked() || response.middle_clicked() {
+                self.close_tab(project);
+                self.log_command("project.close", None);
             } else if response.clicked() {
                 self.show_project(Some(project.clone()));
             }
-            let more = square(left + width - 24.0, 10.5, 24.0);
-            let dim = tint(MUTED, 0.6);
-            let menu = icon_button(ui, more, &format!("Options for {name}"), icons::CHEVRON_DOWN, 14.0, dim);
-            egui::Popup::menu(&menu).frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
-            left += width + 4.0;
+            let menu = egui::Popup::context_menu(&response.union(cross));
+            menu.frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, project));
         }
+        left = starts.last().zip(widths.last()).map_or(left, |(start, width)| start + width + 4.0);
         if choosing {
             let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
             let tab = place(left, words.size().x + 44.0);
@@ -159,9 +181,64 @@ impl App {
             left = tab.right() + 4.0;
         }
         let left = strip.end(ui, left, front);
-        let plus = icon_button(ui, square(left, 8.5, 28.0), "Add a project to this window", icons::PLUS, 16.0, MUTED);
-        let plus = plus.on_hover_text("Add a project to this window (Ctrl+T)");
-        egui::Popup::menu(&plus).show(|ui| self.project_menu(ui));
+        let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
+        let menu = egui::Popup::menu(&plus.on_hover_text("Open a project")).frame(crate::title_menu::frame());
+        menu.show(|ui| self.project_menu(ui));
+    }
+
+    /// The tab that is moved with the mouse: its number and where it begins. The others change their order as
+    /// it passes the middle of one.
+    fn dragged_tab(
+        &mut self,
+        ui: &Ui,
+        tabs: &[String],
+        widths: &[f32],
+        first: f32,
+        room: Rect,
+    ) -> Option<(usize, f32)> {
+        let drag = self.tab_drag.as_ref()?;
+        let number = tabs.iter().position(|tab| *tab == drag.project);
+        let (down, mouse) = ui.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
+        let (Some(number), Some(mouse), true) = (number, mouse, down) else {
+            self.tab_drag = None;
+            return None;
+        };
+        let end = first + widths.iter().map(|width| width + 4.0).sum::<f32>() - 4.0;
+        let at = (mouse.x - drag.grab).clamp(first, (end - widths[number]).max(first));
+        let mut others: Vec<usize> = (0..tabs.len()).collect();
+        others.remove(number);
+        let mut start = first;
+        let mut next = 0;
+        for other in others {
+            if at <= start + widths[other] / 2.0 {
+                break;
+            }
+            start += widths[other] + 4.0;
+            next += 1;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        // At an end of the row more tabs come into view.
+        let pull = (mouse.x - room.right() + 24.0).max(0.0) - (room.left() + 24.0 - mouse.x).max(0.0);
+        if pull != 0.0 {
+            Strip::pull(ui, "projects", pull.clamp(-12.0, 12.0));
+        }
+        if next != number {
+            let project = self.stored.tabs.remove(number);
+            self.stored.tabs.insert(next, project);
+            ui.ctx().request_repaint();
+        }
+        Some((number, at))
+    }
+
+    /// Escape puts a tab back that is being moved. Gives whether there was one.
+    pub fn cancel_tab_drag(&mut self) -> bool {
+        let Some(drag) = self.tab_drag.take() else { return false };
+        let now = std::mem::take(&mut self.stored.tabs);
+        // Tabs can have come or gone meanwhile.
+        self.stored.tabs = drag.before.into_iter().filter(|tab| now.contains(tab)).collect();
+        let new = now.into_iter().filter(|tab| !self.stored.tabs.contains(tab)).collect::<Vec<_>>();
+        self.stored.tabs.extend(new);
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -169,7 +246,7 @@ impl App {
         &self,
         ui: &mut Ui,
         left: f32,
-        menu: Option<f32>,
+        closes: bool,
         project: &str,
         name: &str,
         waiting: usize,
@@ -177,22 +254,22 @@ impl App {
     ) -> (Response, f32) {
         let painter = &ui.painter().clone();
         let text = sm(TEXT).weight(600.0).lay(painter, name, 240.0);
-        let (icon, before, after) = if menu.is_some() { (20.0, 10.0, 6.0) } else { (16.0, 8.0, 4.0) };
-        let count = waiting.to_string();
-        let count = sm(theme::WARNING_TEXT).size(10.0, 10.0).weight(500.0).lay(painter, &count, 40.0);
+        let (icon, before, after) = if closes { (20.0, 10.0, 6.0) } else { (16.0, 8.0, 4.0) };
+        let count = sm(theme::WARNING_TEXT).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0);
         let badge = if waiting > 0 { (count.size().x + 8.0).max(16.0) + 6.0 } else { 0.0 };
-        let button = before + icon + after + text.size().x + badge + 10.0;
-        let width = button + menu.unwrap_or(0.0);
+        let end = if closes { 26.0 } else { 10.0 };
+        let width = before + icon + after + text.size().x + badge + end;
         let rect = Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0));
-        let hit = Rect::from_min_size(rect.min, vec2(button, 28.0));
-        let response = ui.interact(hit, ui.scope_id().with(("tab", project)), Sense::click());
+        let sense = if closes { Sense::click_and_drag() } else { Sense::click() };
+        let response = ui.interact(rect, ui.scope_id().with(("tab", project)), sense);
+        let near = response.hovered() || ui.rect_contains_pointer(rect);
         if active {
             theme::fill(painter, rect, 8.0, theme::CONTROL);
-        } else if response.hovered() {
-            theme::fill(painter, hit, 8.0, theme::HOVER);
+        } else if near {
+            theme::fill(painter, rect, 8.0, theme::HOVER);
         }
         let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        if !active && !response.hovered() {
+        if !active && !near {
             faded.set_opacity(0.75);
         }
         let painter = faded.painter();
@@ -205,6 +282,8 @@ impl App {
             theme::fill(painter, badge, 4.0, tint(theme::WARNING, 0.16));
             painter.galley(badge.center() - count.size() / 2.0, count, theme::WARNING_TEXT);
         }
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
         (response.on_hover_cursor(egui::CursorIcon::PointingHand), width)
     }
 
@@ -240,34 +319,19 @@ impl App {
         laptop.chain(&self.stored.tabs).map(|project| self.shell.waiting(project)).sum()
     }
 
+    /// The two ways to a project.
     fn project_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(248.0);
-        let shown = |id: &str| self.is_laptop(id) || self.stored.tabs.iter().any(|tab| tab == id);
-        let others: Vec<_> = self
-            .shell
-            .projects
-            .iter()
-            .filter(|project| project.archived_at.is_none() && !shown(&project.id))
-            .map(|project| (project.id.clone(), project.title.clone()))
-            .collect();
-        if !others.is_empty() {
-            menu_label(ui, "Open a project in this window");
-        }
-        for (id, title) in others {
-            let response = menu_item(ui, None, &title);
-            self.project_icon(ui, square(response.rect.left() + 8.0, response.rect.center().y - 8.0, 16.0), &id);
-            if response.clicked() {
-                self.show_project(Some(id));
+        ui.set_width(228.0);
+        let ways = [
+            (icons::FOLDER_OPEN, "Existing project\u{2026}", "project.existing"),
+            (icons::FOLDER_PLUS, "Open folder\u{2026}", "project.folder"),
+        ];
+        for (icon, name, command) in ways {
+            if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false)
+                && self.run_command(ui, command)
+            {
+                self.log_command(command, None);
             }
-        }
-        if menu_item(ui, Some(icons::FOLDER_PLUS), "New project…").clicked() {
-            self.open_add_project();
-        }
-        let new = menu_item(ui, Some(icons::APP_WINDOW), "New window");
-        let keys = xs(MUTED).lay(ui.painter(), "Ctrl+Shift+N", 100.0);
-        ui.painter().galley(new.rect.right_top() + vec2(-8.0 - keys.size().x, 7.0), keys, MUTED);
-        if new.clicked() {
-            self.open_window(None);
         }
     }
 
@@ -342,8 +406,16 @@ impl App {
                 painter.set(behind, color);
             }
         }
-        self.plan_rings(ui, area.right() - 16.0, line, end + 16.0);
+        self.plan_button(ui, area.right() - 16.0, line, end + 16.0);
     }
+}
+
+/// How wide the tab of a project is with its cross.
+fn tab_width(painter: &egui::Painter, name: &str, waiting: usize) -> f32 {
+    let text = sm(TEXT).weight(600.0).lay(painter, name, 240.0).size().x;
+    let count = sm(TEXT).size(10.0, 10.0).weight(500.0).lay(painter, &waiting.to_string(), 40.0).size().x;
+    let badge = if waiting > 0 { (count + 8.0).max(16.0) + 6.0 } else { 0.0 };
+    36.0 + text + badge + 26.0
 }
 
 pub fn menu_label(ui: &mut Ui, text: &str) {
@@ -418,6 +490,121 @@ mod tests {
             (app.stored.tabs.as_slice(), app.stored.active.as_deref()),
             (["p".to_owned()].as_slice(), Some("p"))
         );
+    }
+
+    /// Draws the window with these events, and gives the places of the project tabs.
+    fn drawn(app: &mut App, time: &mut f64, events: Vec<egui::Event>) -> Vec<Rect> {
+        *time += 0.3;
+        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
+        let input = egui::RawInput { screen_rect, events, time: Some(*time), ..Default::default() };
+        let ctx = app.ctx.clone();
+        let mut places = Vec::new();
+        ctx.run_ui(input, |ui| {
+            app.window(ui);
+            let mut left = 46.0 + 38.0 + sm(TEXT).weight(600.0).lay(ui.painter(), HOME, 240.0).size().x + 4.0;
+            for tab in &app.stored.tabs {
+                let width = tab_width(ui.painter(), &app.project_name(tab), 0);
+                places.push(Rect::from_min_size(pos2(left, 8.5), vec2(width, 28.0)));
+                left += width + 4.0;
+            }
+        })
+        .textures_delta
+        .clear();
+        places
+    }
+
+    fn press(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> Vec<egui::Event> {
+        let modifiers = Modifiers::NONE;
+        vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }]
+    }
+
+    fn tabs_app() -> App {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let first = app.shell.projects[0].clone();
+        for id in ["r", "s"] {
+            let title = format!("project {id}");
+            app.shell.projects.push(Project { id: id.into(), title, ..first.clone() });
+        }
+        app.stored.tabs = ["p", "q", "r", "s"].map(str::to_owned).to_vec();
+        app.stored.set_draft("a", "not sent".into());
+        app
+    }
+
+    #[test]
+    fn a_tab_closes_with_its_cross_and_with_a_middle_click_anywhere_on_it() {
+        use egui::PointerButton::{Middle, Primary};
+        // From the left end of the tab, or from its right end.
+        for (button, from_right, x) in [
+            (Primary, true, 12.0),
+            (Middle, true, 12.0),
+            (Middle, true, 2.0),
+            (Middle, false, 4.0),
+            (Middle, false, 40.0),
+        ] {
+            let (mut app, mut time) = (tabs_app(), 0.0);
+            let threads = app.shell.threads.len();
+            let first = drawn(&mut app, &mut time, Vec::new())[0];
+            let x = if from_right { first.right() - x } else { first.left() + x };
+            let at = pos2(x, 22.0);
+            drawn(&mut app, &mut time, vec![egui::Event::PointerMoved(at)]);
+            drawn(&mut app, &mut time, press(at, button, true));
+            drawn(&mut app, &mut time, press(at, button, false));
+            assert_eq!((app.stored.tabs.len(), app.stored.active.as_deref()), (3, Some("q")), "{button:?} at {x}");
+            assert!(!app.stored.tabs.contains(&"p".to_owned()));
+            assert_eq!((app.shell.threads.len(), app.stored.draft("a")), (threads, "not sent"));
+        }
+    }
+
+    #[test]
+    fn the_last_tab_closes_and_home_stays() {
+        let (mut app, mut time) = (tabs_app(), 0.0);
+        ["p", "q", "r", "s"].iter().for_each(|tab| app.close_tab(tab));
+        app.shell.loaded = true;
+        drawn(&mut app, &mut time, Vec::new());
+        assert_eq!((app.stored.tabs.len(), app.stored.active.as_deref()), (0, None));
+        let at = pos2(70.0, 22.0);
+        drawn(&mut app, &mut time, press(at, egui::PointerButton::Middle, true));
+        drawn(&mut app, &mut time, press(at, egui::PointerButton::Middle, false));
+        assert_eq!(app.stored.active, None);
+    }
+
+    #[test]
+    fn a_tab_is_moved_with_the_mouse_and_escape_puts_it_back() {
+        let primary = egui::PointerButton::Primary;
+        for escapes in [false, true] {
+            let (mut app, mut time) = (tabs_app(), 0.0);
+            let places = drawn(&mut app, &mut time, Vec::new());
+            let from = places[0].left_center() + vec2(20.0, 0.0);
+            drawn(&mut app, &mut time, press(from, primary, true));
+            // A small movement is still a click.
+            let mut to = |app: &mut App, x: f32| drawn(app, &mut time, vec![egui::Event::PointerMoved(pos2(x, 26.0))]);
+            to(&mut app, from.x + 12.0);
+            to(&mut app, from.x + 13.0);
+            assert_eq!(app.stored.tabs, ["p", "q", "r", "s"]);
+            to(&mut app, places[1].center().x + 24.0);
+            to(&mut app, places[1].center().x + 25.0);
+            assert_eq!(app.stored.tabs, ["q", "p", "r", "s"]);
+            to(&mut app, 2000.0);
+            to(&mut app, 2000.0);
+            assert_eq!(app.stored.tabs, ["q", "r", "s", "p"]);
+            // It never gets before Home.
+            to(&mut app, 0.0);
+            to(&mut app, 0.0);
+            assert_eq!(app.stored.tabs, ["p", "q", "r", "s"]);
+            to(&mut app, places[2].center().x + 40.0);
+            to(&mut app, places[2].center().x + 40.0);
+            assert_eq!(app.stored.tabs, ["q", "r", "p", "s"]);
+            if escapes {
+                let (key, modifiers) = (Key::Escape, Modifiers::NONE);
+                let key = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                drawn(&mut app, &mut time, vec![key]);
+            }
+            drawn(&mut app, &mut time, press(pos2(500.0, 26.0), primary, false));
+            drawn(&mut app, &mut time, Vec::new());
+            let wanted = if escapes { ["p", "q", "r", "s"] } else { ["q", "r", "p", "s"] };
+            assert_eq!((app.stored.tabs.as_slice(), app.tab_drag.is_none()), (&wanted.map(str::to_owned)[..], true));
+        }
     }
 
     #[test]

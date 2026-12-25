@@ -29,6 +29,7 @@ mod prompt;
 mod providers;
 mod questions;
 mod recovery;
+mod reset_credits;
 mod rewind;
 mod runs;
 mod settle;
@@ -121,6 +122,7 @@ pub struct Core {
     slots: Mutex<HashMap<String, Slot>>,
     codex: codex::Programs,
     providers: providers::Providers,
+    resets: reset_credits::Resets,
     stopping: AtomicBool,
 }
 
@@ -180,6 +182,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     clones::register(registry, config);
     providers::register(registry, config);
     signin::register(registry);
+    reset_credits::register(registry);
     feedback::register(registry);
     questions::register(registry);
     find::register(registry);

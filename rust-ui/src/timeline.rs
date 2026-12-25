@@ -681,14 +681,14 @@ fn space(before: Option<&Row>, row: &Row) -> f32 {
 }
 
 /// The conversation gets darker towards the heading, with the steps of `topbar-scroll-fade` in the web app.
-fn fade_below_heading(painter: &egui::Painter, area: Rect) {
+fn fade_below_heading(painter: &egui::Painter, area: Rect, ground: Color32) {
     const HIGH: f32 = 24.0;
     let steps = [(0.0, 1.0), (0.1, 0.9), (0.24, 0.7), (0.42, 0.42), (0.62, 0.18), (0.82, 0.04), (1.0, 0.0)];
     let mut mesh = egui::Mesh::default();
     // The scroll bar stays as it is.
     let right = area.right() - 6.0;
     for (number, (down, dark)) in (0u32..).zip(steps) {
-        let color = tint(theme::CANVAS, dark);
+        let color = tint(ground, dark);
         mesh.colored_vertex(pos2(area.left(), area.top() + HIGH * down), color);
         mesh.colored_vertex(pos2(right, area.top() + HIGH * down), color);
         if number > 0 {
@@ -865,7 +865,8 @@ impl App {
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         self.timeline.flow.scrolled(self.timeline.offset - offset);
-        fade_below_heading(ui.painter(), area);
+        let ground = if self.is_side { theme::SIDE } else { theme::CANVAS };
+        fade_below_heading(ui.painter(), area, ground);
         if self.conversation.loaded {
             self.timeline.placed = true;
             self.keep_place(&rows, &sizes, area.height());
