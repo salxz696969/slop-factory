@@ -460,7 +460,8 @@ impl Picker {
         if self.mode != 1 {
             label(y, "Color");
             for (place, (name, _, strong)) in theme::PROJECT_COLORS.into_iter().enumerate() {
-                let hit = square(left + place as f32 * 24.0, y + 22.0, 24.0);
+                let step = (width / theme::PROJECT_COLORS.len() as f32).min(24.0);
+                let hit = square(left + place as f32 * step, y + 22.0, 24.0);
                 let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
                 painter.circle_filled(hit.center(), 7.0, strong);
                 if self.color == name {

@@ -1567,7 +1567,10 @@ impl App {
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
         // A new tab covers the thread with all that belongs to it.
         let (views_shown, terminals) = (self.viewers.shown() && !self.choosing, self.terminals.shown && !self.choosing);
-        let strip = if terminals { self.terminals.height.min(middle.height() - 200.0).max(60.0) } else { 0.0 };
+        // A question of the agent needs room above the box.
+        let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
+        let above = middle.height() - if asks { 330.0 } else { 200.0 };
+        let strip = if terminals { self.terminals.height.min(above).max(60.0) } else { 0.0 };
         let (middle, strip) = middle.split_top_bottom_at_y(middle.bottom() - strip);
         let chat = if views_shown {
             let most = middle.width() - crate::room::VIEWS;

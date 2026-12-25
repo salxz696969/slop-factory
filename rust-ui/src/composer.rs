@@ -16,7 +16,7 @@ const MOST_TEXT: f32 = 230.0;
 /// The part of the list of models with the favorites, beside those of the accounts.
 const FAVORITES: &str = "favorites";
 /// The least room for the name and the effort of a model.
-const LEAST_MODEL: f32 = 70.0;
+const LEAST_MODEL: f32 = 92.0;
 /// How much of the page above the box is for a tip.
 pub const PLACE_FOR_TIP: f32 = 27.0;
 /// A question that is only one line.
@@ -326,6 +326,7 @@ impl App {
         theme::outline(&painter, frame, 16.0, rgb(0x14141b));
 
         let hint = match &request {
+            Some(request) if request.kind == "user_input" && width < 300.0 => "Your own answer, or leave it blank",
             Some(request) if request.kind == "user_input" => {
                 "Type your own answer, or leave this blank to use the selected option"
             }
@@ -993,7 +994,10 @@ impl App {
         let lines = words.rows.len() as f32 * 22.75;
         let whole = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
         // What does not fit over the box scrolls.
-        let full = whole.min((frame.top() - most_top).max(SMALL_QUESTION + 40.0));
+        // In a very low window it lies over the heading too.
+        let room = frame.top() - most_top;
+        let room = if room < SMALL_QUESTION + 60.0 { room + crate::app::HEADER } else { room };
+        let full = whole.min(room.max(SMALL_QUESTION));
         let height = if is_small { SMALL_QUESTION } else { full };
         // It opens and closes out of the box, which lies over its lower part.
         let id = ui.scope_id().with(("question panel", &request.id));
@@ -1207,7 +1211,7 @@ impl App {
         let painter = ui.painter().clone();
         let effort = self.effort_name(&choice).unwrap_or_default();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        let wanted = sm(TEXT).weight(500.0).lay(&painter, short(&name), 260.0).size().x.min(52.0);
+        let wanted = sm(TEXT).weight(500.0).lay(&painter, short(&name), 260.0).size().x.min(70.0);
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
         // With very little room the name of the model says more than how much it thinks.
         let effort = if room - 22.0 - effort.size().x < wanted { sm(MUTED).lay(&painter, "", 0.0) } else { effort };
