@@ -13,7 +13,7 @@ Group Updates, point 13. Done on 25 December 2026. How it works and the formats 
 
 ## Choices
 
-- No new shortcut.
+- No new shortcut. Alt+C closes the page like the others.
 - **Only the first window chooses**, as the job says. Others show the page and point to the first one. Taking out the two checks of
   `is_guest` in `src/upstream.rs` changes that.
 - What was chosen from "Not needed" moves up to "Maybe", so that it stays in sight.
