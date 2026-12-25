@@ -147,6 +147,7 @@ impl App {
         let id = format!("review-comment_{}", crate::app::new_id());
         let section = match &self.viewers.compare {
             crate::branches::Compare::Commit(..) => "Commit",
+            crate::branches::Compare::Turn(turn) => &format!("Turn {turn}"),
             _ => "Changes",
         };
         let Some(record) = record(&id, path, line, text, section) else { return };

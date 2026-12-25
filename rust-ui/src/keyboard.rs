@@ -74,16 +74,21 @@ pub fn list_keys(ui: &Ui, marked: &mut usize, count: usize) -> (bool, bool) {
 
 /// A line of a menu for the keyboard: egui goes from line to line with the arrows, and Enter is a click. Only one line
 /// is lit, that of the mouse or that of the keyboard.
-pub fn line(ui: &Ui, mut response: Response) -> Response {
+pub fn line(ui: &Ui, response: Response) -> Response {
+    let closes = MenuConfig::find(ui).close_behavior == PopupCloseBehavior::CloseOnClick;
+    if closes && response.has_focus() && response.clicked() && !response.clicked_by(PointerButton::Primary) {
+        ui.close();
+    }
+    light(ui, response)
+}
+
+/// The same for a line that opens another menu, which goes on after a click.
+pub fn light(ui: &Ui, mut response: Response) -> Response {
     let writes = |id: Id| TextEdit::load_state(ui.ctx(), id).is_some();
     if response.has_focus() {
         response.flags |= Flags::HOVERED;
         if response.gained_focus() {
             response.scroll_to_me(None);
-        }
-        let closes = MenuConfig::find(ui).close_behavior == PopupCloseBehavior::CloseOnClick;
-        if closes && response.clicked() && !response.clicked_by(PointerButton::Primary) {
-            ui.close();
         }
     } else if response.hovered() && ui.memory(|memory| memory.focused()).is_some_and(|other| !writes(other)) {
         if ui.input(|input| input.pointer.is_moving()) {
@@ -529,5 +534,49 @@ mod tests {
         assert!(wire.has_asked("orchestration.dispatchCommand", "thread.unsettle"));
         draw(&mut app, vec![key(Key::Z, Modifiers::COMMAND | Modifiers::CTRL)]);
         assert_eq!(app.stored.draft("b"), "");
+    }
+
+    #[test]
+    fn the_arrows_go_into_a_menu_beside_a_menu() {
+        let (mut app, _wire) = window();
+        app.shell.threads.get_mut("a").unwrap().title = "A thread with a long title".into();
+        draw(&mut app, Vec::new());
+        let at = pos2(400.0, 71.0);
+        let click = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![Event::PointerMoved(at)]);
+        draw(&mut app, vec![click(true)]);
+        draw(&mut app, vec![click(false)]);
+        draw(&mut app, Vec::new());
+        assert!(Popup::is_any_open(&app.ctx));
+        // Up from nothing is the last line, "Delete", and above it is "Copy other".
+        press(&mut app, Key::ArrowUp);
+        press(&mut app, Key::ArrowUp);
+        press(&mut app, Key::ArrowRight);
+        draw(&mut app, Vec::new());
+        assert!(Popup::is_any_open(&app.ctx));
+        let ctx = app.ctx.clone();
+        let copied = std::cell::RefCell::new(None);
+        for event in [enter(), Event::PointerGone] {
+            let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1400.0, 900.0)));
+            let input = RawInput { screen_rect, events: vec![event], ..RawInput::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.window(ui);
+                ui.output(|output| {
+                    for command in &output.commands {
+                        if let eframe::egui::OutputCommand::CopyText(text) = command {
+                            *copied.borrow_mut() = Some(text.clone());
+                        }
+                    }
+                });
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(copied.into_inner().as_deref(), Some("a"));
+        assert!(!Popup::is_any_open(&app.ctx));
     }
 }

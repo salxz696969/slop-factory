@@ -7,6 +7,7 @@ use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
 use crate::keyboard::field_id;
+use crate::log::Area;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
@@ -211,7 +212,7 @@ impl App {
         own.unwrap_or_default()
     }
 
-    fn root_of(&self, project: &str) -> Option<String> {
+    pub fn root_of(&self, project: &str) -> Option<String> {
         self.shell.project(project).map(|project| project.workspace_root.clone())
     }
 
@@ -242,6 +243,7 @@ impl App {
 
     pub fn open_view(&mut self, view: View) {
         self.settle_folder();
+        self.area = Area::View;
         self.viewers.show_again();
         if view == View::Browser {
             self.open_page_tab("", crate::browser::DEFAULT);
@@ -288,12 +290,14 @@ impl App {
         if self.viewers.tabs.is_empty() {
             self.viewers.full = false;
             self.composer.focus = true;
+            self.area = Area::Chat;
         }
     }
 
     /// Closes all views at once. They come back with the same key, or when one of them is opened.
     pub fn close_views(&mut self) {
         self.save_edits();
+        self.area = Area::Chat;
         self.viewers.full = false;
         self.viewers.away = true;
         self.viewers.forget_contents();
@@ -757,6 +761,9 @@ impl App {
         }
         let body = area.with_min_y(area.top() + 40.0);
         let files = match &self.viewers.changes {
+            Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
+                return middle_words(ui, body, "No net changes in this selection.");
+            }
             Some(Ok(files)) if files.is_empty() => return middle_words(ui, body, "No changes"),
             Some(Ok(files)) => files,
             Some(Err(problem)) => return middle_words(ui, body, problem),

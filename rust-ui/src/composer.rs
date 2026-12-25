@@ -37,6 +37,8 @@ pub struct Composer {
     changing: BTreeMap<String, (u32, Vec<Held>)>,
     /// The branch a new thread starts a worktree from, by project.
     pub worktrees: BTreeMap<String, String>,
+    /// The folder of another thread that a new one works in too, by project.
+    pub folders: BTreeMap<String, String>,
     shown_provider: Option<String>,
     pub search: String,
     /// The model that Enter takes. Nothing until the list is there, and then the chosen one.
@@ -122,6 +124,7 @@ impl Composer {
         };
         self.modes.remove(key);
         self.worktrees.remove(key);
+        self.folders.remove(key);
     }
 }
 
@@ -424,6 +427,9 @@ impl App {
             self.composer.focus = false;
             self.box_takes_keyboard();
             output.inner.response.response.request_focus();
+        }
+        if output.inner.response.response.changed() {
+            self.area = crate::log::Area::Chat;
         }
         if output.inner.response.response.changed() || !text.is_empty() {
             let key = self.box_key();

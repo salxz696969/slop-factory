@@ -20,15 +20,27 @@ seen in both apps side by side before and after, unless it says something else.
 - **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
   Another key ends the claim on Ctrl+Z, which then undoes typing again.
 - **M8. Renaming breaks the list. State:** done.
+- **M9. The command palette has less. State:** taken by cloud/rust-full-medium-2.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
+- **M11. A Markdown file opens as a page. State:** taken by cloud/rust-full-medium-2.
+- **M12. The map of a long thread knows only what is loaded. State:** taken by cloud/rust-full-medium-2 to check it again. Before: not a difference here. In "A long talk", opened for
+  the first time, today's app also shows 10 marks for the newest turns, and more after scrolling up.
+- **M13. The thread menus have less. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done, in the list and behind the title. "New thread on main" starts in the
+  folder of that thread, also when it is a worktree. "Move to project…" is missing.
+- **M14. The menu of what to compare has less. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done: "Latest turn" and "Turn", with the commits behind "Commits".
+- **M15. The message box shows Markdown as typed. State:** taken by cloud/rust-full-medium-2.
 - **M16. A command with `!` looks like a message. State:** done: a small terminal with the output, "Exit 3" or "Timed out".
 - **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
 - **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
   with a draft has a cross that throws the draft away, with Ctrl+Z to undo.
+- **M19. The page Activity counts all time as Chat. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done, by a test: a panel counts once a key opens it, and the
+  chat again once something is typed there.
 - **M20. The buttons of a narrow message box lie over each other. State:** done. The access becomes its icon first, then
   the name of the model gets short, as in today's app, and at the end the circle goes.
+- **M21. Adding a project only takes a folder. State:** taken by cloud/rust-full-medium-2.
+- **M22. Settings has less. State:** taken by cloud/rust-full-medium-2.
 
 Also seen in the list on the left, and done:
 

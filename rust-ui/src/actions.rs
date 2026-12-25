@@ -6,7 +6,7 @@ use crate::drafts::Unsent;
 use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
-use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
+use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -31,10 +31,24 @@ pub enum Question {
     DeleteLog,
 }
 
+/// A line of a context menu that also has keys.
+fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
+    let response = choice(ui, text, TEXT);
+    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
+    ui.painter().galley(at, keys, MUTED);
+    response
+}
+
 /// A line of a context menu, with words only.
 fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    let line = choice_of(ui, text, color);
+    crate::keyboard::line(ui, line)
+}
+
+fn choice_of(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
-    let response = crate::keyboard::line(ui, response);
+    let response = crate::keyboard::light(ui, response);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
@@ -102,20 +116,22 @@ impl Undo {
 impl App {
     pub fn thread_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(thread) = self.shell.threads.get(id).cloned() else { return };
-        ui.set_width(166.0);
+        ui.set_width(216.0);
+        let pin = self.shortcuts.label("thread.pin");
         let action = |kind: &str| json!({ "type": kind, "threadId": id });
         if thread.pinned_at.is_some() {
-            if choice(ui, "Unpin", TEXT).clicked() {
+            if choice_with_keys(ui, "Unpin", &pin).clicked() {
                 self.command("The thread was not unpinned", action("thread.unpin"));
             }
-        } else if choice(ui, "Pin", TEXT).clicked() {
+        } else if choice_with_keys(ui, "Pin", &pin).clicked() {
             self.command("The thread was not pinned", action("thread.pin"));
         }
         let settled = thread.settled_at.is_some();
-        if choice(ui, if settled { "Move out of Archive" } else { "Move to Archive" }, TEXT).clicked() {
+        let words = if settled { "Move out of Archive" } else { "Move to Archive" };
+        if choice_with_keys(ui, words, &self.shortcuts.label("thread.settle")).clicked() {
             self.set_settled(id, !settled);
         }
-        if !thread.is_unread() && choice(ui, "Mark unread", TEXT).clicked() {
+        if choice(ui, "Mark unread", TEXT).clicked() {
             self.command("The thread was not marked as unread", action("thread.mark-unread"));
         }
         divider(ui);
@@ -131,15 +147,45 @@ impl App {
         if choice(ui, "Copy link", TEXT).clicked() {
             ui.copy_text(self.thread_link(id));
         }
-        if choice(ui, "Copy thread ID", TEXT).clicked() {
-            ui.copy_text(id.to_owned());
-        }
-        if choice(ui, "Copy title", TEXT).clicked() {
-            ui.copy_text(thread.title.clone());
-        }
+        let more = choice_of(ui, "Copy other", TEXT);
+        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+        self.copy_menu(ui, &more, &thread);
         divider(ui);
         if choice(ui, "Delete…", ERROR_TEXT).clicked() {
             self.question = Some(Question::DeleteThread { id: id.to_owned(), title: thread.title.clone() });
+        }
+    }
+
+    /// What else of a thread can be copied, beside the line of a menu.
+    pub fn copy_menu(&self, ui: &Ui, line: &Response, thread: &Thread) {
+        egui::containers::menu::SubMenu::new().show(ui, line, |ui| {
+            ui.set_width(112.0);
+            if choice(ui, "Thread ID", TEXT).clicked() {
+                ui.copy_text(thread.id.clone());
+                ui.close();
+            }
+            let folder = thread.worktree_path.clone().or_else(|| self.root_of(&thread.project_id));
+            let Some(folder) = folder else { return };
+            divider(ui);
+            let branch = thread.branch.clone().or_else(|| self.branches.current_of(&folder));
+            if let Some(branch) = branch
+                && choice(ui, "Branch", TEXT).clicked()
+            {
+                ui.copy_text(branch);
+                ui.close();
+            }
+            if choice(ui, "Path", TEXT).clicked() {
+                ui.copy_text(folder);
+                ui.close();
+            }
+        });
+    }
+
+    /// A new thread in the folder where this one works.
+    pub fn draft_beside(&mut self, thread: &Thread) {
+        self.show_draft();
+        if let Some(folder) = thread.worktree_path.clone() {
+            self.composer.folders.insert(self.draft_key(), folder);
         }
     }
 
