@@ -1,4 +1,4 @@
-Commit:  d0e72801bb87690c4a573809c5ac4f4e425a0eb0
+Commit:  e668317e91441852ab2b80ca3d21178756a546a6
 Branch:  cloud/rust-full-browser
-SHA-256: 1f4cc1891791c19860dbdf7726dad2cb51d666a38391c249fc97037b653e97cc
+SHA-256: 1f55de72b6f811ac2b0b52802155b65f5b5dac08b6f0114da8293136821d6e08
 Try it:  rust-ui/NOTES.md, "The browser on the laptop"
