@@ -18,6 +18,7 @@ mod message_search;
 mod paths;
 mod preferences;
 mod registry;
+mod removals;
 mod review;
 mod rpc;
 mod search;
@@ -484,6 +485,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
     };
     print_pairing_link(&app.db, &options).await?;
     let terminals = app.shared::<terminal::Terminals>();
+    removals::go_on(&options.data_dir).await?;
     core::recover(&app).await?;
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));

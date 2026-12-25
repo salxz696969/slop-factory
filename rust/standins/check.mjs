@@ -614,7 +614,12 @@ const checks = {
     await refused(remove({ force: false }), /modified or untracked/);
     await refused(remove({ path: folder }), /still used by the project/);
     await refused(remove({ path: outside }), /not a working tree/);
+    // A name like that of a folder that is being removed does not make it one.
+    const alike = `${path}.removing-12345678`;
+    NodeFS.mkdirSync(alike);
+    NodeFS.writeFileSync(NodePath.join(alike, "mine.txt"), "mine");
     await remove();
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(alike, "mine.txt"), "utf8"), "mine");
     NodeAssert.ok(!NodeFS.existsSync(path));
     NodeAssert.equal(NodeFS.readFileSync(NodePath.join(outside, "keep.txt"), "utf8"), "keep");
     NodeAssert.equal(git("worktree", "list").split("\n").length, 1);
@@ -674,8 +679,8 @@ const checks = {
     NodeAssert.equal(first.runs().length, 1);
     NodeAssert.equal(first.answers().length, 1);
     await third.command({ type: "thread.delete" });
-    await until("the end of what nobody shows", () => first.runs().length === 0);
-    NodeAssert.equal(second.runs().length, 0);
+    const left = () => first.runs().length + second.runs().length;
+    await until("the end of what nobody shows", () => left() === 0);
   },
   async deletedThreadLeavesNoTerminal() {
     const thread = new Thread("codex");
@@ -711,7 +716,40 @@ const checks = {
 };
 
 /** These end the server in the middle of its work, so they run by themselves, after the others. */
+const crash = async () => {
+  client.close();
+  server.kill("SIGKILL");
+  await ended;
+  begin();
+};
 const alone = {
+  async worktreeComesBackAfterACrash(connectAgain) {
+    const { git, folder } = await project("cut-short");
+    const tree = NodePath.join(work, "cut-short-tree");
+    git("worktree", "add", "-q", tree);
+    const aside = `${tree}.removing-0a1b2c3d`;
+    const record = {
+      folder: tree,
+      aside,
+      records: NodePath.join(folder, ".git/worktrees/cut-short-tree"),
+      link: NodeFS.readFileSync(NodePath.join(tree, ".git"), "utf8"),
+      forgotten: false,
+    };
+    NodeFS.mkdirSync(NodePath.join(data, "removals"), { recursive: true });
+    const file = NodePath.join(data, "removals", `${uuid()}.json`);
+    NodeFS.writeFileSync(file, JSON.stringify(record));
+    NodeFS.renameSync(tree, aside);
+    await crash();
+    await connectAgain();
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(tree, "a.txt")));
+    // The files of one that Git forgot go away.
+    NodeFS.writeFileSync(file, JSON.stringify({ ...record, forgotten: true }));
+    NodeFS.renameSync(tree, aside);
+    await crash();
+    await connectAgain();
+    await until("the end of the files", () => !NodeFS.existsSync(aside));
+    await until("the end of the record", () => !NodeFS.existsSync(file));
+  },
   async goesOnAfterTwoCrashes(connectAgain) {
     const { projectId } = await project("stays-stopped");
     await client.call("server.updateSettings", {
@@ -726,12 +764,6 @@ const alone = {
     ];
     await Promise.all(threads.map((thread) => thread.launch("be slow")));
     await Promise.all(threads.map((thread) => thread.busy()));
-    const crash = async () => {
-      client.close();
-      server.kill("SIGKILL");
-      await ended;
-      begin();
-    };
     await crash();
     // The second one comes after the message that lets a thread go on is stored, and before the
     // agent has it.

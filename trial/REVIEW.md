@@ -1079,6 +1079,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High.
 - **Smallest fix:** Persist a removal record containing the verified worktree identity and temporary path. Recover only recorded removals.
 
+**State:** Fixed. It was right. A removal is now written down in the data folder (`removals`) after all checks and before the folder gets its other name. Only a folder that is written down there, and whose file `.git` still says the same, gets its name back or is deleted. `standins/check.mjs` puts a folder `….removing-12345678` beside a worktree and removes the worktree: the version before deletes it. Removals by the version before, if they were cut short, are left alone.
+
 ### Lost or damaged data
 
 #### 75. High — Another thread can start working during a file rewind
@@ -1154,3 +1156,7 @@ Numbers refer to `trial/REVIEW.md`.
 | 69      | Partial. Prepared continuations survive a second crash, but their retry counter increments only upon completion, so repeated pre-delivery crashes bypass the limit (`core/recovery.rs:286–292`, `core/events.rs:749–754`). |
 | 70      | Partial. Crash recovery still requires another removal request (`git_actions.rs:850–886`).                                                                                                                                 |
 | 73      | Partial. The new text-generation runner uses asynchronous `taskkill` without a Windows Job Object or confirmed termination (`extra/process.rs:66–75,167–175`). Descendants can survive.                                    |
+
+**State of these.**
+
+- **70:** Fixed together with 74. The next start gives a worktree its name back when Git still knows it, before anyone can connect, and deletes what is left of one that Git forgot. `standins/check.mjs` tries both.

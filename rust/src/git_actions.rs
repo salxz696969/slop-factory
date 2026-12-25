@@ -6,6 +6,7 @@ use crate::db::Failure;
 use crate::extra::process::{self, Finished, Limits};
 use crate::paths;
 use crate::registry::{Call, Outcome, Registry};
+use crate::removals::{self, Removal};
 use crate::review::line;
 use crate::rpc::failed;
 use crate::{App, core};
@@ -17,8 +18,6 @@ use std::time::Duration;
 const LONG: Duration = Duration::from_secs(20 * 60);
 const MAX_PATCH: usize = 1024 * 1024;
 const MAX_INDEX: usize = 512 * 1024 * 1024;
-/// Between the name of a worktree that is being removed and eight letters.
-const ASIDE: &str = ".removing-";
 
 pub fn register(registry: &mut Registry) {
     let write = "source-control:write";
@@ -845,35 +844,6 @@ async fn remove(call: Call) -> Outcome {
     }))
 }
 
-/// Goes on with a removal that ended in the middle, because the server did. The folder has another
-/// name then: it gets the old one back when Git still knows it, and goes away when Git does not.
-fn take_up(target: &Path) -> Result<(), Failure> {
-    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
-        return Ok(());
-    };
-    let start = format!("{}{ASIDE}", name.to_string_lossy());
-    let Ok(beside) = std::fs::read_dir(parent) else {
-        return Ok(());
-    };
-    for entry in beside.flatten() {
-        let name = entry.file_name();
-        let ours = name.to_str().and_then(|name| name.strip_prefix(&start));
-        if ours.is_none_or(|id| id.len() != 8 || !id.bytes().all(|byte| byte.is_ascii_hexdigit())) {
-            continue;
-        }
-        let link = std::fs::read_to_string(entry.path().join(".git")).unwrap_or_default();
-        let known = link
-            .strip_prefix("gitdir:")
-            .is_some_and(|records| Path::new(records.trim()).is_dir());
-        if !known {
-            std::fs::remove_dir_all(entry.path())?;
-        } else if !target.exists() {
-            std::fs::rename(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
 async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result<(), Failure> {
     if !crate::workspaces::knows(app, cwd).await {
         return Err("This folder is not in a project.".into());
@@ -883,7 +853,17 @@ async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result
     if paths::is_network(&target.to_string_lossy()) {
         return Err("A folder on another computer is not removed.".into());
     }
-    take_up(&target)?;
+    let data_dir = app.identity.data_dir.to_path_buf();
+    let _alone = removals::alone().await;
+    let folder = data_dir.clone();
+    let left = tokio::task::spawn_blocking(move || removals::take_up(&folder)).await?;
+    if left.stuck.iter().any(|folder| is_same(folder, &target)) {
+        return Err(format!(
+            "failed to delete '{}': a program still uses it",
+            target.display()
+        )
+        .into());
+    }
     let Some(target) = paths::real(&target) else {
         // Someone removed it already, so Git only has to forget it.
         must(
@@ -959,10 +939,9 @@ async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result
     }
     // It goes away whole or not at all: a program that still uses a file in it on Windows stops the
     // first step. Git for Windows would also follow links out of the folder, and Rust does not.
-    let mut aside = target.as_os_str().to_owned();
-    aside.push(format!("{ASIDE}{}", &crate::time::uuid()[..8]));
-    let aside = PathBuf::from(aside);
-    std::fs::rename(&target, &aside)
+    let mut removal = Removal::begin(&data_dir, &target, &records)?;
+    removal
+        .put_aside()
         .map_err(|error| format!("failed to delete '{}': {error}", target.display()))?;
     let (git_dir, gone) = (
         format!("--git-dir={}", common.display()),
@@ -970,14 +949,24 @@ async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result
     );
     let args = [&*git_dir, "worktree", "remove", "--force", "--", &*gone];
     if let Err(error) = must(&common, &args, None, "git worktree remove failed").await {
-        std::fs::rename(&aside, &target)?;
+        removal.put_back()?;
         return Err(error);
     }
-    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&aside))
-        .await?
-        .map_err(|error| {
-            format!("The worktree is removed, but some of its files are left: {error}").into()
-        })
+    tokio::task::spawn_blocking(move || {
+        removal.is_forgotten();
+        removal.delete()
+    })
+    .await?
+    .map_err(|error| {
+        format!("The worktree is removed, but some of its files are left: {error}").into()
+    })
+}
+
+/// Whether a path from a client names a folder that is not there now.
+fn is_same(folder: &Path, asked: &Path) -> bool {
+    let name = |path: &Path| path.file_name().map(|name| name.to_ascii_lowercase());
+    name(folder) == name(asked)
+        && asked.parent().and_then(paths::real).as_deref() == folder.parent()
 }
 
 /// Who still needs a folder, in words for the person.
@@ -1104,20 +1093,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn goes_on_with_a_removal_that_was_cut_short() {
+    async fn goes_on_only_with_removals_that_were_written_down() {
         let (place, work) = repository().await;
-        let tree = place.0.join("tree");
+        let data = place.0.join("data");
+        let place = paths::real(&place.0).unwrap();
+        let tree = place.join("archive");
         let path = tree.to_string_lossy().into_owned();
         sh(&work, &["worktree", "add", "-q", &path]).await;
-        let aside = place.0.join("tree.removing-0a1b2c3d");
-        std::fs::rename(&tree, &aside).unwrap();
-        take_up(&tree).unwrap();
-        assert!(tree.join("a.txt").exists() && !aside.exists());
+        // Someone else's folder with such a name.
+        let other = place.join("archive.removing-12345678");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("mine.txt"), "mine").unwrap();
+        let records = paths::real(&work.join(".git/worktrees/archive")).unwrap();
+        let cut_short = || {
+            let removal = Removal::begin(&data, &tree, &records).unwrap();
+            removal.put_aside().unwrap();
+            assert!(!tree.exists());
+        };
+        let open = || std::fs::read_dir(data.join("removals")).unwrap().count();
+
+        cut_short();
+        let left = removals::take_up(&data);
+        assert!(tree.join("a.txt").exists() && left.files.is_empty() && open() == 0);
+
         // Git forgot it already, so only the rest of its files has to go.
-        std::fs::rename(&tree, &aside).unwrap();
+        cut_short();
         sh(&work, &["worktree", "prune"]).await;
-        take_up(&tree).unwrap();
-        assert!(!tree.exists() && !aside.exists());
+        let left = removals::take_up(&data);
+        assert_eq!((left.files.len(), open()), (1, 1));
+        left.files[0].delete().unwrap();
+        assert_eq!((left.stuck.len(), open()), (0, 0));
+
+        // What has the name by now is something else.
+        sh(&work, &["worktree", "add", "-q", "-f", &path, "archive"]).await;
+        cut_short();
+        let aside = std::fs::read_dir(&place).unwrap().flatten();
+        let aside: Vec<_> = aside
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(".removing-") && *path != other)
+            .collect();
+        std::fs::write(aside[0].join(".git"), "gitdir: elsewhere").unwrap();
+        assert!(removals::take_up(&data).files.is_empty() && open() == 0);
+        assert!(aside[0].join("a.txt").exists() && other.join("mine.txt").exists());
     }
 
     #[cfg(unix)]

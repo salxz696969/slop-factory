@@ -15,10 +15,12 @@ const BLANKS: [(&str, &str); 2] = [
     ("'\n\u{b}\u{c}\r", "'\t\n\u{b}\u{c}\r"),
 ];
 const OWNER: &str = "server-owner.sqlite";
+/// Worktrees that a server is removing.
+pub const REMOVALS: &str = "removals";
 /// The database of an import that is not finished.
 const HALF_COPY: &str = "statev2.sqlite.importing";
 /// Files next to the database that belong to a running server, not to the data.
-const NOT_COPIED: [&str; 7] = [
+const NOT_COPIED: [&str; 8] = [
     "statev2.sqlite",
     "statev2.sqlite-wal",
     "statev2.sqlite-shm",
@@ -26,6 +28,7 @@ const NOT_COPIED: [&str; 7] = [
     HALF_COPY,
     "server-runtime.json",
     "logs",
+    REMOVALS,
 ];
 
 /// The folder as the system writes it, also when its last parts do not exist yet.

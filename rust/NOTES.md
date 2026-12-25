@@ -21,6 +21,7 @@
 | `files.rs`          | Folders and files of a project; `workspaces.rs` knows which folders are known                                   |
 | `search.rs`         | Finding files by name and by what is in them                                                                    |
 | `git_actions.rs`    | Commit, push, pull, and removing the folder of a worktree                                                       |
+| `removals.rs`       | Removals of worktrees, written down so that a start can go on with them                                         |
 | `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
