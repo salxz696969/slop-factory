@@ -183,3 +183,80 @@ Repeatedly opening and closing browser tabs grows this state for the lifetime of
 **Smallest fix** Delete the tab's ownership entry during final cleanup.
 
 **State** Fixed. A closed tab leaves nothing behind. Not tried apart from the existing tests.
+
+## Second review, of the changes from 5ebc583b to 1e2ed0cd
+
+Findings 12 and 13 were compared with the source once more and hold. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
+
+Reviewed `origin/cloud/electron-app` at `1e2ed0cd`, covering changes since `5ebc583b` and comparing them with `origin/main`.
+
+### New findings
+
+### 12. Medium — A telemetry socket error can interrupt an active session
+
+**Location** `apps/server/src/resourceTelemetry/DesktopTelemetryReceiver.ts:573–576`, `apps/server/src/launcherWatch.ts:35–38`
+
+**Original** `apps/server/src/resourceTelemetry/DesktopTelemetryReceiver.ts:572`
+
+A socket read error now triggers backend shutdown. Previously, telemetry failures degraded diagnostics. A connection reset while the desktop remains running can interrupt an active agent and cause a backend restart.
+
+**Confidence** High in the changed behavior, medium in its likelihood.
+
+**Smallest fix** Use an explicit shutdown message and preserve telemetry error handling.
+
+### 13. Medium — Closing the last window can lose its latest position
+
+**Location** `apps/desktop/src/window/DesktopWindow.ts:1139–1141`, `1371`, `1575–1579`
+
+**Original** Same file at `713–721`, `1525–1527`.
+
+The close handler starts an asynchronous settings write, then the closed handler removes the window from `openWindows`. The shutdown procedure consequently has no remaining window whose write it can await.
+
+Moving a window and immediately closing it can restore its previous position on the next launch.
+
+**Confidence** High in the missing wait, medium in reproducibility.
+
+**Smallest fix** Retain pending settings writes until they finish and await them during shutdown.
+
+### 14. Medium — WSL-only startup can reject an available port
+
+**Location** `apps/desktop/src/app/DesktopApp.ts:304–316`
+
+**Original** Same file at `277–278`.
+
+The added port check probes the Windows network interfaces. A WSL-only backend actually binds inside Linux (`apps/desktop/src/backend/DesktopBackendConfiguration.ts:623–630`, `867–878`).
+
+With WSL2 NAT networking, a Windows listener on a separate interface can prevent startup even though the Linux listener could bind successfully.
+
+**Confidence** High in the address mismatch, medium in reproducibility across WSL configurations.
+
+**Smallest fix** Check the port in the selected backend's network environment.
+
+### 15. Low — The packaging check accepts unsuccessful server shutdowns
+
+**Location** `trial/start-server-once.cjs:58–67`
+
+**Original** No equivalent.
+
+The script accepts any server exit once readiness has been reported. The launcher shutdown watchdog explicitly calls `process.exit(1)` when cleanup exceeds its deadline (`apps/server/src/launcherWatch.ts:67–70`).
+
+A build can therefore pass its shutdown check despite the server forcibly terminating itself during cleanup.
+
+**Confidence** High.
+
+**Smallest fix** Require a successful exit code within the desktop's actual shutdown deadline.
+
+### Earlier review findings still open
+
+| Finding                        | Remaining issue                                                                                                                                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1 — Data-folder protection** | Partial. `launchOptions.logic.ts:8,58–60` misses nested junctions such as `userdata/logs` and NTFS hard links to the protected database. Validate these before startup.                               |
+| **3 — Permissions**            | Partial. `DesktopWindow.ts:956–968` still grants virtually every main-frame request and installs no permission-check handler. Use an explicit allowlist for both handlers.                            |
+| **4 — Forced shutdown**        | Partial. `DesktopBackendManager.ts:778–790` excludes WSL launches and registers graceful shutdown after process startup has begun. Install shutdown handling immediately upon spawning and cover WSL. |
+| **5 — WSL data isolation**     | Partial. `DesktopWslEnvironment.ts:468` selects a dedicated folder without resolving links. That folder could itself point to `~/.t3`. Validate its resolved destination within Linux.                |
+| **8 — Window placement**       | Partial. Individual placements are implemented, but the shutdown race in finding 13 remains.                                                                                                          |
+| **9 — Build identification**   | Partial. `trial/build-electron.sh:25–28` can replace a build and fail before replacing its existing `COMMIT.txt`. Packing then uses the previous commit. Remove the old marker before rebuilding.     |
+
+Findings **2, 6, 7 and 11** have source-level fixes for their original reported problems. Finding **10** was withdrawn in the previous review, and I found no new source evidence supporting it.
+
+Static inspection only. No files changed, servers started, tests executed or sign-ins performed.
