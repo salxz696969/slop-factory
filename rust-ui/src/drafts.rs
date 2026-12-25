@@ -64,6 +64,38 @@ pub struct Unsent {
     pub worktree: Option<String>,
 }
 
+/// The same in the file of the window, for a start after the program ended before an answer came.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnderWay {
+    draft: String,
+    text: String,
+    pub files: Vec<Kept>,
+    reply: Option<Value>,
+    records: Vec<(String, Value)>,
+    model: Option<ModelSelection>,
+    mode: Option<String>,
+    worktree: Option<String>,
+    /// The files on the server of a message that the thread goes back to.
+    earlier: Option<Vec<Value>>,
+}
+
+impl UnderWay {
+    fn of(draft: &str, unsent: &Unsent) -> UnderWay {
+        UnderWay {
+            draft: draft.to_owned(),
+            text: unsent.text.clone(),
+            files: unsent.files.iter().filter_map(Attached::kept).collect(),
+            reply: unsent.reply.clone(),
+            records: unsent.records.clone(),
+            model: unsent.model.clone(),
+            mode: unsent.mode.clone(),
+            worktree: unsent.worktree.clone(),
+            earlier: None,
+        }
+    }
+}
+
 impl Unsent {
     /// What the agent gets to know besides the text.
     pub fn context(&self) -> Option<Value> {
@@ -246,6 +278,29 @@ impl App {
         self.send_files_again(key, unsent.files);
     }
 
+    /// All that is out of its box and may still have to come back, the oldest first.
+    fn under_way(&self) -> Vec<UnderWay> {
+        let mut asked: Vec<_> = self.topics.iter().collect();
+        asked.sort_by_key(|(id, _)| **id);
+        let asked = asked.into_iter().filter_map(|(_, asked)| match &asked.topic {
+            Topic::Sent { draft, unsent, .. } => Some(UnderWay::of(draft, unsent)),
+            Topic::Declined { thread, unsent } => Some(UnderWay::of(thread, unsent)),
+            Topic::Side { parent, unsent, .. } => Some(UnderWay::of(parent, unsent)),
+            Topic::Rewound { thread, text, files, records } => Some(UnderWay {
+                draft: thread.clone(),
+                text: text.clone(),
+                records: records.iter().map(|record| (String::new(), record.clone())).collect(),
+                earlier: Some(files.clone()),
+                ..UnderWay::default()
+            }),
+            _ => None,
+        });
+        let held = self.composer.held().map(|(thread, unsent)| UnderWay::of(thread, unsent));
+        let runs = self.runs.typed().map(|(draft, text)| UnderWay { draft, text, ..UnderWay::default() });
+        let sides = self.sides.values().flat_map(|side| side.under_way());
+        asked.chain(held).chain(runs).chain(sides).collect()
+    }
+
     /// Writes down what is not sent, also in the side chats, so that the next start has it.
     pub fn note_unsent(&mut self) {
         for (id, side) in &mut self.sides {
@@ -262,6 +317,7 @@ impl App {
             files.extend(side.attachments.kept());
         }
         self.stored.files = files;
+        self.stored.under_way = self.under_way();
         let changed = self.edits.iter().filter(|(_, edit)| edit.is_changed());
         self.stored.edits = changed.map(|(place, edit)| (place.clone(), edit.unsaved())).collect();
     }
@@ -277,6 +333,19 @@ impl App {
         for (key, files) in std::mem::take(&mut self.stored.files) {
             for Kept { name, path, own } in files {
                 self.attach_kept(&key, name, path, own);
+            }
+        }
+        for one in std::mem::take(&mut self.stored.under_way) {
+            // Nobody knows whether it arrived.
+            self.say("The program ended while a message was on its way. It is in its box again.");
+            let UnderWay { draft, text, files, reply, records, model, mode, worktree, earlier } = one;
+            if let Some(earlier) = earlier {
+                self.rewound(&draft, &text, earlier, records.into_iter().map(|(_, record)| record).collect());
+                continue;
+            }
+            self.put_back(&draft, Unsent { text, files: Vec::new(), reply, records, model, mode, worktree });
+            for Kept { name, path, own } in files {
+                self.attach_kept(&draft, name, path, own);
             }
         }
         for (place, unsaved) in &self.stored.edits {
@@ -314,6 +383,7 @@ impl App {
         }
         other.stored.idea.clear();
         other.stored.files.clear();
+        other.stored.under_way.clear();
         other.stored.edits.clear();
         self.stored.take_unsent(&mut other.stored);
         self.fetch_restoring();

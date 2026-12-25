@@ -90,8 +90,7 @@ impl Windows {
         }
         self.restored = true;
         let files = std::iter::once(&self.main.stored).chain(&self.main.stored.others);
-        let files = files.flat_map(|stored| stored.files.values().flatten());
-        let mut named: Vec<_> = files.map(|file| file.path.clone()).collect();
+        let mut named: Vec<_> = files.flat_map(Stored::named_files).collect();
         named.extend(self.main.attachments.kept().into_values().flatten().map(|file| file.path));
         crate::attach::delete_forgotten(&self.main.stored.folder, &named);
         let mut near = ctx.input(|input| input.viewport().outer_rect);

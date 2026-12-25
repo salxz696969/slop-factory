@@ -1,7 +1,7 @@
 //! What the window remembers between two starts. The web app keeps the same in the browser.
 
 use crate::attach::Kept;
-use crate::drafts::{Answers, Editing};
+use crate::drafts::{Answers, Editing, UnderWay};
 use crate::edit::Unsaved;
 use crate::viewers::View;
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,9 @@ pub struct Stored {
     pub idea: String,
     /// The files of drafts.
     pub files: BTreeMap<String, Vec<Kept>>,
+    /// Messages that were on their way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub under_way: Vec<UnderWay>,
     /// Changed files that are not saved, by their folder and path.
     pub edits: BTreeMap<String, Unsaved>,
     /// The views beside each thread, and which one was in front.
@@ -179,6 +182,12 @@ impl Stored {
             written: String::new(),
             ..self.clone()
         }
+    }
+
+    /// The files that drafts and messages on their way name.
+    pub fn named_files(&self) -> impl Iterator<Item = PathBuf> {
+        let sent = self.under_way.iter().flat_map(|one| &one.files);
+        self.files.values().flatten().chain(sent).map(|file| file.path.clone())
     }
 
     /// Goes on in the file of a window that closes.

@@ -38,6 +38,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Send a message with an attachment. If the periodic state save runs before the server confirms delivery, the saved state excludes both the message and its attachments. Terminating the program at that point loses them if the server never received the message.
 - **Confidence:** High.
 - **Fix:** Persist pending sends alongside ordinary drafts until delivery is confirmed.
+- **State:** Fixed. The file of the window also holds what is on its way: messages, side chats, words that decline a request, a message the thread goes back to, and commands that run. The next start puts it into its box again and says so. If the answer came in the last second before the end, the message can be there twice, but never not at all.
 
 **5. High — Attachment cleanup can delete unrelated files.**
 

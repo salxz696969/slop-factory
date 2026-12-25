@@ -79,7 +79,7 @@ impl Attached {
         })
     }
 
-    fn kept(&self) -> Option<Kept> {
+    pub fn kept(&self) -> Option<Kept> {
         let (path, own) = match &self.source {
             Source::Path(path) => (path, false),
             Source::Own(path) => (path, true),
@@ -702,6 +702,33 @@ mod tests {
             !kept.path.exists()
         });
         assert!(gone);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_message_under_way_is_there_after_a_crash() {
+        let folder = std::env::temp_dir().join(new_id());
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.stored.folder.clone_from(&folder);
+        app.attach_picture(&egui::ColorImage::filled([2, 2], Color32::RED));
+        app.attachments.all.get_mut("a").unwrap()[0].state = State::Ready("f".into());
+        app.stored.set_draft("a", "words".into());
+        app.send(false);
+        app.note_unsent();
+        let written = serde_json::to_string(&app.stored).unwrap();
+
+        let (mut next, _wire) = crate::app::fake::window();
+        (next.brought, next.stored) = (false, serde_json::from_str(&written).unwrap());
+        next.bring_unsent();
+        assert_eq!(next.stored.draft("a"), "words");
+        assert_eq!(next.attachments.all["a"][0].name, "image.png");
+        next.note_unsent();
+        assert!(next.stored.under_way.is_empty());
+
+        let (id, _) = wire.command();
+        app.finish(id, Ok(Value::Null));
+        app.note_unsent();
+        assert!(app.stored.under_way.is_empty());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -76,6 +76,10 @@ impl Composer {
         None
     }
 
+    pub fn held(&self) -> impl Iterator<Item = (&String, &Unsent)> {
+        self.changing.iter().flat_map(|(thread, (_, held))| held.iter().map(move |held| (thread, &held.unsent)))
+    }
+
     /// The choices for a new thread that did not start.
     pub fn put_choices(
         &mut self,

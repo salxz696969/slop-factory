@@ -64,6 +64,11 @@ impl Runs {
         self.0.is_empty()
     }
 
+    /// The commands that run, as they were typed, with the drafts they came from.
+    pub fn typed(&self) -> impl Iterator<Item = (String, String)> {
+        self.0.iter().map(|(key, run)| (key.clone(), format!("!{}", run.command)))
+    }
+
     /// Ends all commands, and gives them as they were typed with the drafts they came from.
     pub fn take_all(&mut self) -> Vec<(String, String)> {
         self.0.drain().map(|(key, run)| (key, format!("!{}", run.command))).collect()
