@@ -90,6 +90,8 @@ These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had
 - **Two states can hold the same thread**, because a side chat and a second window are an `App` too. A side chat gives its
   unsent things to its window each second and when it leaves the screen; a window gives them to the first one when it
   closes (`adopt`).
+- **The box holds `box_key`, not always the draft:** the words for an open question are kept under `answer_key`. Fields that
+  show different texts need different ids or `clear_undoer`, because egui keeps what can be undone by the id.
 - When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
   it can be there twice, but never not at all.
 - Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.
@@ -231,7 +233,7 @@ Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z
 
 ## The review, 25 December
 
-All 34 findings of `trial/REVIEW-rust-only.md` are done; what came out stands under each one there. Two sessions did
+All 42 findings of `trial/REVIEW-rust-only.md` are done; what came out stands under each one there. Two sessions did
 it, and `cloud/rust-full-rest` is merged. Tried in the window on Linux with the stand-ins: a waiting message changed with a
 draft in the box and another project in between; files left with changes; a side chat with a draft; a pasted picture after the
 program was ended by force; the program closed right after Enter; two windows with different drafts; Supervised and a message

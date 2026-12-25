@@ -365,3 +365,22 @@ Numbers 1 to 20 are the findings above.
 | 20. Blocking shutdown request                | Open — `log.rs:171`                                                                         |
 
 Source-only review completed. No files were changed, servers started, accounts accessed or runtime tests performed.
+
+## Third look, on 25 December, at the fixes themselves
+
+A reader who had not written them went through the fixes for lost text. All eight findings were right and are fixed in the
+commit that adds this section; some are older than the review.
+
+- **35.** Ctrl+Z could bring the text of a file into the file of the same name in another project, where it was saved, and
+  the draft of one thread into the box of another. What can be undone belongs to one file and one draft now.
+- **36.** A draft in the box became the answer when an agent asked a question. The answer has a box of its own now, and
+  the draft comes back after it. With the strip of a waiting message on the box, Enter saves that one and declines nothing.
+- **37.** Answers that were typed before the last question, and running `!` commands, were lost with a side chat or window.
+- **38.** Of two ideas or two versions of a file in two windows one was lost. The second version of a file is written into
+  the folder `unsaved` beside the state of the window, and the window says where.
+- **39.** A comment being written was lost by a click on another line, and moved to a wrong line when the changes were read
+  again. It follows its line now, and if that is gone its words go to the message box.
+- **40.** A comment added to a waiting message did not reach the agent, and the pencil of another waiting message threw
+  the change away.
+- **41.** The files of a message that was gone back to were lost when the connection ended before they were fetched.
+- **42.** A hidden terminal showed old output after a new connection, while keys still went to its shell.

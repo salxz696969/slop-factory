@@ -107,7 +107,7 @@ pub enum Topic {
     /// Words that decline a request, to put back.
     Declined {
         thread: String,
-        text: String,
+        unsent: Unsent,
     },
     /// How much the agent may do without asking.
     Access {
@@ -142,8 +142,8 @@ pub enum Topic {
         files: Vec<Value>,
         model: ModelSelection,
     },
-    /// A file of an earlier message, for this draft and with this name.
-    Restore(String, String),
+    /// A file of an earlier message, for this draft.
+    Restore(String, Value),
     /// Files whose name fits what follows the `@`.
     Mention(String),
     /// Where a file of the message box goes.
@@ -542,7 +542,7 @@ impl App {
     pub fn ask(&mut self, tag: &'static str, payload: Value, topic: Topic) -> Option<u64> {
         let place = self.place();
         let Some(client) = &self.client else {
-            self.conclude(topic, Err("Not connected to the server.".into()));
+            self.conclude(topic, Err(client::AWAY.into()));
             return None;
         };
         let id = client.request(tag, payload);
@@ -633,8 +633,12 @@ impl App {
         self.follow();
         if self.terminals.shown {
             self.reopen_terminals();
+        } else {
+            // Their output is not followed any more, so they are opened again with the strip.
+            self.terminals.forget();
         }
         self.bring_unsent();
+        self.fetch_restoring();
     }
 
     /// Ends the streams that are about something the screen does not show any more.
@@ -778,8 +782,8 @@ impl App {
                 self.message_sent(&draft, unsent, launch, stays, outcome);
             }
             (Some(Topic::Edited { thread, run, text }), outcome) => self.hear_edited(&thread, &run, &text, outcome),
-            (Some(Topic::Declined { thread, text }), Err(problem)) => {
-                self.put_back(&thread, Unsent { text, ..Unsent::default() });
+            (Some(Topic::Declined { thread, unsent }), Err(problem)) => {
+                self.put_back(&thread, unsent);
                 self.say(format!("The answer did not reach the agent. {problem}"));
             }
             (Some(Topic::Access { thread, mode }), outcome) => self.hear_access(&thread, &mode, outcome),
@@ -803,7 +807,7 @@ impl App {
                     self.say(format!("The side chat did not start. {problem}"));
                 }
             },
-            (Some(Topic::Restore(draft, name)), outcome) => self.hear_restore(&draft, name, outcome),
+            (Some(Topic::Restore(draft, file)), outcome) => self.hear_restore(&draft, file, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
                 Ok(_) => self.show_thread(&id),
@@ -1387,6 +1391,55 @@ mod tests {
         app.settle();
         assert_eq!(app.stored.draft("a"), "words");
         assert!(!app.waits());
+    }
+
+    fn asks(app: &mut App, kind: &str) {
+        let questions = json!([{ "id": "q1", "question": "Which?" }, { "id": "q2", "question": "And?" }]);
+        let request = json!({ "id": "r1", "kind": kind, "status": "pending", "questions": questions });
+        let thread = json!({ "id": "a", "projectId": "p", "lineage": {} });
+        let projection = json!({ "thread": thread, "runtimeRequests": [request] });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+    }
+
+    #[test]
+    fn a_draft_is_no_answer_and_typed_answers_are_kept() {
+        let (mut app, mut wire) = window();
+        app.stored.set_draft("a", "my draft".into());
+        asks(&mut app, "user_input");
+        assert!(!app.has_text());
+        app.stored.set_draft(&app.box_key(), "first".into());
+        app.send(false);
+        // Another window takes the answer over in the middle of the questions.
+        let (mut other, _wire) = window();
+        other.stored.copy_unsent(&app.stored, "a");
+        assert_eq!(other.stored.answers, app.stored.answers);
+        app.stored.set_draft(&app.box_key(), "second".into());
+        app.send(false);
+        let (id, sent) = wire.command();
+        assert_eq!(sent["answers"], json!({ "q1": "first", "q2": "second" }));
+        app.finish(id, failed());
+        app.send(false);
+        assert_eq!(wire.command().1["answers"], sent["answers"]);
+        assert_eq!(app.stored.draft("a"), "my draft");
+        // Words for a question that is gone are not.
+        app.stored.set_draft(&app.box_key(), "late".into());
+        app.stored.end_answers("a", None);
+        assert_eq!(app.stored.draft("a"), "my draft\n\nlate");
+    }
+
+    #[test]
+    fn files_that_come_back_are_asked_for_until_they_are_here() {
+        let (mut app, mut wire) = window();
+        let file = json!({ "id": "f", "name": "a.png" });
+        app.rewound("a", "words", vec![file.clone()], Vec::new());
+        let (id, _) = wire.asked("assets.createUrl");
+        app.finish(id, Err(client::LOST.into()));
+        assert_eq!(app.stored.restoring["a"], [file]);
+        assert!(app.files_to_send().is_err());
+        app.fetch_restoring();
+        let (id, _) = wire.asked("assets.createUrl");
+        app.finish(id, failed());
+        assert!(app.stored.restoring.is_empty());
     }
 
     #[test]
