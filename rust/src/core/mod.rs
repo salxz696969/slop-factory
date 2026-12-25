@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use idle::close_idle_agents;
-pub use limited::follow_limited_threads;
+pub use limited::{follow_limited_threads, for_new_thread};
 pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;

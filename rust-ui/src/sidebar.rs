@@ -41,6 +41,23 @@ impl App {
 
     /// The account and model a new thread starts with, when no other thread was open before.
     pub fn new_model(&self) -> ModelSelection {
+        self.with_enough_left(self.wanted_model())
+    }
+
+    /// Another account of the list in the settings, when this one is nearly used.
+    pub fn with_enough_left(&self, wanted: ModelSelection) -> ModelSelection {
+        if self.config.settings["accountPriority"].as_array().is_none_or(Vec::is_empty) {
+            return wanted;
+        }
+        let project = self.project_id().unwrap_or_default();
+        let choice = serde_json::to_value(&wanted).unwrap_or_default();
+        let (settings, providers) = (&self.config.settings, &self.config.providers);
+        slop_factory_server::for_new_thread(settings, providers, &project, &choice)
+            .and_then(|next| serde_json::from_value(next).ok())
+            .unwrap_or(wanted)
+    }
+
+    fn wanted_model(&self) -> ModelSelection {
         let latest = || self.shell.threads.values().max_by_key(|thread| thread.created_at);
         let latest = || latest().map(|thread| thread.model_selection.clone()).filter(|choice| self.is_usable(choice));
         self.set_model().or_else(latest).unwrap_or_else(|| {
@@ -419,6 +436,20 @@ impl App {
 mod tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn a_new_thread_skips_an_account_that_is_nearly_used() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let provider = |id: &str, used: u32| {
+            json!({ "instanceId": id, "driver": "claudeAgent", "enabled": true, "installed": true, "auth": {},
+                "usageLimits": { "windows": [{ "id": "five_hour", "usedPercent": used }] } })
+        };
+        app.config.providers = vec![provider("i", 97), provider("j", 10)];
+        assert_eq!(app.new_model().instance_id, "i");
+        let choice = |id: &str| json!({ "instanceId": id, "model": "m" });
+        app.config.settings = json!({ "accountPriority": [choice("i"), choice("j")] });
+        assert_eq!(app.new_model().instance_id, "j");
+    }
 
     #[test]
     fn a_click_on_archive_opens_the_group_and_keeps_the_thread() {

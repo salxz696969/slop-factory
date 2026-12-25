@@ -78,10 +78,10 @@ async fn sweep(app: &App, refused: &mut Refused, now: i64) -> Result<(), Failure
     if limited.is_empty() && finished.is_empty() {
         return Ok(());
     }
-    let core = app.shared::<Core>();
+    let providers = app.shared::<Core>().providers.all();
     let choice = Choice {
         list: &list,
-        providers: core.providers.all(),
+        providers: &providers,
         accounts: accounts::all(&settings),
         refused,
         now,
@@ -110,6 +110,36 @@ async fn sweep(app: &App, refused: &mut Refused, now: i64) -> Result<(), Failure
         }
     }
     Ok(())
+}
+
+/// What a new thread takes instead of `wanted`, when that account is used up, or nearly and another one
+/// is not. Only with a list in the settings.
+pub fn for_new_thread(
+    settings: &Value,
+    providers: &[Value],
+    project: &str,
+    wanted: &Value,
+) -> Option<Value> {
+    let list = settings["accountPriority"]
+        .as_array()
+        .filter(|list| !list.is_empty())?;
+    let (now, model) = (time::now_ms(), text(wanted, "model"));
+    let instance = text(wanted, "instanceId");
+    let provider = providers.iter().find(|one| one["instanceId"] == instance)?;
+    if !is_used(provider, model, NEARLY_USED, now) {
+        return None;
+    }
+    let choice = Choice {
+        list,
+        providers,
+        accounts: accounts::all(settings),
+        refused: &Refused::new(),
+        now,
+    };
+    if is_used(provider, model, 100.0, now) {
+        return choice.first(instance, project, false);
+    }
+    choice.first(instance, project, true)
 }
 
 impl Ended {
@@ -206,7 +236,7 @@ async fn dispatch(
 
 struct Choice<'a> {
     list: &'a [Value],
-    providers: Vec<Value>,
+    providers: &'a [Value],
     accounts: Vec<Account>,
     refused: &'a Refused,
     now: i64,
@@ -222,13 +252,22 @@ impl Choice<'_> {
     /// The first account of the list that can take over. One that is nearly used comes last, and
     /// never when the thread could go on where it is.
     fn next(&self, it: &Ended, spare: bool) -> Option<Value> {
+        // A thread leaves an account that is nearly used only when that one is in the list.
+        let listed = |choice: &Value| choice["instanceId"] == *it.instance;
+        if spare && !self.list.iter().any(listed) {
+            return None;
+        }
+        self.first(&it.instance, &it.project, spare)
+    }
+
+    fn first(&self, limited: &str, project: &str, spare: bool) -> Option<Value> {
         let below = |most: f64| {
             self.list.iter().find(|choice| {
                 let (instance, model) = (text(choice, "instanceId"), text(choice, "model"));
                 let refused = self.refused.get(&(instance.to_owned(), model.to_owned()));
-                instance != it.instance
+                instance != limited
                     && refused.is_none_or(|until| *until <= self.now)
-                    && accounts::is_on(&self.accounts, &it.project, instance)
+                    && accounts::is_on(&self.accounts, project, instance)
                     && self.provider(instance).is_some_and(|one| {
                         one["enabled"] == true
                             && one["installed"] == true
@@ -239,11 +278,6 @@ impl Choice<'_> {
             })
         };
         let last = |found: Option<_>| found.or_else(|| (!spare).then(|| below(100.0)).flatten());
-        // A thread leaves an account that is nearly used only when that one is in the list.
-        let listed = |choice: &Value| choice["instanceId"] == *it.instance;
-        if spare && !self.list.iter().any(listed) {
-            return None;
-        }
         last(below(NEARLY_USED)).cloned()
     }
 }
@@ -432,15 +466,18 @@ mod tests {
             Refused::new(),
             Refused::from([(name("b"), 6000), (name("c"), 5000)]),
         );
+        let all = vec![
+            provider("a", share(100)),
+            provider("nearly", share(97)),
+            provider("out", share(100)),
+            provider("b", share(10)),
+            provider("c", share(10)),
+        ];
+        let mut fewer = all.clone();
+        fewer[4]["installed"] = json!(false);
         let mut choice = Choice {
             list: &list,
-            providers: vec![
-                provider("a", share(100)),
-                provider("nearly", share(97)),
-                provider("out", share(100)),
-                provider("b", share(10)),
-                provider("c", share(10)),
-            ],
+            providers: &all,
             accounts: Vec::new(),
             refused: &none,
             now: 5000,
@@ -457,19 +494,36 @@ mod tests {
             Some("c"),
             "b refused a moment ago"
         );
-        choice.providers[4]["installed"] = json!(false);
+        choice.providers = &fewer;
         assert_eq!(
             next(&choice, &a, false).as_deref(),
             Some("nearly"),
             "better than nothing"
         );
         assert_eq!(next(&choice, &a, true), None);
-        choice.providers[4]["installed"] = json!(true);
+        choice.providers = &all;
         assert_eq!(
             next(&choice, &ended("other"), true),
             None,
             "not in the list"
         );
+    }
+
+    #[test]
+    fn a_new_thread_skips_an_account_that_is_nearly_used() {
+        let model = |id: &str| json!({ "instanceId": id, "model": "claude-sonnet-5-6" });
+        let share = |used: u32| json!([{ "id": "five_hour", "usedPercent": used }]);
+        let settings = json!({ "accountPriority": [model("a"), model("b")] });
+        let taken = |a: u32, b: u32, settings: &Value| {
+            let all = [provider("a", share(a)), provider("b", share(b))];
+            let next = for_new_thread(settings, &all, "p", &model("a"))?;
+            Some(text(&next, "instanceId").to_owned())
+        };
+        assert_eq!(taken(50, 10, &settings), None);
+        assert_eq!(taken(96, 10, &settings).as_deref(), Some("b"));
+        assert_eq!(taken(96, 97, &settings), None, "no better one");
+        assert_eq!(taken(100, 97, &settings).as_deref(), Some("b"));
+        assert_eq!(taken(100, 10, &json!({})), None, "without a list");
     }
 
     #[test]
