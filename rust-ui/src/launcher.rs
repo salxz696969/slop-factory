@@ -107,19 +107,18 @@ impl App {
             if on {
                 theme::fill(ui.painter(), place, 8.0, lit);
             }
-            let color = match (on, missing) {
-                (true, _) => TEXT,
-                (_, None) => MUTED,
-                _ => tint(MUTED, 0.5),
-            };
+            if let Some(why) = missing.filter(|_| !on) {
+                // It does not light up below the mouse, because a click does nothing.
+                icon.draw(ui.painter(), place.center(), 16.0, tint(MUTED, 0.5));
+                let response = ui.interact(place, ui.scope_id().with(("missing", name)), Sense::hover());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, name));
+                response.on_hover_text(format!("{name}\n{why}"));
+                continue;
+            }
             let keys = self.keys_for(command);
-            let hint = match missing {
-                Some(why) => format!("{name}\n{why}"),
-                None if keys.is_empty() => name.to_owned(),
-                None => format!("{name} ({keys})"),
-            };
-            let response = icon_button(ui, place, name, icon, 16.0, color).on_hover_text(hint);
-            if response.clicked() && (on || missing.is_none()) {
+            let hint = if keys.is_empty() { name.to_owned() } else { format!("{name} ({keys})") };
+            let color = if on { TEXT } else { MUTED };
+            if icon_button(ui, place, name, icon, 16.0, color).on_hover_text(hint).clicked() {
                 pressed = Some((what, command));
             }
         }
@@ -280,6 +279,8 @@ mod tests {
         assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
         click(&mut app, 3);
         assert!(!app.terminals.shown);
+        // The first page comes also when the views were put away.
+        app.close_views();
         click(&mut app, 1);
         assert!(app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 2);
         click(&mut app, 0);

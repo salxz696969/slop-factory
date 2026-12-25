@@ -141,15 +141,18 @@ impl App {
         let limits = &provider["usageLimits"];
         let name = self.config.account_name(&instance);
         let readings = readings(limits, self.now);
-        if readings.is_empty() {
-            let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 20.0).max(0.0));
-            let left = right - text.size().x - 20.0;
-            self.quiet_mark(painter, pos2(left + 7.0, line + 8.0), 14.0, &instance);
-            painter.galley(pos2(left + 20.0, line), text, MUTED);
-            return (left, format!("{name}: {}", notice(limits)));
-        }
+        // The logo says which agent it is, and the email which account. Without one its name does.
+        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
+        let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
         let mut x = right;
         let mut about = Vec::new();
+        if readings.is_empty() {
+            let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 30.0).max(0.0));
+            x -= text.size().x;
+            painter.galley(pos2(x, line), text, MUTED);
+            x -= 10.0;
+            about.push(notice(limits).to_owned());
+        }
         let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
         let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
         // With little room the times go first, and then what is left over. The words of the mouse still say all.
@@ -175,10 +178,7 @@ impl App {
             x -= 8.0;
             x -= 14.0;
         }
-        // The logo says which agent it is, and the email which account. Without one its name does.
-        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
-        let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
-        about.insert(0, name.clone());
+        about.insert(0, email.map_or_else(|| name.clone(), |email| format!("{name} ({email})")));
         if room(x) < 24.0 {
             return (x + 6.0, about.join("\n"));
         }
@@ -406,6 +406,11 @@ mod tests {
         // Another thread has its own.
         app.show_thread("b");
         assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
+        // The email tells two accounts apart, also when there is no room for it and without limits.
+        app.config.providers[0]["auth"]["email"] = json!("a@example.com");
+        assert_eq!(bar_words(&mut app), "First (a@example.com)\nWeek: 20% used");
+        app.config.providers[0]["usageLimits"] = json!({ "windows": [] });
+        assert_eq!(bar_words(&mut app), "First (a@example.com)\nNo limits reported.");
     }
 
     #[test]

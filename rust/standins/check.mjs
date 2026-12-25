@@ -31,6 +31,17 @@ const agent = (name) => {
 };
 NodeFS.mkdirSync(data, { recursive: true });
 const settings = NodePath.join(data, "settings.json");
+/** An account of Claude with a plan that is used while it works. */
+const live = (how) => ({
+  driver: "claudeAgent",
+  enabled: true,
+  config: { binaryPath: agent("claude") },
+  environment: [
+    { name: "STANDIN_PLAN", value: "1" },
+    { name: "STANDIN_USED", value: "0.2" },
+    { name: "STANDIN_LIVE", value: how },
+  ],
+});
 const accounts = {
   codex: { driver: "codex", enabled: true, config: { binaryPath: agent("codex") } },
   claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
@@ -55,6 +66,9 @@ const accounts = {
       { name: "STANDIN_RESET_LOST", value: "1" },
     ],
   },
+  tells: live("tells"),
+  asked: live("asked"),
+  refuses: live("refuses"),
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
   // Writes the commit messages.
   writer: {
@@ -441,6 +455,80 @@ const checks = {
     NodeAssert.ok(Date.now() >= at + minute, "it went on too early");
     NodeAssert.equal((await thread.finished(2))[1].status, "completed");
   },
+  async limitsFollowTheWork() {
+    // An open window, which never asks for the limits by itself.
+    const told = {};
+    const listen = ({ payload, config }) => {
+      for (const { instanceId, usageLimits } of (config ?? payload).providers ?? [])
+        (told[instanceId] ??= []).push(
+          usageLimits?.windows
+            .filter(({ id }) => id === "five_hour" || id === "seven_day")
+            .map(({ usedPercent }) => Math.round(usedPercent)),
+        );
+    };
+    const window = await connect(port, cookie);
+    window.call("subscribeServerConfig", {}, listen).catch(() => {});
+    const hears = (account, ...used) =>
+      until(`${used} of ${account}`, () =>
+        told[account]?.some((one) => String(one) === String(used)),
+      );
+    /** How often the program with this message was asked for its limits. */
+    const questions = (words) => {
+      const [{ pid }] = heard(
+        ({ kind, value }) =>
+          kind === "in" && value.type === "user" && JSON.stringify(value).includes(words),
+      );
+      return heard((one) => one.pid === pid && one.value?.request?.subtype === "get_usage").length;
+    };
+    const works = async (account) => {
+      const thread = new Thread(account, "approval-required");
+      const words = `approve for ${account}`;
+      const begun = Date.now();
+      await hears(account, 20, 12);
+      await thread.launch(words);
+      // It waits for the person now, so the turn goes on.
+      const { id } = await thread.request();
+      await hears(account, 21, 13);
+      NodeAssert.ok(LIVE.includes(thread.runs()[0].status));
+      await thread.command({
+        type: "runtime-request.respond",
+        requestId: id,
+        decision: "accept",
+      });
+      await thread.finished(1);
+      await hears(account, 22, 14);
+      await thread.say("and once more");
+      const runs = await thread.finished(2);
+      await hears(account, 23, 15);
+      NodeAssert.deepEqual(
+        runs.map((run) => run.status),
+        ["completed", "completed"],
+      );
+      NodeAssert.equal(thread.answers()[0], "The tests passed.");
+      return { asked: questions(words), breaths: Math.floor((Date.now() - begun) / 5000) };
+    };
+    const without = async () => {
+      const thread = new Thread("claudeAgent");
+      await thread.launch("tools without a plan");
+      await thread.finished(1);
+      await thread.say("and once more");
+      await thread.finished(2);
+      return questions("tools without a plan");
+    };
+    const [tells, asked, refuses, none] = await Promise.all([
+      works("tells"),
+      works("asked"),
+      works("refuses"),
+      without(),
+    ]);
+    window.close();
+    // Once at the first answer, at each end, and between them only every five seconds.
+    for (const { asked: count, breaths } of [tells, asked])
+      NodeAssert.ok(count >= 3 && count <= 3 + breaths, `asked ${count} times`);
+    // After an error it waits longer, also at the end of a turn.
+    NodeAssert.ok(refuses.asked >= 1 && refuses.asked <= 1 + refuses.breaths / 2, "asked again");
+    NodeAssert.equal(none, 0);
+  },
   async aResetIsSpentOnlyOnce() {
     const limits = async (more = {}) => {
       const { providers } = await client.call("server.refreshProviders", more);
@@ -459,7 +547,10 @@ const checks = {
     const told = both.map((one) => one.value?.outcome ?? /used .* already/.test(one.reason)).sort();
     NodeAssert.deepEqual(told, ["alreadyRedeemed", true]);
     NodeAssert.equal((await spend()).outcome, "reset");
-    const asked = NodeFS.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const asked = NodeFS.readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
     const keys = asked.filter((one) => one.kind === "reset").map((one) => one.value.idempotencyKey);
     NodeAssert.ok(keys.length === 3 && keys[0] === keys[1] && keys[1] !== keys[2]);
     const after = await limits({ instanceId: "resets" });

@@ -125,8 +125,7 @@ pub fn asks_usage(app: &App, account: &str, is_end: bool) -> bool {
     let core = app.shared::<super::Core>();
     let providers = &core.providers;
     let has_none = providers.seen().iter().any(|one| {
-        one["instanceId"] == account
-            && one["usageLimits"]["unavailable"]["reason"] == "unsupported"
+        one["instanceId"] == account && one["usageLimits"]["unavailable"]["reason"] == "unsupported"
     });
     if has_none {
         return false;
@@ -145,11 +144,15 @@ pub fn asks_usage(app: &App, account: &str, is_end: bool) -> bool {
 pub fn claude_usage(app: &App, account: &str, response: &Value) {
     let core = app.shared::<super::Core>();
     let providers = &core.providers;
-    let answer = Some(&response["response"]).filter(|_| response["subtype"] == "success");
+    let answer = (response["subtype"] == "success").then_some(&response["response"]);
     let mut now = limits::of_claude(answer);
     let useful = now["unavailable"].is_null();
     if let Some((_, failures)) = providers.asked().get_mut(account) {
-        *failures = if useful { 0 } else { failures.saturating_add(1) };
+        *failures = if useful {
+            0
+        } else {
+            failures.saturating_add(1)
+        };
     }
     if !useful {
         return;

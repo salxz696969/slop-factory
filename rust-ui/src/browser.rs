@@ -453,6 +453,8 @@ impl App {
     /// Opens a tab for this address, or one with the start page.
     pub fn open_page_tab(&mut self, url: &str, profile: &str) -> String {
         let tab = self.new_page_tab(url, profile);
+        // The views may have been put away.
+        self.viewers.show_again();
         self.show_page_tab(&tab, None);
         tab
     }
