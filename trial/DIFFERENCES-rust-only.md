@@ -101,6 +101,13 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Rust:** its first thread opens instead, and the group stays closed around it. Only the arrow and a double click open the group.
 - **Where:** `sidebar.rs`, `group`: the click on the head.
 
+### S12. Menus do not take the keys, and Enter sends the message behind them
+
+- **Steps:** type something for a new thread, Ctrl+Shift+X, arrow down, Enter.
+- **Today:** "New worktree" is chosen.
+- **Rust:** the menu does not move, and Enter sends the message, so the thread starts in the wrong folder. With an empty box nothing happens and the menu stays open. The other menus opened by a key look the same in the source.
+- **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
+
 ## Medium
 
 ### M1. A clicked answer to a question waits for Submit
@@ -276,6 +283,9 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 19. **A new window** asks "Which project is this window for?" instead of "Which project is this tab for?", without a tab "New tab".
 20. **Activity:** a short entry says "03:20 – 03:20 AM" instead of "03:20 AM".
 21. **A folder without Git** still shows "Current checkout" under a new thread, and Alt+4 opens an empty page with changes. Today neither is there.
+22. **Opening "Worked for" at the end of a thread** scrolls to the end again, so the clicked line jumps up. Today it stays under the mouse.
+23. **The menu of an archived thread:** "Move out of Archive" runs into its keys "Ctrl+Shift+S".
+24. **Deleting a thread:** the question is narrower, and its red button says "Delete" instead of "Confirm".
 
 ## The same in both
 
@@ -283,4 +293,4 @@ Looked at side by side, with only the differences above: the four groups, their 
 
 ## Not compared
 
-Choosing a file with the button and dropping one, because the file window needs Windows; the in-app browser; pull requests; voice; costs and tokens, which need the server; a new worktree up to its removal; a connection that breaks, because the server is inside; the own keys of a person; the text size; Khmer and input methods; two screens; Windows itself; the real Claude and Codex.
+Choosing a file with the button and dropping one, because the file window needs Windows; the in-app browser; pull requests; voice; costs and tokens, which need the server; the folder of a new worktree and its removal; a connection that breaks, because the server is inside; the own keys of a person; the text size; Khmer and input methods; two screens; Windows itself; the real Claude and Codex.
