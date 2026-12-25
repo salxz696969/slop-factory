@@ -10,6 +10,7 @@ use crate::dialogs::{Find, NewProject};
 use crate::drafts::Unsent;
 use crate::edit::Edit;
 use crate::inside::Inside;
+use crate::keyboard::{Keyboard, field_id};
 use crate::log::{Area, Log};
 use crate::menu::{Menu, Runs};
 use crate::model::{Conversation, ModelSelection, Shell, Thread};
@@ -309,6 +310,7 @@ pub struct App {
     pub conversation: Conversation,
     pub timeline: Timeline,
     pub composer: Composer,
+    pub keyboard: Keyboard,
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     pub room: f32,
@@ -427,6 +429,7 @@ impl App {
             conversation: Conversation::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
+            keyboard: Keyboard::default(),
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
@@ -1132,6 +1135,7 @@ impl App {
             theme::fill(&painter, field, 8.0, theme::CONTROL);
             theme::outline(&painter, field, 8.0, theme::INPUT);
             let edit = egui::TextEdit::singleline(link)
+                .id(field_id(ui, "link"))
                 .frame(egui::Frame::NONE)
                 .hint_text("http://127.0.0.1:13773/pair#token=…");
             let typed = ui.put(field.shrink2(egui::vec2(10.0, 8.0)), edit);
@@ -1231,6 +1235,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
         let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
@@ -1258,6 +1263,7 @@ impl App {
         if side > 0.0 {
             self.sidebar(ui, left);
         }
+        self.end_lost_rename();
         if self.viewers.shown() {
             self.view_panel(ui, views);
         }
@@ -1348,6 +1354,18 @@ pub mod fake {
             let place = self.open.iter().position(|(_, known, _)| *known == tag);
             let (id, _, payload) = self.open.remove(place.unwrap_or_else(|| panic!("{tag} was not asked for")));
             (id, payload)
+        }
+
+        /// Whether a command of this type was asked for since the last question.
+        pub fn has_asked(&mut self, tag: &str, kind: &str) -> bool {
+            while let Ok(order) = self.orders.try_recv() {
+                if let Order::Request { id, tag, payload } = order {
+                    self.open.push((id, tag, payload));
+                }
+            }
+            let before = self.open.len();
+            self.open.retain(|(_, known, payload)| *known != tag || payload["type"] != kind);
+            self.open.len() < before
         }
 
         /// The next command, without those that only say what the person has seen.

@@ -224,7 +224,7 @@ impl App {
         }
         if response.double_clicked() {
             let text = thread.title.clone();
-            self.renaming = Some(Renaming { thread: thread.id.clone(), text, started: false });
+            self.renaming = Some(Renaming { thread: thread.id.clone(), text, started: false, tries: 0 });
         }
     }
 

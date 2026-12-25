@@ -18,6 +18,8 @@ pub struct Page {
     visited: Vec<String>,
     /// How many of them lie before the one that shows.
     before: usize,
+    /// Words are looked for.
+    searches: bool,
 }
 
 #[derive(Default)]
@@ -54,7 +56,7 @@ pub fn count() -> usize {
 
 /// Lets a page do something by itself.
 pub fn say(id: PageId, event: Event) {
-    if event == Event::Focus {
+    if matches!(event, Event::Focus | Event::FocusAlone) {
         host(|host| host.keyboard = Some(id));
     }
     tell(id, event);
@@ -118,8 +120,16 @@ pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
         muted: false,
         audible: false,
     };
-    let page =
-        Page { window, profile, place: Place::default(), state, asked: Vec::new(), visited: Vec::new(), before: 0 };
+    let page = Page {
+        window,
+        profile,
+        place: Place::default(),
+        state,
+        asked: Vec::new(),
+        visited: Vec::new(),
+        before: 0,
+        searches: false,
+    };
     host(|host| host.pages.insert(id, page));
     go(id, url);
     id
@@ -168,7 +178,19 @@ pub fn act(id: PageId, action: Action) {
             let outcome = Ok(format!(r#"{{"stand-in for":"{method}"}}"#));
             return tell(id, Event::Answer { number, outcome });
         }
-        Action::Find(words) if !words.is_empty() => return tell(id, Event::Found { place: 1, count: 3 }),
+        Action::Find(words) => {
+            let before = host(|host| {
+                host.pages.get_mut(&id).map(|page| std::mem::replace(&mut page.searches, !words.is_empty()))
+            });
+            // On the laptop the page takes the keyboard when the words change.
+            if before == Some(true) {
+                say(id, Event::FocusAlone);
+            }
+            if !words.is_empty() {
+                tell(id, Event::Found { place: 1, count: 3 });
+            }
+            return;
+        }
         _ => return,
     }
     show(id);

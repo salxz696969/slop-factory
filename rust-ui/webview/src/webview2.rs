@@ -9,6 +9,7 @@ use crate::{Setup, loader, rules};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -20,7 +21,8 @@ use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetKeyState, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON,
+    VK_RMENU, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -88,6 +90,8 @@ struct Host {
     pages: HashMap<PageId, Page>,
     /// The page that has the keyboard, or gets it back with its window.
     keyboard: Option<PageId>,
+    /// When the app gave the keyboard to a page last. That page says so a little later.
+    gave: Option<Instant>,
     keys: HashSet<Chord>,
     watched: HashSet<isize>,
 }
@@ -354,8 +358,7 @@ unsafe fn welcome(id: PageId, controller: ICoreWebView2Controller) -> Result<()>
         ready?;
         blame("the place of a new page", arrange(id));
         if focus {
-            let reason = COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-            blame("the focus of a new page", live.controller.MoveFocus(reason));
+            blame("the focus of a new page", give_keyboard(&live.controller));
         }
         match url {
             Some(url) => live.webview.Navigate(&HSTRING::from(url)),
@@ -468,18 +471,24 @@ unsafe fn act_on(id: PageId, live: &Live, action: Action) -> Result<()> {
             }
             Action::Zoom(factor) => controller.SetZoomFactor(factor.clamp(0.25, 5.0)),
             Action::Mute(muted) => webview.cast::<ICoreWebView2_8>()?.SetIsMuted(muted),
-            Action::Focus => controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),
+            Action::Focus => give_keyboard(controller),
             Action::ClearCookies => {
                 let storage = COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE;
                 clear(webview, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES | storage)
             }
             Action::ClearCache => clear(webview, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
-            Action::Find(words) => find(id, webview, &words),
-            Action::FindNext { back } => match with(id, |page| page.find.clone()).flatten() {
-                Some(find) if back => find.FindPrevious(),
-                Some(find) => find.FindNext(),
-                None => Ok(()),
-            },
+            Action::Find(words) => {
+                forget_wishes();
+                find(id, webview, &words)
+            }
+            Action::FindNext { back } => {
+                forget_wishes();
+                match with(id, |page| page.find.clone()).flatten() {
+                    Some(find) if back => find.FindPrevious(),
+                    Some(find) => find.FindNext(),
+                    None => Ok(()),
+                }
+            }
             Action::Picture => picture(id, webview),
             Action::Download { number, allowed } => match with(id, |page| page.downloads.remove(&number)).flatten() {
                 Some(download) => answer(download, allowed),
@@ -672,6 +681,8 @@ unsafe extern "system" fn window_procedure(
     if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_POINTERDOWN) {
         // Windows leaves the keyboard with the page when the person clicks beside it.
         take_keyboard(id);
+        // This click is none into a page.
+        mouse_was_down();
     }
     if message == WM_NCDESTROY {
         host(|host| host.watched.remove(&id.0));
@@ -703,6 +714,26 @@ pub fn take_keyboard(window: Window) {
     }
 }
 
+/// Whether a button of the mouse is down or was since the last question.
+fn mouse_was_down() -> bool {
+    let buttons = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2];
+    // All are asked, because the question itself forgets what was. SAFETY: this only looks something up.
+    buttons.map(|button| unsafe { GetAsyncKeyState(button.0.into()) } != 0).contains(&true)
+}
+
+/// A page that takes the keyboard after this does it because of the words that are looked for.
+fn forget_wishes() {
+    host(|host| host.gave = None);
+    mouse_was_down();
+}
+
+/// # Safety
+/// Only on the thread that made the page.
+unsafe fn give_keyboard(controller: &ICoreWebView2Controller) -> Result<()> {
+    host(|host| host.gave = Some(Instant::now()));
+    unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }
+}
+
 /// When the person comes back to the window, Windows gives the keyboard to the app and not to the page.
 fn give_keyboard_back(window: Window) {
     let page = host(|host| {
@@ -711,7 +742,7 @@ fn give_keyboard_back(window: Window) {
     });
     if let Some(page) = page {
         // SAFETY: the page is alive, and this is the thread it was made on.
-        blame("the keyboard", unsafe { page.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) });
+        blame("the keyboard", unsafe { give_keyboard(&page.controller) });
     }
 }
 
@@ -1131,8 +1162,12 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         controller.add_ZoomFactorChanged(&zoomed, &mut token)?;
 
         let focused = FocusChangedEventHandler::create(Box::new(move |_, _| {
-            host(|host| host.keyboard = Some(id));
-            tell(id, Event::Focus);
+            let gave = host(|host| {
+                host.keyboard = Some(id);
+                host.gave
+            });
+            let wanted = gave.is_some_and(|gave| gave.elapsed() < Duration::from_secs(1));
+            tell(id, if mouse_was_down() || wanted { Event::Focus } else { Event::FocusAlone });
             Ok(())
         }));
         controller.add_GotFocus(&focused, &mut token)?;

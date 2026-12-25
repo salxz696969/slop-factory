@@ -4,6 +4,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
+use crate::keyboard::field_id;
 use crate::theme::{self, ICON, INFO_TEXT, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -157,6 +158,10 @@ impl App {
         self.find_message(find_text(&hit.snippet, query), hit.message.clone());
     }
 
+    pub fn open_search(&mut self) {
+        self.search = Search { open: true, fresh: true, ..Search::default() };
+    }
+
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, project: &str) {
         let top = area.top() + 8.0;
@@ -168,7 +173,7 @@ impl App {
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
             sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
             if response.on_hover_cursor(egui::CursorIcon::Text).clicked() {
-                self.search = Search { open: true, fresh: true, ..Search::default() };
+                self.open_search();
             }
             return;
         }
@@ -176,6 +181,7 @@ impl App {
         icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
         let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(115.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
+        let edit = edit.id(field_id(ui, "search"));
         let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
         if self.search.text.is_empty() {
             sm(MUTED).weight(500.0).at(ui.painter(), place.min, "Search");

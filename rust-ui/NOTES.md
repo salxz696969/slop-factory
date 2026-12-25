@@ -70,6 +70,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                             |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`             |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                            |
+| `keyboard.rs`      | Which text field has the keyboard, and what happens when it loses it        |
 | `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong |
 | `browser_view.rs`  | What is around a page: address field, menu, start page, finding words       |
 | `covers.rs`        | Finds what is drawn over a page, for the holes in it                        |
@@ -220,6 +221,13 @@ Each tab is a real page of WebView2 in a child window above the picture that egu
 - Every picture ends with `place_pages`: it looks at what egui painted above the page and gives the page a hole for
   each part. **A new `layer_painter` over the views must be named in `covers.rs`.** Behind a dialog, a picture of the
   page takes its place, so that it is dimmed like the rest.
+- **A page takes the keyboard by itself.** On the laptop it says so (`GotFocus`) when the second letter of a word to find
+  replaces the first search. The app took that for a click into the page and dropped the focus of its field, and the rest
+  of the word went to the message box, where Enter sent it. Now such news without a click is `Event::FocusAlone`, and while
+  somebody writes or searches the app takes the keyboard back. The stand-in does the same as the page on the laptop.
+- Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
+  `every_field_keeps_what_is_written_in_it`. A field that loses the keyboard without a click or key gets it back. When it is
+  gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
 - Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
   http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
   only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.

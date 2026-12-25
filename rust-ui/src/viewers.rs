@@ -6,6 +6,7 @@ use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
+use crate::keyboard::field_id;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
@@ -79,7 +80,7 @@ pub struct Viewers {
     away: bool,
     folders: BTreeMap<String, Option<Vec<Entry>>>,
     open_folders: BTreeSet<String>,
-    search: String,
+    pub search: String,
     searched: String,
     found: Vec<Entry>,
     files: HashMap<String, Content>,
@@ -558,6 +559,7 @@ impl App {
         }
         let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(area.right() - 8.0, area.top() + 31.5));
         let edit = egui::TextEdit::singleline(&mut self.viewers.search)
+            .id(field_id(ui, "files"))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).size(13.0, 20.0).format().font_id);

@@ -136,8 +136,10 @@ pub struct Chord {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     State(State),
-    /// The page took the keyboard, so menus of the app close.
+    /// The page took the keyboard after a click or because the app wanted it, so menus of the app close.
     Focus,
+    /// The page took the keyboard, and nobody is known to have wanted that. Looking for words does it.
+    FocusAlone,
     /// A key of the app that was pressed in the page.
     Key {
         chord: Chord,

@@ -24,6 +24,7 @@ mod emoji;
 mod file_icons;
 mod highlight;
 mod inside;
+mod keyboard;
 mod light;
 mod limits;
 mod links;

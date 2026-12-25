@@ -3,6 +3,7 @@
 use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::drafts::{Editing, Unsent};
+use crate::keyboard::field_id;
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -45,7 +46,7 @@ pub struct Composer {
     /// By thread and request.
     answers: BTreeMap<(String, String), Answers>,
     shown_provider: Option<String>,
-    search: String,
+    pub search: String,
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
@@ -301,7 +302,7 @@ impl App {
         let mut sends = None;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
-            sends = ui.input_mut(take_enter);
+            sends = ui.input_mut(take_enter).filter(|_| !self.holds_enter());
         }
         if ui.memory(|memory| memory.has_focus(id)) {
             crate::chips::delete_key(ui, id, text);
@@ -334,6 +335,7 @@ impl App {
             ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
         }
         if std::mem::take(&mut self.composer.focus) {
+            self.box_takes_keyboard();
             output.inner.response.response.request_focus();
         }
         if output.inner.response.response.changed() || !text.is_empty() {
@@ -980,7 +982,7 @@ impl App {
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
         let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0));
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
-        let edit = edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = edit.id(field_id(ui, "models")).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
         let edit = ui.put(field, edit);
         if self.composer.search.is_empty() {
             sm(MUTED).at(&painter, field.min, "Search models...");

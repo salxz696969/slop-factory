@@ -7,6 +7,7 @@ use crate::bar::{icon_button, square};
 use crate::browser::{DEFAULT, INCOGNITO, Tab};
 use crate::composer::{button, take_shortcut};
 use crate::covers;
+use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::theme::{
     self, BORDER, CANVAS, CONTROL, ERROR_TEXT, INPUT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs,
@@ -468,7 +469,8 @@ impl App {
         let Some(find) = &mut self.browser.find else { return };
         let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-        let edit = ui.put(field, edit.char_limit(200).font(sm(TEXT).format().font_id));
+        let edit =
+            ui.put(field, edit.id(field_id(&ui, "find in page")).char_limit(200).font(sm(TEXT).format().font_id));
         if find.text.is_empty() {
             sm(MUTED).within(&painter, field.min, "Find in page", field.width());
         }
@@ -504,7 +506,10 @@ impl App {
                 steps || does.is_none(),
             ) {
                 match does {
-                    Some(back) => action = Some(Action::FindNext { back }),
+                    Some(back) => {
+                        action = Some(Action::FindNext { back });
+                        find.fresh = true;
+                    }
                     None => shut = true,
                 }
             }

@@ -520,6 +520,7 @@ impl App {
 
     fn hear_page(&mut self, ui: &egui::Context, id: &str, event: Event) {
         let now = ui.input(|input| input.time);
+        let disturbs = event == Event::FocusAlone && self.page_disturbs(ui);
         let Some(tab) = self.browser.tabs.get_mut(id) else { return };
         match event {
             Event::State(state) => {
@@ -542,8 +543,10 @@ impl App {
             }
             Event::Answer { number, outcome } => self.answer_question(number, outcome.map(crate::page_host::json_of)),
             // A click of an agent takes the keyboard, and the person did not ask for that.
-            Event::Focus if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
-            Event::Focus => {
+            Event::Focus | Event::FocusAlone if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
+            Event::FocusAlone if disturbs => self.take_keyboard_back(),
+            Event::Focus | Event::FocusAlone => {
+                self.leave_field();
                 self.share_keys();
                 self.area = Area::View;
                 // A click into the page closes what is open over it, as a click anywhere does.
@@ -658,6 +661,9 @@ impl App {
             Action::Reload | Action::HardReload if tab.failed.is_some() => Action::Navigate(tab.url.clone()),
             action => action,
         };
+        if matches!(action, Action::Find(_) | Action::FindNext { .. }) {
+            self.keyboard.searched_at = crate::clock::now();
+        }
         self.browser.act(id, action);
     }
 
@@ -704,6 +710,7 @@ impl App {
     pub fn close_page_find(&mut self) {
         if let Some(find) = self.browser.find.take() {
             self.browser.act(&find.tab, Action::Find(String::new()));
+            self.keyboard.searched_at = 0;
             self.browser.to_page = Some(find.tab);
         }
     }
@@ -1080,6 +1087,137 @@ mod tests {
         say(id, Event::Focus);
         draw(&mut app);
         assert_eq!(page(id).unwrap().place.holes, []);
+    }
+
+    /// Writes letter by letter, as Windows tells it, while the page answers and takes the keyboard.
+    fn write(app: &mut App, id: PageId, text: &str) {
+        for sign in text.chars() {
+            let letter = Key::from_name(&sign.to_uppercase().to_string()).unwrap();
+            draw_with(app, 1.0, vec![key(letter, Modifiers::NONE), egui::Event::Text(sign.into())]);
+            say(id, Event::Found { place: 1, count: 1000 });
+            say(id, Event::FocusAlone);
+            let mut state = page(id).unwrap().state;
+            (state.title, state.audible) = (format!("Title {sign}"), !state.audible);
+            say(id, Event::State(state));
+            app.say(format!("Something happened after {sign}"));
+            draw(app);
+            assert!(!webview::has_keyboard(id), "after {sign}");
+        }
+    }
+
+    /// A window with a page that the person clicked into.
+    fn in_page() -> (App, fake::Wire, PageId) {
+        let (mut app, wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        say(id, Event::Focus);
+        draw(&mut app);
+        (app, wire, id)
+    }
+
+    #[test]
+    fn words_to_find_stay_in_their_field_while_the_page_answers() {
+        let (mut app, mut wire, id) = in_page();
+        assert!(press(id, Chord { key: b'F'.into(), ctrl: true, alt: false, shift: false }));
+        draw(&mut app);
+        write(&mut app, id, "Cars");
+        let words = |app: &App| app.browser.find.as_ref().map(|find| find.text.clone());
+        assert_eq!((words(&app).as_deref(), app.stored.draft("a")), (Some("Cars"), ""));
+        // Enter goes to the next match, and the field keeps the keyboard.
+        draw_with(&mut app, 1.0, vec![key(Key::Enter, Modifiers::NONE)]);
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().asked.last(), Some(&Action::FindNext { back: false }));
+        write(&mut app, id, "x");
+        assert_eq!(words(&app).as_deref(), Some("Carsx"));
+        // After Escape the page has it again, although the search just ended.
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(app.browser.find.is_none() && webview::has_keyboard(id));
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "message.dispatch"));
+    }
+
+    #[test]
+    fn every_field_keeps_what_is_written_in_it() {
+        type Field = (&'static str, fn(&mut App), fn(&App) -> String);
+        let fields: [Field; 9] = [
+            (
+                "address",
+                |app| assert!(app.page_command("preview.focusUrl")),
+                |app| app.browser.typed.clone().unwrap_or_default(),
+            ),
+            (
+                "find in the thread",
+                |app| app.open_find(),
+                |app| app.find.as_ref().map(|find| find.text.clone()).unwrap_or_default(),
+            ),
+            ("search", |app| app.open_search(), |app| app.search.text.clone()),
+            ("palette", |app| app.open_palette(), |app| app.palette.text.clone()),
+            ("idea", |app| app.open_idea_box(), |app| app.idea.text.clone()),
+            (
+                "folder",
+                |app| app.open_add_project(),
+                |app| app.new_project.as_ref().unwrap().path.trim_matches('/').to_owned(),
+            ),
+            (
+                "name of a thread",
+                |app| app.rename_open(),
+                |app| app.renaming.as_ref().map(|renaming| renaming.text.clone()).unwrap_or_default(),
+            ),
+            ("models", |app| app.composer.show_models = true, |app| app.composer.search.clone()),
+            (
+                "files",
+                |app| {
+                    app.stored.sidebar_hidden = false;
+                    app.open_view(View::Files);
+                    app.viewers.find_file = true;
+                },
+                |app| app.viewers.search.clone(),
+            ),
+        ];
+        for (name, open, look) in fields {
+            let (mut app, _wire, id) = in_page();
+            app.shell.threads.get_mut("a").unwrap().latest_run_id = Some("r".into());
+            app.take_keyboard_back();
+            open(&mut app);
+            draw(&mut app);
+            write(&mut app, id, "Cars");
+            assert_eq!((look(&app).as_str(), app.stored.draft("a")), ("Cars", ""), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_can_be_changed_while_the_list_shows_what_was_searched() {
+        let (mut app, _wire) = window();
+        app.open_search();
+        draw(&mut app);
+        app.rename_open();
+        (0..2).for_each(|_| draw(&mut app));
+        assert!(app.renaming.is_none(), "the list never has a row for a thread without a run");
+        app.shell.threads.get_mut("a").unwrap().latest_run_id = Some("r".into());
+        app.open_search();
+        app.search.text = "nothing like it".into();
+        draw(&mut app);
+        app.rename_open();
+        (0..2).for_each(|_| draw(&mut app));
+        assert!(app.renaming.as_ref().is_some_and(|renaming| renaming.started) && !app.search.open);
+    }
+
+    #[test]
+    fn a_click_into_the_page_still_gives_it_the_keyboard() {
+        let (mut app, _wire, id) = in_page();
+        app.page_command("preview.find");
+        draw(&mut app);
+        write(&mut app, id, "Ca");
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(webview::has_keyboard(id) && app.ctx.memory(|memory| memory.focused()).is_none());
+        // Without a search or words that are written, a page is believed: a finger is no button of the mouse.
+        app.take_keyboard_back();
+        (app.keyboard.searched_at, app.keyboard.typed_at) = (0, 0);
+        say(id, Event::FocusAlone);
+        draw(&mut app);
+        assert!(webview::has_keyboard(id));
     }
 
     #[test]

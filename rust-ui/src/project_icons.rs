@@ -4,6 +4,7 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, monogram, square};
 use crate::composer::{button, take_shortcut};
+use crate::keyboard::field_id;
 use crate::model::Project;
 use crate::palette::sheet_frame;
 use crate::pictures::{Picture, decode, fetch};
@@ -345,11 +346,11 @@ fn title_of(name: &str) -> String {
     name.split('-').map(word).collect::<Vec<_>>().join(" ")
 }
 
-fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, left: f32) -> bool {
+fn field(ui: &mut Ui, rect: Rect, name: &str, text: &mut String, hint: &str, left: f32) -> bool {
     theme::fill(ui.painter(), rect, 8.0, tint(rgb(0x2c2c3b), 0.32));
     let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
     let place = rect.with_min_x(rect.left() + left).shrink2(vec2(0.0, 6.0));
-    let edit = ui.put(place, edit.font(sm(TEXT).format().font_id));
+    let edit = ui.put(place, edit.id(field_id(ui, name)).font(sm(TEXT).format().font_id));
     if text.is_empty() {
         sm(MUTED).at(ui.painter(), place.min, hint);
     }
@@ -466,7 +467,7 @@ impl Picker {
         match self.mode {
             0 => {
                 let place = Rect::from_min_size(pos2(left, y + 8.0), vec2(width, 32.0));
-                field(ui, place, &mut self.words, "Search all Lucide icons", 32.0);
+                field(ui, place, "icons", &mut self.words, "Search all Lucide icons", 32.0);
                 icons::SEARCH.at(&painter, place.min + vec2(10.0, 8.0), 16.0, tint(TEXT, 0.8));
                 self.icons(ui, Rect::from_min_size(pos2(left, y + 52.0), vec2(width, 256.0)), color);
             }
@@ -475,7 +476,7 @@ impl Picker {
                 self.emojis(ui, list);
                 label(list.bottom() + 12.0, "Or paste any emoji");
                 let place = Rect::from_min_size(pos2(left, list.bottom() + 34.0), vec2(width, 32.0));
-                if field(ui, place, &mut self.typed_emoji, "Paste an emoji", 12.0) {
+                if field(ui, place, "emoji", &mut self.typed_emoji, "Paste an emoji", 12.0) {
                     let typed = self.typed_emoji.trim();
                     self.emoji = if typed.is_empty() { "💻".into() } else { typed.to_owned() };
                 }
@@ -483,7 +484,7 @@ impl Picker {
             _ => {
                 label(y + 8.0, "Letters");
                 let place = Rect::from_min_size(pos2(left, y + 30.0), vec2(112.0, 32.0));
-                field(ui, place, &mut self.letters, "", 12.0);
+                field(ui, place, "letters", &mut self.letters, "", 12.0);
                 let fits = letters(&self.letters).is_some();
                 let color = if fits { MUTED } else { theme::ERROR_TEXT };
                 xs(color).at(&painter, pos2(left, y + 68.0), "One or two letters or numbers.");
