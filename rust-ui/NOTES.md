@@ -148,12 +148,15 @@ Positions, sizes and colors were read out of the running web app at 1440 x 900 w
 `getBoundingClientRect` and `getComputedStyle`, not guessed from the class names. Do the same for each
 new screen, then put both screenshots side by side.
 
-## Gray, not black with a border
+## Quiet grays, and a thin light line around what floats
 
-The owner does not want black things with a thin border on the black page. `theme.rs` has the grays: `SHEET` for the large
-pages, `PANEL` for menus, dialogs, notices, cards and code, `CONTROL` for buttons and fields, `ACTIVE` for the chosen part of
-one. Use `theme::float` for what lies over other things and `theme::frame` for popups. A border only says something: keyboard,
-error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+What floats over the window is gray (`PANEL`) with a line of 1 in white at 10% around it (`LINE`): menus, lists, dialogs, the command
+palette, notices, hover cards, the floating chat. What one reads stays close to the color of the page and has no line (`CODE`): code,
+commands with their output, a comment on a changed line. `LOW` is for the find bar and "Scroll to end", `SHEET` for the large pages,
+`CONTROL` for buttons and fields, `ACTIVE` for the chosen part of one. Nothing is black with a border.
+
+Use `theme::float` for what lies over other things and `theme::frame` for popups; both draw the line. Any other border says something:
+keyboard, error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
 
 ## Motion
 

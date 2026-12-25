@@ -195,7 +195,7 @@ pub fn nothing(ui: &Ui, row: Rect) {
 /// A comment below its line. Gives whether it shall go.
 pub fn comment(ui: &Ui, place: Rect, id: &str, text: &str) -> bool {
     let painter = ui.painter();
-    painter.rect_filled(place, 0.0, theme::PANEL);
+    painter.rect_filled(place, 0.0, theme::CODE);
     painter.rect_filled(place.with_max_x(place.left() + 1.0), 0.0, theme::FOCUS);
     icons::MESSAGE_CIRCLE.at(painter, place.min + vec2(12.0, 13.0), 14.0, theme::FOCUS);
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -248,9 +248,9 @@ impl Draft {
     /// The field for a comment below its line.
     pub fn show(&mut self, ui: &mut Ui, place: Rect) -> Written {
         let painter = ui.painter().clone();
-        painter.rect_filled(place, 0.0, theme::PANEL);
+        painter.rect_filled(place, 0.0, theme::CODE);
         let field = Rect::from_min_size(place.min + vec2(14.0, 12.0), vec2(place.width() - 28.0, 66.0));
-        theme::fill(&painter, field, 8.0, theme::CONTROL);
+        theme::fill(&painter, field, 8.0, theme::FIELD);
         let id = ui.scope_id().with("comment");
         let mut done = false;
         let mut cancelled = false;

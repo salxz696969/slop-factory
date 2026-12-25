@@ -364,7 +364,7 @@ impl App {
         ui.set_clip_rect(panel);
         let painter = ui.painter().clone();
         theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::PANEL);
-        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, tint(TEXT, 0.05));
+        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::LINE);
         ui.interact(panel, ui.scope_id().with("menu panel"), Sense::click());
         if shown == 0 {
             let words = match (self.menu.loading, word.kind) {

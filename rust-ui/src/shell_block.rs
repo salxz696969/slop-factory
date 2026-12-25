@@ -118,7 +118,7 @@ impl App {
         let copied = if shell.output.is_empty() { shell.command } else { shell.output }.to_owned();
         let block = rect.with_max_y(rect.top() + laid.height());
         let painter = ui.painter().clone();
-        theme::fill(&painter, block, 8.0, theme::PANEL);
+        theme::fill(&painter, block, 8.0, theme::CODE);
         let head = block.with_max_y(block.top() + laid.head());
         let mut round = egui::CornerRadius { nw: 8, ne: 8, ..egui::CornerRadius::ZERO };
         if laid.output.is_none() {

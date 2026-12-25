@@ -29,8 +29,18 @@ pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
 pub const SIDE: Color32 = rgb(0x181818);
 /// The large pages over the window, a little darker than the cards on them.
 pub const SHEET: Color32 = rgb(0x1e1e1e);
-/// Menus, dialogs, notices, cards and code: solid gray, without a line around it.
+/// Menus, dialogs, notices and cards. What floats has `LINE` around it.
 pub const PANEL: Color32 = COMPOSER;
+/// What one reads: code, commands with their output, a comment on a changed line. Close to the page, without a line.
+pub const CODE: Color32 = rgb(0x151518);
+/// The field in the box of a comment.
+pub const FIELD: Color32 = rgb(0x232327);
+/// The find bar and "Scroll to end".
+pub const LOW: Color32 = rgb(0x1c1c1f);
+/// The light line around what floats over the window: white at 10%.
+pub const LINE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+/// The line between a terminal and its list or its buttons: white at 13%.
+pub const EDGE: Color32 = Color32::from_rgba_premultiplied(33, 33, 33, 33);
 /// Buttons and fields, lighter than a panel because they also lie on one.
 pub const CONTROL: Color32 = rgb(0x363636);
 pub const CONTROL_HOVER: Color32 = COMPOSER_HOVER;
@@ -139,7 +149,7 @@ pub fn install(ctx: &egui::Context) {
         *visuals = egui::Visuals::dark();
         visuals.panel_fill = CANVAS;
         visuals.window_fill = PANEL;
-        visuals.window_stroke = Stroke::new(1.0, PANEL);
+        visuals.window_stroke = Stroke::new(1.0, LINE);
         visuals.popup_shadow = SHADOW;
         visuals.window_corner_radius = CornerRadius::same(12);
         visuals.menu_corner_radius = CornerRadius::same(8);
@@ -442,20 +452,21 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
 pub const SHADOW: egui::Shadow =
     egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_rgba_premultiplied(0, 0, 0, 110) };
 
-/// A panel that floats over other things.
+/// A panel that floats over other things, with a thin light line.
 pub fn float(painter: &Painter, rect: Rect, radius: f32) {
-    float_in(painter, rect, radius, PANEL);
+    float_in(painter, rect, radius, PANEL, LINE);
 }
 
-/// The same in another gray.
-pub fn float_in(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+/// The same with another gray or another line.
+pub fn float_in(painter: &Painter, rect: Rect, radius: f32, color: Color32, line: Color32) {
     painter.add(SHADOW.as_shape(rect, radius as u8));
     fill(painter, rect, radius, color);
+    outline(painter, rect, radius, line);
 }
 
-/// The frame of a menu or a dialog. The line has its color and only keeps the room it had.
+/// The frame of a menu or a dialog.
 pub fn frame(color: Color32, radius: u8) -> egui::Frame {
-    egui::Frame::NONE.fill(color).stroke(Stroke::new(1.0, color)).corner_radius(radius).shadow(SHADOW)
+    egui::Frame::NONE.fill(color).stroke(Stroke::new(1.0, LINE)).corner_radius(radius).shadow(SHADOW)
 }
 
 /// The border that shows where the keyboard is.
@@ -530,9 +541,12 @@ mod tests {
         for below in [SHEET, PANEL, over(PANEL), CONTROL] {
             pairs.extend([ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
         }
-        for below in [SIDE, over(SIDE)] {
+        for below in [SIDE, over(SIDE), CODE, over(CODE)] {
             pairs.extend([TEXT, MUTED, LINK, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
             pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
+        }
+        for below in [FIELD, LOW, over(LOW)] {
+            pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, below)));
         }
         pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
         pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));

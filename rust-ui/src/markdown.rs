@@ -1082,7 +1082,7 @@ impl<'a> Builder<'a> {
         let galley = self.painter.layout_job(job);
         let height = 43.36 + galley.rows.len().max(1) as f32 * base.line + 14.24;
         let rect = Rect::from_min_size(pos2(left, self.top), vec2(width, height));
-        self.parts.push(Part::Box { rect, radius: 8.0, fill: theme::PANEL, line: Color32::TRANSPARENT });
+        self.parts.push(Part::Box { rect, radius: 8.0, fill: theme::CODE, line: Color32::TRANSPARENT });
         let words = if name.is_empty() { "text" } else { name };
         let of_language = file_icons::file_of_language(words);
         let mut label = title.as_deref().unwrap_or(words);

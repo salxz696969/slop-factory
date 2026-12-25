@@ -465,7 +465,7 @@ impl App {
         let bar = Rect::from_min_size(pos2(area.right() - 12.0 - width, area.top() + 12.0), vec2(width, 36.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(covers::layer()).max_rect(bar));
         let painter = ui.painter().clone();
-        theme::float(&painter, bar, 16.0);
+        theme::float_in(&painter, bar, 16.0, theme::LOW, theme::LINE);
         let Some(find) = &mut self.browser.find else { return };
         let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);

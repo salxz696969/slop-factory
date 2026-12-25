@@ -204,7 +204,7 @@ impl App {
             side.composer.focus = true;
         }
         let painter = ui.painter().clone();
-        theme::float_in(&painter, place, RADIUS, theme::SIDE);
+        theme::float_in(&painter, place, RADIUS, theme::SIDE, theme::LINE);
         let head = place.with_max_y(place.top() + HEAD);
         let button = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
         let title = side.side_title();
@@ -321,6 +321,7 @@ impl App {
             let painter = ui.painter().clone();
             let round = egui::CornerRadius { nw: 12, sw: 12, ..egui::CornerRadius::ZERO };
             painter.rect_filled(place, round, crate::motion::blend(theme::PANEL, theme::CONTROL_HOVER, near));
+            painter.rect_stroke(place, round, egui::Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
             let color = crate::motion::blend(MUTED, TEXT, near);
             icons::MESSAGES_SQUARE.draw(&painter, place.center(), 18.0, color);
             if let Some((color, _)) = state {

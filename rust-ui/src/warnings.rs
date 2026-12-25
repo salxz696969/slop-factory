@@ -316,7 +316,7 @@ impl App {
     fn note_card(&mut self, ui: &mut Ui, area: Rect, id: &str, key: &str, note: &Note, can_sign_in: bool) {
         let painter = ui.painter().clone();
         let (color, below, sign, edge) = match note.look {
-            Look::Plain => (TEXT, MUTED, MUTED, theme::PANEL),
+            Look::Plain => (TEXT, MUTED, MUTED, theme::LINE),
             Look::Warning => {
                 (theme::WARNING_TEXT, tint(theme::WARNING_TEXT, 0.8), theme::WARNING, tint(theme::WARNING, 0.32))
             }
@@ -342,8 +342,7 @@ impl App {
         let card = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), area.top() + 12.0), size);
         // Clicks on the note must not reach what is below it.
         ui.interact(card, ui.scope_id().with("agent note"), Sense::click());
-        theme::float(&painter, card, 12.0);
-        theme::outline(&painter, card, 12.0, edge);
+        theme::float_in(&painter, card, 12.0, theme::PANEL, edge);
         icons::INFO.at(&painter, card.min + vec2(15.0, 17.0), 16.0, sign);
         let left = card.left() + 39.0;
         painter.galley(pos2(left, card.top() + 15.0), title, color);

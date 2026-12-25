@@ -1117,8 +1117,8 @@ impl App {
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
-        ui.painter().add(theme::SHADOW.as_shape(place, 12));
-        theme::fill(ui.painter(), place, 12.0, motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER));
+        let fill = motion::near(ui, &response, theme::LOW, theme::PANEL);
+        theme::float_in(ui.painter(), place, 12.0, fill, theme::LINE);
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1535,7 +1535,7 @@ impl App {
             Row::Detail(item, _) => {
                 let galley = self.detail_text(ui, *item, rect.width());
                 let place = Rect::from_min_max(rect.min + vec2(28.0, 0.0), rect.max - vec2(6.0, 6.0));
-                theme::fill(&painter, place, 8.0, theme::PANEL);
+                theme::fill(&painter, place, 8.0, theme::CODE);
                 let id = ui.scope_id().with(("detail", *item));
                 markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
             }

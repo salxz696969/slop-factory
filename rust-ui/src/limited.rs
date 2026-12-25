@@ -183,8 +183,7 @@ impl App {
         layer.fixed_pos(place).constrain(false).show(ui.ctx(), |ui| {
             let (bar, _) = ui.allocate_exact_size(size, Sense::click());
             let painter = ui.painter().clone();
-            theme::float(&painter, bar, 12.0);
-            theme::outline(&painter, bar, 12.0, tint(theme::ERROR, 0.32));
+            theme::float_in(&painter, bar, 12.0, theme::PANEL, tint(theme::ERROR, 0.32));
             icons::CIRCLE_ALERT.at(&painter, bar.min + vec2(15.0, 17.0), 16.0, theme::ERROR);
             painter.galley(bar.min + vec2(39.0, 15.0), words, ERROR_TEXT);
             let cross = square(bar.right() - 39.0, bar.top() + 13.0, 24.0);
