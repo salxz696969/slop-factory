@@ -262,10 +262,13 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
         }
     };
     for id in open.into_keys() {
-        send(Event::Done(id, Err("The connection to the server was lost.".into())));
+        send(Event::Done(id, Err(LOST.into())));
     }
     alive
 }
+
+/// Nobody knows whether a request arrived.
+pub const LOST: &str = "The connection to the server was lost.";
 
 /// A file was not saved, because it is not what it was when it was read.
 pub const CHANGED_ON_DISK: &str = "Another program changed the file.";
@@ -374,6 +377,8 @@ mod tests {
             let client = Client::start(&address, "t3_session=x".into(), || {});
             let id = client.request("terminal.attach", json!({}));
             let mut server = tokio_tungstenite::accept_async(door.accept().await.unwrap().0).await.unwrap();
+            // A server answers nothing that it was not asked.
+            while !server.next().await.unwrap().unwrap().to_text().unwrap().contains("terminal.attach") {}
             let chunk = json!({ "_tag": "Chunk", "requestId": id, "values": [1] }).to_string();
             server.send(Message::text(chunk)).await.unwrap();
             while !matches!(client.events.recv().unwrap(), Event::Values(..)) {}

@@ -163,6 +163,7 @@ impl Topic {
                 | Topic::Edited { .. }
                 | Topic::Declined { .. }
                 | Topic::Answered { .. }
+                | Topic::Rewound { .. }
                 | Topic::Saved(_)
         )
     }
@@ -573,7 +574,7 @@ impl App {
     fn disconnect(&mut self) {
         self.connected = false;
         self.client = None;
-        self.give_up(|_| true, "The connection to the server was lost.");
+        self.give_up(|_| true, client::LOST);
     }
 
     /// Changes something about a thread. The server answers with an event that all windows get.
@@ -801,7 +802,13 @@ impl App {
             (Some(Topic::Answered { thread, request }), outcome) => self.hear_answered(thread, request, outcome),
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),
-                Err(problem) => self.say(format!("The thread did not go back. {problem}")),
+                Err(problem) => {
+                    // The message may be out of the conversation already, and must not be nowhere.
+                    if problem == client::LOST {
+                        self.rewound(&thread, &text, files, records);
+                    }
+                    self.say(format!("The thread did not go back. {problem}"));
+                }
             },
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
@@ -1396,6 +1403,24 @@ mod tests {
         app.settle();
         assert_eq!(app.stored.draft("a"), "words");
         assert!(!app.waits());
+    }
+
+    #[test]
+    fn what_comes_back_does_not_mix_with_a_waiting_message() {
+        let (mut app, mut wire) = window();
+        app.stored.set_draft("a", "failed".into());
+        app.send(false);
+        let (id, _) = wire.command();
+        app.stored.editing.insert("a".into(), crate::drafts::Editing { run: "r".into(), before: "draft".into() });
+        app.stored.set_draft("a", "waiting".into());
+        app.finish(id, failed());
+        assert_eq!(app.stored.draft("a"), "waiting");
+        assert_eq!(app.stored.editing["a"].before, "draft\n\nfailed");
+        // Another window takes all of it over as it is.
+        let (mut other, _wire) = window();
+        other.adopt(&mut app);
+        assert_eq!(other.stored.draft("a"), "waiting");
+        assert_eq!(other.stored.editing["a"].before, "draft\n\nfailed");
     }
 
     #[test]

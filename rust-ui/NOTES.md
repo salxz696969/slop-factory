@@ -31,8 +31,10 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them    |
 | `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection    |
 | `highlight.rs`     | Colors for code, without grammars                                           |
+| `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
 | `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page   |
 | `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with     |
+| `links.rs`         | Links in replies to files of the project                                    |
 | `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                     |
 | `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window |
 | `pictures.rs`      | Pictures from the server                                                    |
@@ -72,6 +74,28 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                            |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
+
+## Requests, places and unsent text
+
+These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had the same two causes.
+
+- **`ask` remembers where the person was** (`Place`: thread, project, folder), and `Topic::fits` says which answers
+  count only there. A new kind of request about files, changes or turns belongs in that list. An answer that names its
+  owner itself, such as `Topic::Saved` or `Topic::Sent`, always counts, and must be put where that owner is.
+- **Every request ends in `conclude`**, also without a connection. So whatever is taken out of a box goes into the topic
+  and comes back from there. A topic with text in it belongs in `Topic::holds_text`: a window or side chat that closes
+  waits a moment for those (`settle`) and puts the rest back.
+- **Unsent things travel as one piece** (`Unsent`, `take_draft`, `put_back`): text, files, the answered reply, comments,
+  model and worktree. Use `Stored::put_text` to bring words back, never `insert`, which would write over newer ones.
+- **Two states can hold the same thread**, because a side chat and a second window are an `App` too. A side chat gives its
+  unsent things to its window each second and when it leaves the screen; a window gives them to the first one when it
+  closes (`adopt`).
+- When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
+  it can be there twice, but never not at all.
+- Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.
+
+`app::fake::window()` gives a window whose server is the test: `wire.asked(tag)` is what it asked for, `app.finish(id, …)`
+answers it, early, late or never. Everything above has such a test.
 
 ## How the look was made
 
@@ -161,7 +185,14 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 | `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                  |
 | `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later              |
 | `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen          |
-| `GET /session`      | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+| `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+
+The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
+gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on
+without its own connection to the server. **To give it one, change two lines of `rust-only` in
+`trial/measure-versions.json` on `cloud/rust-compare`:** add `"--status-key", "measure"` to `args`, and let `session` be
+`http://127.0.0.1:{debug}/session?key=measure`. Programs before `cb959637` do not know `--status-key` and show their usage
+instead of a window, so change it together with the program.
 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
 The list counts as visible with at least one row, and a first start shows "My laptop". The data of `measure.mjs`
@@ -198,7 +229,20 @@ the program from `99ea09cb`:
 Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
 (next area), Ctrl+Shift+L (last worktree), Ctrl+O (open the editor).
 
+## The review, 25 December
+
+All 34 findings of `trial/REVIEW-rust-only.md` are done; what came out stands under each one there. Two sessions did
+it, and `cloud/rust-full-rest` is merged. Tried in the window on Linux with the stand-ins: a waiting message changed with a
+draft in the box and another project in between; files left with changes; a side chat with a draft; a pasted picture after the
+program was ended by force; the program closed right after Enter; two windows with different drafts; Supervised and a message
+at once; terminals of two threads; a link to a line of a file. The tests also ran as a Windows program in Wine.
+
+The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is of no use on another computer.
+
 ## Next
 
-Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
-`trial/MISSING.md` on `cloud/rust-app` says that nobody needs it, but the parts Cost and Tokens of the usage page ask for it.
+- On a real Windows: the sealed sign-in after a restart, files copied in Explorer and pasted, a very long paste into
+  PowerShell, a minimized window while an agent writes much.
+- A comment that is being typed on a changed line is lost with the program.
+- Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
+  `trial/MISSING.md` on `cloud/rust-app` says that nobody needs it, but the parts Cost and Tokens of the usage page ask for it.
