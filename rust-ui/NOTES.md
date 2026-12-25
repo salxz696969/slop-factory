@@ -85,6 +85,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `title_menu.rs`    | Menus of the title and of a project tab                                       |
 | `windows.rs`       | Several windows                                                               |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
+| `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge |
+| `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                              |
 | `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them  |
 | `launcher.rs`      | What the panel beside the chat shows while nothing is open in it              |
@@ -378,6 +380,9 @@ An `App` is the whole state of one window, with a connection of its own. `Window
 the others, which are deferred viewports of egui. egui ends the program with the first window, so when that
 one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
 draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
+
+One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. Its state stays in
+`sides` when the thread changes and while it is put aside, unlike the others, which `put_sides_away` closes.
 
 ## The night of 25 December
 

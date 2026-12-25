@@ -29,7 +29,8 @@ pub struct Floating {
     pub thread: Option<String>,
     pub aside: bool,
     pub size: [f32; 2],
-    /// From the right and the lower edge of its room, so it stays in its corner when the window changes.
+    /// From the right and the lower edge of its room, so it stays in its corner when the window changes. At first it is
+    /// above the message box.
     pub corner: [f32; 2],
     /// Where the button is at the right edge, from 0 at the top to 1.
     pub button: f32,
@@ -37,7 +38,7 @@ pub struct Floating {
 
 impl Default for Floating {
     fn default() -> Self {
-        Floating { thread: None, aside: false, size: [400.0, 520.0], corner: [24.0, 24.0], button: 0.5 }
+        Floating { thread: None, aside: false, size: [440.0, 520.0], corner: [16.0, 148.0], button: 0.5 }
     }
 }
 
@@ -220,7 +221,7 @@ impl App {
         let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again, beside the chat").clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.
-        let inner = place.with_min_y(top).with_max_y(place.bottom() - 2.0);
+        let inner = Rect::from_min_max(pos2(place.left() + 2.0, top), place.max - vec2(2.0, 8.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("side", id)));
         side.chat_only(&mut inside);
         self.keep_side(id, side, done);
@@ -606,6 +607,42 @@ mod tests {
         assert!(app.floats().is_none() && app.viewers.closed == [View::Side(id.clone())]);
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
         assert_eq!(app.stored.draft(&id), "words");
+    }
+
+    /// How much the head of the panel shows in the next picture, or nothing when it is not painted.
+    fn seen(app: &mut App, events: Vec<Event>) -> Option<f32> {
+        let ctx = app.ctx.clone();
+        let input = RawInput { screen_rect: Some(WINDOW), events, ..RawInput::default() };
+        let mut output = ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        let head = |shape: &egui::Shape| match shape {
+            egui::Shape::Text(text) if text.galley.text() == "Side chat" => Some(text.opacity_factor),
+            _ => None,
+        };
+        output.shapes.iter().find_map(|it| head(&it.shape))
+    }
+
+    #[test]
+    fn it_fades_away_and_comes_back_the_same_way() {
+        let (mut app, _wire, _) = floating();
+        (0..30).for_each(|_| draw(&mut app, Vec::new()));
+        assert_eq!(seen(&mut app, Vec::new()), Some(1.0));
+        let key = |pressed| Event::Key {
+            key: Key::F,
+            physical_key: Some(Key::F),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::ALT,
+        };
+        seen(&mut app, vec![key(true)]);
+        let half = seen(&mut app, Vec::new()).unwrap();
+        assert!(half > 0.0 && half < 1.0, "{half}");
+        assert!(app.float.place.is_none(), "nothing in it can be clicked any more");
+        (0..30).for_each(|_| draw(&mut app, Vec::new()));
+        assert_eq!(seen(&mut app, Vec::new()), None);
+        let coming = seen(&mut app, vec![key(true)]).unwrap();
+        assert!(coming < 1.0, "{coming}");
+        assert_eq!(focused(&app), "float", "the keyboard does not wait for it");
     }
 
     #[test]
