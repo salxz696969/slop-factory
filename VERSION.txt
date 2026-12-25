@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), with the new tip
+
+SHA-256: aaae6d89833f990c1496a30acf4c7fa9f93100981ba9fa18a5a10c539f529730
+Commit:  afab973c44ad9fa706af4794b8ebf00ffb5595ec of cloud/tip-pill
+
+New: the tip above the message box is a solid pill, as in Duke AI. tip.png shows it, with made-up data. It was tried on Linux only.
