@@ -92,8 +92,10 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
-- `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
-  said before. `find.rs` is Ctrl+F in a thread.
+- `fork.rs` makes forks and side chats and brings a side chat back. `handoff.rs` writes what an agent has
+  to read of a thread it does not know, and the line in the thread that says so; `prompt.rs` decides when.
+  Codex takes it into its own record (`thread/inject_items`), Claude reads it in front of the message.
+  `find.rs` is Ctrl+F in a thread.
 - `rewind.rs` goes back to an earlier point ("Edit from here"): the files first, then the records. Files go
   back only when no other thread uses the folder.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.

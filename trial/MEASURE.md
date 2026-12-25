@@ -1,6 +1,16 @@
 # Measure Slop Factory on Windows
 
-Use Node 26 (check with `node --version`), Windows PowerShell and the installed Chrome. There are no packages to install for the measuring tool. The two web versions need an existing checkout with the app's dependencies installed. The Rust programs and the Electron package must already exist. The tool never builds them.
+Use Node 26 (check with `node --version`), Windows PowerShell and the installed Chrome. There are no packages to install for the measuring tool. The two web versions need an existing checkout with the app's dependencies installed. It never builds anything.
+
+**Start times from before 25 December are wrong for today's app and for Electron:** about 5 seconds too long. The original asks `codex app-server --help` at each start, and the stand-in did not end, so the server waited until its limit of 5 seconds. Rust does not ask. The stand-in answers now. The 9.7 seconds of Electron on the laptop were such a start, so about 4.7 are left. Measure again before you compare start times. The other numbers are not touched by this.
+
+## Get the programs
+
+```powershell
+node trial/get-programs.mjs
+```
+
+This fetches the Rust server, Electron and Rust only from their build branches, checks their SHA-256 and puts them in `trial/programs`, which Git ignores. Add `rust`, `electron` or `rust-only` to fetch only one. Close the program first. The report names the commit of each program.
 
 ## Run it
 
@@ -58,11 +68,11 @@ The reports are `measure.json` (including every sample, process ID, parent ID an
 | ID         | Programs                                                                                  | Ready and window observation                                              |
 | ---------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | typescript | Node running `apps/server/src/bin.ts serve`, Vite through its development API, Chrome app | HTTP environment descriptor, Vite, then Chrome DevTools                   |
-| rust       | `rust/target/release/slop-factory-server.exe`, same Vite and Chrome                       | Same HTTP and UI observations                                             |
+| rust       | `trial/programs/rust/slop-factory-server.exe`, same Vite and Chrome                       | Same HTTP and UI observations                                             |
 | electron   | Packed `trial/programs/electron/Slop Factory.exe`                                         | Window with its own server, HTTP readiness and DevTools                   |
 | rust-only  | `trial/programs/rust-only/slop-factory.exe`                                               | Window with the server inside, HTTP readiness and its own `--status-port` |
 
-The packed Electron app signs in with the token of its own bridge, and gets none of the development settings: `VITE_DEV_SERVER_URL` would switch it to development with a DevTools window. The Rust only app needs a build that knows `--status-port`. An absent executable is reported as **not there** with no measurements. An executable with a pending configuration is reported as **configuration pending**.
+The packed Electron app signs in with the token of its own bridge, and gets none of the development settings: `VITE_DEV_SERVER_URL` would switch it to development with a DevTools window. The Rust only app needs a build from `dbf78fb4` or later, which knows `--status-port`. It cannot open another thread over that port, so its window stays on the long thread while replies come in: the drawing of the reply is not in its numbers for those phases, and the report says so. An absent executable is reported as **not there** with no measurements. An executable with a pending configuration is reported as **configuration pending**.
 
 To add a version, edit only its JSON entry. Specify its actual executable, args, data and profile options, loopback ports, environment and ready endpoint. Remove the `pending` description once those details are known and tested. The common environment supplies an isolated `T3CODE_HOME`, `T3CODE_PORT`, loopback host, temporary Windows home, temporary AppData, temporary directory, restricted PATH, provider homes, and Vite proxy settings. Process-specific `env` values are also accepted. The placeholders `{repo}`, `{app}`, `{installed}`, `{home}`, `{data}`, `{profile}`, `{node}`, `{chrome}`, `{chromeDir}`, `{origin}`, `{server}`, `{web}` and `{debug}` expand to paths, ports or an origin for the run.
 
@@ -77,6 +87,7 @@ For a native Rust window, the descriptor's HTTP interface is a small future meas
 | serverMs                          | Time from first process launch until an HTTP response from the server's environment endpoint. The owner of the listening port is checked. The TypeScript runtime file must also confirm the run's port and PID.                                                                                                                                                                                                      |
 | listMs                            | Time from that same start until a thread row is rendered in the application's list. Includes web server startup, browser startup, fresh pairing and client work.                                                                                                                                                                                                                                                     |
 | longMs                            | Time from selecting the long thread until one of its most recent actual message IDs renders. A direct client-side route is used if the row is hidden by a collapsed group.                                                                                                                                                                                                                                           |
+| later start serverMs, listMs      | The same two times when the program starts a second time on the same data and window profile, as in daily use. The first start has a new profile and empty caches.                                                                                                                                                                                                                                                   |
 | Private MiB                       | The process's private committed memory, as Windows reports it. Includes private virtual memory that may be paged out.                                                                                                                                                                                                                                                                                                |
 | Working set MiB                   | Physical RAM currently resident for the process, including shared pages. Summing process working sets can count shared pages more than once.                                                                                                                                                                                                                                                                         |
 | CPU ms                            | User plus kernel CPU time, summed across processes. 1000 CPU ms/s is about one fully occupied logical CPU. Multi-core work can exceed that.                                                                                                                                                                                                                                                                          |
@@ -106,6 +117,9 @@ Only one version runs at a time. There must be at least 2.5 GiB free before star
 
 The order rotates between rounds to reduce cache bias. The tool leaves Windows disk caches alone. Other laptop work, antivirus, Vite transforms, cache temperature and GPU behavior can still change numbers. Compare the ranges and use the self-check before interpreting a small difference. A green measurement does not establish feature parity. Consult the missing list for each number, especially idle memory and startup.
 
-## Verification of this implementation
+## How it was checked
 
-Thirteen app-free checks passed, covering paths (including a Windows junction), run counts, ordering, argument quoting, memory thresholds, port restrictions, PID ancestry and reuse, statistics, copying SQLite without modifying its source, and report writing. The Windows PowerShell helper's native declarations compiled. The Windows job integration test could not launch its helper here because Node child-process creation returned `EPERM`. The available Node was 22, not 26. The Rust server executable and both packed programs were absent and produced **not there** in an actual report. No TypeScript, Rust, browser, agent or terminal was started for a trial measurement. Consequently the full launch, seed, UI and workload flows, actual Windows counters, cleanup under live load and self-check numbers remain untested. Run the quick self-check on Node 26 when those constraints are absent before relying on the numbers.
+- **On real Windows,** by the laptop session on 24 December: today's app and the packed Electron app of that time.
+- **On Linux,** in the cloud on 25 December: all four versions, each from start to finish with `--quick`, with an idle phase, a streamed reply and the second start. `measure-linux.mjs` takes the place of `measure-windows.ps1` there. It is only for trying the script: `ELECTRON_APP` names a built checkout of `cloud/electron-app` and `RUST_UI` the folder `rust-ui` of a built `cloud/rust-full`. Run it through `trial/compare/sandbox.sh`, with a virtual screen and `--chrome`.
+- **Not tried on Windows yet:** `get-programs.mjs`, the Rust only program and the second start. The terminal test and the hour were not run in the cloud.
+- `node --test trial/measure.test.mjs` runs the checks without programs.

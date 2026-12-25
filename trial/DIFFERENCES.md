@@ -4,19 +4,11 @@ The first part is about the Rust server, the second about [the Electron version]
 
 ## The Rust server
 
-Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `1505713e` of `cloud/rust-app`, and `e785f503` for the conversations, the settings, the restart and the page Usage. The newest state of this list is on `cloud/rust-compare`.
+Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `cecc092f` of `cloud/rust-app`, compared in full on 25 December, and after that `741dfe4b` of this branch for switching agents, forks and a lost conversation. The newest state of this list is on `cloud/rust-compare`. Numbers that are missing were fixed.
 
 A difference counts as a bug in the Rust server. **Serious**: something the owner uses does not work, or data is lost. **Medium**: something is missing or visibly different. **Small**: a word, a number, or a record nobody sees at once. "Where" is the likely place, found by reading and not by fixing. "Check" names the file in `trial/compare/steps/` that shows it: `trial/compare/sandbox.sh node trial/compare/run.mjs 19-` runs one.
 
 ### Serious
-
-#### 1. An agent that takes over does not know what was done before
-
-- **Steps:** let Codex use tools, choose Claude in the same thread, send another message. The same happens after a fork, after "Edit from here", and when Claude no longer has its conversation.
-- **Today:** the thread shows a line "Context handoff 6 Luna → Sonnet 5.6". The new agent gets the messages, **the commands with their output and the changed files**, and is told how to read more. Back at the first agent, only what it missed is sent.
-- **Rust:** no line in the thread. The new agent gets only the messages, so it does not know which commands ran or which files changed. Back at the first agent, the old messages are sent again. After "Edit from here" the original simply goes on in the same conversation of Claude up to that point, while Rust starts a new one and sends the earlier messages as text.
-- **Where:** `prompt::earlier` in `rust/src/core/prompt.rs`; the original is `ContextHandoffService.ts`, with the tables `context_handoffs` and `context_transfers` and an entry `handoff` in the thread.
-- **Check:** `18-switch-agent`, `13-lost`, `08-fork`, `19-edit`.
 
 #### 2. The in-app browser is off
 
@@ -40,10 +32,11 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 - **Steps:** "Fork from this response" under a reply of Codex, then send a message.
 - **Today:** Codex itself is asked to copy its conversation (`thread/fork`), so the copy knows everything. Only when that fails, the thread says so and the messages are handed over. A model then also makes a title for the copy.
-- **Rust:** the copy is never asked for, so it always gets only the messages (number 1). The title stays "… fork". The circle with the used context is missing until the first answer, also in a side chat.
+- **Rust:** the copy is never asked for, so it always gets a text with the messages, the commands and the changed files. The title stays "… fork". The circle with the used context is missing until the first answer, also in a side chat.
 - **Where:** nothing in `rust/src` uses `thread/fork`, nor `forkSession` of Claude.
+- **After "Edit from here"** it is the same: the original goes on in the same conversation of Claude up to that point, Rust starts a new one with that text.
 - **Not seen:** the stand-in of Codex cannot copy a conversation, so only the way without it was compared.
-- **Check:** `08-fork`.
+- **Check:** `08-fork`, `19-edit`.
 
 #### 5. No plan limits
 
@@ -143,9 +136,11 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 23. **Commit, push and pull,** which no button of this app uses. The results are the same. Rust does not pass on what Git's hooks print, and when the other side has newer commits it shows Git's own long answer instead of "The remote has commits this branch doesn't have. Pull or rebase, then push again." (`26-git-calls`).
 24. **The open thread is sometimes marked as unread after a restart.** The server stops during a reply, starts again and finishes the reply by itself. In 2 of 6 tries the thread then had the green dot of an unread one, although it was on the screen. Never in today's app (`13-restart`).
 
+25. **What an agent reads when it takes over** is the same text as in the original, without its sentence about `t3_thread_read`. That is a tool of the original with which the agent can read what did not fit, and this server does not have it. Pasted text that was put into a file is not named either (`18-switch-agent`).
+
 ### Fixed since the first list
 
-Seen again in the web app and now the same: saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
+Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 
 ### Not a difference after all
 
