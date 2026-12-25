@@ -93,6 +93,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages        |
 | `covers.rs`        | Finds what is drawn over a page, for the holes in it                          |
 | `addresses.rs`     | What is typed in the address field: an address or words to search for         |
+| `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`             |
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`  |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
@@ -231,6 +232,33 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Each letter typed in a file of 1 MB took 80 ms in the cloud, optimized and beside other builds, because the whole file is colored and laid
   out again. One of 300 KB takes about a third of that.
 - The browser: see "The browser" below for what it lacks.
+
+## T3 Code updates
+
+The page lists what new releases of T3 Code brought. A click puts an item in the queue to be rewritten in Rust. Three files, all with
+`format: 1`; a higher number is never read or written over. All of it is text from outside: shown as plain text, only addresses of
+`github.com/pingdotgg/t3code` open, and none of it goes to an agent on the laptop.
+
+- **`UPSTREAM-REVIEW.json` on `cloud/upstream-review`**, written by the weekly task that reviews stable releases, from 28 December 2026 on:
+  `{format, checkedAt, reviewed, releases: [{version, date, url, verdict, items: [{id, title, what, why, advice: "worth"|"maybe"|"no",
+  size: "small"|"medium"|"large", commits: [], files: []}]}]}`. An `id` must stay the same for ever and be there once. The app reads the
+  file by HTTPS every six hours, after a failure every half hour, and when the page opens.
+- **`UPSTREAM-QUEUE.json` on `cloud/upstream-queue`**, written only by the app: `{format, items: [{id, state: "queued"|"dismissed", at}]}` in
+  the order of the clicks. The first click makes the branch, as an orphan. **Never make or push it by hand or in a test.**
+- **`UPSTREAM-PROGRESS.json` on the same branch**, written only by the task to come: `{format, items: [{id, state:
+  "working"|"ready"|"failed", at, branch, commit, note}]}`. An id in it can no longer be taken back.
+
+**The task to come** takes the queued items one by one, oldest first. It writes `working` before it starts, then `ready` with the branch
+and commit, or `failed` with a note in plain words. It never changes the queue file, pushes without force and fetches again when it is
+refused. When a rewrite gets into the app, its id goes into `rust-ui/upstream-taken.json`, a plain list that is built into the program.
+
+In the server (`rust/src/extra/upstream`): `choices.json` in the folder `upstream` of the data holds the queue as GitHub had it
+(`sent`) and the clicks on top (`waiting`), which are written before anything is sent. `queue.git` is a bare clone of only that branch and can
+be deleted at any time. A push that somebody else overtook is made again on top of theirs. Commits carry the name of the newest commit
+on `main`. Only a client with `access:write` may ask, and only the first window chooses (`is_guest`).
+
+The tests use a bare repo and a small web server. To try the window, map the address of the repo to a bare one with `insteadOf` in the
+`.gitconfig` of the clean room, and put a made-up `review.json` in the folder `upstream`.
 
 ## Speed and memory
 

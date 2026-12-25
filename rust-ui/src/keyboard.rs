@@ -668,7 +668,7 @@ mod tests {
             ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
             ("thread", |app| click(app, 100.0, 150.0, PointerButton::Secondary)),
         ];
-        let others: [(&str, Open); 15] = [
+        let others: [(&str, Open); 16] = [
             ("new account", |app| {
                 app.open_sheet(crate::pages::Sheet::Settings);
                 app.open_new_account();
@@ -679,6 +679,7 @@ mod tests {
             ("settings", |app| app.open_sheet(crate::pages::Sheet::Settings)),
             ("usage", |app| app.open_sheet(crate::pages::Sheet::Usage)),
             ("activity", |app| app.open_sheet(crate::pages::Sheet::Activity)),
+            ("updates", |app| app.open_sheet(crate::pages::Sheet::Upstream)),
             ("commands", |app| app.open_palette()),
             ("contents", |app| app.open_contents(false)),
             ("files", |app| app.open_file_picker()),

@@ -9,6 +9,7 @@ pub mod permissions;
 pub mod process;
 mod shell_command;
 pub mod thread_lookups;
+mod upstream;
 
 use crate::registry::{Call, Outcome, Registry};
 use serde::de::DeserializeOwned;
@@ -20,6 +21,7 @@ pub fn register(registry: &mut Registry) {
     memory::register(registry);
     shell_command::register(registry);
     thread_lookups::register(registry);
+    upstream::register(registry);
 }
 
 /// Registers a method with the permission the original gives it. A method without one stops the

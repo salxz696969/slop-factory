@@ -440,6 +440,7 @@ pub struct App {
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
+    pub upstream: crate::upstream::Upstream,
     pub palette: Palette,
     pub switcher: Option<crate::switcher::Switcher>,
     /// The threads as they were visited, the last one first.
@@ -569,6 +570,7 @@ impl App {
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
+            upstream: Default::default(),
             palette: Palette::default(),
             switcher: None,
             recent: Vec::new(),
@@ -1483,6 +1485,7 @@ impl App {
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
+        self.follow_upstream();
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
