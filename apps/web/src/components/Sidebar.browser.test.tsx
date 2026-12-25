@@ -1006,6 +1006,55 @@ describe("sidebar settled pagination", () => {
   });
 });
 
+describe("sidebar archive", () => {
+  it("starts closed and opens on a click without leaving the open thread", async () => {
+    const key = "slop-factory:collapsed-status-groups:v2";
+    using stack = new DisposableStack();
+    const previous = window.localStorage.getItem(key);
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, previous),
+    );
+    // Archive was left open by a version that saved it.
+    window.localStorage.setItem(key, "[]");
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("archived"),
+        title: "Archived thread",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    const open = async () =>
+      render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+    const address = window.location.href;
+    {
+      await using screen = await open();
+      const heading = screen.getByRole("button", { name: /^Archive/ });
+      await expect.element(heading).toBeInTheDocument();
+      expect(screen.container.textContent).not.toContain("Archived thread");
+      await act(() => (heading.element() as HTMLButtonElement).click());
+      await expect.poll(() => screen.container.textContent).toContain("Archived thread");
+      expect(window.location.href).toBe(address);
+    }
+    await using again = await open();
+    await expect.element(again.getByRole("button", { name: /^Archive/ })).toBeInTheDocument();
+    expect(again.container.textContent).not.toContain("Archived thread");
+  });
+});
+
 describe("sidebar settled placement", () => {
   // regression: #57384 a settled thread showed in Active while its environment's config was missing
   it("keeps a settled thread in Settled while its environment's config has not loaded", async () => {

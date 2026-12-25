@@ -20,7 +20,7 @@ import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
@@ -33,7 +33,6 @@ import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { ChatGptUsageButton } from "./ChatGptUsageButton";
 import { ChatGptAccountPicker } from "./ChatGptAccountPicker";
 import { Input } from "../ui/input";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
 import {
@@ -512,14 +511,7 @@ function ManagedCodexSetup({
     provider?.auth.email?.trim() ? (
       <>
         <T>
-          Signed in as{" "}
-          <RedactedSensitiveText
-            value={provider.auth.email.trim()}
-            ariaLabel={gt`Toggle account email visibility`}
-            revealTooltip={gt`Click to reveal email`}
-            hideTooltip={gt`Click to hide email`}
-          />
-          .
+          Signed in as <Var>{provider.auth.email.trim()}</Var>.
         </T>
       </>
     ) : (

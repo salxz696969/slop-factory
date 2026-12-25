@@ -21,7 +21,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
 
 type SignInState =
   | { readonly status: "idle" }
@@ -170,13 +169,7 @@ export function SourceControlAppSignInSettings({
       account !== null && !tokenOverrides ? (
         <span className="flex min-w-0 items-center gap-1">
           <T>
-            Signed in as
-            <RedactedSensitiveText
-              value={account}
-              ariaLabel={gt`Signed-in GitHub account`}
-              revealTooltip={gt`Show account`}
-              hideTooltip={gt`Hide account`}
-            />
+            Signed in as <Var>{account}</Var>
           </T>
         </span>
       ) : tokenOverrides ? (

@@ -135,7 +135,7 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("chooses an unused identity for another account without replacing configured instances", async () => {
+  it("gives an added Codex account an unused identity and its own sign-in folder without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
@@ -151,7 +151,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "codex",
         enabled: true,
         displayName: "Codex",
-        config: { setupMode: "existing" },
+        config: { setupMode: "existing", shadowHomePath: "~/.codex-codex_3" },
+      },
+    });
+  });
+
+  it("gives an added Claude account its own folder so it keeps its own sign-in", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+        .find((element) => element.textContent?.includes("Claude"))!
+        .click(),
+    );
+    await click("Next");
+    await click("Next");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claudeAgent_2",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude",
+        config: { homePath: "~/.claude-claudeAgent_2" },
       },
     });
   });
