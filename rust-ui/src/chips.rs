@@ -1,10 +1,9 @@
 //! Files and threads named in the message box. The text holds a whole link, as it is sent. On the
 //! screen only its words show, as one piece that the cursor steps over.
 
-use crate::theme::{self, TEXT, body, tint};
 use eframe::egui::{
-    self, Color32, Key, Modifiers, Ui,
-    text::{CCursor, CCursorRange, LayoutJob, TextFormat},
+    self, Key, Modifiers, Ui,
+    text::{CCursor, CCursorRange},
 };
 use std::ops::Range;
 
@@ -35,25 +34,6 @@ pub fn chips(text: &str) -> Vec<Chip> {
     found
 }
 
-/// The text of the box with its chips.
-pub fn lay_out(ui: &Ui, text: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    let look = body(TEXT);
-    let hidden = TextFormat { color: Color32::TRANSPARENT, ..look.size(0.1, look.line).format() };
-    let chip = TextFormat { background: tint(theme::PRIMARY, 0.3), expand_bg: 3.0, ..look.format() };
-    let mut job = LayoutJob::default();
-    let mut end = 0;
-    for one in chips(text) {
-        job.append(&text[end..one.all.start], 0.0, look.format());
-        job.append(&text[one.all.start..one.label.start], 0.0, hidden.clone());
-        job.append(&text[one.label.clone()], 0.0, chip.clone());
-        job.append(&text[one.label.end..one.all.end], 0.0, hidden.clone());
-        end = one.all.end;
-    }
-    job.append(&text[end..], 0.0, look.format());
-    job.wrap.max_width = width;
-    ui.painter().layout_job(job)
-}
-
 /// The chips in letters instead of bytes, as cursors count.
 fn in_letters(text: &str) -> Vec<Range<usize>> {
     let count = |to: usize| text[..to].chars().count();
@@ -76,6 +56,8 @@ pub fn delete_key(ui: &Ui, box_id: egui::Id, text: &mut String) {
     let Some(cursor) = state.cursor.char_range().filter(CCursorRange::is_empty) else { return };
     let at = cursor.primary.index.0;
     let hit = in_letters(text).into_iter().find(|chip| if back { chip.end == at } else { chip.start == at });
+    // The sign of a list or title goes as a whole too, and leaves its words.
+    let hit = hit.or_else(|| crate::rich::signs(text).into_iter().find(|sign| back && sign.end == at));
     if let Some(chip) = hit {
         let key = if back { Key::Backspace } else { Key::Delete };
         ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
@@ -106,6 +88,14 @@ pub fn step_over(ui: &Ui, box_id: egui::Id, text: &str, before: usize) {
             *end = CCursor::new(outside(chip, end.index.0, before));
             moved = true;
         }
+    }
+    // The cursor does not stand before the sign of a list, but goes on to the line above.
+    if range.is_empty()
+        && let Some(sign) = crate::rich::signs(text).iter().find(|sign| sign.contains(&range.primary.index.0))
+    {
+        let up = before == sign.end && sign.start > 0;
+        range = CCursorRange::one(CCursor::new(if up { sign.start - 1 } else { sign.end }));
+        moved = true;
     }
     if moved {
         state.cursor.set_char_range(Some(range));

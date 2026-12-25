@@ -34,7 +34,10 @@ seen in both apps side by side before and after, unless it says something else.
 - **M13. The thread menus have less. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done, in the list and behind the title. "New thread on main" starts in the
   folder of that thread, also when it is a worktree. "Move to project…" is missing.
 - **M14. The menu of what to compare has less. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done: "Latest turn" and "Turn", with the commits behind "Commits".
-- **M15. The message box shows Markdown as typed. State:** taken by cloud/rust-full-medium-2.
+- **M15. The message box shows Markdown as typed. State:** done: titles, lists, tasks, quotes, bold, slanted and struck words,
+  and code in its colors. The signs around words show while the cursor is there. Shift+Enter goes on with a list, and Enter
+  makes a new line in code. What is sent is the text as typed. Missing: the list to choose the language of code (its name
+  can be typed), a click on the box of a task, and the small gaps between lists and words.
 - **M16. A command with `!` looks like a message. State:** done: a small terminal with the output, "Exit 3" or "Timed out".
 - **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
 - **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
