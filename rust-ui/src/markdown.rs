@@ -11,7 +11,7 @@ use eframe::egui::{
     vec2,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// The space between two blocks.
@@ -37,6 +37,17 @@ enum Part {
         icon: Icon,
         size: f32,
         color: Color32,
+    },
+    /// Code whose lines go on to the right.
+    Wide {
+        rect: Rect,
+        galley: Arc<Galley>,
+    },
+    /// Wraps the long lines of this code or lets them go on.
+    Wrap {
+        at: Vec2,
+        code: egui::Id,
+        on: bool,
     },
     /// The icon of the file with this name.
     File {
@@ -74,6 +85,22 @@ struct Block {
     born: Option<f64>,
 }
 
+/// The blocks of code whose long lines go on to the right, and how often that changed.
+#[derive(Clone, Default)]
+struct Unwrapped {
+    codes: HashSet<egui::Id>,
+    changes: u64,
+}
+
+fn unwrapped() -> egui::Id {
+    egui::Id::unique("code with long lines")
+}
+
+/// Another number than before means that texts with code are to be laid out again.
+pub fn wrap_changes(ctx: &egui::Context) -> u64 {
+    ctx.data(|data| data.get_temp::<Unwrapped>(unwrapped())).map_or(0, |it| it.changes)
+}
+
 /// A text that is laid out for one width.
 #[derive(Default)]
 pub struct Document {
@@ -87,6 +114,8 @@ pub struct Document {
     pub runs: bool,
     /// How large the pictures are that are here, by their address. The others are shown as links.
     sizes: HashMap<String, Vec2>,
+    /// See `wrap_changes`.
+    pub wraps: u64,
     /// The time, while a reply grows on the screen.
     pub grows: Option<f64>,
 }
@@ -134,6 +163,9 @@ impl Document {
     /// only its last block.
     pub fn update(&mut self, painter: &Painter, text: &str, width: f32) {
         let mut old = std::mem::take(&mut self.blocks);
+        if std::mem::replace(&mut self.wraps, wrap_changes(painter.ctx())) != self.wraps {
+            old.clear();
+        }
         if self.width != width {
             old.clear();
         }
@@ -217,6 +249,34 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             let run = crate::bar::icon_button(ui, rect, "Run in terminal", icons::PLAY, 12.0, MUTED);
             if run.on_hover_text("Run in terminal").clicked() {
                 ui.data_mut(|data| data.insert_temp(clicked_command(), command.clone()));
+            }
+        }
+        Part::Wide { rect, galley } => {
+            let rect = rect.translate(corner.to_vec2());
+            let mut inside = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+            egui::ScrollArea::horizontal().id_salt(id).auto_shrink(false).show(&mut inside, |ui| {
+                let (space, _) = ui.allocate_exact_size(vec2(galley.size().x, rect.height()), egui::Sense::hover());
+                text(ui, space.min, galley, &[], id.with("words"));
+            });
+        }
+        Part::Wrap { at, code, on } => {
+            let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
+            if *on {
+                theme::fill(ui.painter(), rect, 8.0, theme::ACTIVE);
+            }
+            let name = if *on { "Do not wrap long lines" } else { "Wrap long lines" };
+            let color = if *on { TEXT } else { MUTED };
+            let mut button = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+            let button = crate::bar::icon_button(&mut button, rect, name, icons::TEXT_WRAP, 12.0, color);
+            if button.on_hover_text(name).clicked() {
+                ui.data_mut(|data| {
+                    let all = data.get_temp_mut_or_default::<Unwrapped>(unwrapped());
+                    if !all.codes.remove(code) {
+                        all.codes.insert(*code);
+                    }
+                    all.changes += 1;
+                });
+                ui.ctx().request_repaint();
             }
         }
         Part::Copy { at, text } => {
@@ -777,7 +837,10 @@ impl<'a> Builder<'a> {
         let width = self.room(left);
         let base = sm(TEXT).size(13.0, 17.875).mono();
         let mut job = LayoutJob::default();
-        job.wrap.max_width = width - 30.78;
+        let id = egui::Id::unique(code);
+        let all = self.painter.ctx().data(|data| data.get_temp::<Unwrapped>(unwrapped()));
+        let wraps = !all.is_some_and(|all| all.codes.contains(&id));
+        job.wrap.max_width = if wraps { width - 30.78 } else { f32::INFINITY };
         for (range, color, slanted) in highlight::colors(code, name) {
             let mut format = Type { color, ..base }.format();
             format.italics = slanted;
@@ -800,13 +863,21 @@ impl<'a> Builder<'a> {
         if !label.is_empty() {
             let look = sm(MUTED).size(11.0, 14.0);
             let look = if title.is_some() { look.mono() } else { look };
-            let galley = look.lay(self.painter, label, (width - 90.0).max(20.0));
+            let galley = look.lay(self.painter, label, (width - 116.0).max(20.0));
             self.parts.push(Part::Text { at: vec2(label_left, self.top + 12.0), galley, links: Vec::new() });
         }
-        self.parts.push(Part::Text { at: vec2(left + 15.39, self.top + 43.36), galley, links: Vec::new() });
+        let at = vec2(left + 15.39, self.top + 43.36);
+        self.parts.push(if wraps {
+            Part::Text { at, galley, links: Vec::new() }
+        } else {
+            // The scroll bar stands in the space below the last line.
+            let size = vec2(width - 30.78, height - 43.36 - 4.0);
+            Part::Wide { rect: Rect::from_min_size(at.to_pos2(), size), galley }
+        });
+        self.parts.push(Part::Wrap { at: vec2(left + width - 57.0, self.top + 7.0), code: id, on: wraps });
         self.parts.push(Part::Copy { at: vec2(left + width - 31.0, self.top + 7.0), text: code.to_owned() });
         if let Some(command) = command_of(name, whole) {
-            self.parts.push(Part::Run { at: vec2(left + width - 57.0, self.top + 7.0), command: command.to_owned() });
+            self.parts.push(Part::Run { at: vec2(left + width - 83.0, self.top + 7.0), command: command.to_owned() });
         }
         self.top += height;
     }

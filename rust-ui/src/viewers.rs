@@ -103,6 +103,8 @@ pub struct Viewers {
     /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
+    /// Folders that are closed in the tree of the changes.
+    pub closed_changes: BTreeSet<String>,
     open_changes: BTreeSet<String>,
     /// The comment being written on a changed line.
     pub comment: Option<review::Draft>,
@@ -821,13 +823,18 @@ impl App {
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
-        // Two buttons stand behind those that are drawn from here to the left.
-        let right = area.right() - 58.0;
+        // Three buttons stand behind those that are drawn from here to the left.
+        let right = area.right() - 90.0;
         self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
         let wraps = !self.stored.long_lines;
         let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
         if review::toggle(ui, square(right - 4.0, area.top() - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
             self.stored.long_lines = wraps;
+        }
+        let tree = self.stored.change_tree;
+        let name = if tree { "Hide file tree" } else { "Show file tree" };
+        if review::toggle(ui, square(right + 60.0, area.top() - 0.5, 28.0), name, icons::FOLDER_TREE, tree) {
+            self.stored.change_tree = !tree;
         }
         let hides = !self.viewers.whitespace;
         let name = if hides { "Show whitespace changes" } else { "Hide whitespace changes" };
@@ -850,7 +857,13 @@ impl App {
             Some(Err(problem)) => return middle_words(ui, body, problem),
             None => return middle_words(ui, body, "Loading…"),
         };
-        let split = self.stored.split_changes && area.width() > 420.0;
+        // In a narrow panel the changes need the room.
+        let tree = Some(body.with_min_x(body.right() - crate::change_tree::WIDE));
+        let tree = tree.filter(|_| self.stored.change_tree && area.width() > 480.0);
+        let mut closed = std::mem::take(&mut self.viewers.closed_changes);
+        let picked = tree.and_then(|tree| self.change_tree(ui, tree, files, &mut closed));
+        let body = tree.map_or(body, |tree| body.with_max_x(tree.left()));
+        let split = self.stored.split_changes && body.width() > 420.0;
         let chosen = review::layout_buttons(ui, right - 8.0, area.top() - 0.5, split);
         let mut writing = self.viewers.comment.take();
         let records: Vec<Value> = self.open_comments().cloned().collect();
@@ -877,20 +890,23 @@ impl App {
         let letter =
             painter.layout_job(egui::text::LayoutJob::single_section("m".repeat(20), base.format())).size().x / 20.0;
         let widest = shown.map(|file| file.widest).max().unwrap_or(0) as f32 * letter + 60.0;
-        let half = (area.width() / 2.0).floor();
+        let half = (body.width() / 2.0).floor();
         // So many letters stand in a row, or nothing when long lines go on.
-        let most = wraps.then(|| (((if split { half } else { area.width() }) - 57.0) / letter).max(8.0) as usize);
+        let most = wraps.then(|| (((if split { half } else { body.width() }) - 57.0) / letter).max(8.0) as usize);
         let room = most.map(|most| most as f32 * letter + 0.5);
         let widest = if wraps { 0.0 } else { widest };
         egui::ScrollArea::both().id_salt("changes").auto_shrink(false).show_viewport(&mut inside, |ui, _| {
             let corner = ui.max_rect().min;
             // The names and numbers stay when the text is scrolled sideways.
             let side = ui.clip_rect().left().max(corner.x);
-            let width = area.width();
+            let width = body.width();
             let mut y = corner.y;
             for file in files {
                 let head = Rect::from_min_size(pos2(side, y), vec2(width, 32.0));
-                let open = self.viewers.open_changes.contains(&file.path);
+                let open = self.viewers.open_changes.contains(&file.path) || picked.as_ref() == Some(&file.path);
+                if picked.as_ref() == Some(&file.path) {
+                    ui.scroll_to_rect(head, Some(egui::Align::Min));
+                }
                 if ui.is_rect_visible(head) {
                     let response = ui.interact(head, ui.scope_id().with(("change", &file.path)), Sense::click());
                     change_head(ui, head, file, open, response.hovered());
@@ -996,6 +1012,8 @@ impl App {
             let all: BTreeSet<String> = files.iter().map(|file| file.path.clone()).collect();
             self.viewers.open_changes = if all_open { BTreeSet::new() } else { all };
         }
+        self.viewers.closed_changes = closed;
+        self.viewers.open_changes.extend(picked);
         if let Some(path) = toggled
             && !self.viewers.open_changes.remove(&path)
         {

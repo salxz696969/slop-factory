@@ -116,6 +116,8 @@ pub struct Stored {
     pub usage_days: u16,
     /// Changes stand side by side.
     pub split_changes: bool,
+    /// The tree of the files stands beside the changes.
+    pub change_tree: bool,
     /// Long lines of changes go on beyond the edge instead of in the next row.
     pub long_lines: bool,
     /// Markdown files open as pages instead of their text.
@@ -187,6 +189,7 @@ impl Stored {
             collapsed: self.collapsed.clone(),
             chat_width: self.chat_width,
             split_changes: self.split_changes,
+            change_tree: self.change_tree,
             long_lines: self.long_lines,
             markdown_pages: self.markdown_pages,
             long_file_lines: self.long_file_lines,

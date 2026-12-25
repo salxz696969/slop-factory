@@ -618,6 +618,26 @@ fn space(before: Option<&Row>, row: &Row) -> f32 {
     }
 }
 
+/// The conversation gets darker towards the heading, with the steps of `topbar-scroll-fade` in the web app.
+fn fade_below_heading(painter: &egui::Painter, area: Rect) {
+    const HIGH: f32 = 24.0;
+    let steps = [(0.0, 1.0), (0.1, 0.9), (0.24, 0.7), (0.42, 0.42), (0.62, 0.18), (0.82, 0.04), (1.0, 0.0)];
+    let mut mesh = egui::Mesh::default();
+    // The scroll bar stays as it is.
+    let right = area.right() - 6.0;
+    for (number, (down, dark)) in (0u32..).zip(steps) {
+        let color = tint(theme::CANVAS, dark);
+        mesh.colored_vertex(pos2(area.left(), area.top() + HIGH * down), color);
+        mesh.colored_vertex(pos2(right, area.top() + HIGH * down), color);
+        if number > 0 {
+            let last = number * 2;
+            mesh.add_triangle(last - 2, last - 1, last);
+            mesh.add_triangle(last - 1, last, last + 1);
+        }
+    }
+    painter.add(mesh);
+}
+
 impl App {
     /// The folder the open thread works in.
     pub fn root(&self) -> String {
@@ -749,6 +769,7 @@ impl App {
             );
         });
         self.timeline.offset = shown.state.clamped_offset().y;
+        fade_below_heading(ui.painter(), area);
         if self.conversation.loaded {
             self.timeline.placed = true;
             self.keep_place(&rows, &sizes, area.height());
@@ -940,7 +961,7 @@ impl App {
     fn document(&mut self, ui: &Ui, item: usize, width: f32) -> f32 {
         let entry = &self.conversation.items[item];
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
-        if *version != entry.version || *wide != width {
+        if *version != entry.version || *wide != width || document.wraps != markdown::wrap_changes(ui.ctx()) {
             #[cfg(test)]
             assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };

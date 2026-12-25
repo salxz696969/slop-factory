@@ -11,6 +11,7 @@ mod bar;
 mod branches;
 mod browser;
 mod browser_view;
+mod change_tree;
 mod chips;
 mod cleartype;
 mod client;

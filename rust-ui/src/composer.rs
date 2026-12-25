@@ -278,7 +278,7 @@ impl App {
             self.composer.focus = true;
         }
         let bottom = frame.bottom();
-        let clip = square(left + 9.0, bottom - 41.0, 28.0);
+        let clip = square(left + 9.0, bottom - if question.is_some() { 37.0 } else { 41.0 }, 28.0);
         if icon_button(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED).clicked() {
             self.choose_files();
         }
