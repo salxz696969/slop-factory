@@ -2,6 +2,7 @@
 //! focus. Apart from `pages.rs`, so that it is tested on every system.
 
 use serde::Serialize;
+use std::collections::HashSet;
 use url::Url;
 
 /// Pages from the web and nothing else: no local files, no settings pages, no other programs.
@@ -34,58 +35,97 @@ pub struct Held {
     pub windows: bool,
 }
 
-/// The keys of the app that also work over a web page: the layout keys, Ctrl+J, Alt+N and those for
-/// tabs and windows. Keep it equal to `isAppKeyOverPage` and `ProjectBar.tsx` in `apps/web`.
-pub fn app_key(key: u32, held: Held, repeat: bool) -> Option<Press> {
-    let arrow = match key {
-        0x25 => Some("ArrowLeft"),
-        0x26 => Some("ArrowUp"),
-        0x27 => Some("ArrowRight"),
-        0x28 => Some("ArrowDown"),
+/// The name the app has for a key in `keybindings.json`, and its `code` in the browser.
+fn names(key: u32) -> Option<(String, String)> {
+    let named = |name: &str, code: &str| Some((name.to_owned(), code.to_owned()));
+    let sign = char::from_u32(key)?;
+    match key {
+        0x41..=0x5a => named(
+            &sign.to_ascii_lowercase().to_string(),
+            &format!("Key{sign}"),
+        ),
+        0x30..=0x39 => named(&sign.to_string(), &format!("Digit{sign}")),
+        0x70..=0x87 => {
+            let name = format!("F{}", key - 0x6f);
+            named(&name.to_ascii_lowercase(), &name)
+        }
+        0x08 => named("backspace", "Backspace"),
+        0x09 => named("tab", "Tab"),
+        0x0d => named("enter", "Enter"),
+        0x1b => named("escape", "Escape"),
+        0x20 => named(" ", "Space"),
+        0x21 => named("pageup", "PageUp"),
+        0x22 => named("pagedown", "PageDown"),
+        0x23 => named("end", "End"),
+        0x24 => named("home", "Home"),
+        0x25 => named("arrowleft", "ArrowLeft"),
+        0x26 => named("arrowup", "ArrowUp"),
+        0x27 => named("arrowright", "ArrowRight"),
+        0x28 => named("arrowdown", "ArrowDown"),
+        0x2d => named("insert", "Insert"),
+        0x2e => named("delete", "Delete"),
+        0xba => named(";", "Semicolon"),
+        0xbb => named("=", "Equal"),
+        0xbc => named(",", "Comma"),
+        0xbd => named("-", "Minus"),
+        0xbe => named(".", "Period"),
+        0xbf => named("/", "Slash"),
+        0xc0 => named("`", "Backquote"),
+        0xdb => named("[", "BracketLeft"),
+        0xdc => named("\\", "Backslash"),
+        0xdd => named("]", "BracketRight"),
+        0xde => named("'", "Quote"),
         _ => None,
-    };
-    let letter = char::from_u32(key).filter(char::is_ascii_uppercase);
-    let digit = char::from_u32(key).filter(char::is_ascii_digit);
-    let wanted = match held {
-        Held { windows: true, .. } => false,
-        Held {
-            alt: true,
-            shift: true,
-            ..
-        } => false,
-        Held {
-            alt: true,
-            ctrl: true,
-            ..
-        } => arrow.is_some(),
-        Held { alt: true, .. } => matches!(digit, Some('0'..='4')) || letter == Some('N'),
-        Held {
-            ctrl: true,
-            shift: true,
-            ..
-        } => letter == Some('N'),
-        Held { ctrl: true, .. } => matches!(letter, Some('J' | 'T')) || matches!(key, 0x25 | 0x27),
-        _ => false,
-    };
-    if !wanted {
+    }
+}
+
+/// The keys of the app that also work over a web page. The layout keys, Ctrl+J, Alt+N and those for
+/// tabs and windows are fixed; keep them equal to `isAppKeyOverPage` and `appWindow.ts` in
+/// `apps/web`. The app sends the others, as `ctrl+shift+s`, because they can be changed.
+pub fn app_key(key: u32, held: Held, repeat: bool, others: &HashSet<String>) -> Option<Press> {
+    let (name, code) = names(key)?;
+    let Held {
+        ctrl,
+        alt,
+        shift,
+        windows,
+    } = held;
+    let function = matches!(key, 0x70..=0x87);
+    // Every other key belongs to the page, whatever the app says.
+    if windows || !(ctrl || alt || function) {
         return None;
     }
-    let (name, code) = match (arrow, letter, digit) {
-        (Some(arrow), _, _) => (arrow.to_owned(), arrow.to_owned()),
-        (_, Some(letter), _) if held.shift => (letter.to_string(), format!("Key{letter}")),
-        (_, Some(letter), _) => (
-            letter.to_ascii_lowercase().to_string(),
-            format!("Key{letter}"),
-        ),
-        (_, _, Some(digit)) => (digit.to_string(), format!("Digit{digit}")),
-        _ => return None,
+    let part = |held: bool, name| if held { name } else { "" };
+    let chord = format!(
+        "{}{}{}{name}",
+        part(ctrl, "ctrl+"),
+        part(alt, "alt+"),
+        part(shift, "shift+")
+    );
+    let fixed = match (ctrl, alt, shift) {
+        (false, true, false) => {
+            matches!(code.as_str(), "KeyN" | "Digit0") || matches!(key, 0x31..=0x34)
+        }
+        (true, true, false) => code.starts_with("Arrow"),
+        (true, false, true) => code == "KeyN",
+        (true, false, false) => matches!(code.as_str(), "KeyJ" | "KeyT"),
+        _ => false,
+    };
+    if !fixed && !others.contains(&chord) {
+        return None;
+    }
+    // As the browser names them: `Enter`, but `s`, and `S` with Shift.
+    let key = match name.chars().count() {
+        1 if shift => name.to_ascii_uppercase(),
+        1 => name,
+        _ => code.clone(),
     };
     Some(Press {
-        key: name,
+        key,
         code,
-        ctrl_key: held.ctrl,
-        alt_key: held.alt,
-        shift_key: held.shift,
+        ctrl_key: ctrl,
+        alt_key: alt,
+        shift_key: shift,
         repeat,
     })
 }
@@ -94,6 +134,14 @@ impl Press {
     /// Resizing leaves the focus in the page, so that the key can be held.
     pub fn keeps_page_focus(&self) -> bool {
         self.alt_key && self.code.starts_with("Arrow")
+    }
+}
+
+/// Pages choose their titles and addresses, so they can be megabytes long.
+pub fn brief(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text.to_owned(),
     }
 }
 
@@ -149,22 +197,42 @@ mod tests {
             alt: true,
             ..Held::default()
         };
-        let code = |key: u8, held| app_key(key.into(), held, false).map(|press| press.code);
+        let others: HashSet<String> = ["ctrl+shift+s", "ctrl+f", "ctrl+[", "f6", "c", "ctrl+alt+e"]
+            .map(str::to_owned)
+            .into();
+        let press = |key: u32, held| app_key(key, held, false, &others);
+        let code = |key: u8, held| press(key.into(), held).map(|press| press.code);
         assert_eq!(code(b'2', alt).as_deref(), Some("Digit2"));
         assert_eq!(code(b'N', alt).as_deref(), Some("KeyN"));
         assert_eq!(code(b'J', ctrl).as_deref(), Some("KeyJ"));
         assert_eq!(code(b'N', shift).as_deref(), Some("KeyN"));
         assert_eq!(code(0x26, both).as_deref(), Some("ArrowUp"));
+        // Those that the app sent.
+        let archive = press(b'S'.into(), shift).unwrap();
+        assert_eq!((archive.key.as_str(), archive.code.as_str()), ("S", "KeyS"));
+        assert_eq!(press(b'F'.into(), ctrl).unwrap().key, "f");
+        assert_eq!(press(0xdb, ctrl).unwrap().code, "BracketLeft");
+        assert_eq!(press(0x75, Held::default()).unwrap().key, "F6");
         for (key, held) in [
             (b'5', alt),
-            (b'F', ctrl),
+            (b'S', ctrl),
             (b'C', ctrl),
+            (b'C', Held::default()),
             (0x25, alt),
+            // Moves by a word in the page.
+            (0x25, ctrl),
+            (0x27, ctrl),
             (0x26, ctrl),
             (b'2', both),
             (b'J', Held::default()),
         ] {
             assert_eq!(code(key, held), None);
         }
+    }
+
+    #[test]
+    fn long_texts_are_cut_between_signs() {
+        assert_eq!(brief("aé\u{1f600}b", 3), "aé\u{1f600}");
+        assert_eq!(brief("ab", 3), "ab");
     }
 }

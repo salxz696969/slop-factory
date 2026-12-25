@@ -29,13 +29,13 @@ pub const USAGE: &str = "\
   --data-dir <folder>       Where everything is kept. Default: .slop-factory-tauri in your home folder
   --port <number>           The port of the server. Default: 14173
   --debug-port <number>     Remote debugging on 127.0.0.1: the app on this port, the browser panel on the next. Off by default
-  --overlay <picture|holes> What a menu over a web page does with the page. Default: picture";
+  --overlay <picture|holes> What a menu over a web page does with the page. Default: holes";
 
 pub fn parse(arguments: impl IntoIterator<Item = String>, home: &Path) -> Result<Options, String> {
     let mut data_dir = home.join(DEFAULT_FOLDER);
     let mut port = DEFAULT_PORT;
     let mut debug_port = None;
-    let mut overlay = Overlay::Picture;
+    let mut overlay = Overlay::Holes;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let (name, value) = match argument.split_once('=') {
@@ -126,9 +126,10 @@ mod tests {
         let options = parsed(&[]).unwrap();
         assert!(options.data_dir.ends_with("slop-home/.slop-factory-tauri"));
         assert_eq!((options.port, options.debug_port), (14173, None));
-        let options = parsed(&["--port=1", "--debug-port", "9222", "--overlay=holes"]).unwrap();
-        assert_eq!((options.port, options.debug_port), (1, Some(9222)));
         assert_eq!(options.overlay, Overlay::Holes);
+        let options = parsed(&["--port=1", "--debug-port", "9222", "--overlay=picture"]).unwrap();
+        assert_eq!((options.port, options.debug_port), (1, Some(9222)));
+        assert_eq!(options.overlay, Overlay::Picture);
     }
 
     #[test]

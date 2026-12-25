@@ -17,6 +17,7 @@ mod wire;
 
 use options::{Options, Overlay};
 use server::Server;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,6 +95,27 @@ fn pages_ready(window: WebviewWindow) -> Result<Overlay, String> {
         .run_on_main_thread(move || pages::close_all(&label))
         .map_err(|error| error.to_string())?;
     Ok(window.state::<Shell>().options.overlay)
+}
+
+/// The keys of the app that also work while a web page has the keyboard.
+#[tauri::command]
+fn page_keys(window: WebviewWindow, keys: HashSet<String>) -> Result<(), String> {
+    window
+        .run_on_main_thread(move || pages::set_keys(keys))
+        .map_err(|error| error.to_string())
+}
+
+/// Only the app itself, on its own port, in its own windows. The panel's web pages are made without
+/// Tauri and have no way to reach these commands at all.
+fn capability(origin: &str) -> CapabilityBuilder {
+    CapabilityBuilder::new("app")
+        .local(false)
+        .remote(format!("{origin}/*"))
+        .window("app-*")
+        .permission("allow-page")
+        .permission("allow-page-keys")
+        .permission("allow-page-picture")
+        .permission("allow-pages-ready")
 }
 
 /// Another window like this one, or the system's browser for everything that is not the app.
@@ -218,18 +240,14 @@ fn run() -> Result<(), String> {
     let origin = shell.origin();
     let app = tauri::Builder::default()
         .manage(shell)
-        .invoke_handler(tauri::generate_handler![page, page_picture, pages_ready])
+        .invoke_handler(tauri::generate_handler![
+            page,
+            page_keys,
+            page_picture,
+            pages_ready
+        ])
         .setup(move |app| {
-            // Only the app itself, on its own port, in its own windows. The panel's web pages are
-            // made without Tauri and have no way to reach these commands at all.
-            let capability = CapabilityBuilder::new("app")
-                .local(false)
-                .remote(format!("{origin}/*"))
-                .window("app-*")
-                .permission("allow-page")
-                .permission("allow-page-picture")
-                .permission("allow-pages-ready");
-            app.add_capability(capability)?;
+            app.add_capability(capability(&origin))?;
             let window = open_window(app.handle(), None, None)?;
             let handle = app.handle().clone();
             // Reading cookies waits for this thread, so it has to happen on another.
@@ -272,5 +290,67 @@ fn main() -> std::process::ExitCode {
             system::say(&error);
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+    use tauri::webview::InvokeRequest;
+
+    #[test]
+    fn only_the_app_reaches_the_commands() {
+        let app = mock_builder()
+            // Every command that is let through is answered.
+            .invoke_handler(|invoke| {
+                invoke.resolver.resolve(());
+                true
+            })
+            .build(tauri::generate_context!())
+            .unwrap();
+        app.add_capability(capability("http://127.0.0.1:14173"))
+            .unwrap();
+        let window = |label: &str| {
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+                .build()
+                .unwrap()
+        };
+        let (own, other) = (window("app-1"), window("page-1"));
+        let answers = |window: &WebviewWindow<_>, command: &str, url: &str| {
+            let request = InvokeRequest {
+                cmd: command.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(window, request).is_ok()
+        };
+        for command in ["page", "page_keys", "page_picture", "pages_ready"] {
+            assert!(answers(&own, command, "http://127.0.0.1:14173/a?b"));
+            assert!(!answers(&other, command, "http://127.0.0.1:14173/"));
+            for stranger in [
+                "https://example.com/",
+                "http://127.0.0.1:14174/",
+                "http://localhost:14173/",
+                "http://127.0.0.1.example.com:14173/",
+                "http://127.0.0.1:14173@example.com/",
+                "https://127.0.0.1:14173/",
+                "data:text/html,a",
+                "tauri://localhost/",
+            ] {
+                assert!(!answers(&own, command, stranger), "{command} {stranger}");
+            }
+        }
+        // Nothing that Tauri brings along is open either.
+        assert!(!answers(
+            &own,
+            "plugin:window|close",
+            "http://127.0.0.1:14173/"
+        ));
     }
 }

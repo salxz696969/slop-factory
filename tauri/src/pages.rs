@@ -10,20 +10,21 @@ use crate::Shell;
 use crate::rules::{self, Held};
 use crate::wire::{Action, Nav, Place, State, Told, tell};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tauri::{AppHandle, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, RGN_DIFF, SetWindowRgn,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, RGN_DIFF,
+    SetWindowRgn,
 };
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, RegisterClassW, SWP_HIDEWINDOW,
@@ -35,8 +36,14 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 /// The app knows this number: the page behind the tab is gone (`apps/web/src/browser/tauriPages.ts`).
 const GONE: i32 = -1000;
 
+/// More than the app keeps, and little enough to send with every change.
+const LONGEST_URL: usize = 8192;
+const LONGEST_TITLE: usize = 500;
+
 /// The window of the app and the tab.
 type Key = (String, String);
+/// What the handlers of a page know it by. It changes when a tab takes the page of a popup.
+type Name = Rc<RefCell<Key>>;
 
 #[derive(Clone)]
 struct Live {
@@ -45,6 +52,11 @@ struct Live {
 }
 
 struct Page {
+    name: Name,
+    /// Opened by another page, so it may close itself.
+    popup: bool,
+    /// Closed itself before a tab took it.
+    closed: bool,
     /// Holds the page. Its place, shape and visibility are those of the page.
     frame: HWND,
     /// Not there yet while WebView2 starts.
@@ -73,6 +85,9 @@ enum Environment {
 struct Host {
     environment: Environment,
     pages: HashMap<Key, Page>,
+    popups: u32,
+    /// The keys of the app that can be changed, for example `ctrl+shift+s`.
+    keys: HashSet<String>,
 }
 
 thread_local! {
@@ -101,14 +116,28 @@ fn update(app: &AppHandle, key: &Key, change: impl FnOnce(&mut State)) {
         (page.state != before).then(|| page.state.clone())
     });
     if let Some(Some(state)) = state {
-        tell(
-            app,
-            &key.0,
-            &Told::State {
-                tab: &key.1,
-                state: &state,
-            },
-        );
+        tell_state(app, key, &state);
+    }
+}
+
+fn tell_state(app: &AppHandle, key: &Key, state: &State) {
+    let (tab, state) = (key.1.as_str(), &state.brief(LONGEST_URL, LONGEST_TITLE));
+    tell(app, &key.0, &Told::State { tab, state });
+}
+
+/// The keys that go to the app while a page has the keyboard, besides the fixed ones.
+pub fn set_keys(keys: HashSet<String>) {
+    HOST.with_borrow_mut(|host| host.keys = keys);
+}
+
+fn popup_key(label: &str, popup: u32) -> Key {
+    (label.to_owned(), format!("popup-{popup}"))
+}
+
+/// Gives the keyboard to the app's page. The window has the focus already.
+fn focus_app(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
     }
 }
 
@@ -136,6 +165,14 @@ pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
         }
         Action::Close => {
             close(&key);
+            Ok(())
+        }
+        Action::Adopt { popup } => {
+            adopt(app, &key, popup);
+            Ok(())
+        }
+        Action::Leave => {
+            focus_app(app, label);
             Ok(())
         }
         other => match live(&key) {
@@ -172,6 +209,12 @@ unsafe fn act_on(live: &Live, action: Action) -> Result<()> {
             }
             Action::Mute { muted } => webview.cast::<ICoreWebView2_8>()?.SetIsMuted(muted),
             Action::Focus => controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),
+            Action::Find {
+                text,
+                forward,
+                new_session,
+            } => find(webview, &text, forward, new_session),
+            Action::StopFind => webview.cast::<ICoreWebView2_28>()?.Find()?.Stop(),
             Action::ClearCookies => clear(
                 webview,
                 COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES
@@ -186,6 +229,35 @@ unsafe fn act_on(live: &Live, action: Action) -> Result<()> {
 unsafe fn protocol(webview: &ICoreWebView2, method: PCWSTR, parameters: PCWSTR) -> Result<()> {
     let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| result));
     unsafe { webview.CallDevToolsProtocolMethod(method, parameters, &done) }
+}
+
+/// Searches with the bar of the app, so the one of WebView2 stays away.
+unsafe fn find(
+    webview: &ICoreWebView2,
+    text: &str,
+    forward: bool,
+    new_session: bool,
+) -> Result<()> {
+    unsafe {
+        let find = webview.cast::<ICoreWebView2_28>()?.Find()?;
+        if !new_session {
+            return if forward {
+                find.FindNext()
+            } else {
+                find.FindPrevious()
+            };
+        }
+        let environment = webview.cast::<ICoreWebView2_2>()?.Environment()?;
+        let options = environment
+            .cast::<ICoreWebView2Environment15>()?
+            .CreateFindOptions()?;
+        options.SetFindTerm(&HSTRING::from(text))?;
+        options.SetShouldHighlightAllMatches(true)?;
+        options.SetSuppressDefaultFindDialog(true)?;
+        let done = FindStartCompletedHandler::create(Box::new(|result| result));
+        find.Stop()?;
+        find.Start(&options, &done)
+    }
 }
 
 unsafe fn clear(webview: &ICoreWebView2, what: COREWEBVIEW2_BROWSING_DATA_KINDS) -> Result<()> {
@@ -284,6 +356,9 @@ fn open(
         "about:blank".to_owned()
     };
     let page = Page {
+        name: Rc::new(RefCell::new(key.clone())),
+        popup: false,
+        closed: false,
         frame: make_frame(parent)?,
         live: None,
         profile,
@@ -306,14 +381,7 @@ fn open(
     };
     let state = page.state.clone();
     HOST.with_borrow_mut(|host| host.pages.insert(key.clone(), page));
-    tell(
-        app,
-        &key.0,
-        &Told::State {
-            tab: &key.1,
-            state: &state,
-        },
-    );
+    tell_state(app, key, &state);
     enum Next {
         Make,
         Wait,
@@ -333,7 +401,7 @@ fn open(
     match next {
         Next::Make => make_environment(app).inspect_err(|error| no_browser(app, error)),
         Next::Wait => Ok(()),
-        Next::Use(environment) => make_page(app, key, &environment)
+        Next::Use(environment) => make_page(app, key, &environment, None)
             .inspect_err(|error| give_up(app, key, &error.message())),
     }
 }
@@ -378,7 +446,7 @@ fn make_environment(app: &AppHandle) -> Result<()> {
                 HOST.with_borrow_mut(|host| std::mem::replace(&mut host.environment, there));
             if let Environment::Coming(waiting) = before {
                 for key in waiting {
-                    if let Err(error) = make_page(&app, &key, &environment) {
+                    if let Err(error) = make_page(&app, &key, &environment, None) {
                         give_up(&app, &key, &error.message());
                     }
                 }
@@ -415,24 +483,145 @@ fn profile_name(profile: &str) -> String {
     )
 }
 
-fn make_page(app: &AppHandle, key: &Key, environment: &ICoreWebView2Environment) -> Result<()> {
+/// A page that asked for a window of its own, and waits until it has one.
+struct Asked {
+    arguments: ICoreWebView2NewWindowRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+impl Asked {
+    /// Without a page, the asking page hears that its window was blocked.
+    fn answer(self, webview: Option<&ICoreWebView2>) {
+        // SAFETY: the arguments live until the deferral completes, on the thread of the windows.
+        unsafe {
+            if let Some(webview) = webview {
+                blame("a new window", self.arguments.SetNewWindow(webview));
+            }
+            blame("a new window", self.arguments.SetHandled(true));
+            blame("a new window", self.deferral.Complete());
+        }
+    }
+}
+
+/// Gives a page the window it asked for, so that both can talk to each other, as signing in with
+/// another site needs. The app makes a tab for it, which then takes the page.
+fn make_popup(
+    app: &AppHandle,
+    opener: &Key,
+    arguments: ICoreWebView2NewWindowRequestedEventArgs,
+    url: &str,
+) -> Result<()> {
+    let Some(parent) = app
+        .get_webview_window(&opener.0)
+        .and_then(|window| window.hwnd().ok())
+    else {
+        return Ok(());
+    };
+    let asked = HOST.with_borrow_mut(|host| {
+        let Environment::There(environment) = &host.environment else {
+            return None;
+        };
+        let environment = environment.clone();
+        let page = host.pages.get(opener)?;
+        let kept = (page.profile.clone(), page.incognito, page.state.zoom_factor);
+        host.popups += 1;
+        Some((environment, kept, host.popups))
+    });
+    let Some((environment, (profile, incognito, zoom), popup)) = asked else {
+        return Ok(());
+    };
+    let key = popup_key(&opener.0, popup);
+    // SAFETY: called in the event, before anything else can happen to its arguments.
+    let deferral = unsafe { arguments.GetDeferral()? };
+    let page = Page {
+        name: Rc::new(RefCell::new(key.clone())),
+        popup: true,
+        closed: false,
+        frame: make_frame(parent)?,
+        live: None,
+        profile,
+        incognito,
+        state: State {
+            nav_status: Nav::Loading {
+                url: url.to_owned(),
+                title: String::new(),
+            },
+            can_go_back: false,
+            can_go_forward: false,
+            zoom_factor: zoom,
+            audio_muted: false,
+            audible: false,
+        },
+        waiting_url: None,
+        waiting_focus: false,
+        place: Place::default(),
+        navigation: 0,
+    };
+    HOST.with_borrow_mut(|host| host.pages.insert(key.clone(), page));
+    let asked = Asked {
+        arguments,
+        deferral,
+    };
+    make_page(app, &key, &environment, Some(asked)).inspect_err(|_| close(&key))?;
+    let told = Told::Link {
+        tab: &opener.1,
+        url,
+        popup: Some(popup),
+    };
+    tell(app, &opener.0, &told);
+    Ok(())
+}
+
+/// The tab `key` takes the page of a popup.
+fn adopt(app: &AppHandle, key: &Key, popup: u32) {
+    let from = popup_key(&key.0, popup);
+    // The tab may have made a page before it knew better.
+    if with(&from, |_| ()).is_some() {
+        close(key);
+    }
+    let state = HOST.with_borrow_mut(|host| {
+        let page = host.pages.remove(&from).filter(|page| !page.closed)?;
+        page.name.replace(key.clone());
+        let state = page.state.clone();
+        host.pages.insert(key.clone(), page);
+        Some(state)
+    });
+    match state {
+        Some(state) => tell_state(app, key, &state),
+        // It closed itself in the meantime, so its tab goes as well.
+        None => tell(app, &key.0, &Told::Closed { tab: &key.1 }),
+    }
+}
+
+fn make_page(
+    app: &AppHandle,
+    key: &Key,
+    environment: &ICoreWebView2Environment,
+    asked: Option<Asked>,
+) -> Result<()> {
     // Closed again while WebView2 started.
-    let Some((frame, profile, incognito)) = with(key, |page| {
-        (page.frame, profile_name(&page.profile), page.incognito)
+    let Some((name, frame, profile, incognito)) = with(key, |page| {
+        let profile = profile_name(&page.profile);
+        (page.name.clone(), page.frame, profile, page.incognito)
     }) else {
         return Ok(());
     };
-    let (made_app, made_key) = (app.clone(), Rc::new(key.clone()));
+    let made_app = app.clone();
     let ready = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
         move |result, controller| {
             let made = result.and_then(|()| {
                 let controller = controller.ok_or_else(windows::core::Error::empty)?;
                 // SAFETY: called on the thread of the windows with a controller that was just made.
-                unsafe { welcome(&made_app, &made_key, controller) }
+                unsafe { welcome(&made_app, &name, controller, asked.is_none()) }
             });
+            let key = name.borrow().clone();
+            if let Some(asked) = asked {
+                let live = made.as_ref().ok().and_then(|()| live(&key));
+                asked.answer(live.as_ref().map(|live| &live.webview));
+            }
             if let Err(error) = made {
                 let reason = format!("The page could not be made: {}", error.message());
-                give_up(&made_app, &made_key, &reason);
+                give_up(&made_app, &key, &reason);
             }
             Ok(())
         },
@@ -448,14 +637,17 @@ fn make_page(app: &AppHandle, key: &Key, environment: &ICoreWebView2Environment)
 }
 
 /// Closes the door to everything a page does not need, follows it, and goes to its first address.
+/// The page of a popup is not sent anywhere: WebView2 does that itself.
 ///
 /// # Safety
 /// Only on the thread that made the controller.
 unsafe fn welcome(
     app: &AppHandle,
-    key: &Rc<Key>,
+    name: &Name,
     controller: ICoreWebView2Controller,
+    navigates: bool,
 ) -> Result<()> {
+    let key = &name.borrow().clone();
     unsafe {
         let webview = controller.CoreWebView2()?;
         let live = Live {
@@ -481,11 +673,14 @@ unsafe fn welcome(
         settings.SetIsPasswordAutosaveEnabled(false)?;
         settings.SetIsGeneralAutofillEnabled(false)?;
         live.controller.SetZoomFactor(zoom)?;
-        follow(app, key, &live)?;
+        follow(app, name, &live)?;
         blame("the place of a new page", arrange(key));
         if focus {
             let reason = COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
             blame("the focus of a new page", live.controller.MoveFocus(reason));
+        }
+        if !navigates {
+            return Ok(());
         }
         live.webview
             .Navigate(&HSTRING::from(url.unwrap_or_else(|| "about:blank".into())))
@@ -543,19 +738,41 @@ fn reason(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> (i32, &'static str) {
     }
 }
 
+fn found(app: &AppHandle, key: &Key, find: Option<&ICoreWebView2Find>) {
+    let Some(find) = find else {
+        return;
+    };
+    let (mut active, mut matches) = (0, 0);
+    // SAFETY: the search belongs to a page that is alive, on the thread it was made on.
+    let read = unsafe {
+        find.ActiveMatchIndex(&mut active)
+            .and_then(|()| find.MatchCount(&mut matches))
+    };
+    if read.is_ok() {
+        // The first one is 1, and without any it is -1.
+        let told = Told::Found {
+            tab: &key.1,
+            active: active.max(0),
+            matches,
+        };
+        tell(app, &key.0, &told);
+    }
+}
+
 /// # Safety
 /// Only on the thread that made the page.
-unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
+unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
     // Handlers live as long as the page, so the numbers to take them off again are not needed.
     let mut token = 0;
-    let for_each = || (app.clone(), key.clone());
+    let for_each = || (app.clone(), name.clone());
     let Live {
         controller,
         webview,
     } = live;
     unsafe {
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let starting = NavigationStartingEventHandler::create(Box::new(move |_, arguments| {
+            let key = name.borrow().clone();
             let Some(arguments) = arguments else {
                 return Ok(());
             };
@@ -590,9 +807,10 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         }));
         webview.add_FrameNavigationStarting(&frame, &mut token)?;
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let completed =
             NavigationCompletedEventHandler::create(Box::new(move |webview, arguments| {
+                let key = name.borrow().clone();
                 let (Some(webview), Some(arguments)) = (webview, arguments) else {
                     return Ok(());
                 };
@@ -612,7 +830,8 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
                 // A page that says "not found" is still a page. A download or a stop leaves the old one.
                 let loaded = flag(|out| arguments.IsSuccess(out))
                     || answer > 0
-                    || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+                    || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                    || status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED;
                 if loaded {
                     let (url, title) = (
                         text(|out| webview.Source(out)),
@@ -629,8 +848,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
             }));
         webview.add_NavigationCompleted(&completed, &mut token)?;
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let history = HistoryChangedEventHandler::create(Box::new(move |webview, _| {
+            let key = name.borrow().clone();
             let Some(webview) = webview else {
                 return Ok(());
             };
@@ -646,8 +866,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         webview.add_HistoryChanged(&history, &mut token)?;
 
         // Apps on one page change their address without loading anything.
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let source = SourceChangedEventHandler::create(Box::new(move |webview, _| {
+            let key = name.borrow().clone();
             let Some(webview) = webview else {
                 return Ok(());
             };
@@ -661,8 +882,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         }));
         webview.add_SourceChanged(&source, &mut token)?;
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let titled = DocumentTitleChangedEventHandler::create(Box::new(move |webview, _| {
+            let key = name.borrow().clone();
             let Some(webview) = webview else {
                 return Ok(());
             };
@@ -679,27 +901,75 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         webview.add_DocumentTitleChanged(&titled, &mut token)?;
 
         // A new window becomes a tab of the panel.
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let asked = NewWindowRequestedEventHandler::create(Box::new(move |_, arguments| {
+            let key = name.borrow().clone();
             let Some(arguments) = arguments else {
                 return Ok(());
             };
-            arguments.SetHandled(true)?;
             let url = text(|out| arguments.Uri(out));
             let wanted = flag(|out| arguments.IsUserInitiated(out));
-            if wanted && url.starts_with("http") && rules::may_open(&url) {
-                tell(
-                    &app,
-                    &key.0,
-                    &Told::Link {
-                        tab: &key.1,
-                        url: &url,
-                    },
-                );
+            let blank = matches!(url.as_str(), "" | "about:blank");
+            let web = url.starts_with("http") && rules::may_open(&url);
+            if !wanted || !(web || blank) {
+                return arguments.SetHandled(true);
             }
+            // A window of a certain size or without an address yet is one that a script goes on
+            // talking to. A link gets a tab of its own.
+            let sized = arguments.WindowFeatures().is_ok_and(|features| {
+                flag(|out| features.HasSize(out)) || flag(|out| features.HasPosition(out))
+            });
+            if sized || blank {
+                return make_popup(&app, &key, arguments.clone(), &url)
+                    .inspect_err(|error| eprintln!("browser panel, a popup: {error}"))
+                    .or_else(|_| arguments.SetHandled(true));
+            }
+            arguments.SetHandled(true)?;
+            let told = Told::Link {
+                tab: &key.1,
+                url: &url,
+                popup: None,
+            };
+            tell(&app, &key.0, &told);
             Ok(())
         }));
         webview.add_NewWindowRequested(&asked, &mut token)?;
+
+        // Only for pages that another page opened, as in every browser.
+        let (app, name) = for_each();
+        let closing = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            let key = name.borrow().clone();
+            let popup = with(&key, |page| {
+                page.closed = page.popup;
+                page.popup
+            });
+            if popup == Some(true) {
+                tell(&app, &key.0, &Told::Closed { tab: &key.1 });
+            }
+            Ok(())
+        }));
+        webview.add_WindowCloseRequested(&closing, &mut token)?;
+
+        if let Ok(find) = webview
+            .cast::<ICoreWebView2_28>()
+            .and_then(|webview| webview.Find())
+        {
+            let (app, name) = for_each();
+            let counted = FindMatchCountChangedEventHandler::create(Box::new(move |find, _| {
+                let key = name.borrow().clone();
+                found(&app, &key, find.as_ref());
+                Ok(())
+            }));
+            find.add_MatchCountChanged(&counted, &mut token)?;
+            let (app, name) = for_each();
+            let stepped =
+                FindActiveMatchIndexChangedEventHandler::create(Box::new(move |find, _| {
+                    let key = name.borrow().clone();
+                    found(&app, &key, find.as_ref());
+                    Ok(())
+                }));
+            find.add_ActiveMatchIndexChanged(&stepped, &mut token)?;
+        }
 
         // Camera, microphone, place, messages, reading the clipboard: nobody is asked, all are off.
         let permission = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
@@ -722,8 +992,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
             webview.add_LaunchingExternalUriScheme(&program, &mut token)?;
         }
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let broken = ProcessFailedEventHandler::create(Box::new(move |_, arguments| {
+            let key = name.borrow().clone();
             let Some(arguments) = arguments else {
                 return Ok(());
             };
@@ -745,9 +1016,10 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         webview.add_ProcessFailed(&broken, &mut token)?;
 
         if let Ok(webview) = webview.cast::<ICoreWebView2_8>() {
-            let (app, key) = for_each();
+            let (app, name) = for_each();
             let playing =
                 IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |webview, _| {
+                    let key = name.borrow().clone();
                     let Some(webview) = webview else {
                         return Ok(());
                     };
@@ -757,8 +1029,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
                     Ok(())
                 }));
             webview.add_IsDocumentPlayingAudioChanged(&playing, &mut token)?;
-            let (app, key) = for_each();
+            let (app, name) = for_each();
             let muted = IsMutedChangedEventHandler::create(Box::new(move |webview, _| {
+                let key = name.borrow().clone();
                 let Some(webview) = webview else {
                     return Ok(());
                 };
@@ -770,8 +1043,9 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
             webview.add_IsMutedChanged(&muted, &mut token)?;
         }
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let zoomed = ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
+            let key = name.borrow().clone();
             let Some(controller) = controller else {
                 return Ok(());
             };
@@ -784,15 +1058,17 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
         }));
         controller.add_ZoomFactorChanged(&zoomed, &mut token)?;
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let focused = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            let key = name.borrow().clone();
             tell(&app, &key.0, &Told::Focus { tab: &key.1 });
             Ok(())
         }));
         controller.add_GotFocus(&focused, &mut token)?;
 
-        let (app, key) = for_each();
+        let (app, name) = for_each();
         let pressed = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, arguments| {
+            let key = name.borrow().clone();
             let Some(arguments) = arguments else {
                 return Ok(());
             };
@@ -814,17 +1090,22 @@ unsafe fn follow(app: &AppHandle, key: &Rc<Key>, live: &Live) -> Result<()> {
                 shift: down(VK_SHIFT.0),
                 windows: down(VK_LWIN.0) || down(VK_RWIN.0),
             };
-            let Some(press) = rules::app_key(code, held, status.WasKeyDown.as_bool()) else {
+            // AltGr counts as Ctrl and Alt, but it writes signs.
+            if held.ctrl && down(VK_RMENU.0) {
+                return Ok(());
+            }
+            let press = HOST.with_borrow(|host| {
+                rules::app_key(code, held, status.WasKeyDown.as_bool(), &host.keys)
+            });
+            let Some(press) = press else {
                 return Ok(());
             };
             arguments.SetHandled(true)?;
-            if !press.keeps_page_focus()
-                && let Some(window) = app.get_webview_window(&key.0)
-            {
-                // The window has the focus already. The app's page in it does not.
-                let _ = AsRef::<tauri::Webview>::as_ref(&window).set_focus();
+            if !press.keeps_page_focus() {
+                focus_app(&app, &key.0);
             }
-            tell(&app, &key.0, &Told::Key { press: &press });
+            let (tab, press) = (key.1.as_str(), &press);
+            tell(&app, &key.0, &Told::Key { tab, press });
             Ok(())
         }));
         controller.add_AcceleratorKeyPressed(&pressed, &mut token)?;
@@ -862,8 +1143,15 @@ fn arrange(key: &Key) -> Result<()> {
         } else {
             let shape = CreateRectRgn(0, 0, width, height);
             for hole in &place.holes {
-                let (left, top) = (hole.x - place.area.x, hole.y - place.area.y);
-                let hole = CreateRectRgn(left, top, left + hole.width, top + hole.height);
+                let (left, top) = (hole.area.x - place.area.x, hole.area.y - place.area.y);
+                let (right, bottom) = (left + hole.area.width, top + hole.area.height);
+                let round = 2 * hole.radius;
+                // A round one leaves out its last row and column.
+                let hole = if round > 0 {
+                    CreateRoundRectRgn(left, top, right + 1, bottom + 1, round, round)
+                } else {
+                    CreateRectRgn(left, top, right, bottom)
+                };
                 CombineRgn(Some(shape), Some(shape), Some(hole), RGN_DIFF);
                 let _ = DeleteObject(hole.into());
             }

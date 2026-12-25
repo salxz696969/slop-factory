@@ -18,6 +18,9 @@ tauri = { version = "2.13", default-features = false, features = [
 ] }
 url = "2"
 
+[dev-dependencies]
+tauri = { version = "2.13", default-features = false, features = ["test"] }
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = [

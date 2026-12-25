@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
 } from "@t3tools/contracts";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
@@ -15,11 +16,15 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
+import { closePreviewSession } from "~/components/preview/closePreviewSession";
 import {
+  applyPreviewServerSnapshot,
   readActivePreviewSessions,
+  readThreadPreviewState,
   type ThreadPreviewState,
   useActivePreviewSessions,
 } from "~/previewStateStore";
+import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { readPreviewTunnelUrl } from "~/state/previewTunnel";
@@ -32,7 +37,15 @@ import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
-import { tauriPreview } from "./tauriPages";
+import { startAppKeysOverPage } from "./tauriKeys";
+import {
+  adoptPopup,
+  dropPopup,
+  onPageClosed,
+  onPagePopup,
+  type PagePopupEvent,
+  tauriPreview,
+} from "./tauriPages";
 
 /** Every session this window renders as a hosted webview, in a fixed (non-display) order. */
 function hostedBrowserSessions(
@@ -96,11 +109,14 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   };
 }
 
-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
-  const source = hostedBrowserSessions(
+const hostedSession = (runtimeTabId: string) =>
+  hostedBrowserSessions(
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
-  ).find((session) => session.runtimeTabId === tabId);
+  ).find((session) => session.runtimeTabId === runtimeTabId);
+
+function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
+  const source = hostedSession(tabId);
   if (!source) return;
   void openUrlInPreview({
     threadRef: source.threadRef,
@@ -108,6 +124,39 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
     profileId: source.snapshot.profileId,
     background,
+  });
+}
+
+/** Makes a tab for a page that another page opened. The page is there already. */
+async function openPopupInPreview(event: PagePopupEvent): Promise<void> {
+  const source = hostedSession(event.openerTabId);
+  if (!source) return dropPopup(event);
+  const threadRef = rightPanelHostRef(source.threadRef);
+  const { profileId } = source.snapshot;
+  const result = await runAtomCommand(appAtomRegistry, previewEnvironment.open, {
+    environmentId: threadRef.environmentId,
+    input: {
+      threadId: threadRef.threadId,
+      ...(isWebUrl(event.url) ? { url: event.url } : {}),
+      ...(profileId === undefined ? {} : { profileId }),
+    },
+  });
+  if (result._tag === "Failure") return dropPopup(event);
+  const { serverEpoch } = readThreadPreviewState(threadRef);
+  adoptPopup(previewRuntimeTabId(threadRef, serverEpoch, result.value.tabId), event);
+  applyPreviewServerSnapshot(threadRef, result.value);
+  useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+}
+
+function closePopup(runtimeTabId: string): void {
+  const source = hostedSession(runtimeTabId);
+  if (!source) return;
+  const { threadRef, snapshot } = source;
+  void closePreviewSession({
+    closePreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.close, input),
+    snapshot,
+    tabId: snapshot.tabId,
+    threadRef,
   });
 }
 
@@ -121,12 +170,15 @@ export function startElectronBrowserHost(): () => void {
       useBrowserPointerStore.getState().apply(event);
     }),
     preview.onOpenLink(openLinkInPreview),
+    onPagePopup((event) => void openPopupInPreview(event)),
+    onPageClosed(closePopup),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
       void readPreviewTunnelUrl(environmentId).then((url) =>
         preview.resolveTunnelAccess(requestId, url),
       );
     }),
   ];
+  if (tauriPreview) disposers.push(startAppKeysOverPage());
   return () => {
     for (const dispose of disposers) dispose();
   };

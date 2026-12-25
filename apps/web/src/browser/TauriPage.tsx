@@ -5,6 +5,7 @@ import { observeResize } from "~/lib/observeResize";
 import { withDesktopTab } from "./desktopTabLifetime";
 import { createPagePlacer, type PagePlacer } from "./pagePlacer";
 import { watchPageCovers } from "./pageCovers";
+import { pageTookFocus } from "./tauriFocus";
 import { onPageFocus, openPage, setPageProfile } from "./tauriPages";
 
 interface Props {
@@ -70,6 +71,7 @@ export function TauriPage(props: Props) {
         for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
           boxRef.current?.dispatchEvent(new PointerEvent(type, press));
         }
+        pageTookFocus(tabId);
       }),
     [runtimeTabId],
   );
