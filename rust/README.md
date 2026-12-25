@@ -99,7 +99,7 @@ node trial/bench.mjs --data <folder made by rust/bench/make-data.mjs> --runs 5 -
 
 ## What is not as safe as the original
 
-- **It is new.** The original has thousands of tests and many users. This has about 145 tests, 29 checks on a running server, and a few days.
+- **It is new.** The original has thousands of tests and many users. This has about 147 tests, 30 checks on a running server, and a few days.
 - **Never tried with the real Claude and Codex.** A detail of their language that the stand-ins do not know can go wrong. Start with a project that you can lose, or with Git.
 - **Updates of the database.** It knows one version of the database (179) and refuses any other. It cannot bring an older or newer one to that version, so after an update of Slop Factory you need a new program and a new copy.
 - **A server that an agent started,** such as `npm run dev`, ends when that agent has been idle for two minutes, unless the agent told that it is still running. The original looks for open ports first.

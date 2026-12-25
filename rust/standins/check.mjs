@@ -178,6 +178,16 @@ const heard = (test) =>
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter(test);
+/** What Codex was given of the past, for each time. */
+const injected = (thread) => {
+  const known = thread.rows("provider_threads").map((one) => one.nativeThreadRef?.nativeId);
+  return heard(
+    ({ kind, value }) =>
+      kind === "in" &&
+      value.method === "thread/inject_items" &&
+      known.includes(value.params.threadId),
+  ).map(({ value }) => value.params.items.map((item) => item.content[0].text).join("\n"));
+};
 /** A project with a repository of one commit. */
 async function project(name) {
   const folder = NodePath.join(work, name);
@@ -533,8 +543,10 @@ const checks = {
       runs.map((run) => run.status),
       ["completed", "rolled_back", "completed"],
     );
-    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which number/);
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /tools/);
+    // Claude reads it before the message, Codex takes it into its own record.
+    const told = `${injected(thread).at(-1) ?? ""}\n${thread.answers().at(-1)}`;
+    NodeAssert.match(told, /the number is 41[^]*which number/);
+    NodeAssert.doesNotMatch(told, /use tools/);
     await until("the new snapshot", () =>
       thread
         .rows("checkpoints")
@@ -646,6 +658,53 @@ const checks = {
     await refused(run("create_pr"), /cannot make pull requests yet/);
     await refused(run("push", { expectedBranch: "main" }), /no longer checked out/);
   },
+  async anotherAgentKnowsWhatWasDone() {
+    const thread = new Thread("codex");
+    await thread.launch("use tools");
+    await thread.finished(1);
+    const [codex, claude] = [thread.model, new Thread("claudeAgent").model];
+    thread.model = claude;
+    await thread.say("hello claude");
+    await thread.finished(2);
+    // Claude reads it before the message: the talk, the command with its output, and the files.
+    const told = thread.answers().at(-1);
+    NodeAssert.match(told, /Context handoff \(full_thread_summary\)[^]*use tools[^]*Exit code: 0/);
+    NodeAssert.match(told, /File change: [^]*User message:\nhello claude$/);
+    thread.model = codex;
+    await thread.say("back again");
+    await thread.finished(3);
+    // Codex goes on with its own conversation, and only gets what it missed.
+    NodeAssert.equal(thread.answers().at(-1), "You said: back again");
+    NodeAssert.equal(injected(thread).length, 1);
+    NodeAssert.match(injected(thread)[0], /delta_since_target_last_seen[^]*hello claude/);
+    const lines = thread.items("handoff");
+    NodeAssert.deepEqual(
+      lines.map((line) => [line.fromProviderInstanceIds[0], line.toProviderInstanceId]),
+      [
+        ["codex", "claudeAgent"],
+        ["claudeAgent", "codex"],
+      ],
+    );
+    const kept = thread.rows("context_handoffs");
+    NodeAssert.deepEqual(
+      kept.map((one) => [
+        one.coveredRunOrdinals.from,
+        one.coveredRunOrdinals.to,
+        one.delivery.status,
+      ]),
+      [
+        [1, 1, "inline"],
+        [2, 2, "injected"],
+      ],
+    );
+    NodeAssert.deepEqual(
+      thread.runs().map((run) => run.contextHandoffId),
+      [null, kept[0].id, kept[1].id],
+    );
+    await thread.say("and now");
+    await thread.finished(4);
+    NodeAssert.equal(injected(thread).length, 1);
+  },
   async forkOfAForkKeepsItsHistory() {
     const first = new Thread("codex");
     await first.launch("the number is 41");
@@ -668,6 +727,11 @@ const checks = {
     const second = await fork(first);
     await second.say("hello");
     await second.finished(1);
+    NodeAssert.match(injected(second)[0], /the number is 41/);
+    // The thread says in front of the message that it goes on from another one.
+    const [line] = second.items("handoff");
+    NodeAssert.equal(line.title, "Fork context");
+    NodeAssert.ok(line.ordinal < second.items("user_message")[0].ordinal);
     const third = await fork(second);
     await second.command({ type: "thread.delete" });
     await first.command({ type: "thread.delete" });

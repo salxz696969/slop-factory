@@ -12,6 +12,7 @@ mod commands;
 pub mod events;
 mod find;
 mod fork;
+mod handoff;
 mod idle;
 mod ids;
 mod launch;

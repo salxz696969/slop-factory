@@ -758,17 +758,20 @@ fn take_next(
         }
         conversation = Some(chosen);
     }
+    let told = super::handoff::announce(tx, &mut run, &now)?;
     if let Some(mut conversation) = conversation {
         merge(
             &mut conversation,
             &json!({ "status": "not_loaded", "lastRunOrdinal": run["ordinal"], "updatedAt": now }),
         );
+        super::handoff::note(&mut conversation, &run);
         events.push(Event::new(
             "provider-thread.updated",
             conversation,
             json!({ "providerInstanceId": instance }),
         ));
     }
+    events.extend(told);
     if let Some(message) = message {
         events.push(Event::new(
             "turn-item.updated",

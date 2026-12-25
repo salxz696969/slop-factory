@@ -1498,9 +1498,20 @@ impl Deciding<'_> {
         if let Some(target) = parked {
             events[0].payload["steerWhenReadyRunId"] = target;
         }
+        let told = if waits {
+            Vec::new()
+        } else {
+            super::handoff::announce(self.tx, &mut events[0].payload, &self.now)?
+        };
         let run = events[0].payload.clone();
         let meta = events[0].meta.clone();
+        if let Some(event) = self.events.iter_mut().rfind(|event| {
+            event.kind == "provider-thread.updated" && event.payload["id"] == conversation.as_str()
+        }) {
+            super::handoff::note(&mut event.payload, &run);
+        }
         self.events.append(&mut events);
+        self.events.extend(told);
         merge(
             &mut message,
             &json!({ "runId": run_id, "nodeId": format!("node:run:{name}") }),

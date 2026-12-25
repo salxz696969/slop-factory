@@ -26,6 +26,9 @@ fn held<T>(lock: &Lock<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|held| held.into_inner())
 }
 
+/// The answer to a question that this Codex is too old for.
+const UNKNOWN_METHOD: &str = "Codex does not know this method.";
+
 /// The programs that run, by account.
 #[derive(Default)]
 pub struct Programs {
@@ -166,6 +169,8 @@ impl Shared {
             if let Some(waiting) = held(&self.answers).remove(&id) {
                 let _ = waiting.send(if message["error"].is_null() {
                     Ok(message["result"].clone())
+                } else if message["error"]["code"] == -32601 {
+                    Err(UNKNOWN_METHOD.to_owned())
                 } else {
                     Err(message["error"]["message"]
                         .as_str()
@@ -426,17 +431,30 @@ impl Conversation {
             text(&plan.thread, "projectId").to_owned(),
             plan.turn.cwd.clone(),
         );
-        let (earlier, computer) = app
+        let (before, computer) = app
             .db
             .read(move |tx| {
-                let earlier = prompt::earlier(tx, &whole, &native)?;
+                let before = prompt::earlier(tx, &whole, &native)?;
                 Ok((
-                    earlier,
+                    before,
                     prompt::whole_computer(tx, &scratch, &project, &cwd)?,
                 ))
             })
             .await?;
-        message.text = earlier + &message.text;
+        // Codex takes it into its own record, so that the message stays as it was written.
+        let mut delivery = "injected";
+        if !before.earlier.is_empty() {
+            let history = json!({ "threadId": self.native, "items": before.earlier.items() });
+            if let Err(error) = self.shared.ask("thread/inject_items", &history).await {
+                // An older Codex does not know this. After another mistake it may have it already.
+                if error.to_string() != UNKNOWN_METHOD {
+                    return Err(error);
+                }
+                delivery = "inline";
+                message.text = before.earlier.before(&message.text);
+            }
+        }
+        message.text = before.note + &message.text;
         let mode = text(&plan.thread, "runtimeMode");
         let (model, effort) = (&plan.run["modelSelection"]["model"], effort(plan));
         let mut params = permissions(mode)?;
@@ -478,7 +496,9 @@ impl Conversation {
                 state.allowed.clear();
                 mode.clone_into(&mut state.allowed_in);
             }
-            let events = runs::running(plan, &self.native, record, &json!({}));
+            let mut events = runs::running(plan, &self.native, record, &json!({}));
+            let meta = plan.turn.run_meta();
+            events.extend(before.earlier.delivered(&self.native, delivery, &meta));
             runs::store_running(app, plan, &self.native, events).await?;
             state.turn = Some(Active {
                 turn: plan.turn.clone(),
