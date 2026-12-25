@@ -9,7 +9,7 @@ use eframe::egui::{
     text::{LayoutJob, TextFormat},
     vec2,
 };
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
 use std::sync::Arc;
 
 /// The space between two blocks.
@@ -210,6 +210,57 @@ fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
+/// The addresses of web pages and mail that stand in a text, by the rules of GitHub, and where they lead.
+fn addresses(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    for word in text.split(char::is_whitespace) {
+        let start = from;
+        from += word.len() + text[start + word.len()..].chars().next().map_or(0, char::len_utf8);
+        let lower = word.to_ascii_lowercase();
+        let place = ["https://", "http://", "www."].iter().filter_map(|begin| lower.find(begin)).min();
+        if let Some(place) = place {
+            let before = word[..place].chars().next_back();
+            let is_short = lower[place..].starts_with("www.");
+            let fits = match before {
+                None | Some('*' | '_' | '~' | '(') => true,
+                Some(sign) => !is_short && !sign.is_ascii_alphanumeric(),
+            };
+            let address = web_address(&word[place..]);
+            let host = address.split_once("://").map_or(address, |(_, rest)| rest);
+            let host = host.split(['/', '?', '#', ':']).next().unwrap_or_default();
+            if fits && host.starts_with(char::is_alphanumeric) && (!is_short || host.len() > "www.".len()) {
+                let whole = if is_short { "http://" } else { "" };
+                found.push((start + place..start + place + address.len(), format!("{whole}{address}")));
+            }
+        } else if let Some(at) = word.find('@') {
+            let name = |sign: char| sign.is_ascii_alphanumeric() || "._+-".contains(sign);
+            let first = word[..at].char_indices().rev().take_while(|(_, sign)| name(*sign)).last();
+            let host = |sign: char| sign.is_ascii_alphanumeric() || "-_.".contains(sign);
+            let end = word[at + 1..].find(|sign| !host(sign)).map_or(word.len(), |end| at + 1 + end);
+            let mail = word[..end].trim_end_matches('.');
+            let is_whole = mail.len() > at && mail[at + 1..].contains('.') && !mail.ends_with(['-', '_']);
+            if let Some((first, _)) = first.filter(|_| is_whole) {
+                found.push((start + first..start + mail.len(), format!("mailto:{}", &mail[first..])));
+            }
+        }
+    }
+    found
+}
+
+/// A web address without the signs of the sentence after it.
+fn web_address(word: &str) -> &str {
+    let mut address = word.split('<').next().unwrap_or_default();
+    let mut unopened = address.matches(')').count().saturating_sub(address.matches('(').count());
+    loop {
+        address = address.trim_end_matches(['?', '!', '.', ',', ':', ';', '*', '_', '~', '"', '\'']);
+        match address.strip_suffix(')') {
+            Some(inner) if unopened > 0 => (address, unopened) = (inner, unopened - 1),
+            _ => return address,
+        }
+    }
+}
+
 fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
@@ -306,6 +357,23 @@ impl Words {
         self.add(text, format);
     }
 
+    /// Text in which written addresses are links.
+    fn push_linked(&mut self, text: &str, look: Inline) {
+        let mut rest = 0;
+        let found = if look.link || look.named.is_some() { Vec::new() } else { addresses(text) };
+        for (range, address) in found {
+            self.push(&text[rest..range.start], look);
+            rest = range.end;
+            let start = self.letters;
+            if is_web(&address) {
+                self.icon(icons::GLOBE, LINK_TEXT);
+            }
+            self.push(&text[range], Inline { link: true, ..look });
+            self.links.push((start..self.letters, address));
+        }
+        self.push(&text[rest..], look);
+    }
+
     fn code(&mut self, text: &str, look: Inline) {
         let mut format = Type { size: 11.9, ..self.base }.mono().format();
         if look.link {
@@ -323,12 +391,15 @@ impl Words {
         let mut format = self.base.format();
         format.color = color;
         format.valign = egui::Align::Center;
-        self.add("\u{2009}", format.clone());
+        // No line ends beside the icon, so that it stays with its words.
+        let mut space = format.clone();
+        space.font_id.size *= 0.55;
+        self.add("\u{a0}", space.clone());
         self.add(
             &icon.0.to_string(),
-            TextFormat { font_id: FontId::new(14.0, FontFamily::Name("icons".into())), ..format.clone() },
+            TextFormat { font_id: FontId::new(14.0, FontFamily::Name("icons".into())), ..format },
         );
-        self.add("\u{2009}", format);
+        self.add("\u{a0}", space);
     }
 }
 
@@ -338,7 +409,7 @@ impl<'a> Builder<'a> {
     }
 
     fn block(mut self, source: &str) -> Block {
-        let events: Vec<_> = Parser::new_ext(source, options()).collect();
+        let events: Vec<_> = TextMergeStream::new(Parser::new_ext(source, options())).collect();
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
         self.flow(&mut events, 0.0, true);
@@ -457,9 +528,9 @@ impl<'a> Builder<'a> {
             match event {
                 // Around a tag that is not shown there can be a space on both sides.
                 Event::Text(text) if !self.keep_tags && words.job.text.ends_with(' ') => {
-                    words.push(text.trim_start_matches(' '), look);
+                    words.push_linked(text.trim_start_matches(' '), look);
                 }
-                Event::Text(text) => words.push(&text, look),
+                Event::Text(text) => words.push_linked(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) if self.keep_tags => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => {
@@ -710,6 +781,34 @@ fn ends_block(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_addresses_are_links() {
+        let found =
+            |text: &str| addresses(text).into_iter().map(|(range, _)| text[range].to_owned()).collect::<Vec<_>>();
+        for (text, links) in [
+            (
+                "see https://a.dev/x_y, or (www.a.org/b) and me@a.com.",
+                vec!["https://a.dev/x_y", "www.a.org/b", "me@a.com"],
+            ),
+            (
+                "http://localhost:5733 and https://a.dev/w_(b)) \u{1f600}https://b.dev",
+                vec!["http://localhost:5733", "https://a.dev/w_(b)", "https://b.dev"],
+            ),
+            ("www. www https:// http://. a@b @x.y xwww.a.b ahttps://a.b me@a. www.\u{e9}", vec!["www.\u{e9}"]),
+        ] {
+            assert_eq!(found(text), links, "{text}");
+        }
+        assert_eq!(addresses("WWW.a.b")[0].1, "http://WWW.a.b");
+        let words = |links: &str| match &laid_out(links).blocks[0].parts[0] {
+            Part::Text { links, .. } => links.iter().map(|(_, address)| address.clone()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!(
+            words("**https://a.dev/a_b&c=1.** `www.a.b` [www.x.y](https://b.dev)"),
+            ["https://a.dev/a_b&c=1", "https://b.dev"]
+        );
+    }
 
     #[test]
     fn a_block_of_code_names_its_file() {

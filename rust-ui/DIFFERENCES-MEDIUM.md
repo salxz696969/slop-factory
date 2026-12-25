@@ -16,3 +16,11 @@ seen in both apps side by side before and after, unless it says something else.
 - **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
   Another key ends the claim on Ctrl+Z, which then undoes typing again.
 - **M8. Renaming breaks the list. State:** done.
+- **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
+- **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
+  with a draft has a cross that throws the draft away, with Ctrl+Z to undo.
+
+Also seen in the list on the left, and done:
+
+- "Settle" and "Unsettle" at the right of a row under the mouse are gone, because today's app has them no longer.
+- After half a second the card beside a row shows its project, computer, branch and model.

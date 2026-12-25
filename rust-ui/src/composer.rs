@@ -136,7 +136,7 @@ impl App {
         models.iter().find(|model| model["slug"] == choice.model.as_str())
     }
 
-    fn model_name(&self, choice: &ModelSelection) -> String {
+    pub fn model_name(&self, choice: &ModelSelection) -> String {
         let known = self.model_entry(choice).and_then(|model| model["name"].as_str());
         known.unwrap_or(&choice.model).to_owned()
     }
@@ -995,7 +995,7 @@ impl App {
         if response.hovered() || open {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
-        self.provider_mark(ui, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id, false);
+        self.provider_mark(&painter, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id, false);
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
@@ -1011,10 +1011,10 @@ impl App {
         rect.left() - 10.0 + 9.9
     }
 
-    fn provider_mark(&self, ui: &Ui, center: egui::Pos2, size: f32, instance: &str, dim: bool) {
+    pub fn provider_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str, dim: bool) {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
-        icon.brand_or_icon(ui.painter(), center, size, if dim { tint(color, 0.6) } else { color });
+        icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
     }
 
     fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: &str) {
@@ -1076,7 +1076,7 @@ impl App {
             if response.hovered() {
                 theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
             }
-            self.provider_mark(ui, center, 20.0, instance, false);
+            self.provider_mark(&painter, center, 20.0, instance, false);
             if *instance == shown {
                 let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
                 theme::fill(&painter, bar, 2.0, PRIMARY);
@@ -1132,7 +1132,7 @@ impl App {
                 if response.hovered() {
                     theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
                 }
-                self.provider_mark(ui, row.min + vec2(16.0, 16.0), 16.0, &instance, false);
+                self.provider_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance, false);
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
                 let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
                 if instance == choice.instance_id && slug == choice.model {

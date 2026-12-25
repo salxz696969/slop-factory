@@ -295,7 +295,7 @@ impl App {
                 None => return false,
             },
             "thread.settle" => self.settle_open(),
-            "thread.undo" => return self.undo_settled(),
+            "thread.undo" => return self.undo_last(),
             "thread.pin" => self.toggle_pin(),
             "thread.copyReference" => match self.open.clone() {
                 Some(thread) => {
