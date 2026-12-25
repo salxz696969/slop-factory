@@ -1258,6 +1258,19 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
     Ok(())
 }
 
+/// Draws a page smaller than it takes itself to be, which its zoom would tell the person about. The
+/// app also says when the window comes to another screen.
+unsafe fn scale(controller: &ICoreWebView2Controller, scale: f64) -> Result<()> {
+    if !(0.05..=10.0).contains(&scale) {
+        return Ok(());
+    }
+    unsafe {
+        let controller = controller.cast::<ICoreWebView2Controller3>()?;
+        controller.SetShouldDetectMonitorScaleChanges(false)?;
+        controller.SetRasterizationScale(scale)
+    }
+}
+
 /// Puts a page where the app wants it.
 fn arrange(key: &Key) -> Result<()> {
     let Some((frame, live, place)) = with(key, |page| {
@@ -1276,11 +1289,13 @@ fn arrange(key: &Key) -> Result<()> {
         if let Some(live) = &live {
             // Hidden tabs stop drawing. A covered one goes on, so that it is back at once.
             live.controller.SetIsVisible(place.shown)?;
+            blame("the scale of a page", scale(&live.controller, place.scale));
+            let (left, top) = (place.page.x - place.area.x, place.page.y - place.area.y);
             live.controller.SetBounds(RECT {
-                left: 0,
-                top: 0,
-                right: width,
-                bottom: height,
+                left,
+                top,
+                right: left + place.page.width.max(1),
+                bottom: top + place.page.height.max(1),
             })?;
         }
         let shape = if place.holes.is_empty() {

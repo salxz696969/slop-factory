@@ -3,7 +3,7 @@ import { type CSSProperties, useEffect, useEffectEvent, useLayoutEffect, useRef 
 import { observeResize } from "~/lib/observeResize";
 
 import { withDesktopTab } from "./desktopTabLifetime";
-import { createPagePlacer, type PagePlacer } from "./pagePlacer";
+import { createPagePlacer, onScreenScale, type PagePlacer } from "./pagePlacer";
 import { watchPageCovers } from "./pageCovers";
 import { pageTookFocus } from "./tauriFocus";
 import { onPageFocus, openPage, setPageProfile } from "./tauriPages";
@@ -13,17 +13,19 @@ interface Props {
   readonly initialUrl: string;
   readonly profile: string;
   readonly active: boolean;
+  /** How wide the page takes itself to be, or null when it is as wide as the panel. */
+  readonly width: number | null;
   readonly className: string;
   readonly style: CSSProperties;
 }
 
 /** Where a real page of the Tauri version belongs, and the picture that stands in for it. */
 export function TauriPage(props: Props) {
-  const { runtimeTabId, initialUrl, profile, active, className, style } = props;
+  const { runtimeTabId, initialUrl, profile, active, width, className, style } = props;
   const boxRef = useRef<HTMLDivElement | null>(null);
   const pictureRef = useRef<HTMLImageElement | null>(null);
   const placerRef = useRef<PagePlacer | null>(null);
-  const update = useEffectEvent(() => placerRef.current?.update(active));
+  const update = useEffectEvent(() => placerRef.current?.update(active, width));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ties the real page to the element it covers, for as long as that element is there
   useLayoutEffect(() => {
@@ -52,7 +54,7 @@ export function TauriPage(props: Props) {
     const box = boxRef.current;
     if (!active || !box) return;
     const moved = () => update();
-    const stops = [observeResize([box], moved), watchPageCovers(moved)];
+    const stops = [observeResize([box], moved), watchPageCovers(moved), onScreenScale(moved)];
     window.addEventListener("resize", moved);
     window.addEventListener("scroll", moved, true);
     return () => {

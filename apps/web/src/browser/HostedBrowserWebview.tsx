@@ -439,6 +439,7 @@ export function HostedBrowserWebview(props: {
               initialUrl={initialSrc}
               profile={config.partition}
               active={active}
+              width={layout.fillsPanel ? null : layout.viewportWidth / layout.viewportScale}
               className={cn(
                 "absolute top-0 left-0 flex overflow-hidden bg-background",
                 active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",

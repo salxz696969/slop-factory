@@ -16,7 +16,12 @@ pub struct Box {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Place {
+    /// The part of the page that shows.
     pub area: Box,
+    /// The whole page.
+    pub page: Box,
+    /// Pixels of the screen for one of the page, without its zoom.
+    pub scale: f64,
     /// Whether the tab is the one that shows.
     pub shown: bool,
     /// A picture stands in for the page. It keeps running, so that it is back at once.
@@ -175,10 +180,10 @@ mod tests {
 
     #[test]
     fn the_app_and_the_shell_write_the_same() {
-        let place = r#"{"do":"place","place":{"area":{"x":1,"y":2,"width":3,"height":4},"shown":true,"covered":false,"holes":[{"x":1,"y":1,"width":2,"height":2,"radius":8}]}}"#;
+        let place = r#"{"do":"place","place":{"area":{"x":1,"y":2,"width":3,"height":4},"page":{"x":0,"y":2,"width":4,"height":4},"scale":0.5,"shown":true,"covered":false,"holes":[{"x":1,"y":1,"width":2,"height":2,"radius":8}]}}"#;
         assert!(matches!(
             serde_json::from_str(place).unwrap(),
-            Action::Place { place } if place.shown && place.area.height == 4 && place.holes[0].radius == 8
+            Action::Place { place } if place.shown && place.area.height == 4 && place.page.width == 4 && place.scale == 0.5 && place.holes[0].radius == 8
         ));
         assert!(matches!(
             serde_json::from_str(r#"{"do":"hardReload"}"#).unwrap(),

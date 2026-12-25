@@ -7,8 +7,11 @@ import { type PageHole, pageOverlay, pagePicture, type PagePlace, placePage } fr
 const PICTURE_WAIT_MS = 400;
 
 export interface PagePlacer {
-  /** Sends the place of the page when it is not where the page is. */
-  readonly update: (active: boolean) => void;
+  /**
+   * Sends the place of the page when it is not where the page is. `width` is how wide the page of a
+   * device preview takes itself to be, however small it is drawn; null for one that fills the panel.
+   */
+  readonly update: (active: boolean, width: number | null) => void;
   /** Forgets what was sent, for a page that was just made. */
   readonly again: () => void;
 }
@@ -24,6 +27,47 @@ export function toScreen(rect: BrowserSurfaceRect): BrowserSurfaceRect {
     width: Math.round((rect.x + rect.width) * scale) - x,
     height: Math.round((rect.y + rect.height) * scale) - y,
   };
+}
+
+function overlap(one: BrowserSurfaceRect, other: BrowserSurfaceRect): BrowserSurfaceRect {
+  const x = Math.max(one.x, other.x);
+  const y = Math.max(one.y, other.y);
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(one.x + one.width, other.x + other.width) - x),
+    height: Math.max(0, Math.min(one.y + one.height, other.y + other.height) - y),
+  };
+}
+
+/** Which part of a page shows in its panel, and how many pixels of the screen one of its own has. */
+export function pageArea(
+  page: BrowserSurfaceRect,
+  panel: BrowserSurfaceRect,
+  width: number | null,
+): Pick<PagePlace, "area" | "page" | "scale"> {
+  const whole = toScreen(page);
+  return {
+    area: overlap(whole, toScreen(panel)),
+    page: whole,
+    // From the rounded width, so that a page of 1280 pixels never takes itself for one of 1279.
+    scale: width === null ? window.devicePixelRatio : whole.width / width,
+  };
+}
+
+/** Calls back when the window comes to a screen with another scaling. */
+export function onScreenScale(changed: () => void): () => void {
+  let query: MediaQueryList;
+  const follow = () => {
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    query.addEventListener("change", again, { once: true });
+  };
+  const again = () => {
+    follow();
+    changed();
+  };
+  follow();
+  return () => query.removeEventListener("change", again);
 }
 
 const toHole = (cover: PageCover): PageHole => ({
@@ -43,6 +87,7 @@ export function createPagePlacer(
   picture: HTMLImageElement,
 ): PagePlacer {
   let isActive = false;
+  let ownWidth: number | null = null;
   let sent = "";
   let standIn: "none" | "coming" | "there" = "none";
 
@@ -87,15 +132,18 @@ export function createPagePlacer(
   };
 
   function place(): void {
-    const { x, y, width, height } = box.getBoundingClientRect();
-    const area = { x, y, width, height };
-    const covers = isActive ? pageCovers(area) : [];
+    const rect = box.getBoundingClientRect();
+    // The page is not in this document, so nothing of it cuts off what is outside the panel.
+    const panel = box.closest("[data-preview-viewport]")?.getBoundingClientRect() ?? rect;
+    const where = pageArea(rect, panel, ownWidth);
+    const shown = isActive && where.area.width > 0 && where.area.height > 0;
+    const covers = shown ? pageCovers(overlap(rect, panel)) : [];
     const holes = pageOverlay() === "holes";
     const stays = covers.every((item) => item.passing || (holes && !item.veil));
     const covered = !stays && standIn === "there";
     const done = send({
-      area: toScreen(area),
-      shown: isActive,
+      ...where,
+      shown,
       covered,
       holes: covered
         ? []
@@ -107,8 +155,9 @@ export function createPagePlacer(
   }
 
   return {
-    update: (active) => {
+    update: (active, width) => {
       isActive = active;
+      ownWidth = width;
       place();
     },
     again: () => {

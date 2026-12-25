@@ -55,7 +55,12 @@ export interface PageHole extends BrowserSurfaceRect {
 }
 
 export interface PagePlace {
+  /** The part of the page that shows. */
   readonly area: BrowserSurfaceRect;
+  /** The whole page. */
+  readonly page: BrowserSurfaceRect;
+  /** Pixels of the screen for one of the page, without its zoom. */
+  readonly scale: number;
   readonly shown: boolean;
   readonly covered: boolean;
   readonly holes: readonly PageHole[];
