@@ -22,6 +22,8 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 9     | Small windows                                      | Done                                        |
 | 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
+**The last changes** (round arrow, pictures in replies, the new list of models, the hand on links, code on its line) are being built and tested now.
+
 ## New shortcuts
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
