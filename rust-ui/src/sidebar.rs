@@ -312,17 +312,18 @@ impl App {
         let head = if bare { panel } else { panel.with_max_y(panel.top() + HEAD) };
         let response = ui.interact(head, ui.scope_id().with(("group", &key)), Sense::click());
         if response.hovered() {
-            // The panel stays around it, as around its rows.
-            theme::fill(&painter, head.shrink(4.0), 8.0, tint(color, 0.18));
+            // As much of the panel is around it as around the rows, on each side.
+            let light = Rect::from_min_size(panel.min + vec2(5.0, 5.0), vec2(229.0, HEAD - 6.0));
+            theme::fill(&painter, light, 7.0, tint(color, 0.18));
         }
         theme::outline(&painter, panel, 12.0, tint(color, line));
         crate::keyboard::ring(&painter, &response, 12.0);
-        icon.at(&painter, panel.min + vec2(15.0, 12.0), 14.0, color);
+        icon.at(&painter, panel.min + vec2(15.0, 13.0), 14.0, color);
         let weight = if selected { 600.0 } else { 500.0 };
-        let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 9.0), group.name());
+        let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 10.0), group.name());
         let count = part.threads.len().to_string();
-        xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 11.0), &count);
-        motion::chevron(&painter, panel.min + vec2(218.0, 19.0), 14.0, MUTED, part.open);
+        xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 12.0), &count);
+        motion::chevron(&painter, panel.min + vec2(218.0, 20.0), 14.0, MUTED, part.open);
         let (enabled, open_now) = (ui.is_enabled(), !part.closed);
         response.widget_info(|| {
             let state = if open_now { "open" } else { "closed" };
