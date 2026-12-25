@@ -115,6 +115,8 @@ pub struct Stored {
     pub split_changes: bool,
     /// Long lines of changes go on beyond the edge instead of in the next row.
     pub long_lines: bool,
+    /// Markdown files open as pages instead of their text.
+    pub markdown_pages: bool,
     /// The same for files.
     pub long_file_lines: bool,
     /// The tree beside an open file is hidden.
@@ -180,6 +182,7 @@ impl Stored {
             chat_width: self.chat_width,
             split_changes: self.split_changes,
             long_lines: self.long_lines,
+            markdown_pages: self.markdown_pages,
             long_file_lines: self.long_file_lines,
             tree_hidden: self.tree_hidden,
             tree_width: self.tree_width,

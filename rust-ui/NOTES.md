@@ -68,6 +68,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads            |
 | `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                        |
 | `replies.rs`       | Answering one reply, going back to an earlier message                         |
+| `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed  |
 | `chips.rs`         | Files and threads in the message box as chips                                 |
 | `search.rs`        | Search in the thread list, and messages in Ctrl+K                             |
 | `title_menu.rs`    | Menus of the title and of a project tab                                       |

@@ -387,6 +387,7 @@ impl App {
         let id = self.message_box();
         let mut sends = None;
         if ui.memory(|memory| memory.has_focus(id)) {
+            crate::rich::keys(ui, id, text);
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
             sends = ui.input_mut(take_enter).filter(|_| !self.holds_enter());
         }
@@ -394,13 +395,17 @@ impl App {
             crate::chips::delete_key(ui, id, text);
         }
         let before = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
-        let mut layouter =
-            |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| crate::chips::lay_out(ui, text.as_str(), width);
+        let caret = before.map(|range| range.primary.index.0).filter(|_| ui.memory(|memory| memory.has_focus(id)));
+        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+            crate::rich::lay_out(ui, id, text.as_str(), width, caret).galley.clone()
+        };
         // Escape stops a reply or closes a list, and the writing goes on.
         let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let output = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).show(&mut inside, |ui| {
-            egui::TextEdit::multiline(text)
+            // The boxes behind code are known once the text has its place.
+            let behind = ui.painter().add(egui::Shape::Noop);
+            let output = egui::TextEdit::multiline(text)
                 .id(id)
                 .event_filter(keys)
                 .frame(egui::Frame::NONE)
@@ -408,12 +413,21 @@ impl App {
                 .desired_width(f32::INFINITY)
                 .desired_rows(2)
                 .layouter(&mut layouter)
-                .show(ui)
+                .show(ui);
+            if let Some(laid) = crate::rich::laid(ui, id) {
+                ui.painter().set(behind, laid.extras(ui, output.galley_pos));
+                laid.icons(ui, output.galley_pos);
+            }
+            output
         });
         self.composer.height = output.inner.galley.size().y;
         self.composer.last.clone_from(text);
         crate::chips::step_over(ui, id, text, before.map_or(0, |range| range.primary.index.0));
         let cursor = output.inner.cursor_range.map(|range| range.primary.index.0);
+        if cursor != caret && output.inner.response.response.has_focus() {
+            // The signs around the words where the cursor is now get shown.
+            ui.ctx().request_repaint();
+        }
         match cursor.filter(|_| output.inner.response.response.has_focus()) {
             Some(cursor) => self.find_word(text, cursor),
             None if text.is_empty() => self.find_word("", 0),

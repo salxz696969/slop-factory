@@ -50,6 +50,7 @@ mod pictures;
 mod project_icons;
 mod replies;
 mod review;
+mod rich;
 mod safe;
 mod search;
 mod shell_block;
