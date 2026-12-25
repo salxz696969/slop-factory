@@ -280,6 +280,65 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async claudeGoesBackInItsOwnConversation() {
+    const { projectId } = await project("same-conversation");
+    const thread = new Thread("claudeAgent", "full-access", projectId);
+    await thread.launch("the number is 41");
+    await thread.finished(1);
+    await thread.say("the secret is 99");
+    await thread.finished(2);
+    const [, first] = await points(thread, 3);
+    const back = () => thread.command({ ...first, commandId: uuid(), restoreFiles: false });
+    const native = () => thread.rows("provider_threads")[0].nativeThreadRef?.nativeId;
+    const known = native();
+    await back();
+    await until("the way back", () => thread.runs()[1].status === "rolled_back");
+    const head = () => thread.rows("provider_threads")[0].nativeConversationHeadRef;
+    NodeAssert.equal(head().nativeId, thread.rows("provider_turns")[0].nativeTurnRef.nativeId);
+    await thread.say("recall");
+    await thread.finished(3);
+    NodeAssert.equal(thread.answers().at(-1), "I know: the number is 41");
+    NodeAssert.deepEqual([native(), head()], [known, null]);
+    // Another program goes on from the end, and does not know what was taken back either.
+    await thread.command({ type: "thread.runtime-mode.set", runtimeMode: "approval-required" });
+    await thread.say("recall");
+    await thread.finished(4);
+    NodeAssert.match(thread.answers().at(-1), /^I know: the number is 41 \| recall/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+    // Claude does not have that message any more, so a new conversation is told what was said.
+    await back();
+    await until("the way back", () => thread.runs()[3].status === "rolled_back");
+    const projects = NodePath.join(work, "claude-home", "projects");
+    const [file] = NodeFS.readdirSync(projects, { recursive: true }).filter((it) =>
+      it.endsWith(`${known}.jsonl`),
+    );
+    const lines = NodeFS.readFileSync(NodePath.join(projects, file), "utf8").split("\n");
+    const kept = lines.filter((line) => !line.includes(`"uuid":"${head().nativeId}"`));
+    NodeAssert.equal(kept.length, lines.length - 1);
+    NodeFS.writeFileSync(NodePath.join(projects, file), kept.join("\n"));
+    await thread.say("which number");
+    await thread.finished(5);
+    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which number/);
+    NodeAssert.notEqual(native(), known);
+    NodeAssert.equal(thread.rows("provider_threads")[0].nativeConversationHeadRef, null);
+    NodeAssert.equal(thread.items("handoff").length + thread.items("system_notice").length, 1);
+  },
+  async codexGoesOnAfterTheResetInItsMessage() {
+    const thread = new Thread("codex");
+    const minute = 60_000;
+    const at = Math.floor((Date.now() + 5000) / minute) * minute;
+    const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    await thread.launch(`reach the limit at ${time.replace("\u202f", " ")}`);
+    const [run] = await thread.finished(1);
+    const [{ failure }] = thread.items("error");
+    const resetAt = new Date(at + minute).toISOString();
+    NodeAssert.deepEqual([failure.class, failure.resetAt], ["usage_limit", resetAt]);
+    const limitRecovery = { runId: run.id, resetAt, autoResume: true };
+    await thread.command({ type: "thread.metadata.update", limitRecovery });
+    await until("the reset", () => thread.runs().length > 1, 80_000);
+    NodeAssert.ok(Date.now() >= at + minute, "it went on too early");
+    NodeAssert.equal((await thread.finished(2))[1].status, "completed");
+  },
   async feedbackGoesOnlyToCodex() {
     const thread = new Thread("codex");
     const send = (of, reason) =>
@@ -663,9 +722,10 @@ const checks = {
       runs.map((run) => run.status),
       ["completed", "rolled_back", "completed"],
     );
-    // Claude reads it before the message, Codex takes it into its own record.
+    // Claude goes on in its own conversation, Codex takes it into its own record.
+    if (driver === "claudeAgent") NodeAssert.equal(thread.answers().at(-1), "You said: which number");
+    else NodeAssert.match(injected(thread).at(-1), /the number is 41/);
     const told = `${injected(thread).at(-1) ?? ""}\n${thread.answers().at(-1)}`;
-    NodeAssert.match(told, /the number is 41[^]*which number/);
     NodeAssert.doesNotMatch(told, /use tools/);
     await until("the new snapshot", () =>
       thread

@@ -269,6 +269,8 @@ sleep for seconds (`MsgWaitForMultipleObjectsEx`), and Wine wakes it at once for
   Ctrl+W, Ctrl+Shift+T, Ctrl+D, Ctrl+P, Ctrl+U, Ctrl+Shift+M, Ctrl+Alt+E, Ctrl+[ and Ctrl+]. Later:
   the person's own keys from `keybindings.json` count (`shortcuts.rs`). Keys in terminals and those with
   Enter stay as they are, and commands without a part in this window do nothing.
+- 25 December: "Edit from here" goes on in the same conversation of Claude (`core/rewind.rs`), and a limit of Codex knows its
+  reset (`limits::Heard::reset`, `limits::reset_in_words`). Both only with stand-ins; try them with the real ones.
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 

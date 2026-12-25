@@ -4,8 +4,11 @@
 use super::runs::text;
 use super::turn::merge;
 use crate::time;
+use jiff::tz::TimeZone;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const SESSION: i64 = 5 * 60;
 const WEEK: i64 = 7 * 24 * 60;
@@ -218,14 +221,19 @@ pub fn codex_windows(limits: &Value) -> Vec<Value> {
     out
 }
 
-/// The answer to `account/rateLimits/read`.
-pub fn of_codex(answer: &Value) -> Value {
+/// The limits of the plan in the answer to `account/rateLimits/read`.
+pub fn of_plan(answer: &Value) -> &Value {
     let named = &answer["rateLimitsByLimitId"]["codex"];
-    let limits = if named.is_null() {
+    if named.is_null() {
         &answer["rateLimits"]
     } else {
         named
-    };
+    }
+}
+
+/// The answer to `account/rateLimits/read`.
+pub fn of_codex(answer: &Value) -> Value {
+    let limits = of_plan(answer);
     let mut out = json!({ "checkedAt": time::now(), "windows": in_order(codex_windows(limits)) });
     let credits = &answer["rateLimitResetCredits"];
     if credits.is_object() {
@@ -288,6 +296,62 @@ impl Heard {
         now.retain(|window| !before.contains(window));
         now
     }
+
+    /// When all limits that are used up now are over. `None` also when one of them does not say it.
+    pub fn reset(&self, now: i64) -> Option<String> {
+        let mut windows = codex_windows(&self.0);
+        if windows.iter().any(|window| window["id"] != "individual") {
+            windows.retain(|window| window["id"] != "individual");
+        }
+        windows.retain(|window| window["usedPercent"].as_f64() >= Some(100.0));
+        let mut last = None;
+        for window in windows {
+            let at = time::millis(window["resetsAt"].as_str()?)?;
+            if at > now {
+                last = last.max(Some(at));
+            }
+        }
+        last.map(time::iso)
+    }
+}
+
+/// The zone in which Codex writes times: its own `TZ`, else the one of this computer.
+pub fn zone(name: Option<&str>) -> TimeZone {
+    let name = name.map(|name| name.strip_prefix(':').unwrap_or(name));
+    name.filter(|name| !name.is_empty())
+        .and_then(|name| TimeZone::get(name).ok())
+        .unwrap_or_else(TimeZone::system)
+}
+
+/// The time that Codex writes into its message: "try again at 3:37 PM." for today, else "try again at
+/// Nov 11th, 2026 3:37 PM.". As `codexMessageResetAt`.
+pub fn reset_in_words(message: &str, now: i64, zone: &TimeZone) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    static FORM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[Tt]ry again at (?:([A-Z][a-z]{2}) ([0-9]{1,2})(?:st|nd|rd|th), ([0-9]{4}) )?([0-9]{1,2}):([0-9]{2}) ([AP]M)\.")
+            .expect("the expression is valid")
+    });
+    let found = FORM.captures(message)?;
+    let number = |place: usize| found.get(place)?.as_str().parse::<i8>().ok();
+    let today = jiff::Timestamp::from_millisecond(now).ok()?;
+    let today = zone.to_datetime(today).date();
+    let day = match found.get(1) {
+        Some(name) => {
+            let month = MONTHS.iter().position(|month| *month == name.as_str())?;
+            let year = found[3].parse().ok()?;
+            jiff::civil::Date::new(year, month as i8 + 1, number(2)?).ok()?
+        }
+        None => today,
+    };
+    let hour = number(4)? % 12 + if &found[6] == "PM" { 12 } else { 0 };
+    let time = jiff::civil::Time::new(hour, number(5)?, 0, 0).ok()?;
+    // An hour that comes twice counts as the later one, so that nothing goes on too early.
+    let reset = zone.to_ambiguous_timestamp(day.to_datetime(time));
+    // Codex leaves out the seconds, so only the next minute is surely after the reset.
+    let at = reset.later().ok()?.as_millisecond() + 60_000;
+    (at > now).then(|| time::iso(at))
 }
 
 // --- What the app shows ---
@@ -369,6 +433,68 @@ mod tests {
         assert_eq!(after["windows"][0]["resetsAt"], "2027-01-15T08:00:00.000Z");
         assert_eq!(after["windows"][0]["usedPercent"], 20.0);
         assert!(changed(&after, after["windows"].as_array().unwrap().clone()).is_none());
+    }
+
+    #[test]
+    fn codex_writes_its_reset_into_the_message() {
+        let zone = |name| zone(Some(name));
+        let said = |time: &str| {
+            format!("You\u{2019}ve hit your usage limit. Upgrade to Pro or try again at {time}.")
+        };
+        let at = |time: &str, now: &str, name| {
+            reset_in_words(&said(time), time::millis(now).unwrap(), &zone(name))
+        };
+        let seen = "2026-12-25T09:41:12.000Z";
+        let bangkok = "Asia/Bangkok";
+        assert_eq!(
+            at("7:07 PM", seen, bangkok).as_deref(),
+            Some("2026-12-25T12:08:00.000Z")
+        );
+        // It is the 26th there already.
+        assert_eq!(
+            at("1:00 AM", "2026-12-25T17:30:00.000Z", bangkok).as_deref(),
+            Some("2026-12-25T18:01:00.000Z")
+        );
+        assert_eq!(
+            at("Jan 2nd, 2027 12:59 AM", seen, bangkok).as_deref(),
+            Some("2027-01-01T18:00:00.000Z")
+        );
+        // 1:30 comes twice on this day, first at 5:30 UTC and then at 6:30.
+        assert_eq!(
+            at("1:30 AM", "2026-11-01T04:30:00.000Z", ":America/New_York").as_deref(),
+            Some("2026-11-01T06:31:00.000Z")
+        );
+        assert_eq!(at("4:00 PM", seen, bangkok), None, "it is over");
+        assert_eq!(at("Jan 32nd, 2027 1:00 AM", seen, bangkok), None);
+        assert_eq!(at("later", seen, bangkok), None);
+    }
+
+    #[test]
+    fn the_last_limit_that_is_used_up_counts() {
+        let second = |used: u32, at: Value| json!({ "usedPercent": used, "resetsAt": at });
+        let reset = |first: Value, next: Value| {
+            let mut heard = Heard::default();
+            heard.take(&json!({ "primary": first, "secondary": next,
+                "individualLimit": { "remainingPercent": 0, "resetsAt": 9000 } }));
+            heard.reset(1_000_000)
+        };
+        let at = |seconds: i64| Some(time::iso(seconds * 1000));
+        assert_eq!(
+            reset(second(100, json!(2000)), second(40, json!(3000))),
+            at(2000)
+        );
+        assert_eq!(
+            reset(second(100, json!(2000)), second(100, json!(3000))),
+            at(3000)
+        );
+        assert_eq!(
+            reset(second(100, json!(2000)), second(100, Value::Null)),
+            None
+        );
+        assert_eq!(
+            reset(second(100, json!(900)), second(40, json!(3000))),
+            None
+        );
     }
 
     #[test]

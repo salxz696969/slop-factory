@@ -20,14 +20,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Medium
 
-#### 4. Going back starts a new conversation for Claude
-
-- **Steps:** "Edit from here" on a message of Claude.
-- **Today:** Claude goes on in the same conversation, up to that point.
-- **Rust:** a new conversation begins, and Claude reads what was said, as after a change of agent.
-- **Where:** `rust/src/core/rewind.rs`. For a fork this is fixed: `core/fork.rs`.
-- **Check:** `19-edit`.
-
 #### 7. `/goal` is missing
 
 - **Steps:** type `/goal` in the message box of a thread with Codex.
@@ -64,6 +56,8 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 25. **What an agent reads when it takes over** is the same text as in the original, without its sentence about `t3_thread_read`. That is a tool of the original with which the agent can read what did not fit, and this server does not have it. Pasted text that was put into a file is not named either (`18-switch-agent`).
 
 ### Fixed since the first list
+
+On `cloud/rust-full`: "Edit from here" lets Claude go on in its own conversation from that point (`claudeGoesBackInItsOwnConversation` in `standins/check.mjs`). When Claude no longer has that message, a new one is told what was said, and the thread says so. What Claude wrote into its own memory in the turns taken back stays, where the original takes that back too. A reached limit of Codex has the time of its reset, from the account or from the words of the message, so "Resume at reset" works (`codexGoesOnAfterTheResetInItsMessage`).
 
 On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since. Signing in and out in Settings, with every way that Claude and Codex offer, a wrong key, a refused code, and stopping halfway (`signin.mjs`, with stand-ins). One thing is quicker in Rust: another account with the same sign-in shows at once that it is signed out too. `/usage-limits`, `/feedback` (Codex sends a report to OpenAI) and `/secret`, with "Attach files or a secret" behind the paper clip; a key from a password manager is not offered. The advice to update Codex or Claude, and the old models of Codex behind "Show more" (`accounts.mjs`). A model makes the name for the branch of a new worktree, with all three ways of naming in the settings, and the thread says so when it fails; only the reason in that message has other words (`branches.mjs`). Finding files by name also finds names that only look a little like it, with the matcher and the points of the original; files with equal points come in another order, the shortest path first (`files.mjs`). The orange triangle when the computer is overloaded or its disk is nearly full (`pressure.mjs`). On Windows both servers only watch the disk; on Linux Rust does not look at limits of a container, and it does not name threads.
 

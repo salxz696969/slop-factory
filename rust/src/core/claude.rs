@@ -63,6 +63,8 @@ struct State {
     /// Set until the program says its first word, while it opens an earlier conversation.
     reopening: Option<Box<Plan>>,
     heard: bool,
+    /// The conversation went back to an earlier message, and nothing was written after that yet.
+    went_back: bool,
     stopping: bool,
     /// Messages sent into the running turn: the id Claude knows, and ours.
     steers: Vec<(String, String)>,
@@ -258,6 +260,8 @@ async fn open(
     let mut identity = Vec::new();
     if resume.is_some() {
         identity.push(format!("--resume={native}"));
+        let until = plan.goes_back_to();
+        identity.extend(until.map(|until| format!("--resume-session-at={until}")));
     } else {
         identity.push(format!("--session-id={native}"));
         if let Some(copy) = &plan.copy {
@@ -305,6 +309,7 @@ async fn open(
         credential: issued.session_id,
         state: Mutex::new(State {
             reopening: (resume.is_some() || plan.copy.is_some()).then(|| Box::new(plan.clone())),
+            went_back: resume.is_some() && plan.goes_back_to().is_some(),
             session: record.clone(),
             ..State::default()
         }),
@@ -493,6 +498,7 @@ impl Session {
             plan.without_copy();
         }
         plan.provider_thread["nativeThreadRef"] = Value::Null;
+        plan.provider_thread["nativeConversationHeadRef"] = Value::Null;
         match Box::pin(open(app, &plan, self.launch.clone(), None)).await {
             Ok(session) => {
                 *agent = Some(super::Agent::Claude(session));
@@ -600,7 +606,8 @@ impl Session {
                 .reopening
                 .as_ref()
                 .is_some_and(|plan| plan.copy.is_some())
-                || message.to_string().contains("No conversation found"))
+                || message.to_string().contains("No conversation found")
+                || message.to_string().contains("No message found"))
         {
             return Ok(());
         }
@@ -625,6 +632,15 @@ impl Session {
         if message["type"] == "rate_limit_event" {
             let account = &self.launch.account.id;
             super::providers::claude_limits(app, account, &message["rate_limit_info"]);
+        }
+        if message["type"] == "assistant"
+            && state.went_back
+            && let Some(active) = &state.turn
+        {
+            // Opened again after a crash, it would else forget this turn.
+            let (thread, conversation) = (&active.turn.thread, &active.turn.provider_thread);
+            super::rewind::went_on(app, thread, conversation).await?;
+            state.went_back = false;
         }
         let speaks = message["type"] == "assistant"
             || (message["type"] == "stream_event" && message["event"]["type"] == "message_start");

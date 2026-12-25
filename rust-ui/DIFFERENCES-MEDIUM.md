@@ -14,7 +14,7 @@ seen in both apps side by side before and after, unless it says something else.
   threads or something is typed on the page for the new thread.
 - **M5. A new thread keeps the access of the last new one. State:** done, by a test. The folder starts over too.
 - **M6. A reached limit and a broken agent look like any other error. State:** done: the bar with Play or Enter to go on,
-  "Resume at reset" when the time is known (that part only by a test and by reading, because the stand-in gives no time),
+  "Resume at reset" when the time is known (seen with the stand-in of Codex, which went on by itself at that minute),
   and the red bar with a cross. The Rust server writes "Continue where you left off." as a message, where the TypeScript
   server notes "Resumed thread".
 - **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
