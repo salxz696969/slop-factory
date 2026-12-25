@@ -1,9 +1,10 @@
-# The last fixes are shared (25 December, 17:35)
+# The last fixes are shared (25 December, 17:36)
 
-For the session that works on `cloud/rust-full`: this commit comes from the laptop session. **Go on, do not stop.** Only the split of the work changed, to be faster.
+These notes come from the laptop session. **Whoever works on one of these branches: go on, do not stop.** Only the split of the work changed.
 
-- You: point 1 (usage limit of Codex) and point 2 ("Edit from here" for Claude), then merging and the Windows build.
-- `cloud/rust-full-small`: point 3, the small differences. Leave it out from now on, but push what you already finished.
-- `cloud/rust-full-goal`: points 4 and 5, `/goal` and "Move to project...". Leave them out.
-- After points 1 and 2: push, run the checks and publish a build on `cloud/rust-full-build`. Then wait for the two branches. Each has a commit that starts with "Ready to merge:" when it is done. Merge them, run the checks and publish again. If one is not there after 45 minutes, publish without it and say so.
+- **`/goal` is dropped.** The owner does not use it. Stop working on it, and do not merge any part of it.
+- `cloud/rust-full`: point 1 (usage limit of Codex) and point 2 ("Edit from here" for Claude), then merging and the Windows build. Points 3 to 5 are not yours any more, but push what you already finished.
+- `cloud/rust-full-small`: point 3, the small differences.
+- `cloud/rust-full-goal`: only "Move to project...", and only if it is safe and quick.
+- For `cloud/rust-full` after points 1 and 2: push, run the checks and publish a build on `cloud/rust-full-build`. Then merge `cloud/rust-full-small` when it has a commit that starts with "Ready to merge:", and `cloud/rust-full-goal` only if it is ready by then too. Run the checks and publish again. Do not wait for `cloud/rust-full-goal`.
 - Delete this file with the last merge.
