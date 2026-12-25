@@ -244,6 +244,8 @@ impl App {
         add(icons::CHART_NO_AXES_COLUMN, "Open usage", "usage.open", words, Run::Keys("usage.open"));
         let words = "activity history log time today week ideas";
         add(icons::ACTIVITY, "Open activity and ideas", "", words, Run::Sheet(Sheet::Activity));
+        let words = "upstream release review rewrite rust queue news";
+        add(icons::DOWNLOAD, "Open T3 Code updates", "", words, Run::Sheet(Sheet::Upstream));
         add(icons::LIGHTBULB, "Write down an idea", "", "idea note suggest feature wish", Run::Idea);
         let name = if self.has_tips() { "Turn tips off" } else { "Turn tips on" };
         let words = "tip hint suggest shortcut recommend line above message box show hide";

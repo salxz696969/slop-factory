@@ -40,7 +40,7 @@ The owner wants this app to become all Rust in the end, server and screens, and 
 - **Release with** `gh release create --repo salxz696969/slop-factory`. Without `--repo`, `gh` uses the repo of T3 Code here.
 - **Update only for a reason.** Take something from T3 Code when it keeps the app working (new Claude or Codex versions, Windows), fixes lost data or a security hole, makes something the owner uses clearly faster, or is a feature the owner would use. Leave the rest, above all new interface, settings, providers and mobile clients.
 - **Review each stable release, not the nightly ones.** A weekly cloud task does this and writes `UPSTREAM-REVIEW.md` on the branch `cloud/upstream-review`: what is worth rewriting in Rust, what is not, and why. It changes no code.
-- **The owner decides.** Tell them when that file has a review they have not answered. Rewrite only what they agree to, in the style of the Rust code, and do not merge upstream for it.
+- **The owner decides.** Tell them when that file has a review they have not answered. A click on "Rewrite in Rust" on the page "T3 Code updates" of the app is their yes to rewrite that item. Rewrite only what they agree to, in the style of the Rust code, and do not merge upstream for it.
 
 ## Updating from upstream
 

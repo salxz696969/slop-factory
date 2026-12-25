@@ -153,6 +153,9 @@ impl App {
                 self.open_sheet(sheet);
             }
         }
+        // A release of T3 Code was reviewed. The settings lead to its page.
+        let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
+        ui.painter().circle_filled(pos2(33.0, foot + 15.0), 3.0, tint(theme::PRIMARY, news));
 
         let mut end = area.right() - 9.0;
         if self.pressure_warning(ui, end, foot + 10.0) {

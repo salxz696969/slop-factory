@@ -85,6 +85,7 @@ mod timeline;
 mod tips;
 mod title_menu;
 mod to_box;
+mod upstream;
 mod viewers;
 mod warnings;
 mod windows;

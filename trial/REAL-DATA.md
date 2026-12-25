@@ -90,6 +90,7 @@ Read from the source on 25 December. This is why the copy is changed.
 | Starts Codex and Claude shortly to ask for version, models and limits, and again every 5 minutes for some. No message is sent and nothing of the plan is used | The same                                       |
 | Moves threads to the Archive after a quiet week                                                                                                               | The same, in the copy                          |
 | Deletes pasted keys after a day and uploads that were never sent                                                                                              | The same, in the copy                          |
+| Reads the review of T3 Code updates and their queue from GitHub, and sends choices that wait                                                                  | Reads the same. The folder `upstream` is not copied, so nothing waits|
 
 The Rust server has no scheduled tasks, no going on after a limit, no clean-up of worktrees by age, no automatic pull and no
 workflows. They are turned off in the copy as well, in case the TypeScript server ever opens it.

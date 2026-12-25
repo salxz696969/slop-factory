@@ -17,6 +17,7 @@ pub enum Sheet {
     Settings,
     Usage,
     Activity,
+    Upstream,
 }
 
 impl Sheet {
@@ -25,6 +26,7 @@ impl Sheet {
             Sheet::Settings => "Settings",
             Sheet::Usage => "Usage",
             Sheet::Activity => "Activity",
+            Sheet::Upstream => "T3 Code updates",
         }
     }
 }
@@ -103,6 +105,7 @@ impl App {
         self.order.let_go();
         match sheet {
             Sheet::Activity => self.load_activity(),
+            Sheet::Upstream => self.look_at_upstream(true),
             Sheet::Usage => {
                 self.resets.forget();
                 self.read_limits(false);
@@ -139,6 +142,8 @@ impl App {
                     }
                 }
                 Answer::Tips(outcome) => self.hear_tips(outcome),
+                Answer::Upstream(outcome) => self.hear_upstream(outcome, false),
+                Answer::UpstreamChosen(outcome) => self.hear_upstream(outcome, true),
                 Answer::Link(outcome) => self.hear_link(outcome),
                 Answer::Revoked(outcome) => {
                     if let Err(problem) = outcome {
@@ -186,6 +191,7 @@ impl App {
             let body = rect.with_min_y(rect.top() + 49.0);
             match sheet {
                 Sheet::Settings => self.settings_page(ui, body),
+                Sheet::Upstream => self.upstream_page(ui, body),
                 Sheet::Activity => {
                     pair(ui, cross.left() - 8.0, rect.top() + 9.5, ["Activity", "Ideas"], &mut self.pages.ideas_shown);
                     if self.pages.ideas_shown {

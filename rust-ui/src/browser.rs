@@ -1374,7 +1374,7 @@ mod tests {
     #[test]
     fn one_key_goes_back_to_the_main_chat_from_everywhere() {
         type Open = fn(&mut App);
-        let places: [(&str, Open); 27] = [
+        let places: [(&str, Open); 28] = [
             ("the box itself", |_| {}),
             ("address", |app| assert!(app.page_command("preview.focusUrl"))),
             ("find in a page", |app| assert!(app.page_command("preview.find"))),
@@ -1397,6 +1397,7 @@ mod tests {
             }),
             ("usage", |app| app.open_sheet(crate::pages::Sheet::Usage)),
             ("activity", |app| app.open_sheet(crate::pages::Sheet::Activity)),
+            ("updates", |app| app.open_sheet(crate::pages::Sheet::Upstream)),
             ("picture", |app| app.enlarged = Some(("x".into(), false))),
             ("files", |app| {
                 app.open_view(View::Files);

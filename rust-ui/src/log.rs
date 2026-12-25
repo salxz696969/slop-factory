@@ -25,6 +25,9 @@ pub enum Answer {
     Cleared(Result<Value, String>),
     /// How often commands were used, for the tips.
     Tips(Result<Value, String>),
+    /// What is known of the updates of T3 Code, and the same after a choice.
+    Upstream(Result<Value, String>),
+    UpstreamChosen(Result<Value, String>),
     /// A new pairing link.
     Link(Result<Value, String>),
     /// Rights that were taken back.
@@ -111,7 +114,7 @@ impl App {
     pub fn log_place(&self) -> Map<String, Value> {
         let mut place = Map::new();
         if let Some(page) = &self.sheet {
-            place.insert("page".into(), page.name().to_lowercase().into());
+            place.insert("page".into(), page.name().to_lowercase().replace(' ', "-").into());
             return place;
         }
         if let Some(project) = self.project_id() {
