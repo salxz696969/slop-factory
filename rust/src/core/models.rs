@@ -1,20 +1,125 @@
-//! The models of Claude, from the list that the original comes with, and what a choice of model and
-//! options means for its program.
+//! The models of Claude and what the original knows of those of Codex, from the list that it comes
+//! with; what a choice of model and options means for Claude; and which versions of both work here.
 
-use super::accounts::CLAUDE;
+use super::accounts::{CLAUDE, CODEX};
+use crate::config::VERSION;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The list of the original, so an update of that file updates this server too.
 const MANIFEST: &str = include_str!("../../../apps/server/src/provider/model-manifest.json");
 
-pub fn manifest() -> &'static Value {
+fn everything() -> &'static Value {
     static PARSED: OnceLock<Value> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        serde_json::from_str::<Value>(MANIFEST)
-            .map(|mut all| all["providers"][CLAUDE].take())
-            .unwrap_or_default()
+    PARSED.get_or_init(|| serde_json::from_str(MANIFEST).unwrap_or_default())
+}
+
+pub fn manifest() -> &'static Value {
+    &everything()["providers"][CLAUDE]
+}
+
+/// Which models of Codex are old, which one is the usual one, and which need a newer Codex.
+pub fn sort_codex(models: &mut [Value], version: Option<&str>) -> Vec<Value> {
+    // Amazon's name for the same model.
+    let family = |slug: &str| slug.strip_prefix("openai.").unwrap_or(slug).to_owned();
+    let slug = |model: &Value| model["slug"].as_str().map(family).unwrap_or_default();
+    let list = &everything()["providers"][CODEX];
+    let entries = list["models"].as_array().map_or(&[][..], Vec::as_slice);
+    for model in &mut *models {
+        let entry = entries.iter().find(|entry| slug(entry) == slug(model));
+        if entry.is_some_and(|entry| entry["status"] == "legacy") {
+            model["isLegacy"] = true.into();
+        }
+    }
+    let usual = &list["defaults"]["chat"];
+    let usual = usual.as_str().unwrap_or_default();
+    if models.iter().any(|model| slug(model) == usual) {
+        for model in &mut *models {
+            if slug(model) == usual {
+                model["isDefault"] = true.into();
+            } else if let Some(model) = model.as_object_mut() {
+                model.shift_remove("isDefault");
+            }
+        }
+    }
+    let newer = entries.iter().filter(|entry| {
+        let need = entry["adapter"]["codex"]["minVersion"].as_str();
+        entry["status"] == "current"
+            && !new_enough(version, need)
+            && !models.iter().any(|model| slug(model) == slug(entry))
+    });
+    newer
+        .map(|entry| json!({ "slug": entry["slug"], "name": entry["name"], "minVersion": entry["adapter"]["codex"]["minVersion"] }))
+        .collect()
+}
+
+/// Whether a version like `1.2.3` is in a range like `>=1.2.0 <2 || =1.0.5`.
+fn is_in(version: &str, range: &str) -> bool {
+    let numbers = |version: &str| {
+        let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0));
+        [(); 3].map(|()| parts.next().unwrap_or(0_u32))
+    };
+    let have = numbers(version);
+    range.split("||").any(|group| {
+        group.split_whitespace().all(|rule| {
+            let at = rule.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+            let (sign, need) = (&rule[..at], numbers(&rule[at..]));
+            match sign {
+                ">=" => have >= need,
+                ">" => have > need,
+                "<=" => have <= need,
+                "<" => have < need,
+                _ => have == need,
+            }
+        })
     })
+}
+
+/// What the original says about working with this version of an agent. As
+/// `resolveProviderCompatibility`.
+pub fn compatibility(driver: &str, version: Option<&str>) -> Option<Value> {
+    let policy = everything()["compatibility"]
+        .as_array()?
+        .iter()
+        .find(|policy| {
+            let range = policy["t3CodeRange"].as_str();
+            policy["driver"] == driver && range.is_some_and(|range| is_in(&VERSION, range))
+        })?;
+    // Builds with a longer name stay unknown.
+    let version = version.filter(|version| {
+        let parts = version.split('.').map(str::parse::<u32>);
+        parts.clone().count() == 3 && parts.into_iter().all(|part| part.is_ok())
+    });
+    let found = version.and_then(|version| {
+        let ranges = policy["ranges"].as_array()?;
+        ranges
+            .iter()
+            .find(|one| is_in(version, one["range"].as_str().unwrap_or_default()))
+    });
+    let status = found.map_or("unknown", |found| {
+        found["status"].as_str().unwrap_or("unknown")
+    });
+    let message = match status {
+        "broken" => {
+            "This provider version is known to be incompatible with this Slop Factory release."
+        }
+        "unsupported" => {
+            "This provider version is outside the supported range for this Slop Factory release."
+        }
+        "graceful" => {
+            "This provider version has limited compatibility with this Slop Factory release."
+        }
+        _ => "",
+    };
+    let (one, range) = (&policy["recommendedVersion"], &policy["recommendedRange"]);
+    let message = match one.as_str().or(range.as_str()) {
+        _ if message.is_empty() => None,
+        Some(better) => Some(format!("{message} Use {better}.")),
+        None => Some(message.to_owned()),
+    };
+    Some(json!({
+        "status": status, "message": message, "recommendedVersion": one, "recommendedRange": range,
+    }))
 }
 
 fn known_model(name: &str) -> Option<&'static Value> {
@@ -168,6 +273,22 @@ pub fn choice(selection: &Value) -> Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_of_versions() {
+        for (version, range, is_there) in [
+            ("0.150.0", ">=0.149.0 <0.156.0", true),
+            ("0.156.0", ">=0.149.0 <0.156.0", false),
+            ("1.4.1", "=1.4.5 || =1.4.1", true),
+            ("1.9.9", ">=1.5.22 <2", true),
+            ("2.0.0", ">=1.5.22 <2", false),
+        ] {
+            assert_eq!(is_in(version, range), is_there, "{version} in {range}");
+        }
+        let advice = compatibility(CODEX, Some("0.150.0")).unwrap();
+        assert_eq!(advice["status"], "unsupported");
+        assert_eq!(compatibility(CODEX, None).unwrap()["status"], "unknown");
+    }
 
     #[test]
     fn knows_what_a_choice_means() {

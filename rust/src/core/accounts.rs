@@ -283,20 +283,30 @@ impl Account {
         }
     }
 
-    /// The agent's own folder, also when it is the usual one.
-    pub fn home_folder(&self) -> PathBuf {
-        let (name, usual) = if self.driver == CLAUDE {
-            ("CLAUDE_CONFIG_DIR", ".claude")
+    /// The agent's own folder, when the settings or a variable name one.
+    pub fn set_home(&self) -> Option<PathBuf> {
+        let name = if self.driver == CLAUDE {
+            "CLAUDE_CONFIG_DIR"
         } else {
-            ("CODEX_HOME", ".codex")
+            "CODEX_HOME"
         };
         let from_variable = || {
             let value = self.variable(name)?;
             let value = value.trim();
             (!value.is_empty()).then(|| expand(value))
         };
-        let folder = self.home.clone().or_else(from_variable);
-        let folder = folder.unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(usual));
+        self.home.clone().or_else(from_variable)
+    }
+
+    /// The agent's own folder, also when it is the usual one.
+    pub fn home_folder(&self) -> PathBuf {
+        let usual = if self.driver == CLAUDE {
+            ".claude"
+        } else {
+            ".codex"
+        };
+        let usual = || std::env::home_dir().unwrap_or_default().join(usual);
+        let folder = self.set_home().unwrap_or_else(usual);
         std::path::absolute(&folder).unwrap_or(folder)
     }
 

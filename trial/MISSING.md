@@ -134,13 +134,13 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `server.upsertKeybinding`             | nothing any more | The shortcuts page is hidden; the file itself still counts                       | tools   | missing                       |
 | `server.removeKeybinding`             | nothing any more | The shortcuts page is hidden                                                     | tools   | missing                       |
 | `subscribeAuthAccess`                 | web, phone       | Paired devices are not listed in Settings                                        | app     | stays silent                  |
-| `provider.auth.start`                 | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.complete`              | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.respond`               | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.cancel`                | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.removeMethod`          | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.logout`                | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
-| `provider.auth.subscribe`             | web, phone       | An account cannot be signed in or out in Settings                                | tools   | missing                       |
+| `provider.auth.start`                 | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.complete`              | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.respond`               | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.cancel`                | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.removeMethod`          | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.logout`                | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
+| `provider.auth.subscribe`             | web, phone       | Signing in and out in Settings                                                   | tools   | done                          |
 | `provider.install.start`              | web              | An agent program cannot be installed from Settings                               | tools   | missing                       |
 | `provider.install.cancel`             | web              | An agent program cannot be installed from Settings                               | tools   | missing                       |
 | `provider.install.subscribe`          | web              | An agent program cannot be installed from Settings                               | tools   | missing                       |
@@ -149,7 +149,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `provider.chatgpt.import-profile`     | web              | A Codex account cannot be added                                                  | tools   | missing                       |
 | `provider.chatgpt.handoff.subscribe`  | web              | A Codex account cannot be added                                                  | tools   | missing                       |
 | `provider.consumeResetCredit`         | web, phone       | The action fails with a message in the usage panel                               | tools   | missing                       |
-| `provider.uploadFeedback`             | web, phone       | The /feedback command fails                                                      | tools   | missing                       |
+| `provider.uploadFeedback`             | web, phone       | The /feedback command fails                                                      | tools   | done                          |
 | `server.updateProvider`               | phone            | Nothing: no screen asks for it                                                   | tools   | missing                       |
 
 ## Agents: requests, tools and hand over
@@ -157,7 +157,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | Method                                 | Needed by                        | Without it the web app shows                           | Session | State   |
 | -------------------------------------- | -------------------------------- | ------------------------------------------------------ | ------- | ------- |
 | `secrets.answerRequest`                | web, phone                       | A secret an agent asks for cannot be given             | extra   | missing |
-| `secrets.storePasted`                  | web, phone                       | A pasted secret stays plain text in the message        | extra   | missing |
+| `secrets.storePasted`                  | web, phone                       | Only a value, not a name from a password manager       | extra   | done    |
 | `agentFeedback.answerRequest`          | web, phone                       | The feedback card of an agent cannot be answered       | extra   | missing |
 | `provider.mcpSignIn.start`             | web, phone                       | The sign-in card of a tool does not work               | extra   | missing |
 | `provider.mcpSignIn.complete`          | web, phone                       | The sign-in card of a tool does not work               | extra   | missing |

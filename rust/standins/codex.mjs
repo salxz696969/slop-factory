@@ -494,6 +494,14 @@ const histories = new Map();
 const terminals = new Map();
 class Refused extends Error {}
 
+// Signed in with ChatGPT until something else happens in a home of its own.
+const chatgpt = { type: "chatgpt", email: "standin@example.com", planType: "pro" };
+const signInFile =
+  process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-account");
+const signIn = () =>
+  signInFile && NodeFS.existsSync(signInFile) ? NodeFS.readFileSync(signInFile, "utf8") : "chatgpt";
+const remember = (account) => signInFile && NodeFS.writeFileSync(signInFile, account);
+const logins = new Map();
 // STANDIN_PLAN: an account with limits. Without it, one that reports none.
 const plan = {
   rateLimits: {
@@ -524,9 +532,47 @@ const methods = {
   }),
   "config/read": () => ({ config: {}, origins: {} }),
   "account/read": () => ({
-    account: { type: "chatgpt", email: "standin@example.com", planType: "pro" },
+    account: { chatgpt, apiKey: { type: "apiKey" }, out: null }[signIn()],
     requiresOpenaiAuth: true,
   }),
+  "feedback/upload": ({ threadId, reason }) => {
+    if (reason === "fail") throw new Refused("the report was not taken");
+    return { threadId };
+  },
+  "account/logout": () => {
+    remember("out");
+    return {};
+  },
+  // The key "sk-good" is taken. A device code is refused with STANDIN_NO_DEVICE_CODE.
+  "account/login/start": ({ type, apiKey }) => {
+    if (type === "apiKey") {
+      if (apiKey !== "sk-good") throw new Refused(`This key is wrong: ${apiKey}`);
+      remember("apiKey");
+      return { type };
+    }
+    if (type === "chatgptDeviceCode" && process.env.STANDIN_NO_DEVICE_CODE)
+      throw new Refused("device code login is not enabled for this server");
+    const loginId = NodeCrypto.randomUUID();
+    logins.set(
+      loginId,
+      setTimeout(() => {
+        remember("chatgpt");
+        notify("account/login/completed", { loginId, success: true, error: null });
+      }, 1500),
+    );
+    return type === "chatgpt"
+      ? { type, loginId, authUrl: "https://auth.openai.com/oauth/authorize?standin=1" }
+      : {
+          type,
+          loginId,
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "ABCD-1234",
+        };
+  },
+  "account/login/cancel": ({ loginId }) => {
+    clearTimeout(logins.get(loginId));
+    return { status: "canceled" };
+  },
   "account/rateLimits/read": () =>
     process.env.STANDIN_PLAN
       ? plan
