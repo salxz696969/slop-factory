@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
+use crate::drafts::Unsent;
 use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
@@ -9,6 +10,9 @@ use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
 use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
+
+/// So long the last thing can be taken back with one key.
+const UNDO_TIME: i64 = 5_000;
 
 /// The name of a thread while the person changes it in the list.
 pub struct Renaming {
@@ -40,6 +44,58 @@ fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
 fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+}
+
+/// Something that can be taken back for some seconds.
+pub enum Done {
+    Settled(String),
+    /// What was in the box of this thread.
+    Discarded(String, Box<Unsent>),
+}
+
+impl Done {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Done::Settled(_) => "done",
+            Done::Discarded(..) => "discarded",
+        }
+    }
+}
+
+/// What the person did last with the threads in the list.
+#[derive(Default)]
+pub struct Undo {
+    done: Vec<Done>,
+    since: i64,
+    /// The next Ctrl+Z is for it, also while the message box has the keyboard. Another key ends that.
+    pub has_key: bool,
+}
+
+impl Undo {
+    fn add(&mut self, done: Done, now: i64) {
+        if self.done.last().is_some_and(|last| last.word() != done.word()) {
+            self.done.clear();
+        }
+        self.done.push(done);
+        (self.since, self.has_key) = (now, true);
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.done.retain(|done| !matches!(done, Done::Settled(known) if known == id));
+    }
+
+    fn take(&mut self) -> Vec<Done> {
+        self.has_key = false;
+        std::mem::take(&mut self.done)
+    }
+
+    /// What can be taken back now.
+    pub fn list(&mut self, now: i64) -> &[Done] {
+        if now - self.since > UNDO_TIME {
+            self.take();
+        }
+        &self.done
+    }
 }
 
 impl App {
@@ -89,7 +145,7 @@ impl App {
     /// The field for a new name in the row of its thread. Gives whether it is there.
     pub fn rename_field(&mut self, ui: &mut Ui, row: Rect, thread: &str) -> bool {
         let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread == thread) else { return false };
-        let rect = Rect::from_min_size(row.min + vec2(6.0, 7.0), vec2(row.width() - 12.0, 22.0));
+        let rect = Rect::from_min_size(row.min + vec2(9.0, 7.0), vec2(row.width() - 25.0, 22.0));
         theme::fill(ui.painter(), rect, 4.0, theme::SURFACE);
         theme::outline(ui.painter(), rect, 4.0, TEXT);
         let edit = egui::TextEdit::singleline(&mut renaming.text)
@@ -97,7 +153,9 @@ impl App {
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).format().font_id);
-        let response = ui.put(rect.shrink2(vec2(4.0, 2.0)), edit);
+        // The row has its place already, so the field must not move that of the groups below.
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 2.0))));
+        let response = inside.add_sized(rect.shrink2(vec2(4.0, 2.0)).size(), edit);
         if !renaming.started {
             renaming.started = true;
             response.request_focus();
@@ -214,19 +272,15 @@ impl App {
             self.set_settled(&thread.id, false);
             return;
         }
-        let next = self.neighbour(1);
-        if !self.set_settled(&thread.id, true) {
-            return;
-        }
-        if let Some(next) = next.filter(|next| *next != thread.id) {
-            self.show_thread(&next);
-        }
+        self.set_settled(&thread.id, true);
     }
 
     /// Moves a thread to Archive or out of it. Gives whether that is under way.
     pub fn set_settled(&mut self, id: &str, settled: bool) -> bool {
         let command = |kind: &str| json!({ "type": kind, "threadId": id });
+        self.undo.forget(id);
         if !settled {
+            self.stopping.retain(|(waiting, _)| waiting != id);
             let mut command = command("thread.unsettle");
             command["reason"] = "user".into();
             self.command("The thread could not be moved", command);
@@ -245,7 +299,35 @@ impl App {
             }
             _ => self.command("The thread could not be moved", command("thread.settle")),
         }
+        self.undo.add(Done::Settled(id.to_owned()), self.now);
         true
+    }
+
+    /// Brings threads back that were moved to Archive a moment ago, or drafts that were thrown away. Gives
+    /// whether there were any.
+    pub fn undo_last(&mut self) -> bool {
+        let last = self.undo.take();
+        let any = !last.is_empty();
+        for done in last {
+            match done {
+                Done::Settled(id) => {
+                    self.set_settled(&id, false);
+                }
+                Done::Discarded(id, unsent) => self.put_back(&id, *unsent),
+            }
+        }
+        any
+    }
+
+    /// Whether something was typed for a thread, or files wait there, and was not sent.
+    pub fn has_draft(&self, thread: &str) -> bool {
+        !self.stored.draft(thread).trim().is_empty() || self.attachments.any(thread)
+    }
+
+    pub fn discard_draft(&mut self, thread: &str) {
+        let text = self.stored.draft(thread).to_owned();
+        let unsent = self.take_draft(thread, &text);
+        self.undo.add(Done::Discarded(thread.to_owned(), Box::new(unsent)), self.now);
     }
 
     /// Moves the threads to Archive that had to stop first.

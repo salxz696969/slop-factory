@@ -270,7 +270,7 @@ impl App {
         match run {
             Run::NewThread => self.show_draft(),
             Run::NewLaptopThread => {
-                self.show_project(None);
+                self.stored.active = None;
                 self.show_draft();
             }
             Run::Find => self.open_find(),

@@ -1,0 +1,35 @@
+# What was done about the medium and small differences
+
+The list is `trial/DIFFERENCES-rust-only.md` on `cloud/rust-compare`, with the steps for each point. Every point here was
+seen in both apps side by side before and after, unless it says something else.
+
+## Medium
+
+- **M1. A clicked answer to a question waits for Submit. State:** done. One click or Alt with its number answers; a
+  question with several answers still has Submit.
+- **M2. The cross of a question gives an error. State:** done. An arrow makes the question one line and opens it again.
+  The cross is only there when the agent can go on without an answer, as in today's app.
+- **M3. The answered question is hidden. State:** done. The same answer also comes as a message, which is not shown twice.
+- **M4. A new thread does not take the model of the open one. State:** done, unless the settings name a model for new
+  threads or something is typed on the page for the new thread.
+- **M5. A new thread keeps the access of the last new one. State:** done, by a test. The folder starts over too.
+- **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
+  Another key ends the claim on Ctrl+Z, which then undoes typing again.
+- **M8. Renaming breaks the list. State:** done.
+- **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
+  beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
+  not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
+- **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
+- **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
+  with a draft has a cross that throws the draft away, with Ctrl+Z to undo.
+- **M20. The buttons of a narrow message box lie over each other. State:** done. The access becomes its icon first, then
+  the name of the model gets short, as in today's app, and at the end the circle goes.
+
+Also seen in the list on the left, and done:
+
+- "Settle" and "Unsettle" at the right of a row under the mouse are gone, because today's app has them no longer.
+- After half a second the card beside a row shows its project, computer, branch and model.
+
+## Small
+
+- **4. Ctrl+Shift+A. State:** done: four icons in the model picker, with the words of the one under the mouse.

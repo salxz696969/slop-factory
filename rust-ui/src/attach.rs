@@ -125,6 +125,10 @@ impl Default for Attachments {
 }
 
 impl Attachments {
+    pub fn any(&self, draft: &str) -> bool {
+        self.all.get(draft).is_some_and(|files| !files.is_empty())
+    }
+
     pub fn take(&mut self, draft: &str) -> Vec<Attached> {
         self.all.remove(draft).unwrap_or_default()
     }
@@ -254,17 +258,17 @@ fn copied_files(_: &Ui, _: &mut f64, _: bool) -> Vec<PathBuf> {
 
 impl App {
     pub fn has_files(&self) -> bool {
-        self.attachments.all.get(&self.draft_key()).is_some_and(|files| !files.is_empty())
+        self.attachments.any(&self.draft_key())
     }
 
     pub fn choose_files(&mut self) {
         #[cfg(windows)]
         {
-            let (send, key, ctx) = (self.attachments.send.clone(), self.draft_key(), self.ctx.clone());
+            let (send, key, wake) = (self.attachments.send.clone(), self.draft_key(), crate::windows::waker(&self.ctx));
             std::thread::spawn(move || {
                 let paths = rfd::FileDialog::new().set_title("Attach files").pick_files();
                 let _ = send.send(News::Chosen(key, paths.unwrap_or_default()));
-                ctx.request_repaint();
+                wake();
             });
         }
         #[cfg(not(windows))]
@@ -392,12 +396,12 @@ impl App {
             return;
         };
         let (address, draft) = (format!("{}{relative}", self.address), draft.to_owned());
-        let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
+        let (send, wake) = (self.attachments.send.clone(), crate::windows::waker(&self.ctx));
         std::thread::spawn(move || {
             let answer = ureq::get(&address).call();
             let bytes = answer.and_then(|mut answer| answer.body_mut().with_config().limit(MOST_BACK).read_to_vec());
             let _ = send.send(News::Back(draft, file, bytes.map_err(|error| error.to_string())));
-            ctx.request_repaint();
+            wake();
         });
     }
 
@@ -408,7 +412,7 @@ impl App {
     /// The server said where the file goes.
     pub fn hear_upload(&mut self, key: &str, outcome: Result<Value, String>) {
         let (address, cookie) = (self.address.clone(), self.stored.sessions.get(&self.address).cloned());
-        let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
+        let (send, wake) = (self.attachments.send.clone(), crate::windows::waker(&self.ctx));
         let Some(file) = self.attached(key) else { return };
         let answer = match outcome {
             Ok(answer) => answer,
@@ -435,7 +439,7 @@ impl App {
                 },
             };
             let _ = send.send(News::Sent(key, id, sent.map(|_| ())));
-            ctx.request_repaint();
+            wake();
         });
     }
 

@@ -63,6 +63,14 @@ fn quiet_button(ui: &Ui, left: f32, top: f32, icon: Icon, name: &str, id: &str, 
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
 }
 
+impl Branches {
+    /// The branch of a folder, if it is known.
+    pub fn current_of(&self, folder: &str) -> Option<String> {
+        let current = self.all.iter().find(|branch| branch.current && self.folder == folder)?;
+        Some(current.name.clone())
+    }
+}
+
 impl App {
     /// The branches of the open folder. Asks for them if they are not here yet.
     pub fn branches(&mut self) -> &[Branch] {

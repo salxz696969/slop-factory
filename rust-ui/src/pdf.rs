@@ -77,11 +77,11 @@ impl Pdf {
     pub fn load(ctx: &egui::Context, address: String) -> Self {
         let (orders, taken) = mpsc::channel::<(usize, u32)>();
         let (send, news) = mpsc::channel();
-        let ctx = ctx.clone();
+        let wake = crate::windows::waker(ctx);
         let work = move || {
             let tell = |news| {
                 let kept = send.send(news).is_ok();
-                ctx.request_repaint();
+                wake();
                 kept
             };
             let file = match open(&address) {

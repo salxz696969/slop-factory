@@ -1,6 +1,6 @@
 //! The state of the window, and what connects its parts to the server.
 
-use crate::actions::{Question, Renaming};
+use crate::actions::{Question, Renaming, Undo};
 use crate::attach::Attachments;
 use crate::branches::Branches;
 use crate::browser::Browser;
@@ -26,11 +26,12 @@ use crate::stored::Stored;
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
 use crate::viewers::{self, View, Viewers};
+use crate::windows::waker;
 use crate::{Options, Server, clock, text_size, theme};
-use eframe::egui::{self, Rect, Ui, pos2};
+use eframe::egui::{self, Rect, Ui, ViewportId, pos2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long one picture may wait for news of the server to be taken in.
@@ -230,6 +231,8 @@ pub struct Config {
     pub settings: Value,
     /// The home folder of the computer the server runs on.
     pub home: String,
+    /// The name of the computer the server runs on.
+    pub machine: String,
     /// The id of the server, which links to its threads carry.
     pub environment: String,
 }
@@ -301,6 +304,7 @@ pub enum Page {
 
 pub struct App {
     pub ctx: egui::Context,
+    window: Arc<Mutex<ViewportId>>,
     pub address: String,
     pub page: Page,
     pub client: Option<Client>,
@@ -384,6 +388,7 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    pub undo: Undo,
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
@@ -426,6 +431,7 @@ impl App {
         let address = client::read_link(&server).map_or(server.clone(), |(address, _)| address);
         let mut app = App {
             ctx: ctx.clone(),
+            window: Arc::new(Mutex::new(ViewportId::ROOT)),
             address,
             page: Page::SignIn { link: server, problem: None, answer: None },
             client: None,
@@ -485,6 +491,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            undo: Undo::default(),
             question: None,
             notice: None,
             stored,
@@ -510,9 +517,22 @@ impl App {
     }
 
     fn connect(&mut self, cookie: String) {
-        let ctx = self.ctx.clone();
-        self.client = Some(Client::start(&self.address, cookie, move || ctx.request_repaint()));
+        let (ctx, window) = (self.ctx.clone(), self.window.clone());
+        let wake = move || {
+            let window = *window.lock().unwrap_or_else(PoisonError::into_inner);
+            ctx.request_repaint_of(window);
+            // Only the first window listens for those that are hidden.
+            if window != ViewportId::ROOT && ctx.input_for(window, |input| input.viewport().visible()) == Some(false) {
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+        };
+        self.client = Some(Client::start(&self.address, cookie, wake));
         self.page = Page::Main;
+    }
+
+    /// The window of the system that this state is drawn in, which is what its connection wakes.
+    pub fn draws_in(&self, window: ViewportId) {
+        *self.window.lock().unwrap_or_else(PoisonError::into_inner) = window;
     }
 
     fn sign_in(&mut self) {
@@ -524,10 +544,10 @@ impl App {
         let (send, receive) = mpsc::channel();
         (*problem, *answer) = (None, Some(receive));
         self.address.clone_from(&address);
-        let ctx = self.ctx.clone();
+        let wake = waker(&self.ctx);
         std::thread::spawn(move || {
             let _ = send.send(client::sign_in(&address, &code));
-            ctx.request_repaint();
+            wake();
         });
     }
 
@@ -743,6 +763,7 @@ impl App {
                 self.shortcuts.learn(&config["keybindings"]);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
+                self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
@@ -1048,7 +1069,13 @@ impl App {
     pub fn show_draft(&mut self) {
         self.choosing = false;
         self.put_views_away(None);
+        let model = self.open.is_some().then(|| self.chosen_model());
         self.open = None;
+        // What was typed there keeps what was chosen for it.
+        if let Some(model) = model.filter(|_| !self.has_text() && !self.has_files()) {
+            let model = self.set_model().is_none().then_some(model);
+            self.composer.start_over(&self.draft_key(), model);
+        }
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
         self.find = None;
@@ -1568,13 +1595,50 @@ mod tests {
         let (mut app, mut wire) = window();
         app.show_draft();
         let model = ModelSelection { instance_id: "i".into(), model: "m".into(), options: None };
-        app.composer.put_choices("new:p", Some(model), None);
+        app.composer.put_choices("new:p", Some(model), None, None);
         app.stored.set_draft("new:p", "start".into());
         app.send(false);
         let (id, _) = wire.asked("orchestration.launchThread");
         app.show_thread("b");
         app.finish(id, Ok(json!({ "threadId": "a" })));
         assert_eq!(app.open.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_new_thread_starts_with_the_model_of_the_open_one_and_the_usual_access() {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        assert_eq!(app.chosen_model().model, "m");
+        app.change_mode("approval-required");
+        app.stored.set_draft("new:p", "start".into());
+        app.send(false);
+        let (id, sent) = wire.asked("orchestration.launchThread");
+        assert_eq!(sent["runtimeMode"], "approval-required");
+        assert_eq!(app.chosen_mode(), "full-access");
+        // What could not be sent has its access again.
+        app.finish(id, failed());
+        assert_eq!(app.chosen_mode(), "approval-required");
+        // Words that were typed keep what was chosen for them, and an empty page starts over.
+        app.show_thread("b");
+        app.show_draft();
+        assert_eq!(app.chosen_mode(), "approval-required");
+        app.stored.set_draft("new:p", String::new());
+        app.show_thread("b");
+        app.show_draft();
+        assert_eq!(app.chosen_mode(), "full-access");
+    }
+
+    #[test]
+    fn a_thread_comes_back_from_the_archive() {
+        let (mut app, mut wire) = window();
+        app.settle_open();
+        assert_eq!(app.open.as_deref(), Some("a"));
+        assert_eq!(wire.command().1["type"], "thread.settle");
+        assert!(app.undo_last());
+        assert_eq!(wire.command().1["type"], "thread.unsettle");
+        assert!(!app.undo_last());
+        app.settle_open();
+        assert!(app.undo.list(app.now + 6_000).is_empty());
     }
 
     #[test]
