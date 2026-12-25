@@ -406,6 +406,7 @@ Written on the laptop without Rust, and built, tested and repaired in the cloud 
   Repaired: a hint covered the next account with the keyboard, and each provider keeps its own place in the list.
 - **The mouse is a hand on links**, and **code stands on the line of its words**, in the chat and in the message box.
 - **The bottom bar** drew the limits over RAM and CPU in small windows. Now the times go first, then the rings.
+- **The lights** on the heads of the thread groups and on the two buttons of the bottom bar have the same room on every side, measured at 100, 120 and 150 percent.
 
 Looked at with stand-ins at 1200x800, 640x480, 480x320 and zoomed: three accounts of two providers, one account, one that is not signed in, a long email, favorites.
 
@@ -416,6 +417,6 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is made from `a19c667b`, SHA-256 `2c7211e0b25496e213cd29bd73d144ed05ad2d292fe6e3fd537cc2082e193554`.
+The last one is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`.
 
-On `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
+On `cloud/rust-v2-build`, and the ones before it on `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
