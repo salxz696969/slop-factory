@@ -1547,6 +1547,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        crate::copied::begin(ui.ctx());
         self.keep_zoom(ui);
         self.box_key_pressed(ui);
         self.switcher_keys(ui);
@@ -1653,6 +1654,7 @@ impl App {
         self.enlarged_picture(ui);
         self.ask_question(ui);
         self.rewind_window(ui);
+        crate::copied::show(ui);
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         let floating = self.floats().map(str::to_owned);

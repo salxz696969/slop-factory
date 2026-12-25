@@ -1,0 +1,540 @@
+//! Copying without a key: text that is selected with the mouse, and the address of a link on which the mouse rests.
+//! The card at a link shows the whole address, because the words of a link can say anything.
+
+use crate::theme::{self, LINK, MUTED, TEXT, icons, sm, tint, xs};
+use eframe::egui::{
+    self, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId, pos2, vec2,
+};
+use std::collections::HashMap;
+
+pub const CARD: &str = "link card";
+pub const NOTE: &str = "copied";
+/// So long the mouse has to stay on a link, in seconds. Passing over it is much faster.
+const RESTS: f64 = 0.5;
+/// How far a resting hand moves.
+const SHAKES: f32 = 4.0;
+/// The card stays so long after the mouse left, which is enough for a way around a corner.
+const STAYS: f64 = 0.25;
+/// How long "Copied" stands beside a selection.
+const SHOWN: f64 = 1.0;
+const WIDEST: f32 = 420.0;
+const MOST_ROWS: usize = 12;
+
+/// A link under the mouse: which one, and the part of it in the row where the mouse is.
+#[derive(Clone, Debug, PartialEq)]
+struct Over {
+    link: (Id, usize),
+    address: String,
+    row: Rect,
+}
+
+/// The mouse on one link, from its coming to its going.
+struct Visit {
+    over: Over,
+    /// Where the hand rests, and since when.
+    rests: (Pos2, f64),
+    /// The mouse came here by itself, and not the page to the mouse.
+    came: bool,
+    /// A button was pressed meanwhile: that was a click or a selection.
+    pressed: bool,
+}
+
+struct Card {
+    over: Over,
+    copied: bool,
+    place: Rect,
+    /// When the mouse was on the link or on the card last.
+    near: f64,
+}
+
+#[derive(Default)]
+struct Window {
+    /// What the texts of this picture found under the mouse.
+    now: Option<Over>,
+    visit: Option<Visit>,
+    card: Option<Card>,
+    /// Where the button went down last, and the letter there.
+    pressed: (Pos2, Option<(Id, usize)>),
+    /// The same where it was let go, with the time and whether that was a double click.
+    released: Option<(Pos2, f64)>,
+    released_on: Option<(Id, usize)>,
+    doubled: bool,
+    /// A selection was copied there and then.
+    selected: Option<(Pos2, f64)>,
+}
+
+#[derive(Default)]
+pub struct Copied(HashMap<ViewportId, Window>);
+
+impl Plugin for Copied {
+    fn debug_name(&self) -> &'static str {
+        "Copied"
+    }
+
+    fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
+        let window = self.0.entry(ctx.viewport_id()).or_default();
+        let commands = &mut output.platform_output.commands;
+        // Fields say this too. What is marked there is mostly marked to be replaced by what was copied before.
+        let of_text = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
+        let time = ctx.input(|input| input.time);
+        let Some((at, _)) = window.released.filter(|(_, when)| of_text && time - when < 0.5) else { return };
+        let text = commands.iter().rev().find_map(|command| match command {
+            OutputCommand::TextSelectionSettled(text) if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        });
+        // egui says the whole paragraph when nothing in it is marked, as after a plain click.
+        let marked = match (window.pressed.1, window.released_on) {
+            (Some(from), Some(to)) => from != to,
+            _ => window.pressed.0.distance(at) > 6.0,
+        };
+        if let Some(text) = text.filter(|_| marked || window.doubled) {
+            commands.push(OutputCommand::CopyText(without_signs(&text)));
+            window.selected = Some((at, time));
+            ctx.request_repaint();
+        }
+    }
+}
+
+pub fn install(ctx: &Context) {
+    if ctx.with_plugin(|_: &mut Copied| ()).is_none() {
+        ctx.add_plugin(Copied::default());
+    }
+}
+
+fn of<R>(ctx: &Context, look: impl FnOnce(&mut Window) -> R) -> R {
+    install(ctx);
+    let window = ctx.viewport_id();
+    ctx.with_plugin(|all: &mut Copied| look(all.0.entry(window).or_default())).expect("it was just added")
+}
+
+/// The text without the pictures of its links, which are letters of a font of icons between two hard spaces.
+fn without_signs(text: &str) -> String {
+    let is_icon = |letter: char| ('\u{e000}'..='\u{f8ff}').contains(&letter);
+    let mut words = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        if letter == '\u{a0}' && letters.peek().is_some_and(|next| is_icon(*next)) {
+            letters.next();
+            letters.next_if_eq(&'\u{a0}');
+        } else if !is_icon(letter) {
+            words.push(letter);
+        }
+    }
+    words
+}
+
+/// Says at which letter of a text the mouse is, when a button goes down or up there.
+pub fn on_letter(ui: &Ui, text: Id, letter: usize) {
+    let (pressed, released) = ui.input(|input| (input.pointer.any_pressed(), input.pointer.any_released()));
+    if pressed || released {
+        of(ui.ctx(), |window| {
+            if pressed {
+                window.pressed.1 = Some((text, letter));
+            }
+            if released {
+                window.released_on = Some((text, letter));
+            }
+        });
+    }
+}
+
+/// Said before the texts of a picture are drawn.
+pub fn begin(ctx: &Context) {
+    let (pressed, released, doubled, at) = ctx.input(|input| {
+        let (pointer, main) = (&input.pointer, egui::PointerButton::Primary);
+        let doubled = pointer.button_double_clicked(main) || pointer.button_triple_clicked(main);
+        (pointer.any_pressed(), pointer.any_released(), doubled, pointer.interact_pos())
+    });
+    if !pressed && !released {
+        return;
+    }
+    of(ctx, |window| {
+        if pressed {
+            window.pressed = (at.unwrap_or_default(), None);
+        }
+        if released {
+            (window.released_on, window.doubled) = (None, doubled);
+            window.released = at.map(|at| (at, ctx.input(|input| input.time)));
+        }
+    });
+}
+
+/// Says that the mouse is on this link. Called while the text of it is drawn.
+pub fn over_link(ui: &Ui, link: (Id, usize), address: &str, row: Rect) {
+    let over = Over { link, address: address.to_owned(), row: row.intersect(ui.clip_rect()) };
+    of(ui.ctx(), |window| window.now = Some(over));
+}
+
+/// What of a link is copied: a path, a mail address, or the address as it is.
+fn what(address: &str) -> String {
+    if let Some(mail) = address.strip_prefix("mailto:") {
+        return mail.to_owned();
+    }
+    let web = address.contains("://");
+    crate::links::file_of(address).filter(|_| !web).map_or_else(|| address.to_owned(), |(path, _)| path)
+}
+
+/// Copies what the mouse rests on and draws the card and the note. Called once for each picture, after all texts.
+pub fn show(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let (time, pointer, moved, scrolls, pressed, down, released) = ctx.input(|input| {
+        let moved = input.events.iter().any(|event| matches!(event, egui::Event::PointerMoved(_)));
+        let scrolls = input.smooth_scroll_delta() != egui::Vec2::ZERO || input.zoom_delta() != 1.0;
+        let pointer = &input.pointer;
+        (
+            input.time,
+            pointer.latest_pos(),
+            moved,
+            scrolls,
+            pointer.any_pressed(),
+            pointer.any_down(),
+            pointer.any_released(),
+        )
+    });
+    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    let copies = of(&ctx, |window| {
+        let now = window.now.take().zip(pointer);
+        if escape || scrolls {
+            window.card = None;
+        }
+        window.visit = match (window.visit.take(), now) {
+            (_, None) => None,
+            (Some(mut visit), Some((over, at))) if visit.over.link == over.link => {
+                // The page moved below the mouse, so what is there now was not chosen by the hand.
+                let slid = !moved && (visit.over.row.top() - over.row.top()).abs() > 0.5;
+                if slid || scrolls {
+                    visit.came = false;
+                }
+                if moved && visit.rests.0.distance(at) > SHAKES {
+                    (visit.rests, visit.came) = ((at, time), true);
+                }
+                visit.pressed |= pressed || down || released;
+                visit.over = over;
+                Some(visit)
+            }
+            (_, Some((over, at))) => {
+                Some(Visit { over, rests: (at, time), came: moved && !scrolls, pressed: pressed || down || released })
+            }
+        };
+        let is_card =
+            |window: &Window, over: &Over| window.card.as_ref().is_some_and(|card| card.over.link == over.link);
+        let mut copies = None;
+        if let Some(visit) = &window.visit
+            && visit.came
+            && !visit.pressed
+            && !is_card(window, &visit.over)
+        {
+            let left = visit.rests.1 + RESTS - time;
+            if left > 0.0 {
+                ctx.request_repaint_after_secs(left as f32);
+            } else {
+                let over = visit.over.clone();
+                copies = Some(what(&over.address));
+                window.card = Some(Card { over, copied: true, place: Rect::NOTHING, near: time });
+            }
+        }
+        if let Some(card) = &mut window.card {
+            // The way from the link into the card counts as both.
+            let way = card.over.row.union(card.place).expand(2.0);
+            let way = if card.place.is_positive() {
+                let sides = card.over.row.x_range().intersection(card.place.x_range());
+                Rect::from_x_y_ranges(sides, way.y_range()).expand(4.0)
+            } else {
+                card.over.row
+            };
+            let near = window.visit.as_ref().is_some_and(|visit| visit.over.link == card.over.link)
+                || pointer.is_some_and(|at| card.place.expand(4.0).contains(at) || way.contains(at));
+            if near {
+                card.near = time;
+            }
+            let clicked_beside = pressed && !pointer.is_some_and(|at| card.place.contains(at));
+            if time - card.near > STAYS || clicked_beside {
+                window.card = None;
+            } else if !near {
+                ctx.request_repaint_after_secs((card.near + STAYS - time) as f32 + 0.01);
+            }
+        }
+        copies
+    });
+    if let Some(text) = copies {
+        ctx.copy_text(text);
+    }
+    draw_card(ui);
+    draw_note(ui, time);
+}
+
+fn draw_card(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let Some((over, copied)) = of(&ctx, |window| window.card.as_ref().map(|card| (card.over.clone(), card.copied)))
+    else {
+        return;
+    };
+    let screen = ctx.content_rect().shrink(8.0);
+    let mut ui = above(ui, CARD);
+    let ui = &mut ui;
+    let painter = ui.painter().clone();
+    let button = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
+    let state = xs(MUTED).lay(&painter, if copied { "Copied" } else { "" }, 80.0);
+    let foot = button.size().x + 38.0 + 10.0 + state.size().x;
+    let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(LINK).size(13.0, 18.0).format());
+    job.wrap = egui::text::TextWrapping {
+        max_width: (WIDEST - 24.0).min(screen.width() - 24.0).max(60.0),
+        max_rows: MOST_ROWS,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let text = painter.layout_job(job);
+    let size = vec2(text.size().x.max(foot) + 24.0, text.size().y + 50.0);
+    let below = over.row.bottom() + 4.0;
+    let top = if below + size.y <= screen.bottom() { below } else { over.row.top() - 4.0 - size.y };
+    let left = over.row.left().min(screen.right() - size.x).max(screen.left());
+    let place = Rect::from_min_size(pos2(left, top.max(screen.top())).round(), size);
+    theme::float(&painter, place, 10.0);
+    ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
+    painter.galley(place.min + vec2(12.0, 10.0), text, LINK);
+    let line = place.bottom() - 34.0;
+    let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button.size().x + 34.0, 26.0));
+    let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK);
+    theme::fill(&painter, part, 7.0, crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER));
+    icons::COPY.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
+    painter.galley(part.min + vec2(26.0, 5.0), button, TEXT);
+    painter.galley(pos2(part.right() + 10.0, line + 5.0), state, tint(MUTED, 0.9));
+    crate::keyboard::named(ui, &response, "Copy the address");
+    let clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    of(&ctx, |window| {
+        if let Some(card) = &mut window.card {
+            card.place = place;
+            card.copied |= clicked;
+        }
+    });
+    if clicked {
+        ctx.copy_text(what(&over.address));
+    }
+}
+
+/// "Copied" beside a selection.
+fn draw_note(ui: &mut Ui, time: f64) {
+    let Some((at, since)) = of(ui.ctx(), |window| window.selected) else { return };
+    let left = since + SHOWN - time;
+    if left <= 0.0 {
+        return of(ui.ctx(), |window| window.selected = None);
+    }
+    let screen = ui.ctx().content_rect().shrink(4.0);
+    let ui = above(ui, NOTE);
+    let painter = ui.painter();
+    let words = xs(TEXT).weight(500.0).lay(painter, "Copied", 100.0);
+    let size = words.size() + vec2(18.0, 10.0);
+    let goal = at + vec2(12.0, 14.0);
+    let place = Rect::from_min_size(goal.min(screen.max - size).max(screen.min).round(), size);
+    theme::float(painter, place, 8.0);
+    painter.galley(place.min + vec2(9.0, 5.0), words, TEXT);
+    ui.ctx().request_repaint_after_secs(left as f32);
+}
+
+fn above(ui: &mut Ui, name: &str) -> Ui {
+    let layer = LayerId::new(Order::Tooltip, Id::unique(name));
+    let screen = ui.ctx().content_rect();
+    let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(screen));
+    ui.set_clip_rect(screen);
+    ui
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::Document;
+    use eframe::egui::{Event, Modifiers, PointerButton, RawInput, Vec2};
+
+    const TEXT: &str = "Some words before [the first link](https://example.com/a/long/path?with=words) and after it.\n\n\
+        A [link of many words that goes on in the next line of the text](https://example.com/two) and `src/main.rs:12`.";
+
+    struct Page {
+        ctx: Context,
+        document: Document,
+        down: f32,
+        time: f64,
+        copied: Vec<String>,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        field: String,
+    }
+
+    impl Page {
+        fn new(zoom: f32) -> Self {
+            let ctx = Context::default();
+            theme::install(&ctx);
+            ctx.set_zoom_factor(zoom);
+            let (document, field) = (Document::default(), "words in a field".to_owned());
+            let mut page = Page { ctx, document, down: 0.0, time: 1.0, copied: vec![], shapes: vec![], field };
+            page.draw(0.1, vec![]);
+            page.draw(0.1, vec![]);
+            page
+        }
+
+        fn draw(&mut self, after: f64, events: Vec<Event>) {
+            self.time += after;
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0)));
+            let input = RawInput { screen_rect, time: Some(self.time), events, ..RawInput::default() };
+            let Page { ctx, document, down, field, .. } = self;
+            let mut output = ctx.run_ui(input, |ui| {
+                begin(ui.ctx());
+                document.update(ui.painter(), TEXT, 300.0);
+                document.show(ui, pos2(20.0, 100.0 + *down), Id::unique("text"));
+                let place = Rect::from_min_size(pos2(20.0, 500.0), vec2(300.0, 30.0));
+                ui.put(place, egui::TextEdit::singleline(field));
+                show(ui);
+            });
+            output.textures_delta.clear();
+            self.copied.extend(output.platform_output.commands.into_iter().filter_map(|command| match command {
+                OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            }));
+            self.shapes = output.shapes;
+        }
+
+        fn to(&mut self, after: f64, at: Pos2) {
+            self.draw(after, vec![Event::PointerMoved(at)]);
+        }
+
+        fn button(&mut self, pos: Pos2, pressed: bool) {
+            let press =
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.draw(0.05, vec![Event::PointerMoved(pos), press]);
+        }
+
+        fn wait(&mut self, seconds: f64) {
+            (0..(seconds / 0.05).round() as usize).for_each(|_| self.draw(0.05, vec![]));
+        }
+
+        /// The middle of these words, wherever they stand.
+        fn place(&self, words: &str) -> Pos2 {
+            let found = self.shapes.iter().find_map(|it| match &it.shape {
+                egui::Shape::Text(text) => {
+                    let start = text.galley.text().find(words)?;
+                    let letter = text.galley.text()[..start].chars().count() + words.chars().count() / 2;
+                    let cursor = egui::text::CCursor::new(letter);
+                    Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
+                }
+                _ => None,
+            });
+            found.unwrap_or_else(|| panic!("{words} is not there"))
+        }
+
+        fn says(&self, words: &str) -> bool {
+            self.shapes.iter().any(|it| matches!(&it.shape, egui::Shape::Text(text) if text.galley.text() == words))
+        }
+    }
+
+    const FIRST: &str = "https://example.com/a/long/path?with=words";
+
+    #[test]
+    fn a_mouse_that_rests_on_a_link_copies_it_once_and_shows_the_card() {
+        for zoom in [1.0, 1.5] {
+            let mut page = Page::new(zoom);
+            let link = page.place("first link");
+            page.to(0.05, pos2(link.x, link.y - 60.0));
+            page.to(0.05, link);
+            page.wait(0.4);
+            assert!(page.copied.is_empty() && !page.says(FIRST));
+            page.wait(0.2);
+            assert_eq!(page.copied, [FIRST]);
+            page.wait(1.0);
+            assert_eq!(page.copied, [FIRST]);
+            assert!(page.says(FIRST) && page.says("Copied"));
+            // The way into the card does not close it, and its button copies again.
+            let copy = page.place("Copy");
+            for step in 1..=10 {
+                page.to(0.05, link.lerp(copy, step as f32 / 10.0));
+            }
+            page.wait(0.5);
+            assert!(page.says(FIRST));
+            page.button(copy, true);
+            page.button(copy, false);
+            assert_eq!(page.copied, [FIRST, FIRST]);
+            page.to(0.05, pos2(500.0, 450.0));
+            page.wait(0.5);
+            assert!(!page.says(FIRST));
+            // Another visit copies again.
+            page.to(0.05, link);
+            page.wait(0.7);
+            assert_eq!(page.copied.len(), 3);
+        }
+    }
+
+    #[test]
+    fn passing_over_scrolling_and_clicking_copy_nothing() {
+        let mut page = Page::new(1.0);
+        let link = page.place("first link");
+        for step in 0..20 {
+            page.to(0.04, pos2(link.x - 100.0 + step as f32 * 10.0, link.y));
+        }
+        page.wait(1.0);
+        assert!(page.copied.is_empty());
+        // The page brings the link to a mouse that does not move.
+        page.down = 80.0;
+        page.to(0.05, link);
+        page.wait(0.3);
+        page.down = 0.0;
+        page.wait(2.0);
+        assert!(page.copied.is_empty() && !page.says(FIRST));
+        // A hand that moves again means it.
+        page.to(0.05, link + vec2(8.0, 0.0));
+        page.wait(0.7);
+        assert_eq!(page.copied.len(), 1);
+        page.to(0.05, pos2(500.0, 450.0));
+        page.wait(0.5);
+        page.to(0.05, link);
+        page.button(link, true);
+        page.button(link, false);
+        page.wait(1.0);
+        assert_eq!(page.copied, [FIRST]);
+    }
+
+    #[test]
+    fn a_link_over_two_lines_is_one_and_a_file_gives_its_path() {
+        let mut page = Page::new(1.0);
+        let (start, end) = (page.place("link of many"), page.place("line of the text"));
+        assert!(end.y > start.y + 10.0);
+        page.to(0.05, end);
+        page.wait(0.7);
+        assert_eq!(page.copied, ["https://example.com/two"]);
+        // Right of the last word is no link.
+        page.to(0.05, pos2(500.0, 450.0));
+        page.wait(0.5);
+        page.to(0.05, pos2(319.0, start.y));
+        page.wait(0.7);
+        assert_eq!(page.copied.len(), 1);
+        page.to(0.05, page.place("main.rs"));
+        page.wait(0.7);
+        assert_eq!(page.copied.last().unwrap(), "src/main.rs");
+    }
+
+    #[test]
+    fn selecting_with_the_mouse_copies_also_from_a_link() {
+        let mut page = Page::new(1.0);
+        let (from, to) = (page.place("first link"), page.place("after it"));
+        page.to(0.05, from);
+        page.button(from, true);
+        for step in 1..=5 {
+            page.to(0.05, from.lerp(to, step as f32 / 5.0));
+        }
+        assert!(page.copied.is_empty());
+        page.button(to, false);
+        page.wait(0.2);
+        assert_eq!(page.copied.len(), 1);
+        assert_eq!(page.copied, [" link and afte"]);
+        let whole = "before \u{a0}\u{e0e8}\u{a0}the first";
+        assert_eq!(without_signs(whole), "before the first");
+        assert!(page.says("Copied"));
+        page.wait(1.5);
+        assert!(!page.says("Copied") && page.copied.len() == 1);
+        // A plain click copies nothing, and neither does marking words in a field.
+        page.button(from + vec2(0.0, 45.0), true);
+        page.button(from + vec2(0.0, 45.0), false);
+        page.wait(0.3);
+        page.button(pos2(30.0, 515.0), true);
+        page.to(0.05, pos2(100.0, 515.0));
+        page.button(pos2(100.0, 515.0), false);
+        page.wait(0.5);
+        assert_eq!(page.copied.len(), 1);
+    }
+}

@@ -542,27 +542,28 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         // The words that are looked for are counted here too.
         return crate::find::mark(ui, at, galley);
     }
-    let mut response = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
     if response.hovered() {
         ui.set_cursor_icon(egui::CursorIcon::Text);
     }
+    if let Some(pointer) = response.ctx.pointer_interact_pos().filter(|_| response.contains_pointer()) {
+        crate::copied::on_letter(ui, id, galley.cursor_from_pos(pointer - at).index.into());
+    }
     if !links.is_empty()
         && let Some(pointer) = response.hover_pos()
+        && let Some((range, address, row)) = link_at(galley, links, pointer - at)
     {
-        let letter = usize::from(galley.cursor_from_pos(pointer - at).index);
-        if let Some((_, address)) = links.iter().find(|(range, _)| range.contains(&letter)) {
-            ui.set_cursor_icon(egui::CursorIcon::PointingHand);
-            // The address is shown first, because the words of a link can say anything.
-            response = response.on_hover_text(address);
-            if response.clicked() {
-                if is_web(address) || crate::shortcuts::thread_of(address).is_some() {
-                    // A plain click stays in the app, one with a key held goes to the browser of the computer.
-                    let outside = ui.input(|input| input.modifiers.any());
-                    ui.ctx().open_url(egui::OpenUrl { url: address.clone(), new_tab: outside });
-                } else if crate::links::file_of(address).is_some() {
-                    // The window takes this out again and shows the file beside the chat.
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}{address}", crate::links::FILE)));
-                }
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+        // The address is shown first, because the words of a link can say anything.
+        crate::copied::over_link(ui, (id, range.start), address, row.translate(at.to_vec2()));
+        if response.clicked() {
+            if is_web(address) || crate::shortcuts::thread_of(address).is_some() {
+                // A plain click stays in the app, one with a key held goes to the browser of the computer.
+                let outside = ui.input(|input| input.modifiers.any());
+                ui.ctx().open_url(egui::OpenUrl { url: address.to_owned(), new_tab: outside });
+            } else if crate::links::file_of(address).is_some() {
+                // The window takes this out again and shows the file beside the chat.
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}{address}", crate::links::FILE)));
             }
         }
     }
@@ -575,6 +576,32 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         Stroke::NONE,
     );
     crate::find::mark(ui, at, galley);
+}
+
+/// The link at this place of a text, with the part of it that stands in the same row.
+fn link_at<'a>(
+    galley: &Galley,
+    links: &'a [(std::ops::Range<usize>, String)],
+    at: Vec2,
+) -> Option<(&'a std::ops::Range<usize>, &'a str, Rect)> {
+    let mut first = 0;
+    for row in &galley.rows {
+        let place = row.rect();
+        let glyphs = &row.glyphs;
+        let next = first + glyphs.len() + usize::from(row.ends_with_newline);
+        if (place.top()..place.bottom()).contains(&at.y) {
+            let edges = |glyph: &egui::epaint::text::Glyph| (row.pos.x + glyph.pos.x, row.pos.x + glyph.max_x());
+            return links.iter().find_map(|(range, address)| {
+                let part = |letter: usize| glyphs.get(letter.checked_sub(first)?).map(edges);
+                let (from, to) = (range.start.max(first), range.end.min(first + glyphs.len()));
+                let (left, right) = (part(from)?.0, part(to.checked_sub(1).filter(|to| *to >= from)?)?.1);
+                let row = Rect::from_x_y_ranges(left..=right, place.y_range());
+                row.x_range().contains(at.x).then_some((range, address.as_str(), row))
+            });
+        }
+        first = next;
+    }
+    None
 }
 
 /// The words between the tags of a piece of HTML.

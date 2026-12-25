@@ -19,6 +19,7 @@ mod clock;
 mod composer;
 mod contents;
 mod context;
+mod copied;
 mod covers;
 mod dialogs;
 mod diff;

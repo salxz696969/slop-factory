@@ -145,7 +145,7 @@ enum Kind {
 }
 
 /// Layers that are painted on without being windows of egui.
-fn loose() -> [(LayerId, Kind); 9] {
+fn loose() -> [(LayerId, Kind); 11] {
     let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
     [
         (layer(Order::Foreground, "notice"), Kind::Toast),
@@ -153,6 +153,8 @@ fn loose() -> [(LayerId, Kind); 9] {
         (layer(Order::Foreground, "clones"), Kind::Toast),
         (layer(Order::Tooltip, "thread card"), Kind::Popup),
         (layer(Order::Tooltip, "turn preview"), Kind::Popup),
+        (layer(Order::Tooltip, crate::copied::CARD), Kind::Popup),
+        (layer(Order::Tooltip, crate::copied::NOTE), Kind::Tooltip),
         (layer(Order::Middle, "find"), Kind::Appears),
         (layer(Order::Middle, crate::floating::PANEL), Kind::Popup),
         (layer(Order::Middle, crate::floating::BUTTON), Kind::Tooltip),
