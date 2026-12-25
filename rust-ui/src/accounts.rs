@@ -141,8 +141,11 @@ impl App {
         // The frame lies below the rest, and its height is known at the end.
         let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
         let mut y = top + 1.0;
-        for provider in &providers {
+        for (place, provider) in providers.iter().enumerate() {
             let id = provider["instanceId"].as_str().unwrap_or_default().to_owned();
+            // It glides when the order changes.
+            let moving = egui::Id::unique(("place of an account", &id));
+            let y = top + 1.0 + crate::motion::toward(ui.ctx(), moving, place as f32 * 83.0, crate::motion::FOLD);
             let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 83.0));
             let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
             if chosen.as_ref() == Some(&id) {
@@ -182,8 +185,8 @@ impl App {
                 self.pages.account = Some(id);
                 self.pages.variable = None;
             }
-            y += 83.0;
         }
+        y += 83.0 * providers.len() as f32;
         let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 44.0));
         let response = ui.interact(row, ui.scope_id().with("add an account"), Sense::click());
         let color = if response.hovered() { TEXT } else { MUTED };
@@ -673,9 +676,16 @@ fn needs_attention(provider: &Value) -> bool {
     provider["enabled"] == true && matches!(provider["status"].as_str(), Some("warning" | "error") | None)
 }
 
+/// The accounts of the Settings page: those of the order as they stand in it.
+fn shown_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
+    let mut all = known_accounts(providers, settings);
+    crate::order::sort(&mut all, providers, settings);
+    all
+}
+
 /// The accounts in the order of the web app: those of Codex, of Claude, and of others that are on. The usual one of
 /// an agent stands before the others of it, which keep the order in which they were added.
-fn shown_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
+pub fn known_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
     let own = settings["providerInstances"].as_object();
     let known = |id: &str| providers.iter().find(|it| it["instanceId"] == id).cloned();
     let mut all: Vec<Value> = Vec::new();

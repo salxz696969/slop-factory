@@ -100,9 +100,11 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
 impl App {
     pub fn open_sheet(&mut self, sheet: Sheet) {
         self.sheet = Some(sheet);
+        self.order.let_go();
         match sheet {
             Sheet::Activity => self.load_activity(),
             Sheet::Usage => {
+                self.resets.forget();
                 self.read_limits(false);
                 if self.stored.usage_tab > 0 {
                     self.read_spend(true, false);
@@ -164,7 +166,8 @@ impl App {
             || self.idea.open
             || self.palette.open
             || self.file_picker.open
-            || self.question.is_some();
+            || self.question.is_some()
+            || self.order.is_dragging();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = (window.size() - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0)).max(vec2(420.0, 280.0));
@@ -194,6 +197,7 @@ impl App {
                     let on = usize::from(self.stored.usage_tab).min(2);
                     if let Some(tab) = segments(ui, cross.left() - 8.0, rect.top() + 9.5, &TABS, on) {
                         self.stored.usage_tab = tab as u8;
+                        self.order.let_go();
                         if on == 0 {
                             self.read_spend(true, false);
                         }

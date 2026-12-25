@@ -52,6 +52,13 @@ pub enum Question {
         title: String,
         removes: bool,
     },
+    /// A saved reset of the limits of an account: which one, and what it does.
+    UseReset {
+        id: String,
+        credit: Option<String>,
+        title: String,
+        about: String,
+    },
 }
 
 /// A line of a context menu that also has keys.
@@ -274,6 +281,7 @@ impl App {
     /// A question over the whole window. Nothing else can be used until it is answered.
     pub fn ask_question(&mut self, ui: &mut Ui) {
         let Some(question) = &self.question else { return };
+        let spends;
         let (title, about, yes) = match question {
             Question::DeleteThread { title, .. } => (
                 format!("Delete thread \"{title}\"?"),
@@ -309,9 +317,15 @@ impl App {
                 "Its saved settings, including any custom binary path, will be removed.",
                 "Confirm",
             ),
+            Question::UseReset { title, about, .. } => {
+                spends =
+                    format!("{about} This uses up one of the resets that your plan has saved, and cannot be undone.");
+                (format!("Use a reset of {title}?"), spends.as_str(), "Use reset")
+            }
         };
-        // Nothing is lost by these.
-        let harmless = matches!(question, Question::SignOut { .. } | Question::MoveThread { .. });
+        // Nothing is deleted by these.
+        let harmless =
+            matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
         let color = if harmless { theme::PRIMARY } else { theme::ERROR };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
@@ -353,6 +367,7 @@ impl App {
                 Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
                 Some(Question::SignOut { id, .. }) => self.sign_out(&id),
                 Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
+                Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
                 None => {}
             },
             Some(false) => self.question = None,
