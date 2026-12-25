@@ -303,6 +303,7 @@ pub mod icons {
         FOLDER_CODE '\u{e5fb}'
         FOLDER_PLUS '\u{e0d9}'
         SERVER '\u{e153}'
+        WORKFLOW '\u{e425}'
         GIT_BRANCH '\u{e0e2}'
         FILE '\u{e0c0}'
         FILE_TEXT '\u{e0cc}'

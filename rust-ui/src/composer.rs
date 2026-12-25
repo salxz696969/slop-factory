@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
+/// The part of the list of models with the favorites, beside those of the accounts.
+const FAVORITES: &str = "favorites";
+/// The least room for the name and the effort of a model.
+const LEAST_MODEL: f32 = 92.0;
 /// A question that is only one line.
 const SMALL_QUESTION: f32 = 43.5;
 
@@ -279,12 +283,20 @@ impl App {
             right -= 53.0;
         }
         let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
+        // In a narrow box the access is only its icon, then the name of the model gets short.
+        let room = right - left - 45.0;
+        let ring = self.ring_width(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
-            right = self.mode_button(ui, right, line, sm(TEXT).weight(500.0), 16.0);
+            let look = sm(TEXT).weight(500.0);
+            let whole = ring + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
-        let ring = if self.open.is_some() { 66.0 } else { 0.0 };
-        right = self.model_button(ui, right, line, right - left - 45.0 - ring);
-        self.context_ring(ui, right, line);
+        let rest = right - left - 45.0;
+        let ring = if ring + LEAST_MODEL > rest { 0.0 } else { ring };
+        right = self.model_button(ui, right, line, rest - ring);
+        if ring > 0.0 {
+            self.context_ring(ui, right, line);
+        }
         if self.open.is_none() {
             self.draft_page(ui, area, frame);
         }
@@ -950,11 +962,21 @@ impl App {
         height
     }
 
-    fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
-        let Some((used, most)) = self.conversation.usage.filter(|_| self.open.is_some()) else { return };
+    /// How much of what the agent can remember is used, and the same in words.
+    fn context_share(&self, ui: &Ui) -> Option<(f32, std::sync::Arc<egui::Galley>)> {
+        let (used, most) = self.conversation.usage.filter(|_| self.open.is_some())?;
         let share = used as f32 / most.max(1) as f32;
+        let words = format!("{:.0}%", (share * 100.0).ceil().min(100.0));
+        Some((share, sm(TEXT).weight(500.0).lay(ui.painter(), &words, 60.0)))
+    }
+
+    fn ring_width(&self, ui: &Ui) -> f32 {
+        self.context_share(ui).map_or(0.0, |(_, words)| words.size().x + 34.0)
+    }
+
+    fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
+        let Some((share, words)) = self.context_share(ui) else { return };
         let painter = ui.painter();
-        let words = sm(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", (share * 100.0).ceil().min(100.0)), 60.0);
         let left = right - 10.1 - words.size().x;
         painter.galley(pos2(left, line + 4.0), words, TEXT);
         let center = pos2(left - 14.0, line + 14.0);
@@ -966,19 +988,41 @@ impl App {
         painter.line(arc, egui::Stroke::new(1.6, theme::SUCCESS));
     }
 
+    /// How wide the button of the model is when nothing of it is cut.
+    fn model_width(&self, ui: &Ui) -> f32 {
+        let choice = self.chosen_model();
+        let words = [short(&self.model_name(&choice)).to_owned(), self.effort_name(&choice).unwrap_or_default()];
+        let wide = words.iter().map(|words| sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x);
+        44.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+    }
+
+    /// The options of a model that are on or off: the id, the name and whether it is on.
+    fn toggles(&self, choice: &ModelSelection) -> Vec<(String, String, bool)> {
+        let options = self.model_entry(choice).and_then(|model| model["capabilities"]["optionDescriptors"].as_array());
+        let set = |id: &Value| {
+            let set = choice.options.as_ref().and_then(Value::as_array).into_iter().flatten();
+            set.clone().find(|one| one["id"] == *id).and_then(|one| one["value"].as_bool())
+        };
+        let options = options.into_iter().flatten().filter(|option| option["type"] == "boolean");
+        let on = |option: &Value| set(&option["id"]).unwrap_or(option["currentValue"] == true);
+        options.map(|option| (text_of(&option["id"]), text_of(&option["label"]), on(option))).collect()
+    }
+
     fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         let choice = self.chosen_model();
         let name = self.model_name(&choice);
         let painter = ui.painter().clone();
         let effort = self.effort_name(&choice).unwrap_or_default();
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
-        let space = (room - 44.0 - effort.size().x).clamp(24.0, 260.0);
+        let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| id == "ultracode" && *on);
+        let more = if ultracode { 18.0 } else { 0.0 };
+        let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
         let name = sm(TEXT).weight(500.0).lay(
             &painter,
             if choice.model.is_empty() { "No agent found" } else { short(&name) },
             space,
         );
-        let width = 31.0 + name.size().x + 4.0 + effort.size().x + 9.0;
+        let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -992,6 +1036,9 @@ impl App {
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         self.composer.picks_mode &= open;
+        if !open {
+            self.composer.shown_provider = None;
+        }
         if response.hovered() || open {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
@@ -999,6 +1046,9 @@ impl App {
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
+        if ultracode {
+            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
+        }
         let shape =
             egui::Frame::NONE.fill(rgb(0x0c0a0e)).stroke(egui::Stroke::new(1.0, tint(TEXT, 0.1))).corner_radius(8);
         egui::Popup::menu(&response)
@@ -1017,10 +1067,10 @@ impl App {
         icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
     }
 
-    fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: &str) {
+    fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {
         let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
         options.retain(|one| one["id"] != option["id"]);
-        options.push(json!({ "id": option["id"], "value": value }));
+        options.push(json!({ "id": option["id"], "value": value.into() }));
         self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
     }
 
@@ -1035,7 +1085,7 @@ impl App {
         let Some(place) = values.iter().position(|value| Some(value) == chosen.as_ref()) else { return false };
         let next = if up { place.checked_add(1) } else { place.checked_sub(1) };
         if let Some(next) = next.and_then(|next| values.get(next)) {
-            self.choose_option(&choice, &option, next);
+            self.choose_option(&choice, &option, next.as_str());
         }
         true
     }
@@ -1068,9 +1118,38 @@ impl App {
             .filter(|provider| provider["enabled"] == true)
             .map(|provider| (text_of(&provider["instanceId"]), text_of(&provider["displayName"])))
             .collect();
-        let shown = self.composer.shown_provider.clone().unwrap_or_else(|| choice.instance_id.clone());
+        let offered = |app: &App, instance: &str, slug: &str| {
+            enabled.iter().any(|(known, _)| known == instance)
+                && app.is_favorite_model(instance, slug)
+                && !app.is_hidden_model(instance, slug)
+        };
+        let has_favorites = self.config.providers.iter().any(|provider| {
+            let models = provider["models"].as_array().into_iter().flatten();
+            let instance = provider["instanceId"].as_str().unwrap_or_default();
+            models.into_iter().any(|model| offered(self, instance, model["slug"].as_str().unwrap_or_default()))
+        });
+        let first = if has_favorites { FAVORITES.to_owned() } else { choice.instance_id.clone() };
+        let shown = self.composer.shown_provider.clone().unwrap_or(first);
+        let mark = |center: egui::Pos2| {
+            let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
+            theme::fill(&painter, bar, 2.0, PRIMARY);
+        };
+        let center = area.min + vec2(22.0, 22.0);
+        let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
+        let response = ui.interact(hit, ui.scope_id().with("favorites"), Sense::click());
+        if response.hovered() {
+            theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
+        }
+        star(&painter, center, 9.0, TEXT);
+        if shown == FAVORITES {
+            mark(center);
+        }
+        if response.on_hover_text("Favorites").clicked() {
+            self.composer.shown_provider = Some(FAVORITES.to_owned());
+        }
+        painter.hline(area.left() + 4.0..=area.left() + 39.0, area.top() + 44.5, egui::Stroke::new(1.0, line));
         for (place, (instance, name)) in enabled.iter().enumerate() {
-            let center = pos2(area.left() + 22.0, area.top() + 22.0 + place as f32 * 40.0);
+            let center = pos2(area.left() + 22.0, area.top() + 67.0 + place as f32 * 40.0);
             let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
             let response = ui.interact(hit, ui.scope_id().with(("provider", instance)), Sense::click());
             if response.hovered() {
@@ -1078,8 +1157,7 @@ impl App {
             }
             self.provider_mark(&painter, center, 20.0, instance, false);
             if *instance == shown {
-                let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
-                theme::fill(&painter, bar, 2.0, PRIMARY);
+                mark(center);
             }
             if response.on_hover_text(name).clicked() {
                 self.composer.shown_provider = Some(instance.clone());
@@ -1089,7 +1167,7 @@ impl App {
         let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(291.0, 33.0));
         icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.55));
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
-        let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0));
+        let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
         let edit = edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
         let edit = ui.put(field, edit);
@@ -1105,16 +1183,20 @@ impl App {
             .providers
             .iter()
             .filter(|provider| provider["enabled"] == true)
-            .filter(|provider| !wanted.is_empty() || provider["instanceId"] == shown.as_str())
+            .filter(|provider| !wanted.is_empty() || shown == FAVORITES || provider["instanceId"] == shown.as_str())
             .flat_map(|provider| {
                 let instance = text_of(&provider["instanceId"]);
                 let models = provider["models"].as_array().cloned().unwrap_or_default();
                 models.into_iter().map(move |model| (instance.clone(), text_of(&model["slug"]), Some(model)))
             })
-            .filter(|(_, slug, model)| {
+            .filter(|(instance, slug, model)| {
+                let favorite = self.is_favorite_model(instance, slug);
+                if shown == FAVORITES && wanted.is_empty() {
+                    return favorite;
+                }
                 let name = model.as_ref().and_then(|model| model["name"].as_str()).unwrap_or_default().to_lowercase();
                 let old = model.as_ref().is_some_and(|model| model["isLegacy"] == true);
-                let shown = self.composer.all_models || !old || *slug == choice.model;
+                let shown = self.composer.all_models || !old || favorite || *slug == choice.model;
                 if wanted.is_empty() { shown } else { name.contains(&wanted) || slug.contains(&wanted) }
             })
             .collect();
@@ -1122,15 +1204,35 @@ impl App {
         let mut models = models;
         models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
         models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
-        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, foot));
+        let below = self.newer_models(ui, &shown, &wanted, Rect::from_x_y_ranges(area.x_range(), area.top()..=foot));
+        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, below));
+        let has_old = wanted.is_empty() && shown != FAVORITES;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(3.0);
+            if models.is_empty() && shown == FAVORITES && wanted.is_empty() {
+                let (row, _) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::hover());
+                let words = sm(MUTED).lay(ui.painter(), "No favorites yet", 200.0);
+                ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
+            }
             for (instance, slug, model) in models {
                 let (row, response) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::click());
                 let row = row.with_max_y(row.bottom() - 2.0);
-                if response.hovered() {
+                let hovered = response.hovered() || ui.rect_contains_pointer(row);
+                if hovered {
                     theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
+                }
+                let favorite = self.is_favorite_model(&instance, &slug);
+                if hovered || (favorite && shown != FAVORITES) {
+                    let spot = square(row.right() - 28.0, row.top() + 4.0, 24.0);
+                    let name = if favorite { "Remove from favorites" } else { "Add to favorites" };
+                    let look = if favorite { Color32::TRANSPARENT } else { MUTED };
+                    if icon_button(ui, spot, &format!("{name} {slug}"), icons::STAR, 12.0, look).clicked() {
+                        self.set_favorite_model(&instance, &slug, !favorite);
+                    }
+                    if favorite {
+                        star(ui.painter(), spot.center(), 6.5, theme::WARNING);
+                    }
                 }
                 self.provider_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance, false);
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
@@ -1143,7 +1245,7 @@ impl App {
                     self.choose(ModelSelection { instance_id: instance, model: slug, options: choice.options.clone() });
                 }
             }
-            if wanted.is_empty() {
+            if has_old {
                 let (row, response) = ui.allocate_exact_size(vec2(291.0, 32.0), Sense::click());
                 let words = if self.composer.all_models { "Show less" } else { "Show more" };
                 let color = if response.hovered() { TEXT } else { MUTED };
@@ -1177,45 +1279,129 @@ impl App {
                 sm(TEXT).at(&painter, row.min + vec2(8.0, 6.0), value["label"].as_str().unwrap_or(&id));
                 if chosen.as_ref() == Some(&id) {
                     icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+                } else if value["isDefault"] == true {
+                    let words = xs(tint(MUTED, 0.7)).lay(&painter, "Default", 60.0);
+                    painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.choose_option(choice, &option, &id);
+                    self.choose_option(choice, &option, id.as_str());
                 }
                 top += 34.0;
             }
             top += 8.0;
         }
+        self.toggles_in_picker(ui, choice, pos2(area.left() + 12.0, foot + 9.0));
         self.mode_in_picker(ui, area, foot);
+    }
+
+    /// Which models need a newer program of their agent, below the list. Gives where the list ends.
+    fn newer_models(&mut self, ui: &mut Ui, shown: &str, wanted: &str, area: Rect) -> f32 {
+        let enabled = self.config.providers.iter().filter(|provider| provider["enabled"] == true);
+        let here = enabled.filter(|provider| !wanted.is_empty() || provider["instanceId"] == shown);
+        let mut top = area.bottom();
+        let notices: Vec<String> = here.filter_map(|provider| newer_notice(provider, wanted)).collect();
+        for notice in notices {
+            let left = area.left() + 57.0;
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = 291.0;
+            job.append(&format!("{notice} "), 0.0, xs(MUTED).size(12.0, 17.0).format());
+            job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
+            let words = ui.painter().layout_job(job);
+            top -= words.size().y + 15.0;
+            let line = egui::Stroke::new(1.0, tint(rgb(0x1c1c29), 0.7));
+            ui.painter().hline(area.left() + 44.0..=area.left() + 360.0, top, line);
+            let at = pos2(left, top + 8.0);
+            let spot = Rect::from_min_size(at, words.size());
+            let response = ui.interact(spot, ui.scope_id().with(("newer", &notice)), Sense::click());
+            let letters = notice.chars().count();
+            let on_link =
+                response.hover_pos().is_some_and(|to| usize::from(words.cursor_from_pos(to - at).index) > letters);
+            ui.painter().galley(at, words, MUTED);
+            if on_link {
+                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    self.open_sheet(crate::pages::Sheet::Settings);
+                    ui.close();
+                }
+            }
+        }
+        top
     }
 
     /// The access at the end of the list of models. Only one popup can be open, so the choice is a part of
     /// this one.
     fn mode_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
-        let response = self.mode_face(ui, area.right() - 12.0, foot + 9.0, xs(MUTED), 14.0);
-        if response.clicked() {
+        // The arrow says that the choice opens above.
+        let arrow = pos2(area.right() - 27.0, foot + 23.0);
+        let response = self.mode_face(ui, area.right() - 34.0, foot + 9.0, xs(MUTED), 14.0, true);
+        icons::CHEVRON_UP.draw(ui.painter(), arrow, 12.0, tint(MUTED, 0.7));
+        let on_arrow =
+            ui.interact(square(arrow.x - 10.0, foot + 9.0, 28.0), ui.scope_id().with("arrow"), Sense::click());
+        if response.clicked() || on_arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.composer.picks_mode = !self.composer.picks_mode;
         }
         if !self.composer.picks_mode {
             return;
         }
-        let size = vec2(338.0, MODES.len() as f32 * 48.0 + 8.0);
-        let panel = Rect::from_min_size(pos2(area.right() - 8.0 - size.x, foot - size.y + 4.0), size);
-        theme::fill(ui.painter(), panel, 8.0, rgb(0x1b1b1e));
+        let panel = Rect::from_min_size(pos2(area.right() - 12.0 - 298.0, foot + 5.0 - 132.0), vec2(298.0, 132.0));
+        theme::fill(ui.painter(), panel, 8.0, rgb(0x0c0a0e));
         theme::outline(ui.painter(), panel, 8.0, tint(TEXT, 0.1));
         // What lies below takes no clicks here.
         ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(4.0)));
-        inside.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        if self.mode_rows(&mut inside) {
-            self.composer.picks_mode = false;
-            self.composer.focus = true;
-            ui.close();
+        xs(MUTED).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
+        let row = Rect::from_min_size(panel.min + vec2(13.0, 33.0), vec2(272.0, 28.0));
+        theme::fill(ui.painter(), row, 8.0, tint(rgb(0x2c2c3b), 0.4));
+        let mode = self.chosen_mode();
+        let mut shown = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]);
+        for (place, kind) in MODES.iter().enumerate() {
+            let (id, name, _, icon) = kind;
+            let at = row.min + vec2(2.0 + place as f32 * 67.0, 2.0);
+            let part = Rect::from_min_size(at, vec2(67.0, 24.0));
+            let response = ui.interact(part, ui.scope_id().with(("mode", place)), Sense::click());
+            let chosen = *id == mode;
+            if chosen {
+                theme::fill(ui.painter(), part, 6.0, tint(rgb(0x2c2c3b), 0.72));
+            }
+            let color = if chosen || response.hovered() { TEXT } else { MUTED };
+            icon.draw(ui.painter(), part.center(), 14.0, color);
+            if response.hovered() {
+                shown = kind;
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(*name).clicked() {
+                self.change_mode(id);
+                self.composer.picks_mode = false;
+            }
+        }
+        sm(TEXT).at(ui.painter(), panel.min + vec2(13.0, 67.0), shown.1);
+        let about = xs(MUTED).wrap(ui.painter(), shown.2, 272.0);
+        ui.painter().galley(panel.min + vec2(13.0, 89.0), about, MUTED);
+    }
+
+    /// The options of the model that are on or off, at the left end of the list of models.
+    fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) {
+        let mut left = corner.x;
+        for (id, label, on) in self.toggles(choice) {
+            let words = xs(MUTED).lay(ui.painter(), &label, 160.0);
+            let rect = Rect::from_min_size(pos2(left, corner.y), vec2(words.size().x + 36.0, 28.0));
+            let response = ui.interact(rect, ui.scope_id().with(("toggle", &id)), Sense::click());
+            theme::fill(ui.painter(), rect, 8.0, tint(rgb(0x2c2c3b), 0.4));
+            if on {
+                theme::fill(ui.painter(), rect.shrink(2.0), 6.0, tint(rgb(0x2c2c3b), 0.72));
+            }
+            let color = if on || response.hovered() { TEXT } else { MUTED };
+            let icon = if id == "ultracode" { icons::WORKFLOW } else { icons::ZAP };
+            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, color);
+            xs(color).at(ui.painter(), rect.min + vec2(26.0, 6.0), &label);
+            left = rect.right() + 6.0;
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.choose_option(choice, &json!({ "id": id }), !on);
+            }
         }
     }
 
     /// How much the agent may do without asking.
-    fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32) -> f32 {
-        let response = self.mode_face(ui, right, line, look, icon_size);
+    fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> f32 {
+        let response = self.mode_face(ui, right, line, look, icon_size, named);
         self.open_menu(&response, "mode");
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
             ui.set_width(330.0);
@@ -1224,13 +1410,19 @@ impl App {
         response.rect.left() - 8.0
     }
 
+    fn mode_width(&self, ui: &Ui, look: Type, icon_size: f32) -> f32 {
+        let mode = self.chosen_mode();
+        let name = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]).1;
+        look.lay(ui.painter(), name, 200.0).size().x + icon_size + 6.0 + 16.0
+    }
+
     /// The button with the access that counts now.
-    fn mode_face(&self, ui: &Ui, right: f32, line: f32, look: Type, icon_size: f32) -> Response {
+    fn mode_face(&self, ui: &Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> Response {
         let mode = self.chosen_mode();
         let (_, name, about, icon) = MODES.iter().find(|(id, ..)| *id == mode).copied().unwrap_or(MODES[3]);
         let painter = ui.painter().clone();
-        let words = look.lay(&painter, name, 200.0);
-        let width = words.size().x + icon_size + 6.0 + 16.0;
+        let words = look.lay(&painter, if named { name } else { "" }, 200.0);
+        let width = if named { self.mode_width(ui, look, icon_size) } else { icon_size + 16.0 };
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
         if response.hovered() {
@@ -1339,7 +1531,7 @@ impl App {
                 self.show_project(None);
             }
         }
-        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0);
+        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0, true);
         if !self.is_laptop(&project) {
             self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }
@@ -1439,6 +1631,49 @@ pub fn take_shortcut(input: &mut egui::InputState, modifiers: Modifiers, key: Ke
     taken
 }
 
+/// A star that is filled, which the font of the icons does not have.
+fn star(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    let at = |step: usize, far: f32| {
+        let angle = (step as f32 / 10.0 - 0.25) * std::f32::consts::TAU;
+        center + egui::Vec2::angled(angle) * radius * far
+    };
+    for tip in 0..5 {
+        let points = vec![center, at(tip * 2 + 9, 0.45), at(tip * 2, 1.0), at(tip * 2 + 1, 0.45)];
+        painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::new(0.6, color)));
+    }
+}
+
+/// What a person must do to use the newest models of an agent, as the web app says it.
+fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
+    let fits =
+        |model: &&Value| ["name", "slug"].iter().any(|part| text_of(&model[*part]).to_lowercase().contains(wanted));
+    let models: Vec<&Value> = provider["updateRequiredModels"].as_array()?.iter().filter(fits).collect();
+    let version = |text: &str| -> Vec<u64> {
+        text.trim_start_matches('v').split(['.', '-']).map_while(|part| part.parse().ok()).collect()
+    };
+    let needed = models.iter().filter_map(|model| model["minVersion"].as_str()).max_by_key(|text| version(text))?;
+    let names: Vec<String> = models.iter().map(|model| text_of(&model["name"])).collect();
+    let names = match names.as_slice() {
+        [first, last] => format!("{first} and {last}"),
+        [rest @ .., last] if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
+        names => names.concat(),
+    };
+    let agent = match provider["driver"].as_str() {
+        Some("claudeAgent") => "Claude Code",
+        Some("codex") => "the Codex CLI",
+        _ => provider["displayName"].as_str().unwrap_or("the agent"),
+    };
+    let needed = needed.trim_start_matches('v');
+    let latest = provider["versionAdvisory"]["latestVersion"].as_str().map(|text| text.trim_start_matches('v'));
+    if let Some(latest) = latest.filter(|latest| version(latest) < version(needed)) {
+        return Some(format!(
+            "Using {names} requires {agent} v{needed} or newer, but the newest this install can update to is v{latest}. \
+             Install {agent} another way or wait for a newer release."
+        ));
+    }
+    Some(format!("Update {agent} to v{needed} or newer to use {names}."))
+}
+
 fn stop_button(ui: &Ui, rect: Rect) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("stop"), Sense::click());
     let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
@@ -1487,6 +1722,20 @@ mod tests {
         input.events.push(press(Modifiers::COMMAND));
         assert_eq!(take_enter(&mut input), Some(Modifiers::COMMAND));
         assert_eq!(input.events.len(), 1);
+    }
+
+    #[test]
+    fn newer_models_say_what_they_need() {
+        let model = |name: &str, version: &str| json!({ "name": name, "slug": name, "minVersion": version });
+        let mut provider = json!({ "driver": "claudeAgent", "updateRequiredModels": [] });
+        assert_eq!(newer_notice(&provider, ""), None);
+        provider["updateRequiredModels"] =
+            json!([model("One", "2.1.9"), model("Two", "2.1.10"), model("Three", "2.0")]);
+        let all = "Update Claude Code to v2.1.10 or newer to use One, Two, and Three.";
+        assert_eq!(newer_notice(&provider, "").as_deref(), Some(all));
+        provider["versionAdvisory"] = json!({ "latestVersion": "2.1.9" });
+        assert!(newer_notice(&provider, "one").unwrap().starts_with("Update Claude Code to v2.1.9 or"));
+        assert!(newer_notice(&provider, "two").unwrap().contains("can update to is v2.1.9. Install"));
     }
 
     #[test]
