@@ -18,7 +18,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 13    | T3 Code updates                                    | Done, merged (group Updates)                |
 | 21    | Quieter grays                                      | Done                                        |
 | 19    | Zoom like a website                                | Done                                        |
-| 20    | Copying by selecting, a card for links             | Next                                        |
+| 20    | Copying by selecting, a card for links             | Built, being compared with the job (work goes on, 25 December, 16:15 UTC)                                      |
 | 9     | Small windows                                      | Last                                        |
 | 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
