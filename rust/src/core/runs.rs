@@ -418,6 +418,20 @@ pub async fn finish(
     end: End,
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
+    if let Some(failure) = end.failure.clone() {
+        // The line that says what went wrong comes before the end, as in the original. In one step
+        // with the end, the app stops a little above the end of the thread.
+        let turn = turn.clone();
+        app.db
+            .write(move |tx| {
+                let run = get(tx, Table::Runs, &turn.run)?;
+                if run.as_ref().is_some_and(is_active) {
+                    events::append(tx, &turn.thread, None, vec![turn.failure(&failure)])?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
     let stored = turn.clone();
     let ended = app
         .db
@@ -440,9 +454,6 @@ pub async fn finish(
                 let mut fields = json!({ "status": end.status, "completedAt": now });
                 merge(&mut fields, &end.turn);
                 events.push(turn.record(&fields));
-            }
-            if let Some(failure) = &end.failure {
-                events.push(turn.failure(failure));
             }
             let fields = json!({ "status": end.status, "completedAt": now });
             let (attempt, node) = follow(tx, turn, &json!({}), &fields)?;
