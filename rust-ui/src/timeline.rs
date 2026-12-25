@@ -14,23 +14,20 @@ use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 /// The widest a conversation gets.
 pub const COLUMN: f32 = 736.0;
-/// A message of the person that is longer than this starts shortened.
+/// The space below the last row.
+const END: f32 = 43.0;
+
 fn picture_key(file: &Value) -> String {
     format!("attachment:{}", file["id"].as_str().unwrap_or_default())
 }
 
+/// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
 /// The answered reply at the top of a message, with the space below it.
 const QUOTE: f32 = 42.4;
-
-/// How wide the text of a row is.
-fn text_width(row: &Row, width: f32) -> f32 {
-    if matches!(row, Row::Person(_)) { (width * 0.8 - 24.0).floor() } else { width - 8.0 }
-}
 
 /// Where the conversation and the message box are in their part of the window.
 pub fn column(area: Rect) -> (f32, f32) {
@@ -81,34 +78,14 @@ pub enum Row {
     Queue,
 }
 
-/// The text of an entry as it was laid out last.
-#[derive(Default)]
-struct Laid {
-    version: u64,
-    width: f32,
-    height: f32,
-    /// Only near the screen and while it grows. Further away its height is enough.
-    document: Option<Document>,
-}
-
-/// How exactly the height of a row must be known.
-#[derive(Clone, Copy, PartialEq)]
-enum Measure {
-    /// As it was the last time.
-    Known,
-    Exact,
-    /// The row can be seen soon, so what was laid out stays.
-    Near,
-}
-
-/// Texts far from the screen are laid out again for so long in each picture, after the window got another width.
-const FAR_WORK: Duration = Duration::from_millis(4);
-
 /// What the person opened, and what was laid out for the screen.
 #[derive(Default)]
 pub struct Timeline {
     pub opened: HashSet<String>,
-    documents: HashMap<String, Laid>,
+    /// The texts near the screen, each with its version and its width.
+    documents: HashMap<String, (u64, f32, Document)>,
+    /// How high the messages and outputs were, or are thought to be until they come near the screen.
+    heights: HashMap<String, f32>,
     /// Output of tools, by entry, once the server sent it.
     pub outputs: HashMap<String, Option<Value>>,
     /// Where the pointer was in the last picture, to show the buttons of that message.
@@ -129,6 +106,17 @@ pub struct Timeline {
     pub goto: Option<String>,
     /// The end of the conversation was asked for.
     to_end: bool,
+    /// The row that stays where it is, or none while the end is on the screen.
+    pub place: Option<Place>,
+    /// The conversation was drawn, so its place is known.
+    placed: bool,
+}
+
+/// A row, and how far its top is below the upper edge of the screen.
+#[derive(Clone, Debug)]
+pub struct Place {
+    row: (u8, String),
+    down: f32,
 }
 
 struct Older {
@@ -138,13 +126,46 @@ struct Older {
 }
 
 impl Timeline {
+    /// A conversation as the person left it.
+    pub fn at(place: Option<Place>) -> Self {
+        Timeline { place, ..Timeline::default() }
+    }
+
     pub fn whole(&self) -> f32 {
         self.total
     }
+}
 
-    fn document(&self, id: &str) -> Option<&Document> {
-        self.documents.get(id)?.document.as_ref()
+impl Row {
+    /// What tells this row from all others, also when the list of entries changes.
+    fn name<'a>(&'a self, items: &'a [Item]) -> (u8, &'a str) {
+        match self {
+            Row::Person(item) | Row::Text(item) => (0, &items[*item].id),
+            Row::Detail(item) => (1, &items[*item].id),
+            Row::Failure(item) | Row::Entry { item, .. } => (2, &items[*item].id),
+            Row::Foot { item, .. } => (3, &items[*item].id),
+            Row::Fold { run, .. } => (4, run),
+            Row::Group { key, .. } => (5, key),
+            Row::Live { .. } => (6, ""),
+            Row::Approval => (7, ""),
+            Row::Thinking => (8, ""),
+            Row::Queue => (9, ""),
+        }
     }
+
+    /// The entry whose text gives this row its height.
+    fn varies(&self) -> Option<usize> {
+        match self {
+            Row::Person(item) | Row::Text(item) | Row::Detail(item) | Row::Failure(item) => Some(*item),
+            _ => None,
+        }
+    }
+}
+
+/// About how high a text is, without laying it out.
+fn guess(text: &str, width: f32) -> f32 {
+    let letters = (width / 7.0).max(1.0);
+    text.lines().map(|line| if line.is_empty() { 10.0 } else { (line.len() as f32 / letters).ceil() * 23.0 }).sum()
 }
 
 fn is_tool(item: &Item) -> bool {
@@ -582,33 +603,23 @@ impl App {
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let mut sizes = Vec::with_capacity(rows.len());
-        for (place, row) in rows.iter().enumerate() {
-            let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
-            sizes.push((gap, self.height(&mut inside, row, width, Measure::Known)));
+        let mut goto = self.timeline.goto.take();
+        let target = self.target(&rows, &mut goto);
+        if std::mem::take(&mut self.timeline.to_end) {
+            self.timeline.place = None;
         }
-        let before: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
-        let moved = if grew { before - self.timeline.total } else { 0.0 };
-        let offset = self.timeline.offset + moved;
-        // A conversation that comes to the screen, or grows at its top, is measured at once.
-        let whole = grew || self.timeline.total == 0.0;
-        let shift = self.measure(&mut inside, &rows, &mut sizes, width, (offset, area.height()), whole);
-        let at_end = self.timeline.seen.1 >= self.timeline.total + 42.0;
+        let (sizes, offset) = self.measure(&mut inside, &rows, width, area.height(), target, grew);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("conversation", &id))
             .auto_shrink(false)
-            .stick_to_bottom(true)
             // A slow move would end in the wrong place when older messages arrive meanwhile.
             .animated(false);
-        if grew || (shift != 0.0 && !at_end) {
-            // What the person reads stays where it is.
-            scroll = scroll.vertical_scroll_offset(offset + shift);
+        if !self.timeline.placed || (offset - self.timeline.offset).abs() > 0.01 {
+            scroll = scroll.vertical_scroll_offset(offset);
         }
         self.timeline.total = total;
         self.timeline.turns.clear();
-        let goto = self.timeline.goto.take();
-        let mut arrived = goto.is_none();
         let shown = scroll.show_viewport(&mut inside, |ui, _| {
             let top = ui.max_rect().top();
             let mut y = top;
@@ -632,45 +643,35 @@ impl App {
                 if let Row::Person(item) = row {
                     self.timeline.turns.push(Turn { item: *item, top: y - top });
                 }
-                if let Row::Person(item) | Row::Text(item) = row {
-                    let entry = &self.conversation.items[*item];
-                    if goto.as_ref().is_some_and(|id| entry.id == *id || entry.message_id.as_ref() == Some(id)) {
-                        ui.scroll_to_rect(rect.with_min_y(rect.top() - 24.0), Some(egui::Align::TOP));
-                        arrived = true;
-                    }
-                    if self.find.as_mut().is_some_and(|find| {
-                        find.wanted.take_if(|it| *it == self.conversation.items[*item].id).is_some()
-                    }) {
-                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
-                    }
-                    if self.is_match(*item) {
+                if ui.is_rect_visible(rect) {
+                    if let Row::Person(item) | Row::Text(item) = row
+                        && self.is_match(*item)
+                    {
                         let mark =
                             Rect::from_min_max(rect.min - vec2(8.0, 0.0), pos2(rect.left() - 5.0, rect.bottom()));
                         theme::fill(ui.painter(), mark, 1.0, theme::WARNING);
                     }
-                }
-                if ui.is_rect_visible(rect) {
                     self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
                     self.draw(ui, row, rect);
                 }
                 y += height;
             }
             self.timeline.near = near;
-            if std::mem::take(&mut self.timeline.to_end) {
-                let end = pos2(left, y + 43.0);
-                ui.scroll_to_rect(Rect::from_min_max(end - vec2(0.0, 1.0), end), Some(egui::Align::Max));
-            }
-            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 43.0)), Sense::hover());
+            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + END)), Sense::hover());
         });
         self.timeline.offset = shown.state.clamped_offset().y;
+        if self.conversation.loaded {
+            self.timeline.placed = true;
+            self.keep_place(&rows, &sizes, area.height());
+        }
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
-        if total + 43.0 - self.timeline.seen.1 > 40.0 {
+        if total + END - self.timeline.seen.1 > 40.0 {
             self.scroll_to_end(&mut inside, area);
         }
         // It may be further up, in a part that is still to be loaded.
         let may_come =
             !self.conversation.loaded || (self.conversation.history.is_some() && self.timeline.older_failed.is_none());
-        if !arrived && may_come {
+        if may_come && self.timeline.goto.is_none() {
             self.timeline.goto = goto;
         }
         if self.timeline.older.is_some() && self.timeline.offset < 60.0 {
@@ -683,62 +684,133 @@ impl App {
         }
     }
 
-    /// Measures the rows near the screen, and the others as time allows. `seen` is where the screen begins and
-    /// how high it is. Gives how much higher everything above the screen got.
+    /// The row that was asked for and where its top is to be: some way down, or in the middle.
+    fn target(&mut self, rows: &[Row], goto: &mut Option<String>) -> Option<(usize, Option<f32>)> {
+        let items = &self.conversation.items;
+        let find = |fits: &dyn Fn(&Item) -> bool| {
+            rows.iter().position(|row| matches!(row, Row::Person(item) | Row::Text(item) if fits(&items[*item])))
+        };
+        if let Some(found) = self.find.as_mut()
+            && let Some(id) = &found.wanted
+            && let Some(row) = find(&|item| item.id == *id)
+        {
+            found.wanted = None;
+            return Some((row, None));
+        }
+        let id = goto.as_ref()?;
+        let row = find(&|item| item.id == *id || item.message_id.as_ref() == Some(id))?;
+        *goto = None;
+        Some((row, Some(24.0)))
+    }
+
+    /// The space above each row and its height, and how far to scroll. Only rows near the screen are laid
+    /// out. The others keep the height they had or get a guess, and when one of them turns out higher or
+    /// lower, what the person reads stays where it is.
     fn measure(
         &mut self,
         ui: &mut Ui,
         rows: &[Row],
-        sizes: &mut [(f32, f32)],
         width: f32,
-        seen: (f32, f32),
-        whole: bool,
-    ) -> f32 {
-        let (offset, room) = seen;
-        let end = Instant::now() + FAR_WORK;
-        let (mut y, mut shift, mut later) = (0.0, 0.0, false);
-        for (row, (gap, height)) in rows.iter().zip(sizes) {
-            let top = y + *gap;
-            let known = *height;
-            y = top + known;
-            if !matches!(row, Row::Person(_) | Row::Text(_)) {
-                continue;
-            }
-            let near = y > offset - room && top < offset + room * 2.0;
-            let wraps_anew = self.is_wrapped_for_another(row, width);
-            if near || whole || self.is_measured(row, width) || Instant::now() < end {
-                *height = self.height(ui, row, width, if near { Measure::Near } else { Measure::Exact });
-            } else {
-                later = true;
-            }
-            // Of the row at the upper edge only the hidden part moves what is read, and one that grows does so
-            // at its end.
-            let hidden = if y <= offset {
-                1.0
-            } else if wraps_anew && known > 0.0 {
-                ((offset - top) / known).clamp(0.0, 1.0)
-            } else {
-                0.0
+        high: f32,
+        target: Option<(usize, Option<f32>)>,
+        grew: bool,
+    ) -> (Vec<(f32, f32)>, f32) {
+        let mut sizes = Vec::with_capacity(rows.len());
+        let mut exact = Vec::with_capacity(rows.len());
+        for (place, row) in rows.iter().enumerate() {
+            let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
+            let height = match row.varies() {
+                Some(item) => self.about(row, item, width),
+                None => self.height(ui, row, width),
             };
-            shift += (*height - known) * hidden;
+            sizes.push((gap, height));
+            exact.push(row.varies().is_none());
         }
-        if later {
-            ui.ctx().request_repaint();
+        let kept = self.timeline.place.as_ref().and_then(|kept| {
+            let named = (kept.row.0, kept.row.1.as_str());
+            let row = rows.iter().position(|row| row.name(&self.conversation.items) == named)?;
+            Some((row, kept.down))
+        });
+        let known = self.timeline.total;
+        loop {
+            let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
+            let top = |row: usize| sizes[..row].iter().map(|(gap, height)| gap + height).sum::<f32>() + sizes[row].0;
+            let offset = match (target, kept, &self.timeline.place) {
+                (Some((row, Some(down))), ..) => top(row) - down,
+                (Some((row, None)), ..) => top(row) + sizes[row].1 / 2.0 - high / 2.0,
+                (None, Some((row, down)), _) => top(row) - down,
+                (None, None, None) => f32::INFINITY,
+                (None, None, Some(_)) if grew => self.timeline.offset + total - known,
+                (None, None, Some(_)) => self.timeline.offset,
+            };
+            let offset = offset.min(total + END - high).max(0.0);
+            let mut changed = false;
+            let mut y = 0.0;
+            for (place, row) in rows.iter().enumerate() {
+                let (gap, height) = sizes[place];
+                y += gap;
+                if !exact[place] && y + height > offset - high && y < offset + high * 2.0 {
+                    exact[place] = true;
+                    let now = self.height(ui, row, width);
+                    changed |= (now - height).abs() > 0.01;
+                    sizes[place].1 = now;
+                    if let Some(item) = row.varies() {
+                        self.timeline.heights.insert(self.conversation.items[item].id.clone(), now);
+                    }
+                }
+                y += sizes[place].1;
+            }
+            if !changed {
+                self.forget_far(rows, &exact);
+                return (sizes, offset);
+            }
         }
-        shift
     }
 
-    fn is_wrapped_for_another(&self, row: &Row, width: f32) -> bool {
-        let (Row::Person(item) | Row::Text(item)) = row else { return false };
-        let laid = self.timeline.documents.get(&self.conversation.items[*item].id);
-        laid.is_some_and(|laid| laid.version > 0 && laid.width != text_width(row, width))
+    /// The height a row had, or a guess.
+    fn about(&mut self, row: &Row, item: usize, width: f32) -> f32 {
+        let entry = &self.conversation.items[item];
+        if let Some(known) = self.timeline.heights.get(&entry.id) {
+            return *known;
+        }
+        let height = match row {
+            Row::Person(_) => guess(&entry.text, width * 0.8 - 24.0).min(LONG) + 52.0 + self.media(item, width).1,
+            Row::Text(_) => guess(&entry.text, width - 8.0),
+            _ => 100.0,
+        };
+        self.timeline.heights.insert(entry.id.clone(), height);
+        height
     }
 
-    fn is_measured(&self, row: &Row, width: f32) -> bool {
-        let (Row::Person(item) | Row::Text(item)) = row else { return true };
-        let entry = &self.conversation.items[*item];
-        let width = text_width(row, width);
-        self.timeline.documents.get(&entry.id).is_some_and(|laid| laid.version == entry.version && laid.width == width)
+    /// Texts that were laid out and are far from the screen now give their memory back.
+    fn forget_far(&mut self, rows: &[Row], near: &[bool]) {
+        if self.timeline.documents.len() < 64 {
+            return;
+        }
+        let near = rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies());
+        let near: HashSet<&str> = near.map(|item| self.conversation.items[item].id.as_str()).collect();
+        if self.timeline.documents.len() > near.len() * 2 {
+            self.timeline.documents.retain(|id, _| near.contains(id.as_str()));
+        }
+    }
+
+    /// Notes the first row on the screen, so that it stays there. At the end the end stays instead.
+    fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], high: f32) {
+        let offset = self.timeline.offset;
+        if offset >= self.timeline.total + END - high - 1.0 {
+            self.timeline.place = None;
+            return;
+        }
+        let mut y = 0.0;
+        for (row, (gap, height)) in rows.iter().zip(sizes) {
+            y += gap;
+            if y + height > offset {
+                let (kind, name) = row.name(&self.conversation.items);
+                self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset });
+                return;
+            }
+            y += height;
+        }
     }
 
     fn scroll_to_end(&mut self, ui: &mut Ui, area: Rect) {
@@ -758,31 +830,22 @@ impl App {
     }
 
     /// Lays a text out if it changed since the last time, and gives its height.
-    fn document(&mut self, ui: &Ui, item: usize, width: f32, measure: Measure) -> f32 {
+    fn document(&mut self, ui: &Ui, item: usize, width: f32) -> f32 {
         let entry = &self.conversation.items[item];
-        let laid = self.timeline.documents.entry(entry.id.clone()).or_default();
-        let fits = laid.version == entry.version && laid.width == width;
-        if measure == Measure::Known || (fits && (measure == Measure::Exact || laid.document.is_some())) {
-            // The next picture shows a growing text again, and lays out only its end then.
-            if measure == Measure::Exact && !entry.streaming {
-                laid.document = None;
-            }
-            return laid.height;
+        let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
+        if *version != entry.version || *wide != width {
+            let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
+            document.keep_tags = entry.kind == "user_message";
+            document.update(ui.painter(), text, width);
+            (*version, *wide) = (entry.version, width);
         }
-        let mut document = laid.document.take().unwrap_or_default();
-        let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
-        document.keep_tags = entry.kind == "user_message";
-        document.update(ui.painter(), text, width);
-        let height = document.height;
-        let document = (measure == Measure::Near || entry.streaming).then_some(document);
-        *laid = Laid { version: entry.version, width, height, document };
-        height
+        document.height
     }
 
-    fn height(&mut self, ui: &mut Ui, row: &Row, width: f32, measure: Measure) -> f32 {
+    fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
         match row {
             Row::Person(item) => {
-                let text = self.document(ui, *item, text_width(row, width), measure);
+                let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
                 let shown = if text > LONG && !opened { LONG } else { text };
@@ -796,7 +859,7 @@ impl App {
             Row::Live { .. } => 37.0,
             Row::Group { .. } | Row::Entry { .. } | Row::Thinking => 28.0,
             Row::Detail(item) => self.detail_text(ui, *item, width).size().y + 24.0,
-            Row::Text(item) => self.document(ui, *item, text_width(row, width), measure),
+            Row::Text(item) => self.document(ui, *item, width - 8.0),
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
@@ -993,10 +1056,8 @@ impl App {
                 markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
             }
             Row::Text(item) => {
-                // After a jump it can be one that was not near before.
-                self.document(ui, *item, text_width(row, rect.width()), Measure::Near);
                 let entry = &self.conversation.items[*item];
-                if let Some(document) = self.timeline.document(&entry.id) {
+                if let Some((.., document)) = self.timeline.documents.get(&entry.id) {
                     document.show(ui, rect.min + vec2(4.0, 0.0), ui.scope_id().with(&entry.id));
                 }
             }
@@ -1090,12 +1151,11 @@ impl App {
     }
 
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
-        let most = text_width(&Row::Person(item), rect.width());
-        self.document(ui, item, most, Measure::Near);
         let entry = &self.conversation.items[item];
         let (id, at) = (entry.id.clone(), entry.started_at);
+        let most = (rect.width() * 0.8 - 24.0).floor();
         let painter = ui.painter().clone();
-        let Some(document) = self.timeline.document(&id) else { return };
+        let Some((.., document)) = self.timeline.documents.get(&id) else { return };
         let opened = self.timeline.opened.contains(&id);
         let long = document.height > LONG;
         let height = if long && !opened { LONG } else { document.height };
@@ -1257,51 +1317,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_conversation_keeps_its_place_and_only_what_is_near() {
-        let (mut app, _wire) = crate::app::fake::window();
-        let kinds: Vec<_> = (0..400)
-            .map(|place| match place % 2 {
-                0 => ("user_message", json!({ "text": format!("question {place}") })),
-                _ => ("assistant_message", json!({ "text": "Some words that need rows. ".repeat(20 + place % 90) })),
-            })
-            .collect();
-        app.conversation = conversation("running", &kinds);
-        let ctx = app.ctx.clone();
-        ctx.run_ui(egui::RawInput::default(), |ui| theme::install(ui.ctx())).textures_delta.clear();
-        let draw = |app: &mut App, width: f32| {
-            let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0));
-            let input = egui::RawInput { screen_rect: Some(area), ..egui::RawInput::default() };
-            ctx.run_ui(input, |ui| app.timeline(ui, area)).textures_delta.clear();
-        };
-        let near = |app: &App| app.timeline.documents.values().filter(|laid| laid.document.is_some()).count();
-        (0..3).for_each(|_| draw(&mut app, 1000.0));
-        assert!(app.timeline.seen.1 > app.timeline.total, "It starts at its end.");
-        assert!((2..30).contains(&near(&app)), "{}", near(&app));
-
-        app.timeline.goto = Some("i200".into());
-        (0..3).for_each(|_| draw(&mut app, 1000.0));
-        let place = |app: &App| {
-            let turn = app.timeline.turns.iter().find(|turn| turn.item == 200).unwrap();
-            turn.top - app.timeline.seen.0
-        };
-        let before = place(&app);
-        assert!((before - 24.0).abs() < 1.0, "{before}");
-        let whole = app.timeline.total;
-        for _ in 0..300 {
-            draw(&mut app, 600.0);
-            // The message above it is cut by the edge, and its last words move by a part of a line.
-            assert!((place(&app) - before).abs() < 12.0, "{} instead of {before}", place(&app));
-        }
-        assert!(app.timeline.total > whole * 1.2, "The far rows are measured again too.");
-        assert!((2..30).contains(&near(&app)), "{}", near(&app));
-        let exact = app.timeline.total;
-        app.timeline.documents.clear();
-        app.timeline.total = 0.0;
-        draw(&mut app, 600.0);
-        assert!((app.timeline.total - exact).abs() < 1.0);
-    }
-
-    #[test]
     fn finished_work_folds_behind_its_time() {
         let open = tools("completed");
         let mut opened = HashSet::new();
@@ -1342,5 +1357,68 @@ mod tests {
         assert_eq!(describe(&open.items[4], "/w/app").1, "Created app/a.txt");
         assert_eq!(describe(&open.items[3], "").1, "Run a command");
         assert_eq!(short_path("C:\\w\\app\\src\\x.rs", "C:\\w\\app\\"), "app/src/x.rs");
+    }
+
+    /// A window with a thread of this many turns, and what draws its conversation once.
+    fn window(turns: usize) -> (App, impl FnMut(&mut App, f32)) {
+        let (mut app, _) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let mut items = Vec::new();
+        for turn in 0..turns {
+            let text = format!("**{turn}** some words `and` code. ").repeat(1 + turn % 40);
+            for (kind, text) in [("user_message", format!("Question {turn}")), ("assistant_message", text)] {
+                let (id, ordinal) = (format!("{kind}-{turn}"), items.len());
+                items.push(json!({ "id": id, "ordinal": ordinal, "type": kind, "status": "completed", "text": text }));
+            }
+        }
+        let thread = json!({ "id": "a", "projectId": "p", "lineage": {} });
+        let projection = json!({ "thread": thread, "turnItems": items });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        let frame = |app: &mut App, wheel: f32| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+            let mut input = egui::RawInput { screen_rect: Some(area), ..Default::default() };
+            input.events.push(egui::Event::PointerMoved(area.center()));
+            if wheel != 0.0 {
+                let (unit, phase) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move);
+                let (delta, modifiers, source) =
+                    (vec2(0.0, wheel), egui::Modifiers::NONE, egui::MouseWheelSource::Unknown);
+                input.events.push(egui::Event::MouseWheel { unit, delta, phase, modifiers, source });
+            }
+            let ctx = app.ctx.clone();
+            ctx.run_ui(input, |ui| app.timeline(ui, area)).textures_delta.clear();
+        };
+        (app, frame)
+    }
+
+    #[test]
+    fn only_what_is_near_the_screen_is_laid_out() {
+        let (mut app, mut frame) = window(1_000);
+        frame(&mut app, 0.0);
+        let end = |app: &App| app.timeline.total + END - 800.0 - app.timeline.offset;
+        assert!(end(&app).abs() < 1.0 && app.timeline.documents.len() < 30);
+        // A reply that grows keeps the end on the screen.
+        let change = json!({ "kind": "text-delta", "target": "turn-item", "id": "assistant_message-999", "offset": 0, "chunk": "- more\n".repeat(200), "sequence": 2 });
+        assert!(app.conversation.apply(change).is_ok());
+        frame(&mut app, 0.0);
+        assert!(end(&app).abs() < 1.0);
+        app.timeline.goto = Some("user_message-500".into());
+        frame(&mut app, 0.0);
+        let down = |app: &App| app.timeline.turns[500].top - app.timeline.offset;
+        assert!((down(&app) - 24.0).abs() < 1.0);
+        for step in 0..400 {
+            frame(&mut app, if step < 200 { 60.0 } else { 0.0 });
+        }
+        // The rows above were thought to be higher or lower, and the person sees nothing of that.
+        assert!((down(&app) - 24.0 - 12_000.0).abs() < 2.0, "{}", down(&app));
+        assert!(app.timeline.documents.len() < 80);
+        // Older messages, and the same thread later, leave what the person reads where it is.
+        let first = app.timeline.turns.iter().find(|turn| turn.top > app.timeline.offset).unwrap();
+        let (item, down) = (first.item, first.top - app.timeline.offset);
+        let older = json!([{ "item": { "id": "old", "type": "user_message", "text": "Long ago" } }]);
+        app.conversation.add_older(json!({ "items": older }));
+        app.timeline = Timeline::at(app.timeline.place.take());
+        frame(&mut app, 0.0);
+        let same = app.timeline.turns.iter().find(|turn| turn.item == item + 1).unwrap();
+        assert!((same.top - app.timeline.offset - down).abs() < 1.0);
     }
 }

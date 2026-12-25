@@ -124,6 +124,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Open a PNG or PDF, then ask an agent to modify it. The refresh code skips images and PDFs that are already cached, leaving the old version displayed.
 - **Confidence:** High.
 - **Fix:** Invalidate those cached previews when refreshing workspace files.
+- **State:** Fixed since `f7a2907f`: pictures and PDF files are read again after each turn, and the old one stays until the new one is there.
 
 **15. Medium — Chat file links cannot open their referenced files.**
 
@@ -149,6 +150,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Close file tabs and their decoded contents remain cached. Switch through threads containing open PDFs and each retained viewer can keep its parsed document, textures and worker thread alive, including after its thread is deleted.
 - **Confidence:** High.
 - **Fix:** Release closed viewer contents and keep only lightweight tab descriptions for inactive threads.
+- **State:** Fixed. Threads that are not on the screen keep only their tabs since `f7a2907f`, and a file whose tab was closed while it loaded is not kept any more.
 
 **18. High — Incoming terminal and conversation data can accumulate without a bound.**
 
@@ -156,6 +158,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - A terminal producing continuous output can enqueue data faster than the window processes it. The client acknowledges chunks immediately after putting them into an unbounded channel.
 - **Confidence:** High for the unbounded queue. Actual memory growth depends on output rate.
 - **Fix:** Bound the event queue and acknowledge output after consumption.
+- **State:** Fixed, and worse than written: a minimized window is not drawn, so nothing at all was taken from the queue until it came back. Hidden windows listen now, a chunk is confirmed after it was used, and a flood of output is taken in parts of 12 ms so that the window still draws.
 
 **19. Medium — Long conversations require layout work outside the visible area.**
 
@@ -164,6 +167,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Every frame reconstructs all history rows and measures their heights. Opening a very long conversation also caches formatted documents for off-screen messages. Resizing the window invalidates their widths and repeats the layout work.
 - **Confidence:** High for the implementation. Runtime impact is unmeasured.
 - **Fix:** Virtualize measurement and document layout as well as drawing.
+- **State:** Fixed. Only rows within one screen of the visible part are laid out, the others have the height they had or a guess, and what the person reads stays in its place when a guess was wrong. Numbers are in `rust-ui/NOTES.md`.
 
 **20. Medium — Closing the window can block on an HTTP request.**
 
@@ -172,6 +176,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - If the server becomes unresponsive, closing the application makes a synchronous activity request on the window thread before returning. Server shutdown must wait for that request.
 - **Confidence:** High.
 - **Fix:** Flush activity asynchronously with a bounded shutdown timeout.
+- **State:** Fixed. The last events go out on the thread of the log; closing one of several windows does not wait at all, and the end of the program waits at most one second. Plain requests give up after a minute without an answer, so no thread hangs for ever.
 
 ---
 
@@ -258,6 +263,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - An accidental click on the side-chat trash icon immediately requests permanent deletion, even when the confirmation setting is enabled.
 - **Confidence:** High.
 - **Fix:** Respect `confirmThreadDelete` before dispatching the deletion.
+- **State:** Fixed since `f7a2907f`: the bin asks as everywhere else. This version has no switch for that question, so it always asks.
 
 ### User-visible behaviour
 
@@ -294,6 +300,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Open a streaming side chat, then switch to another thread or close the entire panel. Its independent connection stays alive, while incoming events accumulate because its drawing function no longer drains them.
 - **Confidence:** High. The amount of growth depends on incoming traffic.
 - **Fix:** Disconnect hidden side-chat clients or share the parent's connection and release inactive subscriptions.
+- **State:** Fixed since `f7a2907f`: a side chat that is not on the screen has no window state and no connection. Checked in the source, and its events are taken in a minimized window too.
 
 ### 34. Medium — Project icons accumulate in memory
 

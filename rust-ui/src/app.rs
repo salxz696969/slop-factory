@@ -22,13 +22,19 @@ use crate::shortcuts::Shortcuts;
 use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::{Terminals, Writes};
-use crate::timeline::Timeline;
+use crate::timeline::{self, Timeline};
 use crate::viewers::{self, View, Viewers};
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// How long one picture may wait for news of the server to be taken in.
+const AT_ONCE: Duration = Duration::from_millis(12);
+/// How long the end of the program may wait for the last events of the log.
+const LAST_LOG: Duration = Duration::from_millis(1_000);
 
 pub const BAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 256.0;
@@ -151,6 +157,7 @@ impl Topic {
                 | Topic::Edited { .. }
                 | Topic::Declined { .. }
                 | Topic::Answered { .. }
+                | Topic::Rewound { .. }
                 | Topic::Saved(_)
         )
     }
@@ -304,6 +311,8 @@ pub struct App {
     pub viewers: Viewers,
     /// The views of threads that are not on screen, without what they showed.
     other_viewers: HashMap<String, Viewers>,
+    /// Where the person left threads that they had scrolled.
+    places: HashMap<String, timeline::Place>,
     /// Files that can be changed, by their folder and path. A changed one stays until it is saved.
     pub edits: HashMap<String, Edit>,
     /// How many questions about changes were asked, so that no two have the same number.
@@ -416,6 +425,7 @@ impl App {
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
             other_viewers: HashMap::new(),
+            places: HashMap::new(),
             edits: HashMap::new(),
             asked_changes: 0,
             brought: false,
@@ -542,7 +552,7 @@ impl App {
     fn disconnect(&mut self) {
         self.connected = false;
         self.client = None;
-        self.give_up(|_| true, "The connection to the server was lost.");
+        self.give_up(|_| true, client::LOST);
     }
 
     /// Changes something about a thread. The server answers with an event that all windows get.
@@ -555,10 +565,23 @@ impl App {
         self.notice = Some((notice.into(), self.now));
     }
 
+    /// Takes what the server sent. When there is much, the window is drawn before the rest is taken.
     pub fn listen(&mut self) {
+        let start = Instant::now();
         while let Some(event) = self.client.as_ref().and_then(|client| client.events.try_recv().ok()) {
             self.take_event(event);
+            if start.elapsed() > AT_ONCE {
+                self.ctx.request_repaint();
+                return;
+            }
         }
+    }
+
+    /// A minimized window is not drawn, and what the server sends it must not pile up.
+    pub fn listen_hidden(&mut self) {
+        self.now = clock::now();
+        self.listen();
+        self.sides.values_mut().for_each(|side| side.listen_hidden());
     }
 
     pub fn take_event(&mut self, event: Event) {
@@ -577,7 +600,7 @@ impl App {
             Event::Values(id, values) => {
                 self.hear(id, values);
                 if let Some(client) = &self.client {
-                    client.heard(id);
+                    client.took(id);
                 }
             }
             Event::Done(id, outcome) => self.finish(id, outcome),
@@ -756,7 +779,13 @@ impl App {
             (Some(Topic::Answered { thread, request }), outcome) => self.hear_answered(thread, request, outcome),
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),
-                Err(problem) => self.say(format!("The thread did not go back. {problem}")),
+                Err(problem) => {
+                    // The message may be out of the conversation already, and must not be nowhere.
+                    if problem == client::LOST {
+                        self.rewound(&thread, &text, files, records);
+                    }
+                    self.say(format!("The thread did not go back. {problem}"));
+                }
             },
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
@@ -849,7 +878,7 @@ impl App {
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
         self.conversation = Conversation::default();
-        self.timeline = Timeline::default();
+        self.timeline = Timeline::at(self.places.get(id).cloned());
         self.find = None;
         self.composer.focus = true;
         // The list does not know a thread yet that was started just now, in the project on the screen.
@@ -871,6 +900,12 @@ impl App {
         let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
         self.save_edits();
         self.put_sides_away(|_| false);
+        if let Some(open) = &self.open {
+            match self.timeline.place.take() {
+                Some(place) => drop(self.places.insert(open.clone(), place)),
+                None => drop(self.places.remove(open)),
+            }
+        }
         let mut old = std::mem::replace(&mut self.viewers, views);
         old.forget_contents();
         if let Some(open) = self.open.clone().filter(|_| old.is_worth_keeping()) {
@@ -905,7 +940,7 @@ impl App {
         // The picture after the last change comes at most a second later, and a window at rest asks for none.
         let wait = 1000 - (self.now - self.checked);
         if wait > 0 {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(wait.unsigned_abs()));
+            ui.ctx().request_repaint_after(Duration::from_millis(wait.unsigned_abs()));
             return;
         }
         self.checked = self.now;
@@ -916,7 +951,7 @@ impl App {
                 if !std::mem::replace(&mut self.told_unwritten, true) {
                     self.say(format!("Your drafts could not be written down, and it is tried again. {problem}"));
                 }
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
         }
     }
@@ -998,7 +1033,7 @@ impl App {
         // Counters of running threads move each second; the rest can wait for the next look at the computer.
         let counts = self.shell.threads.values().any(Thread::is_running);
         let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
-        self.ctx.request_repaint_after(std::time::Duration::from_millis(wait as u64));
+        self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
         let focused = self.ctx.input(|input| input.focused);
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
@@ -1110,6 +1145,9 @@ impl App {
             eprintln!("The state of the window was not saved: {error}");
         }
         self.close_log();
+        if !self.is_guest {
+            self.end_log(Instant::now() + LAST_LOG);
+        }
         self.client = None;
         // The server inside ends its agents and terminals before the program does.
         self.inside = None;
@@ -1257,7 +1295,7 @@ pub mod fake {
                 match order {
                     Order::Request { id, tag, payload } => self.open.push((id, tag, payload)),
                     Order::Cancel(id) => self.open.retain(|(known, ..)| *known != id),
-                    Order::Heard(_) => {}
+                    Order::Took(_) => {}
                 }
             }
             let place = self.open.iter().position(|(_, known, _)| *known == tag);
@@ -1342,6 +1380,24 @@ mod tests {
         app.settle();
         assert_eq!(app.stored.draft("a"), "words");
         assert!(!app.waits());
+    }
+
+    #[test]
+    fn what_comes_back_does_not_mix_with_a_waiting_message() {
+        let (mut app, mut wire) = window();
+        app.stored.set_draft("a", "failed".into());
+        app.send(false);
+        let (id, _) = wire.command();
+        app.stored.editing.insert("a".into(), crate::drafts::Editing { run: "r".into(), before: "draft".into() });
+        app.stored.set_draft("a", "waiting".into());
+        app.finish(id, failed());
+        assert_eq!(app.stored.draft("a"), "waiting");
+        assert_eq!(app.stored.editing["a"].before, "draft\n\nfailed");
+        // Another window takes all of it over as it is.
+        let (mut other, _wire) = window();
+        other.adopt(&mut app);
+        assert_eq!(other.stored.draft("a"), "waiting");
+        assert_eq!(other.stored.editing["a"].before, "draft\n\nfailed");
     }
 
     #[test]

@@ -7,15 +7,12 @@ use crate::clock;
 use crate::viewers::View;
 use serde_json::{Map, Value, json};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::Instant;
 
 /// Without a key or a move of the mouse for this long, the person is away.
 const AWAY: i64 = 5 * 60_000;
 const SEND: i64 = 20_000;
 const STRETCH: i64 = 300_000;
-/// A server that does not answer must hold up neither the next request for ever nor the end of the program.
-const MOST_WAIT: Duration = Duration::from_secs(20);
-const LAST_WAIT: Duration = Duration::from_millis(1500);
 
 pub enum Answer {
     Ideas(Result<Value, String>),
@@ -75,6 +72,11 @@ impl Log {
 
     /// Follows where the person is. `active` says that they did something just now.
     fn follow(&mut self, now: i64, place: Map<String, Value>, active: bool) {
+        // A minimized window was not asked meanwhile, so this can be the first look after hours.
+        if !self.away && now - self.last > AWAY {
+            self.close_stretch(self.last);
+            self.away = true;
+        }
         if active {
             if self.away {
                 self.add(now, json!({ "type": "idle", "seconds": (now - self.last) / 1000 }));
@@ -82,9 +84,6 @@ impl Log {
                 self.since = now;
             }
             self.last = now;
-        } else if !self.away && now - self.last > AWAY {
-            self.close_stretch(self.last);
-            self.away = true;
         }
         if self.away {
             return;
@@ -164,16 +163,27 @@ impl App {
         }
     }
 
-    /// The last events, sent while the window closes.
+    /// The last events, sent while the window closes. Nobody waits for the answer here.
     pub fn close_log(&mut self) {
         self.log.close_stretch(clock::now());
         if !self.is_guest {
             self.log(json!({ "type": "app", "state": "closed" }));
         }
         let events: Vec<Value> = std::mem::take(&mut self.log.queue);
-        if let Some(cookie) = self.stored.sessions.get(&self.address) {
-            let body = json!({ "op": "log", "events": events });
-            let _ = client::post(&self.address, cookie, "/api/activity", &body, LAST_WAIT);
+        for some in events.chunks(200) {
+            let _ = self.post_activity(json!({ "op": "log", "events": some }), |_| None);
+        }
+    }
+
+    /// Before the program ends the last events get a moment to arrive, but a server that does not answer
+    /// holds nobody up.
+    pub fn end_log(&self, end: Instant) {
+        let (tell, done) = mpsc::channel();
+        let told = self.log.work.send(Box::new(move || {
+            let _ = tell.send(());
+        }));
+        if told.is_ok() {
+            let _ = done.recv_timeout(end.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -181,7 +191,7 @@ impl App {
         let cookie = self.stored.sessions.get(&self.address)?.clone();
         let (address, send, ctx) = (self.address.clone(), self.log.send.clone(), self.ctx.clone());
         let work = move || {
-            if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body, MOST_WAIT)) {
+            if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body)) {
                 let _ = send.send(answer);
                 ctx.request_repaint();
             }
@@ -217,5 +227,7 @@ mod tests {
         let kinds: Vec<_> =
             log.queue.iter().map(|event| (event["type"].as_str().unwrap(), event["seconds"].as_i64())).collect();
         assert_eq!(kinds, [("time", Some(30)), ("idle", Some(470))]);
+        log.follow(9_500_000, place("files"), true);
+        assert_eq!(log.queue.last().unwrap()["seconds"], 9_000);
     }
 }
