@@ -4,6 +4,7 @@
 //! talking to it needs `unsafe`, which the rest of the app forbids. Everything here belongs to the thread
 //! of the windows.
 
+mod keyboard;
 pub mod rules;
 mod wire;
 

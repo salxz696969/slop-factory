@@ -338,6 +338,8 @@ mod tests {
         assert_eq!(ask(&mut app, &mut wire, state.clone())["value"]["person"], false);
         assert!(!webview::has_keyboard(shown), "the person keeps the keyboard");
         app.now += 60_000;
+        // A person can only be in a page that they see.
+        webview::place(shown, webview::Window(1), webview::Place { shown: true, ..Default::default() });
         say(shown, Event::Focus);
         app.hear_pages(&app.ctx.clone());
         assert_eq!(ask(&mut app, &mut wire, state)["value"]["person"], true);

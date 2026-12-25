@@ -178,6 +178,8 @@ pub struct FindWords {
     pub tab: String,
     pub text: String,
     pub fresh: bool,
+    /// The page had the keyboard before, so it gets it back when the field closes.
+    from_page: bool,
     /// The match on the screen and how many there are.
     pub found: Option<(i32, i32)>,
 }
@@ -202,6 +204,10 @@ pub struct Browser {
     to_page: Option<String>,
     /// A page has the keyboard, so egui does not know that somebody is at work.
     pub active: bool,
+    /// A key of this picture was pressed in a page, which has lost the keyboard to the app because of it.
+    key_from_page: bool,
+    /// The thread and the view that were on the screen in the last picture.
+    front: Option<(Option<String>, Option<View>)>,
     /// The site that the activity log knows of last.
     last_site: Option<String>,
 }
@@ -220,6 +226,8 @@ impl Default for Browser {
             to_address: false,
             to_page: None,
             active: false,
+            key_from_page: false,
+            front: None,
             last_site: None,
         }
     }
@@ -510,6 +518,13 @@ impl App {
     pub fn hear_pages(&mut self, ui: &egui::Context) {
         self.browser.shown = None;
         self.browser.active = false;
+        self.browser.key_from_page = false;
+        if self.browser.has_pages()
+            && let Some(window) = self.browser.window()
+        {
+            webview::check_keyboard(window);
+            self.status.keyboard(webview::who_has_keyboard(window));
+        }
         let pages: Vec<(String, PageId)> =
             self.browser.tabs.iter().filter_map(|(id, tab)| Some((id.clone(), tab.page?))).collect();
         for (tab, page) in pages {
@@ -525,6 +540,7 @@ impl App {
     fn hear_page(&mut self, ui: &egui::Context, id: &str, event: Event) {
         let now = ui.input(|input| input.time);
         let disturbs = event == Event::FocusAlone && self.page_disturbs(ui);
+        let clicked = event == Event::Focus;
         let Some(tab) = self.browser.tabs.get_mut(id) else { return };
         match event {
             Event::State(state) => {
@@ -557,6 +573,9 @@ impl App {
                 egui::Popup::close_all(ui);
                 ui.memory_mut(|memory| memory.stop_text_input());
                 self.browser.typed = None;
+                if let Some(find) = self.browser.find.as_mut().filter(|find| clicked && find.tab == id) {
+                    find.from_page = true;
+                }
             }
             Event::Key { chord, repeat } => {
                 let Some(key) = key_of(chord) else { return };
@@ -567,6 +586,7 @@ impl App {
                     && let Some(window) = self.browser.window()
                 {
                     webview::take_keyboard(window);
+                    self.browser.key_from_page = true;
                 }
                 let physical_key = Some(key);
                 ui.input_mut(|input| {
@@ -701,8 +721,11 @@ impl App {
                     self.say("Find on page isn't available for this page");
                     return true;
                 }
+                let from_page = self.browser.has_keyboard() || self.browser.key_from_page;
                 self.take_keyboard_back();
+                self.browser.find.take_if(|find| find.tab != tab);
                 let find = self.browser.find.get_or_insert_default();
+                find.from_page |= from_page;
                 find.tab = tab;
                 find.fresh = true;
             }
@@ -715,8 +738,26 @@ impl App {
         if let Some(find) = self.browser.find.take() {
             self.browser.act(&find.tab, Action::Find(String::new()));
             self.keyboard.searched_at = 0;
-            self.browser.to_page = Some(find.tab);
+            match find.from_page {
+                true => self.browser.to_page = Some(find.tab),
+                false => self.take_keyboard_back(),
+            }
         }
+    }
+
+    /// Whether a key of the app was just pressed in a page, so that the window gets the keyboard only now.
+    pub fn key_came_from_page(&self) -> bool {
+        self.browser.key_from_page
+    }
+
+    /// With another thread or view on the screen the keyboard is the app's, until something else asks for it.
+    fn keyboard_follows_front(&mut self) {
+        let view = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
+        let front = Some((self.open.clone(), view.cloned()));
+        if self.browser.has_pages() && self.browser.front != front {
+            self.take_keyboard_back();
+        }
+        self.browser.front = front;
     }
 
     pub fn take_keyboard_back(&self) {
@@ -810,6 +851,7 @@ impl App {
             return;
         }
         self.browser.find_window(ui);
+        self.keyboard_follows_front();
         let shown = self.browser.shown.take();
         let Some(window) = self.browser.window() else { return };
         if let Some((id, _)) = &shown {
@@ -888,7 +930,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake;
-    use crate::webview::{Hole, count, page, press, say};
+    use crate::webview::{Hole, count, gets_keys, page, press, say, steal};
     use eframe::egui::{RawInput, pos2, vec2};
 
     /// A window whose pages are pretended, with thread `a` on the screen.
@@ -1147,6 +1189,79 @@ mod tests {
         draw(&mut app);
         assert!(app.browser.find.is_none() && webview::has_keyboard(id));
         assert!(!wire.has_asked("orchestration.dispatchCommand", "message.dispatch"));
+    }
+
+    /// Escape after a search, and then the page takes the keyboard without a word, as on the laptop.
+    fn after_a_search() -> (App, fake::Wire, PageId) {
+        let (mut app, wire, id) = in_page();
+        app.shell.threads.values_mut().for_each(|thread| thread.latest_run_id = Some("r".into()));
+        assert!(press(id, Chord { key: b'F'.into(), ctrl: true, alt: false, shift: false }));
+        draw(&mut app);
+        write(&mut app, id, "Cars");
+        draw_with(&mut app, 1.0, vec![key(Key::Enter, Modifiers::NONE)]);
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(app.browser.find.is_none() && gets_keys(id), "it had the keyboard before the search");
+        steal(id);
+        (app, wire, id)
+    }
+
+    #[test]
+    fn the_keyboard_comes_back_after_a_search_in_a_page() {
+        let (mut app, _wire, id) = after_a_search();
+        draw(&mut app);
+        assert!(webview::has_keyboard(id), "the app sees who has it");
+        app.show_thread("b");
+        draw(&mut app);
+        assert!(!gets_keys(id) && !webview::has_keyboard(id), "another thread");
+
+        let (mut app, _wire, id) = after_a_search();
+        app.open_view(View::Files);
+        draw(&mut app);
+        assert!(!gets_keys(id), "another tab");
+
+        let (mut app, _wire, id) = after_a_search();
+        app.close_views();
+        draw(&mut app);
+        assert!(!gets_keys(id), "the panel is closed");
+    }
+
+    #[test]
+    fn a_search_from_the_menu_ends_in_the_window() {
+        let (mut app, _wire, id) = in_page();
+        app.take_keyboard_back();
+        draw(&mut app);
+        assert!(app.page_command("preview.find"));
+        draw(&mut app);
+        steal(id);
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(app.browser.find.is_none() && !gets_keys(id));
+    }
+
+    #[test]
+    fn the_list_of_threads_opens_from_a_page() {
+        let (mut app, _wire, id) = after_a_search();
+        app.show_thread("b");
+        app.show_thread("a");
+        draw(&mut app);
+        steal(id);
+        let look = |app: &mut App, focused, modifiers| {
+            let ctx = app.ctx.clone();
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+            let events = vec![egui::Event::ModifiersChanged(modifiers)];
+            let input = RawInput { screen_rect, focused, events, ..RawInput::default() };
+            ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        assert!(press(id, Chord { key: 0x09, ctrl: true, alt: false, shift: false }));
+        // The window gets the keyboard, and with it what is held, only after this picture.
+        look(&mut app, false, Modifiers::CTRL);
+        assert!(app.switcher.is_some() && !gets_keys(id));
+        look(&mut app, false, Modifiers::CTRL);
+        look(&mut app, true, Modifiers::CTRL);
+        assert!(app.switcher.is_some() && app.open.as_deref() == Some("a"));
+        look(&mut app, true, Modifiers::NONE);
+        assert_eq!((app.open.as_deref(), app.switcher.is_some()), (Some("b"), false));
     }
 
     #[test]

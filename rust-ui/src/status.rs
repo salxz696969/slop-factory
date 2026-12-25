@@ -20,6 +20,8 @@ struct Seen {
     list: bool,
     long: bool,
     cookie: Option<String>,
+    /// Where the keys went in the last picture.
+    keyboard: Option<&'static str>,
     /// The long thread was asked for and is not open yet.
     wanted: bool,
 }
@@ -76,6 +78,13 @@ impl Status {
         seen.wanted.then_some(LONG_THREAD)
     }
 
+    /// Where the keys go, while there are web pages.
+    pub fn keyboard(&self, holder: &'static str) {
+        if let Some(mut seen) = self.seen.as_ref().and_then(|seen| seen.lock().ok()) {
+            seen.keyboard = Some(holder);
+        }
+    }
+
     /// Something new was drawn, so the next picture must come soon to say so.
     pub fn end(&self, ctx: &egui::Context) {
         if self.seen.is_some() && self.drawn != self.last {
@@ -119,7 +128,7 @@ fn answer(
         Ok(mut seen) => reply(&first, key, &mut seen),
         Err(_) => ("500 Internal Server Error", json!({ "error": "the window failed" })),
     };
-    if first.starts_with("POST ") {
+    if first.starts_with("POST ") || first.starts_with("GET /keyboard ") {
         ctx.request_repaint();
     }
     let body = body.to_string();
@@ -137,6 +146,7 @@ fn reply(first: &str, key: Option<&str>, seen: &mut Seen) -> (&'static str, Valu
     let given = question.split('&').find_map(|part| part.strip_prefix("key=")).and_then(crate::shortcuts::decoded);
     match (method, Some(path)) {
         (Some("GET"), Some("/list-visible")) => ("200 OK", json!({ "visible": seen.list })),
+        (Some("GET"), Some("/keyboard")) => ("200 OK", json!({ "keyboard": seen.keyboard })),
         (Some("GET"), Some("/long-visible")) => ("200 OK", json!({ "visible": seen.long })),
         // Measuring goes on without a session when no key was agreed on.
         (Some("GET"), Some("/session")) if key.is_none_or(str::is_empty) => ("200 OK", json!({ "cookie": null })),

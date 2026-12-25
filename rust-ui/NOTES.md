@@ -279,6 +279,7 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 | `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                  |
 | `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later              |
 | `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen          |
+| `GET /keyboard`     | `{"keyboard":"app"}`, with web pages also `page`, `hidden page`, `page that did not say so` or `elsewhere`; `null` without pages. Ask twice, the first question draws a new picture |
 | `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
 
 The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
@@ -355,6 +356,16 @@ field for finding words, see below.
   its field. (The id of the field was not the cause; it stayed the same.) Now a report without a click is
   `Event::FocusAlone`, and while somebody writes or searches the app takes the keyboard back. That WebView2 really reports
   it then is concluded and not seen, so the app also gives the keyboard back to a field that lost it in any other way.
+- **Windows is asked who has the keyboard, not a note of ours.** On the laptop, after Ctrl+F, Enter and Escape in a page no key
+  reached the app any more, and no click helped. The app gave the keyboard to its window only when it had noted that a page has
+  it, and that note can be empty while Windows has the keyboard in the page: then Ctrl+Tab opened its list and closed it at once,
+  because the window was not the one that writes, and a click did nothing. `webview/src/keyboard.rs` decides now, with
+  `GetFocus`: each click beside a page, each key of the app in a page, a page that is hidden, covered or closed, and another
+  thread or tab (`keyboard_follows_front`) call `SetFocus` when the window does not have it. `check_keyboard` compares with every picture.
+  The field for finding words gives the keyboard back to where it was before.
+  Tests with real windows (`webview2.rs`, in Wine with `Xvfb`) failed before and pass now, but a plain window takes the place of
+  the page there. Why WebView2 did not report the keyboard is not known, and only the laptop shows whether Escape after
+  a search is enough for its next key. `GET /keyboard` on the status port says where the keys go.
 - Menus and dialogs: what lies over the message box belongs in `App::is_covered`, or Enter sends the message behind it. Each line
   of a menu goes through `keyboard::line`; a list below a search field uses `keyboard::list_keys`.
 - Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
@@ -393,6 +404,8 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
    goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
    arrows of the field, and with a new word after them. This is what went wrong before.
+   Then, without a click: Ctrl+Tab held shows the list of threads and letting go opens one; type a letter, which must be in the
+   message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
 4. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
 5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
    place. Then Alt+Tab away and back.

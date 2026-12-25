@@ -2,6 +2,7 @@
 //! for looking at the window in the cloud, a stand-in answers like a page does, without loading anything:
 //! with `pretend`, or with the environment variable `SLOP_FACTORY_STAND_IN_PAGES`.
 
+use crate::keyboard::{Holder, Next, compare};
 use crate::wire::{Action, Chord, Event, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
 use crate::{Setup, rules};
 use std::cell::RefCell;
@@ -27,7 +28,9 @@ struct Host {
     pretends: bool,
     closed: Vec<rules::Closed>,
     pages: HashMap<PageId, Page>,
+    /// The page that has the keyboard as far as the app knows, and the one that gets the keys.
     keyboard: Option<PageId>,
+    focus: Option<PageId>,
     keys: HashSet<Chord>,
 }
 
@@ -57,9 +60,19 @@ pub fn count() -> usize {
 /// Lets a page do something by itself.
 pub fn say(id: PageId, event: Event) {
     if matches!(event, Event::Focus | Event::FocusAlone) {
-        host(|host| host.keyboard = Some(id));
+        host(|host| (host.keyboard, host.focus) = (Some(id), Some(id)));
     }
     tell(id, event);
+}
+
+/// Lets a page take the keyboard without telling.
+pub fn steal(id: PageId) {
+    host(|host| (host.keyboard, host.focus) = (None, Some(id)));
+}
+
+/// Whether the keys really go to this page.
+pub fn gets_keys(id: PageId) -> bool {
+    host(|host| host.focus == Some(id))
 }
 
 /// Presses a key while a page has the keyboard. Gives whether it belongs to the app.
@@ -94,10 +107,28 @@ pub fn has_person(id: PageId) -> bool {
 
 pub fn take_keyboard(window: Window) {
     host(|host| {
-        if host.keyboard.and_then(|id| host.pages.get(&id)).is_some_and(|page| page.window == window) {
-            host.keyboard = None;
-        }
+        let own = |id: &mut PageId| host.pages.get(id).is_none_or(|page| page.window == window);
+        host.keyboard.take_if(own);
+        host.focus.take_if(own);
     });
+}
+
+pub fn check_keyboard(window: Window) {
+    let next = host(|host| {
+        let holder =
+            host.focus.and_then(|id| Some((id, host.pages.get(&id)?))).filter(|(_, page)| page.window == window);
+        let holder = holder.map(|(id, page)| Holder { page: id, seen: page.place.shown && !page.place.covered });
+        compare(host.keyboard, holder)
+    });
+    match next {
+        Next::Nothing => {}
+        Next::Take => take_keyboard(window),
+        Next::Note(id) => say(id, Event::FocusAlone),
+    }
+}
+
+pub fn who_has_keyboard(_: Window) -> &'static str {
+    host(|host| if host.focus.is_some() { "page" } else { "app" })
 }
 
 pub fn window_being_drawn() -> Option<Window> {
@@ -203,8 +234,9 @@ pub(crate) fn area_of(id: PageId) -> Option<crate::Area> {
 pub fn place(id: PageId, window: Window, place: Place) {
     host(|host| {
         let Some(page) = host.pages.get_mut(&id) else { return };
-        if !place.shown && host.keyboard == Some(id) {
-            host.keyboard = None;
+        if !place.shown {
+            host.keyboard.take_if(|page| *page == id);
+            host.focus.take_if(|page| *page == id);
         }
         (page.window, page.place) = (window, place);
     });
@@ -214,6 +246,7 @@ pub fn close(id: PageId) {
     host(|host| {
         host.pages.remove(&id);
         host.keyboard.take_if(|page| *page == id);
+        host.focus.take_if(|page| *page == id);
     });
     crate::wire::news(id);
 }

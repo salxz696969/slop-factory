@@ -20,6 +20,29 @@ pub struct Switcher {
     on_first: bool,
     heading: &'static str,
     moved: bool,
+    /// Opened by a key in a web page. The window gets the keyboard from it a little later.
+    from_page_at: Option<i64>,
+}
+
+/// So long the window may need to get the keyboard from a page.
+const TO_WINDOW: i64 = 500;
+
+#[derive(Debug, PartialEq)]
+enum Held {
+    Stay,
+    Open,
+    Close,
+}
+
+/// What becomes of the list, by the keyboard of the window and Ctrl. `waited` is the time since a key in a page opened it.
+fn after(focused: bool, ctrl: bool, waited: Option<i64>) -> Held {
+    match (focused, ctrl) {
+        (true, true) => Held::Stay,
+        (true, false) => Held::Open,
+        // Ctrl can be let go over another window.
+        (false, _) if waited.is_none_or(|waited| waited > TO_WINDOW) => Held::Close,
+        (false, _) => Held::Stay,
+    }
 }
 
 /// The threads in the order in which they were visited last, and those that were not at the end.
@@ -63,7 +86,8 @@ impl App {
             (true, true) => threads.len() - 1,
         };
         let heading = if inside { group.name() } else { "Recent threads" };
-        self.switcher = Some(Switcher { threads, marked, on_first, heading, moved: true });
+        let from_page_at = self.key_came_from_page().then_some(self.now);
+        self.switcher = Some(Switcher { threads, marked, on_first, heading, moved: true, from_page_at });
         ui.ctx().request_repaint();
         true
     }
@@ -99,11 +123,16 @@ impl App {
             }
         }
         let (held, focused) = ui.input(|input| (input.modifiers.ctrl, input.focused));
-        if !focused {
-            // Ctrl can be let go over another window.
-            self.switcher = None;
-        } else if !held {
-            self.end_switch();
+        let Some(list) = &mut self.switcher else { return };
+        let waited = list.from_page_at.map(|at| self.now - at);
+        if focused {
+            list.from_page_at = None;
+        }
+        match after(focused, held, waited) {
+            Held::Stay if !focused => ui.ctx().request_repaint_after(std::time::Duration::from_millis(20)),
+            Held::Stay => {}
+            Held::Open => self.end_switch(),
+            Held::Close => self.switcher = None,
         }
     }
 
@@ -239,6 +268,15 @@ mod tests {
         }
         draw(&mut app, Vec::new(), Modifiers::NONE);
         (app, wire)
+    }
+
+    #[test]
+    fn the_list_waits_for_the_keyboard_only_after_a_key_in_a_page() {
+        assert_eq!(after(true, true, None), Held::Stay);
+        assert_eq!(after(true, false, Some(10)), Held::Open);
+        assert_eq!(after(false, true, None), Held::Close);
+        assert_eq!(after(false, false, Some(100)), Held::Stay);
+        assert_eq!(after(false, false, Some(TO_WINDOW + 1)), Held::Close);
     }
 
     #[test]

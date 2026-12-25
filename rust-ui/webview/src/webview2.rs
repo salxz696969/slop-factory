@@ -4,6 +4,7 @@
 //! what is needed out of it first. A callback names its page by a number that is never used again, so one
 //! that comes after the page was closed finds nothing.
 
+use crate::keyboard::{Holder, Next, compare, must_ask};
 use crate::wire::{Action, Area, Chord, Event, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
 use crate::{Setup, loader, rules};
 use std::cell::{Cell, RefCell};
@@ -21,15 +22,15 @@ use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON,
-    VK_RMENU, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
+    GetActiveWindow, GetAsyncKeyState, GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON,
+    VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, HWND_TOP, IsIconic, RegisterClassW,
-    SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos, WA_INACTIVE,
-    WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN,
-    WM_RBUTTONDOWN, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
+    RegisterClassW, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos,
+    WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN,
+    WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -614,7 +615,16 @@ fn read(stream: &IStream) -> Result<Vec<u8>> {
 }
 
 unsafe extern "system" fn frame_procedure(frame: HWND, message: u32, word: WPARAM, long: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(frame, message, word, long) }
+    unsafe {
+        if message == WM_SETFOCUS
+            && let Ok(window) = GetParent(frame)
+        {
+            // Nothing is written in the frame itself. Windows gives it the keyboard when the page in it goes away.
+            let _ = SetFocus(Some(window));
+            return LRESULT(0);
+        }
+        DefWindowProcW(frame, message, word, long)
+    }
 }
 
 /// An empty child window that holds one page.
@@ -678,9 +688,9 @@ unsafe extern "system" fn window_procedure(
     _: usize,
 ) -> LRESULT {
     let id = Window(window.0 as isize);
-    if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_POINTERDOWN) {
+    if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_POINTERDOWN) {
         // Windows leaves the keyboard with the page when the person clicks beside it.
-        take_keyboard(id);
+        take(id, true);
         // This click is none into a page.
         mouse_was_down();
     }
@@ -702,16 +712,70 @@ unsafe extern "system" fn window_procedure(
     answer
 }
 
-/// The app gets the keyboard, if a page in this window has it.
+/// The app gets the keyboard, whatever has it in this window.
 pub fn take_keyboard(window: Window) {
-    let had = host(|host| {
-        let id = host.keyboard.filter(|id| host.pages.get(id).is_some_and(|page| page.window == window));
-        id.inspect(|_| host.keyboard = None)
+    take(window, false);
+}
+
+fn take(window: Window, clicked: bool) {
+    host(|host| {
+        let pages = &host.pages;
+        host.keyboard.take_if(|id| pages.get(id).is_none_or(|page| page.window == window));
     });
-    if had.is_some() {
-        // SAFETY: the window belongs to this thread.
-        let _ = unsafe { SetFocus(Some(handle(window))) };
+    // Windows is asked, not the note: a page can have the keyboard without having said so.
+    // SAFETY: the window belongs to this thread, and the questions only look something up.
+    unsafe {
+        let own = handle(window);
+        let is_active = GetActiveWindow() == own || GetForegroundWindow() == own;
+        if must_ask(GetFocus() == own, is_active, clicked) {
+            let _ = SetFocus(Some(own));
+        }
     }
+}
+
+/// The page of this window in which Windows has the keyboard.
+fn holder(window: Window) -> Option<Holder> {
+    // SAFETY: these only look something up.
+    let focus = unsafe { GetFocus() };
+    if focus.is_invalid() || focus == handle(window) {
+        return None;
+    }
+    let holds = |page: &Page| page.frame == focus || unsafe { IsChild(page.frame, focus) }.as_bool();
+    host(|host| {
+        let (id, page) = host.pages.iter().find(|(_, page)| page.window == window && holds(page))?;
+        Some(Holder { page: *id, seen: page.place.shown && !page.place.covered })
+    })
+}
+
+/// Compares what is noted about the keyboard with what Windows says. To be called with every picture.
+pub fn check_keyboard(window: Window) {
+    match compare(host(|host| host.keyboard), holder(window)) {
+        Next::Nothing => {}
+        Next::Take => take(window, false),
+        Next::Note(id) => got_keyboard(id),
+    }
+}
+
+/// Where the keys go, in a word for a person who looks for a mistake.
+pub fn who_has_keyboard(window: Window) -> &'static str {
+    // SAFETY: this only looks something up.
+    match holder(window) {
+        _ if unsafe { GetFocus() } == handle(window) => "app",
+        Some(holder) if !holder.seen => "hidden page",
+        Some(holder) if has_keyboard(holder.page) => "page",
+        Some(_) => "page that did not say so",
+        None => "elsewhere",
+    }
+}
+
+/// A page has the keyboard now. The app hears whether that is the person's doing.
+fn got_keyboard(id: PageId) {
+    let gave = host(|host| {
+        host.keyboard = Some(id);
+        host.gave
+    });
+    let wanted = gave.is_some_and(|gave| gave.elapsed() < Duration::from_secs(1));
+    tell(id, if mouse_was_down() || wanted { Event::Focus } else { Event::FocusAlone });
 }
 
 /// Whether a button of the mouse is down or was since the last question.
@@ -788,11 +852,9 @@ pub fn place(id: PageId, window: Window, place: Place) {
         let moved = watch(window).and_then(|()| unsafe { SetParent(frame, Some(handle(window))) }.map(drop));
         blame("another window", moved);
     }
-    if was_shown && !shown {
-        // A page that nobody sees keeps no keyboard.
-        if has_keyboard(id) {
-            take_keyboard(window);
-        }
+    // A page that nobody sees keeps no keyboard.
+    if was_shown && !shown && (has_keyboard(id) || holder(window).is_some_and(|holder| holder.page == id)) {
+        take_keyboard(window);
     }
     blame("the place of a page", arrange(id));
 }
@@ -842,12 +904,12 @@ fn arrange(id: PageId) -> Result<()> {
 
 /// Closes a page. After the last one nothing of WebView2 runs any more.
 pub fn close(id: PageId) {
-    let Some(page) = host(|host| host.pages.remove(&id)) else { return };
-    if has_keyboard(id) {
-        host(|host| host.keyboard = None);
-        // SAFETY: the window belongs to this thread.
-        let _ = unsafe { SetFocus(Some(handle(page.window))) };
+    if let Some(window) = with(id, |page| page.window)
+        && (has_keyboard(id) || holder(window).is_some_and(|holder| holder.page == id))
+    {
+        take_keyboard(window);
     }
+    let Some(page) = host(|host| host.pages.remove(&id)) else { return };
     // Pages that it opened and that nobody knows of yet go with it.
     for event in crate::wire::news(id) {
         if let Event::Opened { page, .. } = event {
@@ -1162,12 +1224,7 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         controller.add_ZoomFactorChanged(&zoomed, &mut token)?;
 
         let focused = FocusChangedEventHandler::create(Box::new(move |_, _| {
-            let gave = host(|host| {
-                host.keyboard = Some(id);
-                host.gave
-            });
-            let wanted = gave.is_some_and(|gave| gave.elapsed() < Duration::from_secs(1));
-            tell(id, if mouse_was_down() || wanted { Event::Focus } else { Event::FocusAlone });
+            got_keyboard(id);
             Ok(())
         }));
         controller.add_GotFocus(&focused, &mut token)?;
@@ -1176,5 +1233,119 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
             arguments.map_or(Ok(()), |arguments| take_key(id, &arguments))
         }));
         controller.add_AcceleratorKeyPressed(&pressed, &mut token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+
+    fn make(class: PCWSTR, style: WINDOW_EX_STYLE, parent: Option<HWND>) -> HWND {
+        let look = if parent.is_some() { WS_CHILD | WS_VISIBLE } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE };
+        unsafe { CreateWindowExW(style, class, PCWSTR::null(), look, 0, 0, 400, 300, parent, None, None, None) }
+            .unwrap()
+    }
+
+    fn focus() -> HWND {
+        unsafe { GetFocus() }
+    }
+
+    /// A window of the app with the frame of a page, and in that a window that stands for WebView2.
+    fn window_with_page() -> (Window, PageId, HWND) {
+        let window = make(w!("STATIC"), WINDOW_EX_STYLE::default(), None);
+        let place = Window(window.0 as isize);
+        watch(place).unwrap();
+        let (id, frame) = (PageId::new(), make_frame(place).unwrap());
+        let state = State {
+            url: String::new(),
+            title: String::new(),
+            nav: Nav::Done,
+            can_go_back: false,
+            can_go_forward: false,
+            zoom: 1.0,
+            muted: false,
+            audible: false,
+        };
+        let page = Page {
+            window: place,
+            frame,
+            live: None,
+            profile: Profile { name: "test".into(), private: true },
+            waiting_url: None,
+            waiting_focus: false,
+            asked: None,
+            place: Place { shown: true, ..Place::default() },
+            state,
+            navigation: 0,
+            downloads: HashMap::new(),
+            find: None,
+        };
+        host(|host| host.pages.insert(id, page));
+        unsafe { SetWindowPos(frame, Some(HWND_TOP), 0, 0, 200, 200, SWP_NOACTIVATE | SWP_SHOWWINDOW) }.unwrap();
+        (place, id, make(w!("STATIC"), WINDOW_EX_STYLE::default(), Some(frame)))
+    }
+
+    /// The page takes the keyboard and does not say so.
+    fn steal(inside: HWND) {
+        unsafe { SetFocus(Some(inside)) }.unwrap();
+        assert!(focus() == inside);
+    }
+
+    fn click_beside(window: Window) {
+        unsafe { SendMessageW(handle(window), WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0))) };
+    }
+
+    /// What happened on the laptop: Windows has the keyboard in the page, and the app does not know it.
+    #[test]
+    fn a_click_beside_the_page_always_takes_the_keyboard() {
+        let (window, id, inside) = window_with_page();
+        steal(inside);
+        assert!(!has_keyboard(id));
+        click_beside(window);
+        assert!(focus() == handle(window), "the click gives the keyboard to the window");
+        // The same for a key of the app, a hidden page and a closed one.
+        steal(inside);
+        take_keyboard(window);
+        assert!(focus() == handle(window), "after a key");
+        steal(inside);
+        place(id, window, Place::default());
+        assert!(focus() == handle(window), "after the panel is gone");
+        steal(inside);
+        check_keyboard(window);
+        assert!(focus() == handle(window), "a hidden page gives it back");
+        steal(inside);
+        close(id);
+        assert!(focus() == handle(window), "after the page is closed");
+    }
+
+    #[test]
+    fn a_page_that_took_the_keyboard_is_noticed() {
+        let (window, id, inside) = window_with_page();
+        steal(inside);
+        assert_eq!(who_has_keyboard(window), "page that did not say so");
+        check_keyboard(window);
+        assert!(has_keyboard(id) && focus() == inside && who_has_keyboard(window) == "page");
+        assert!(matches!(crate::news(id)[..], [Event::Focus | Event::FocusAlone]));
+        check_keyboard(window);
+        assert_eq!(crate::news(id), []);
+    }
+
+    #[test]
+    fn the_frame_of_a_page_gives_the_keyboard_to_the_window() {
+        let (window, _, inside) = window_with_page();
+        let frame = unsafe { GetParent(inside) }.unwrap();
+        let _ = unsafe { SetFocus(Some(frame)) };
+        assert!(focus() == handle(window));
+    }
+
+    #[test]
+    fn a_window_behind_another_one_stays_there() {
+        let (window, _, _) = window_with_page();
+        let front = make(w!("STATIC"), WINDOW_EX_STYLE::default(), None);
+        let _ = unsafe { SetFocus(Some(front)) };
+        assert!(unsafe { GetActiveWindow() } == front);
+        take_keyboard(window);
+        assert!(focus() == front);
     }
 }
