@@ -1,11 +1,13 @@
-//! What the panel beside the chat shows while nothing is open in it: what can be opened, each with a letter as its key.
+//! What can be opened beside and below the chat: the buttons at the right end of the bar at the top, and what the panel
+//! beside the chat shows while nothing is open in it, each with a letter as its key.
 
 use crate::app::App;
+use crate::bar::{icon_button, square};
 use crate::log::Area;
 use crate::palette::key_cap;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint};
 use crate::viewers::View;
-use eframe::egui::{self, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
@@ -13,6 +15,8 @@ enum Opens {
     Files,
     Diff,
     Side,
+    /// Below the chat, so only the bar has it.
+    Terminal,
 }
 
 const ALL: [(Opens, Icon, &str, &str); 4] = [
@@ -22,6 +26,15 @@ const ALL: [(Opens, Icon, &str, &str); 4] = [
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
 const WIDTH: f32 = 320.0;
+
+/// The buttons in the bar, with the commands whose keys do the same.
+const BUTTONS: [(Opens, Icon, &str, &str); 5] = [
+    (Opens::Files, icons::FILES, "Files", "layout.files"),
+    (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
+    (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
+    (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
+    (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", ""),
+];
 
 impl App {
     /// Why something cannot be opened now.
@@ -42,13 +55,78 @@ impl App {
             Opens::Diff => self.log_command("diff.toggle", None),
             // It says so itself.
             Opens::Side => {}
+            Opens::Terminal => self.log_command("terminal.toggle", None),
         }
         match what {
-            Opens::Browser => self.open_view(View::Browser),
-            Opens::Files => self.open_view(View::Files),
+            Opens::Browser => self.toggle_view(View::Browser),
+            Opens::Files => self.toggle_view(View::Files),
             Opens::Diff => self.open_view(View::Changes),
             Opens::Side => self.new_side_chat(false),
+            Opens::Terminal => self.toggle_terminals(),
         }
+    }
+
+    /// Whether a button of the bar is on: what it opens is on the screen.
+    fn is_open_now(&self, what: Opens) -> bool {
+        if what == Opens::Terminal {
+            return self.terminals.shown;
+        }
+        let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
+        front.is_some_and(|view| match view {
+            View::Files | View::File(_) => what == Opens::Files,
+            View::Browser | View::Page(_) => what == Opens::Browser,
+            View::Changes => what == Opens::Diff,
+            View::Side(_) => what == Opens::Side,
+        })
+    }
+
+    /// Opens it, or puts it away when it is on the screen. The tabs beside the chat stay for the next time.
+    fn press_button(&mut self, what: Opens, command: &str) {
+        if what != Opens::Terminal && self.is_open_now(what) {
+            if !command.is_empty() {
+                self.log_command(command, None);
+            }
+            self.close_views();
+            self.composer.focus = true;
+            return;
+        }
+        let side = self.viewers.tabs.iter().rfind(|view| matches!(view, View::Side(_))).cloned();
+        match side.filter(|_| what == Opens::Side) {
+            Some(side) => self.open_view(side),
+            None => self.open_surface(what),
+        }
+    }
+
+    /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.
+    pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
+        let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
+        let mut pressed = None;
+        for (number, (what, icon, name, command)) in BUTTONS.into_iter().enumerate() {
+            let place = square(begin + number as f32 * 32.0, 8.5, 28.0);
+            let (missing, on) = (self.is_missing(what), self.is_open_now(what));
+            if on {
+                theme::fill(ui.painter(), place, 8.0, lit);
+            }
+            let color = match (on, missing) {
+                (true, _) => TEXT,
+                (_, None) => MUTED,
+                _ => tint(MUTED, 0.5),
+            };
+            let keys = self.keys_for(command);
+            let hint = match missing {
+                Some(why) => format!("{name}\n{why}"),
+                None if keys.is_empty() => name.to_owned(),
+                None => format!("{name} ({keys})"),
+            };
+            let response = icon_button(ui, place, name, icon, 16.0, color).on_hover_text(hint);
+            if response.clicked() && (on || missing.is_none()) {
+                pressed = Some((what, command));
+            }
+        }
+        if let Some((what, command)) = pressed {
+            self.press_button(what, command);
+        }
+        begin
     }
 
     /// The letters, the arrows and Enter, as long as nobody writes and the panel was clicked last.
@@ -169,5 +247,42 @@ mod tests {
         draw(&mut app, vec![toggle()]);
         assert_eq!((app.viewers.shown(), app.viewers.tabs.len()), (true, 2));
         drop(wire.asked("review.getDiffPreview"));
+    }
+
+    #[test]
+    fn a_button_of_the_bar_opens_and_puts_away() {
+        let (mut app, _wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        let ctx = app.ctx.clone();
+        let click = |app: &mut App, number: usize| {
+            let at = pos2(1400.0 - 6.0 - (BUTTONS.len() - number) as f32 * 32.0 + 14.0, 22.0);
+            let press = |pressed| Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)], Vec::new()] {
+                let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+                let input = egui::RawInput { screen_rect, events, ..Default::default() };
+                ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+            }
+        };
+        click(&mut app, 0);
+        assert!(app.is_open_now(Opens::Files) && app.viewers.tabs == [View::Files]);
+        app.open_view(View::File("a.rs".into()));
+        click(&mut app, 3);
+        assert!(app.terminals.shown && app.is_open_now(Opens::Files));
+        click(&mut app, 0);
+        assert!(!app.viewers.shown() && app.terminals.shown);
+        // The file is there again, and not only the tree.
+        click(&mut app, 0);
+        assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
+        click(&mut app, 3);
+        assert!(!app.terminals.shown);
+        click(&mut app, 1);
+        assert!(app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 2);
+        click(&mut app, 0);
+        assert!(app.is_open_now(Opens::Files) && app.viewers.tabs.len() == 2);
     }
 }

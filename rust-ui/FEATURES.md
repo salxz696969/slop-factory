@@ -3,36 +3,36 @@
 What `trial/FEATURES-JOB.md` on `cloud/rust-features-job` asks for, and how far it is. Five groups built parts of it on branches of their
 own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand below.
 
-| Point | What                                               | State                                       |
-| ----- | -------------------------------------------------- | ------------------------------------------- |
-| 14    | Heads of the thread groups                         | Done                                        |
-| 2     | One button for usage in the bottom bar             | Done                                        |
-| 3     | The bottom bar follows the chosen model            | Done                                        |
-| 10    | A gray for side chats                              | Done                                        |
-| 7     | Project tabs, "Home"                               | Done                                        |
-| 8     | The + button                                       | Done                                        |
-| 1, 16 | Saved resets, accounts dragged into order          | Done, merged (group Accounts)               |
-| 11, 6 | Alt+C to the message box, the floating chat        | Done, merged (group Chats)                  |
-| 4, 12 | Size of the context window, tips                   | Done, merged (group Context)                |
-| 17,18 | Replies written out, nothing in a chat snaps       | Done, merged (group Motion)                 |
-| 13    | T3 Code updates                                    | Done, merged (group Updates)                |
-| 21    | Quieter grays                                      | Done                                        |
-| 19    | Zoom like a website                                | Done                                        |
-| 20    | Copying by selecting, a card for links             | Done                                        |
-| 9     | Small windows                                      | Done                                        |
-| 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
+| Point | What                                         | State                                           |
+| ----- | -------------------------------------------- | ----------------------------------------------- |
+| 14    | Heads of the thread groups                   | Done                                            |
+| 2     | One button for usage in the bottom bar       | Done                                            |
+| 3     | The bottom bar follows the chosen model      | Done                                            |
+| 10    | A gray for side chats                        | Done                                            |
+| 7     | Project tabs, "Home"                         | Done                                            |
+| 8     | The + button                                 | Done                                            |
+| 1, 16 | Saved resets, accounts dragged into order    | Done, merged (group Accounts)                   |
+| 11, 6 | Alt+C to the message box, the floating chat  | Done, merged (group Chats)                      |
+| 4, 12 | Size of the context window, tips             | Done, merged (group Context)                    |
+| 17,18 | Replies written out, nothing in a chat snaps | Done, merged (group Motion)                     |
+| 13    | T3 Code updates                              | Done, merged (group Updates)                    |
+| 21    | Quieter grays                                | Done                                            |
+| 19    | Zoom like a website                          | Done                                            |
+| 20    | Copying by selecting, a card for links       | Done                                            |
+| 9     | Small windows                                | Done                                            |
+| 5, 15 | The browser in two places                    | Postponed by the owner. Nothing of it was built |
 
 ## New shortcuts
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
 
-| Keys         | Command               | What                                                                         |
-| ------------ | --------------------- | ---------------------------------------------------------------------------- |
-| Ctrl+R       | `project.existing`    | The list of projects. In a page of the browser it still loads the page again |
-| Ctrl+O       | `project.folder`      | Open a folder                                                                |
-| Ctrl+Shift+W | `project.close`       | Close the project tab in front                                               |
-| Alt+C        | `chat.focus`          | The keyboard goes to the message box of the main chat                        |
-| Alt+F        | `floatingChat.toggle` | The floating chat: open it, go into it, put it aside                         |
+| Keys                           | Command                             | What                                                                                                  |
+| ------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Ctrl+R                         | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again                          |
+| Ctrl+O                         | `project.folder`                    | Open a folder                                                                                         |
+| Ctrl+Shift+W                   | `project.close`                     | Close the project tab in front                                                                        |
+| Alt+C                          | `chat.focus`                        | The keyboard goes to the message box of the main chat                                                 |
+| Alt+F                          | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                                                  |
 | Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before. Also Ctrl with the wheel and two fingers on the touchpad |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
@@ -71,11 +71,11 @@ Settings page, Alt+Up and Alt+Down move it.
 
 `src/room.rs` decides it, by the width of the window in its own points (a window of 1440 x 900 at 150% counts as 960 x 600).
 
-| Width | With the chat alone | With views beside the chat |
-| --- | --- | --- |
-| 856 and more | List, chat | List, views, chat |
-| 580 to 855 | List, chat (from 556 on) | Views, chat |
-| below 580 | List, chat (from 556 on), else only the chat | Only the views |
+| Width        | With the chat alone                          | With views beside the chat |
+| ------------ | -------------------------------------------- | -------------------------- |
+| 856 and more | List, chat                                   | List, views, chat          |
+| 580 to 855   | List, chat (from 556 on)                     | Views, chat                |
+| below 580    | List, chat (from 556 on), else only the chat | Only the views             |
 
 - **The thread list** then lies over the chat when it is asked for, with Ctrl+B or its button at the top left. A click beside it, Escape, Alt+C or
   choosing a thread takes it away. In a larger window it is back, as it was chosen there.
@@ -321,7 +321,7 @@ Claude Code). A number that the model cannot do is refused with the range that i
 
 ### Point 12: tips above the message box
 
-One quiet line above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal  Ctrl+J  14 times
+One quiet line above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal Ctrl+J 14 times
 with the mouse lately". `rust/src/tips.rs` has the list of the commands and counts them, `src/tips.rs` chooses and draws.
 
 - **From counts, without AI.** A command that was done at least 5 times in the last two weeks without its keys, and at most a third as often
@@ -411,6 +411,15 @@ Written on the laptop without Rust, and built, tested and repaired in the cloud 
 Looked at with stand-ins at 1200x800, 640x480, 480x320 and zoomed: three accounts of two providers, one account, one that is not signed in, a long email, favorites.
 
 To try on the laptop: ask an agent for a screenshot and to show it in its reply; Ctrl+Shift+M, choose a model and an account, and drag an account.
+
+### After version 2
+
+- **Buttons at the top right** open the files, the browser, the changes, the terminal and a side chat, and put them away again. The tabs stay.
+- **Files** opens the folder of the project with the tree at the left. It goes back to the last file when one was open.
+- **The tab of the open project** has a lighter shade of the color of its bar. Gray is only for Home.
+- **The logo of the agent** is back beside the model in the message box, and stands in the bottom bar in place of its name.
+- **The limits in the bottom bar follow the work.** The server dropped what a newer Claude says about them, so only its look every five minutes
+  changed the numbers. Now it reads that, and asks the Claude that works at most every five seconds and at the end of each turn. This costs nothing of the plan.
 
 ## Programs
 

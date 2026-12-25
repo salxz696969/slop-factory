@@ -9,6 +9,9 @@ use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
+/// Limits that were read so many milliseconds ago are read again when the person looks at them.
+const OLD: i64 = 120_000;
+
 #[derive(Debug, PartialEq)]
 pub struct Reading {
     kind: String,
@@ -139,11 +142,11 @@ impl App {
         let name = self.config.account_name(&instance);
         let readings = readings(limits, self.now);
         if readings.is_empty() {
-            let words = format!("{name}: {}", notice(limits));
-            let text = xs(MUTED).lay(painter, &words, room(right));
-            let left = right - text.size().x;
-            painter.galley(pos2(left, line), text, MUTED);
-            return (left, words);
+            let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 20.0).max(0.0));
+            let left = right - text.size().x - 20.0;
+            self.quiet_mark(painter, pos2(left + 7.0, line + 8.0), 14.0, &instance);
+            painter.galley(pos2(left + 20.0, line), text, MUTED);
+            return (left, format!("{name}: {}", notice(limits)));
         }
         let mut x = right;
         let mut about = Vec::new();
@@ -172,24 +175,41 @@ impl App {
             x -= 8.0;
             x -= 14.0;
         }
+        // The logo says which agent it is, and the email which account. Without one its name does.
+        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
+        let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
         about.insert(0, name.clone());
         if room(x) < 24.0 {
             return (x + 6.0, about.join("\n"));
         }
-        let words = xs(TEXT).lay(painter, &name, room(x));
-        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
-        if let Some(email) = email {
-            let left = room(x) - words.size().x - 6.0;
-            if left > 24.0 {
-                let email = xs(MUTED).lay(painter, email, left);
-                x -= email.size().x;
-                painter.galley(pos2(x, line), email, MUTED);
-                x -= 6.0;
-            }
+        let left = room(x) - 20.0;
+        if left > 24.0 {
+            let words = xs(color).lay(painter, account, left);
+            x -= words.size().x;
+            painter.galley(pos2(x, line), words, color);
+            x -= 6.0;
         }
-        x -= words.size().x;
-        painter.galley(pos2(x, line), words, TEXT);
+        x -= 14.0;
+        self.quiet_mark(painter, pos2(x + 7.0, line + 8.0), 14.0, &instance);
         (x, about.join("\n"))
+    }
+
+    /// Reads the limits in the bottom bar again when the person comes back to the window or goes to another account,
+    /// unless they are fresh. While an agent works, the server asks it by itself.
+    pub fn keep_limits(&mut self, focused: bool) {
+        if self.is_side || !self.connected {
+            return;
+        }
+        let shown = focused.then(|| self.chosen_model().instance_id);
+        if shown == self.limits_seen {
+            return;
+        }
+        self.limits_seen.clone_from(&shown);
+        let Some(id) = shown else { return };
+        let checked = self.config.provider(&id).and_then(|provider| provider["usageLimits"]["checkedAt"].as_str());
+        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > OLD) {
+            self.ask("server.refreshProviders", json!({ "limitsOnly": true, "instanceId": id }), Topic::Quiet);
+        }
     }
 
     pub fn read_limits(&mut self, fresh: bool) {

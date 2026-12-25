@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Made from what the original server says.
 static CAPABILITIES: LazyLock<Value> =
@@ -33,6 +33,8 @@ pub struct Providers {
     seen: Mutex<Vec<Value>>,
     /// The model of Claude that has a limit of its own, by account.
     own_models: Mutex<HashMap<String, String>>,
+    /// When a Claude that works was asked last for its limits, and how often since then without a useful answer.
+    asked: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 impl Providers {
@@ -76,6 +78,10 @@ impl Providers {
             .lock()
             .unwrap_or_else(|held| held.into_inner())
     }
+
+    fn asked(&self) -> MutexGuard<'_, HashMap<String, (Instant, u32)>> {
+        self.asked.lock().unwrap_or_else(|held| held.into_inner())
+    }
 }
 
 fn tell(app: &App) {
@@ -111,8 +117,63 @@ pub fn claude_limits(app: &App, account: &str, info: &Value) {
         .own_models()
         .get(account)
         .cloned();
-    let window = limits::claude_event(info, own.as_deref());
-    limits_changed(app, account, window.into_iter().collect());
+    limits_changed(app, account, limits::claude_event(info, own.as_deref()));
+}
+
+/// Whether to ask a Claude that works for its limits now. All programs of an account share the time.
+pub fn asks_usage(app: &App, account: &str, is_end: bool) -> bool {
+    let core = app.shared::<super::Core>();
+    let providers = &core.providers;
+    let has_none = providers.seen().iter().any(|one| {
+        one["instanceId"] == account
+            && one["usageLimits"]["unavailable"]["reason"] == "unsupported"
+    });
+    if has_none {
+        return false;
+    }
+    let mut asked = providers.asked();
+    let failures = match asked.get(account) {
+        Some((at, failures)) if at.elapsed() < limits::wait(*failures, is_end) => return false,
+        Some((_, failures)) => *failures,
+        None => 0,
+    };
+    asked.insert(account.to_owned(), (Instant::now(), failures));
+    true
+}
+
+/// The answer of a Claude that works.
+pub fn claude_usage(app: &App, account: &str, response: &Value) {
+    let core = app.shared::<super::Core>();
+    let providers = &core.providers;
+    let answer = Some(&response["response"]).filter(|_| response["subtype"] == "success");
+    let mut now = limits::of_claude(answer);
+    let useful = now["unavailable"].is_null();
+    if let Some((_, failures)) = providers.asked().get_mut(account) {
+        *failures = if useful { 0 } else { failures.saturating_add(1) };
+    }
+    if !useful {
+        return;
+    }
+    if let Some(model) = limits::own_model(answer) {
+        providers.own_models().insert(account.to_owned(), model);
+    }
+    let changed = {
+        let mut seen = providers.seen();
+        let provider = seen.iter_mut().find(|one| one["instanceId"] == account);
+        provider.is_some_and(|one| {
+            let before = one["usageLimits"].take();
+            // Only a whole look reads these.
+            if before["resetCredits"].is_object() {
+                now["resetCredits"] = before["resetCredits"].clone();
+            }
+            let changed = before["windows"] != now["windows"] || !before["unavailable"].is_null();
+            one["usageLimits"] = now;
+            changed
+        })
+    };
+    if changed {
+        tell(app);
+    }
 }
 
 /// Looks at some accounts again from time to time, as long as a window is open.
@@ -436,6 +497,14 @@ async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result
     Err("The program ended before it answered.".into())
 }
 
+/// Nothing is sent to the model. Without `skip_behaviors` Claude reads all transcripts first.
+pub fn usage_question() -> Value {
+    json!({
+        "type": "control_request", "request_id": "usage",
+        "request": { "subtype": "get_usage", "skip_behaviors": true },
+    })
+}
+
 /// What a Claude account is, and which of its models has a limit of its own.
 async fn claude(
     program: &Path,
@@ -465,12 +534,8 @@ async fn claude(
         "type": "control_request", "request_id": "look", "request": { "subtype": "initialize" },
     }));
     let answer = wait_for(&mut output, |message| message["type"] == "control_response").await;
-    // Nothing is sent to the model. Without `skip_behaviors` Claude reads all transcripts first.
     let usage = if answer.is_ok() {
-        running.send(&json!({
-            "type": "control_request", "request_id": "usage",
-            "request": { "subtype": "get_usage", "skip_behaviors": true },
-        }));
+        running.send(&usage_question());
         let usage = wait_for(&mut output, |message| {
             message["type"] == "control_response" && message["response"]["request_id"] == "usage"
         });

@@ -96,7 +96,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere         |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                                      |
 | `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them          |
-| `launcher.rs`      | What the panel beside the chat shows while nothing is open in it                      |
+| `launcher.rs`      | The buttons at the top right, and what the empty panel beside the chat shows          |
 | `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong           |
 | `browser_view.rs`  | What is around a page: address field, menu, start page, finding words                 |
 | `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages                |
