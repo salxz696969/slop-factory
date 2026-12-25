@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 50] = [
+const USUAL: [(&str, &str, &str); 51] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -61,6 +61,7 @@ const USUAL: [(&str, &str, &str); 50] = [
     ("ctrl+shift+4", "usage.period.quarter", "usagePageOpen"),
     // Not in the list of the web app, which has them beside it.
     ("ctrl+shift+n", "window.new", ""),
+    ("alt+c", crate::to_box::COMMAND, ""),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +171,18 @@ impl Shortcuts {
         self.0.iter().rev().find(fits)
     }
 
+    /// How a key is called when it is one of this command now.
+    pub fn keys_for(
+        &self,
+        command: &str,
+        key: Key,
+        place: Option<Key>,
+        modifiers: Modifiers,
+        is: &impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        self.find(&names(key, place), modifiers, is).filter(|rule| rule.command == command).map(Rule::label)
+    }
+
     /// The keys of these commands, for those who have to know them before they are pressed.
     pub fn keys_of(&self, commands: &[&str]) -> Vec<(Key, Modifiers)> {
         let rules = self.0.iter().filter(|rule| commands.contains(&&*rule.command));
@@ -210,6 +223,26 @@ impl Rule {
 }
 
 impl App {
+    /// Whether a condition of a rule holds. `undoes` when Ctrl+Z is for the thread list now.
+    pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
+        match name {
+            "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
+            "terminalOpen" => self.terminals.shown,
+            "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
+            "composerFocus" => ui.memory(|memory| memory.has_focus(self.message_box())),
+            "composerEmpty" => !self.has_text(),
+            "turnRunning" => self.ui_busy(),
+            "draftThreadRoute" => self.open.is_none(),
+            "rightPanelOpen" => self.viewers.shown(),
+            "previewFocus" => self.is_in_browser(),
+            "previewOpen" => self.front_page().is_some(),
+            "usagePageOpen" => self.sheet == Some(Sheet::Usage),
+            "isDesktop" | "true" => true,
+            "isMac" => cfg!(target_os = "macos"),
+            _ => false,
+        }
+    }
+
     /// Runs the commands of the keys that were pressed since the last picture.
     pub fn run_shortcuts(&mut self, ui: &Ui) {
         let pressed: Vec<(Key, Option<Key>, Modifiers)> = ui.input(|input| {
@@ -225,25 +258,8 @@ impl App {
             keys.collect()
         });
         for (key, place, modifiers) in pressed.into_iter().filter(|(key, ..)| !is_held(*key)) {
-            let in_box = ui.memory(|memory| memory.has_focus(self.message_box()));
-            let typing = ui.ctx().egui_wants_keyboard_input();
             let undoes = std::mem::take(&mut self.undo.has_key);
-            let is = |name: &str| match name {
-                "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
-                "terminalOpen" => self.terminals.shown,
-                "editableFocus" => typing && !undoes,
-                "composerFocus" => in_box,
-                "composerEmpty" => !self.has_text(),
-                "turnRunning" => self.ui_busy(),
-                "draftThreadRoute" => self.open.is_none(),
-                "rightPanelOpen" => self.viewers.shown(),
-                "previewFocus" => self.is_in_browser(),
-                "previewOpen" => self.front_page().is_some(),
-                "usagePageOpen" => self.sheet == Some(Sheet::Usage),
-                "isDesktop" | "true" => true,
-                "isMac" => cfg!(target_os = "macos"),
-                _ => false,
-            };
+            let is = |name: &str| self.holds_now(ui, name, undoes);
             // Escape closes the menu or leaves the field, and stops nothing behind it.
             let elsewhere = self.keyboard.leaves_field || self.choosing || egui::Popup::is_any_open(ui.ctx());
             if !(modifiers.ctrl || modifiers.alt) && elsewhere {
@@ -262,6 +278,7 @@ impl App {
     /// Does what the command says. Gives whether there is such a command, and something for it to do.
     pub fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
         match command {
+            crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
             "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
@@ -276,7 +293,10 @@ impl App {
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {
-                Some(view) => self.open_view(view),
+                Some(view) => {
+                    self.to_box.holds = false;
+                    self.open_view(view);
+                }
                 None => return false,
             },
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}

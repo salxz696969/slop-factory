@@ -429,6 +429,9 @@ impl App {
         self.composer.last.clone_from(text);
         crate::chips::step_over(ui, id, text, before.map_or(0, |range| range.primary.index.0));
         let cursor = output.inner.cursor_range.map(|range| range.primary.index.0);
+        if output.inner.response.response.has_focus() {
+            self.note_selection(self.box_key(), text, output.inner.cursor_range);
+        }
         if cursor != caret && output.inner.response.response.has_focus() {
             // The signs around the words where the cursor is now get shown.
             ui.ctx().request_repaint();

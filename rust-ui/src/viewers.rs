@@ -105,7 +105,7 @@ pub struct Viewers {
     pub changes: Option<Result<Vec<diff::File>, String>>,
     /// Folders that are closed in the tree of the changes.
     pub closed_changes: BTreeSet<String>,
-    open_changes: BTreeSet<String>,
+    pub open_changes: BTreeSet<String>,
     /// The comment being written on a changed line.
     pub comment: Option<review::Draft>,
     pub compare: Compare,

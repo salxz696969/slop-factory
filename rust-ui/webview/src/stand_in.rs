@@ -32,6 +32,7 @@ struct Host {
     keyboard: Option<PageId>,
     focus: Option<PageId>,
     keys: HashSet<Chord>,
+    at_once: HashSet<Chord>,
 }
 
 thread_local! {
@@ -79,6 +80,9 @@ pub fn gets_keys(id: PageId) -> bool {
 pub fn press(id: PageId, chord: Chord) -> bool {
     let takes = host(|host| host.keys.contains(&chord));
     if takes {
+        if let Some(page) = page(id).filter(|_| host(|host| host.at_once.contains(&chord))) {
+            keep_keyboard(page.window);
+        }
         tell(id, Event::Key { chord, repeat: false });
     }
     takes
@@ -93,8 +97,8 @@ pub fn configure(setup: Setup) {
     });
 }
 
-pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
-    host(|host| host.keys = keys.into_iter().collect());
+pub fn want_keys(keys: impl IntoIterator<Item = Chord>, at_once: impl IntoIterator<Item = Chord>) {
+    host(|host| (host.keys, host.at_once) = (keys.into_iter().collect(), at_once.into_iter().collect()));
 }
 
 pub fn has_keyboard(id: PageId) -> bool {
@@ -111,6 +115,10 @@ pub fn take_keyboard(window: Window) {
         host.keyboard.take_if(own);
         host.focus.take_if(own);
     });
+}
+
+pub fn keep_keyboard(window: Window) {
+    take_keyboard(window);
 }
 
 pub fn check_keyboard(window: Window) {

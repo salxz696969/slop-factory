@@ -11,6 +11,7 @@ use crate::model::{Status, Thread};
 use crate::pages::Sheet;
 use crate::search::Hit;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::to_box::COMMAND;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -201,6 +202,8 @@ impl App {
             add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));
             add(icons::TRASH_2, "Delete", "", "", Run::Delete);
         }
+        let words = "write type focus message box composer main chat keyboard cursor";
+        add(icons::MESSAGE_SQUARE, "Write in the main chat", COMMAND, words, Run::Keys(COMMAND));
         let words = "go to file open file file picker find file quick open";
         add(icons::FILE_SEARCH, "Go to file", "filePicker.toggle", words, Run::Keys("filePicker.toggle"));
         let words = "search project find in files grep content search text search";

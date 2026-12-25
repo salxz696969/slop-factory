@@ -28,9 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
-    RegisterClassW, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos,
-    WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN,
-    WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    PostMessageW, RegisterClassW, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent,
+    SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOVE,
+    WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -94,6 +95,8 @@ struct Host {
     /// When the app gave the keyboard to a page last. That page says so a little later.
     gave: Option<Instant>,
     keys: HashSet<Chord>,
+    /// Those after which the window has the keyboard at once, and not only with its next picture.
+    at_once: HashSet<Chord>,
     watched: HashSet<isize>,
 }
 
@@ -141,8 +144,8 @@ pub fn configure(setup: Setup) {
 }
 
 /// The keys that belong to the app also while a page has the keyboard.
-pub fn want_keys(keys: impl IntoIterator<Item = Chord>) {
-    host(|host| host.keys = keys.into_iter().collect());
+pub fn want_keys(keys: impl IntoIterator<Item = Chord>, at_once: impl IntoIterator<Item = Chord>) {
+    host(|host| (host.keys, host.at_once) = (keys.into_iter().collect(), at_once.into_iter().collect()));
 }
 
 /// Whether the page has the keyboard, or gets it as soon as its window has it.
@@ -688,6 +691,10 @@ unsafe extern "system" fn window_procedure(
     _: usize,
 ) -> LRESULT {
     let id = Window(window.0 as isize);
+    if message == LEAVE_PAGE {
+        keep_keyboard(id);
+        return LRESULT(0);
+    }
     if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_POINTERDOWN) {
         // Windows leaves the keyboard with the page when the person clicks beside it.
         take(id, true);
@@ -731,6 +738,23 @@ fn take(window: Window, clicked: bool) {
             let _ = SetFocus(Some(own));
         }
     }
+}
+
+/// The same, and what the person did before is no reason any more for a page to take it.
+pub fn keep_keyboard(window: Window) {
+    forget_wishes();
+    take(window, false);
+}
+
+/// Sent to a window that is to take the keyboard from its page.
+const LEAVE_PAGE: u32 = WM_APP + 0x51;
+
+/// The keyboard goes to the window of the page before the next key is read. WebView2 waits while it tells of a key,
+/// so the window only gets a message here and asks for the keyboard after that.
+fn leave_page(id: PageId) {
+    let Some(window) = with(id, |page| page.window) else { return };
+    // SAFETY: this only puts a message into the queue of this thread.
+    blame("the keyboard after a key", unsafe { PostMessageW(Some(handle(window)), LEAVE_PAGE, WPARAM(0), LPARAM(0)) });
 }
 
 /// The page of this window in which Windows has the keyboard.
@@ -1003,6 +1027,9 @@ unsafe fn take_key(id: PageId, arguments: &ICoreWebView2AcceleratorKeyPressedEve
             return Ok(());
         }
         arguments.SetHandled(true)?;
+        if host(|host| host.at_once.contains(&chord)) {
+            leave_page(id);
+        }
         tell(id, Event::Key { chord, repeat: status.WasKeyDown.as_bool() });
         Ok(())
     }
@@ -1239,7 +1266,9 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
 
     fn make(class: PCWSTR, style: WINDOW_EX_STYLE, parent: Option<HWND>) -> HWND {
         let look = if parent.is_some() { WS_CHILD | WS_VISIBLE } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE };
@@ -1317,6 +1346,33 @@ mod tests {
         steal(inside);
         close(id);
         assert!(focus() == handle(window), "after the page is closed");
+    }
+
+    fn read_messages() {
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&message) };
+        }
+    }
+
+    /// The key to the message box: the window has the keyboard with the next message, without a picture between.
+    #[test]
+    fn a_key_out_of_the_page_gives_the_keyboard_to_the_window_at_once() {
+        let (window, id, inside) = window_with_page();
+        read_messages();
+        steal(inside);
+        check_keyboard(window);
+        host(|host| host.gave = Some(Instant::now()));
+        leave_page(id);
+        read_messages();
+        assert!(focus() == handle(window) && !has_keyboard(id));
+        // A page that takes it now does so by itself, also when it was asked to a moment before.
+        crate::news(id);
+        steal(inside);
+        check_keyboard(window);
+        assert_eq!(crate::news(id), [Event::FocusAlone]);
+        keep_keyboard(window);
+        assert!(focus() == handle(window));
     }
 
     #[test]

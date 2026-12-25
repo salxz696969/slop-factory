@@ -247,6 +247,11 @@ impl Browser {
         self.tabs.values().filter_map(|tab| tab.page).any(webview::has_keyboard)
     }
 
+    /// Neither a page nor the address field gets the keyboard that it was about to get.
+    pub fn keep_out(&mut self) {
+        (self.to_page, self.to_address, self.typed) = (None, false, None);
+    }
+
     fn act(&self, tab: &str, action: Action) {
         if let Some(page) = self.page(tab) {
             webview::act(page, action);
@@ -293,7 +298,8 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 17] = [
+const OVER_PAGE: [&str; 18] = [
+    crate::to_box::COMMAND,
     "sidebar.toggle",
     "rightPanel.toggle",
     "rightPanel.toggleMaximized",
@@ -387,7 +393,8 @@ impl App {
             keys.extend(chords(key, both));
         }
         keys.extend(chords(Key::T, Modifiers::CTRL));
-        webview::want_keys(keys);
+        let at_once = self.shortcuts.keys_of(&[crate::to_box::COMMAND]);
+        webview::want_keys(keys, at_once.into_iter().flat_map(|(key, modifiers)| chords(key, modifiers)));
     }
 
     fn set_up_pages(&self) {
@@ -566,6 +573,7 @@ impl App {
             Event::FocusAlone if disturbs => self.take_keyboard_back(),
             Event::Focus | Event::FocusAlone => {
                 self.leave_field();
+                self.to_box.holds = false;
                 self.share_keys();
                 self.area = Area::View;
                 // A click into the page closes what is open over it, as a click anywhere does.
@@ -588,8 +596,12 @@ impl App {
                     self.browser.key_from_page = true;
                 }
                 let physical_key = Some(key);
-                ui.input_mut(|input| {
-                    input.events.push(egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers })
+                let pressed = egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers };
+                // The window has the keyboard since this key, so all that it heard itself came later.
+                let first = command.as_deref() == Some(crate::to_box::COMMAND);
+                ui.input_mut(|input| match first {
+                    true => input.events.insert(0, pressed),
+                    false => input.events.push(pressed),
                 });
             }
             Event::Opened { page, url } => {

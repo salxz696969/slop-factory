@@ -96,6 +96,7 @@ impl App {
             "title": "Side chat", "sideChat": true,
         });
         self.log_command("side-chat", None);
+        self.to_box.holds = false;
         let topic = Topic::Side { id, parent: parent.to_owned(), unsent: Box::new(unsent), files, model };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
@@ -115,6 +116,7 @@ impl App {
         let mut side = self.sides.remove(id).unwrap_or_else(|| {
             let mut side = App::with(&self.ctx, self.stored.for_another(None), self.address.clone());
             side.is_side = true;
+            side.composer.focus = !self.to_box.holds;
             side.open = Some(id.to_owned());
             // What was not sent there is kept here while it is not on the screen.
             side.stored.copy_unsent(&self.stored, id);

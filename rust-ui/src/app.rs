@@ -385,6 +385,7 @@ pub struct App {
     pub timeline: Timeline,
     pub composer: Composer,
     pub keyboard: Keyboard,
+    pub to_box: crate::to_box::ToBox,
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     pub room: f32,
@@ -535,6 +536,7 @@ impl App {
             timeline: Timeline::default(),
             composer: Composer::default(),
             keyboard: Keyboard::default(),
+            to_box: Default::default(),
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
@@ -1506,6 +1508,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.box_key_pressed(ui);
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);

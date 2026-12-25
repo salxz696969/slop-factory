@@ -78,6 +78,7 @@ mod text_size;
 mod theme;
 mod timeline;
 mod title_menu;
+mod to_box;
 mod viewers;
 mod warnings;
 mod windows;
