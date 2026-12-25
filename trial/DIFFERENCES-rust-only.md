@@ -153,7 +153,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 
 ### M10. The model picker has less
 
-- **Today:** a star for favorites at each model and a list of them, "Ultracode", a button to add an account, and "Update Claude Code to v2.1.321 or newer to use Claude Fable 5.2." with "Provider settings".
+- **Today:** a star for favorites at each model and a list of them, "Ultracode", and "Update Claude Code to v2.1.321 or newer to use Claude Fable 5.2." with "Provider settings".
 - **Rust:** none of these.
 - **Where:** `composer.rs`, the picker.
 
@@ -177,6 +177,68 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Rust:** "Copy thread ID" and more directly in the menu, "New thread" without the branch, and no "Mark unread" at an unread thread.
 - **Where:** `actions.rs`, `title_menu.rs`.
 
+### M14. The menu of what to compare has less
+
+- **Steps:** Ctrl+D, "Changes".
+- **Today:** also "Latest turn" and "Turn", to see what one answer changed.
+- **Rust:** only "Changes", "Uncommitted" and the commits, when there are any.
+- **Where:** `branches.rs:232`.
+
+### M15. The message box shows Markdown as typed
+
+- **Steps:** type `# Title`, a list with `**bold**` and `code`, or paste a block of code.
+- **Today:** the title is large, the list has dots, bold is bold, and code stands in a dark box with colors.
+- **Rust:** the signs and words as they were typed.
+- **Where:** `chips.rs`, `lay_out`.
+
+### M16. A command with `!` looks like a message
+
+- **Steps:** send `!echo from-shell; ls`.
+- **Today:** a small terminal over the whole width: `$ echo from-shell; ls` with its output.
+- **Rust:** a blue message "I ran this command: … It finished. Output:", cut off with "Show full message", so that the output is not seen.
+- **Where:** `timeline.rs`, the messages of the person.
+
+### M17. A written web address is no link
+
+- **Steps:** an answer with `https://example.com/a` in its text.
+- **Today:** a blue link with a globe.
+- **Rust:** plain text. Only `[words](address)` is a link.
+- **Where:** `markdown.rs`.
+
+### M18. The list does not show pinned threads and drafts
+
+- **Steps:** Ctrl+Alt+P in a thread. Leave words unsent in another one.
+- **Today:** a small pin before the title, and a yellow pencil before the title of the thread with the draft.
+- **Rust:** the pinned thread moves up, but neither sign is there.
+- **Where:** `sidebar.rs`, `row`.
+
+### M19. The page Activity counts all time as Chat
+
+- **Steps:** Ctrl+J, type for a while in the terminal, or open files and changes with Alt+3 and Alt+4. Then open Activity.
+- **Today:** "Panels" has Chat, Terminal, Files and Changes with their times.
+- **Rust:** only Chat. The records in `activity/` have no other panel.
+- **Where:** `app.rs:1024`: `area` changes only with a click of the mouse, not when a panel is opened or typed in.
+
+### M20. The buttons of a narrow message box lie over each other
+
+- **Steps:** open a thread with Supervised, then Ctrl+D.
+- **Today:** all buttons fit. The access goes behind a button "…".
+- **Rust:** the circle and "4%" are drawn over the paper clip and partly outside the box.
+- **Where:** `composer.rs`, the row of buttons.
+
+### M21. Adding a project only takes a folder
+
+- **Steps:** + beside the tabs, "New project…".
+- **Today:** a list: "New project" (from the server), "Local folder", "Git URL, Clone from a remote URL".
+- **Rust:** the field for a folder at once. Nothing to clone from an address.
+- **Where:** `dialogs.rs`.
+
+### M22. Settings has less
+
+- **Today:** also "Usage access", "Shadow home path" of Codex, a color for an account, and the machine: its version, the devices that are signed in, and "Create link" to connect the phone.
+- **Rust:** these are missing, and the page says "More settings are in the web app". The accounts scroll away with the rest, where today only the right side moves. (What `rust-ui/NOTES.md` names is left out here.)
+- **Where:** `accounts.rs`.
+
 ## Small
 
 1. **What is behind a window** (palette, settings, usage, activity) is blurred in today's app and only darker in Rust.
@@ -189,3 +251,22 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 8. **The terminal** has no scroll bar, and folders are lighter blue.
 9. **A stopped reply** has a button to fork in Rust, but not in today's app.
 10. **The title** of the open thread shows no arrow for its menu when the mouse is over it.
+11. **The lists after `@`, `/` and `$`** stand apart from the message box, darker and with higher rows. In today's app they grow out of it. `/clear` is missing.
+12. **Blocks of code** have no button to wrap lines, and shell commands none to run them in the terminal.
+13. **A long message of the person** is cut at about 230 pixels with "Show full message" also when today's app shows all of it (a quote, code and a small table).
+14. **A fork** does not show the thread it came from in its heading (`demo-shop / ask a question / ask a question fork`), and says "Thread forked" instead of "Forked from conversation".
+15. **A side chat** is called "Side chat" in its tab and heading. Today it gets a title, and "Context from ask a question fork" stands at its top.
+16. **A comment on a changed line** has no button "Quote", and its chip in the message box has no icon.
+17. **Ideas:** the oldest is at the top instead of the newest, without lines between them. "Idea saved" has no check and no cross.
+18. **A picture that is opened** shows no name and no button to comment on it.
+19. **A new window** asks "Which project is this window for?" instead of "Which project is this tab for?", without a tab "New tab".
+20. **Activity:** a short entry says "03:20 – 03:20 AM" instead of "03:20 AM".
+21. **A folder without Git** still shows "Current checkout" under a new thread, and Alt+4 opens an empty page with changes. Today neither is there.
+
+## The same in both
+
+Looked at side by side, with only the differences above: the four groups, their colors, numbers and rows, also with the open thread in each group; My laptop; tabs and the color of a project; hiding the list; a live answer and "Worked for" with its steps; approving and its menu; the menu of a project tab and of +; choosing folder and branch; effort; searching in the list and in all messages; "Edit from here" with its question; answering one reply; tables, quotes and colored code; a pasted picture; the terminal with split, stacked and several ones; changes, comments on lines and the full width; the page Ideas and the idea box; a second window; a draft that is still there after starting again.
+
+## Not compared
+
+Choosing a file with the button and dropping one, because the file window needs Windows; the in-app browser; pull requests; voice; costs and tokens, which need the server; a new worktree up to its removal; a connection that breaks, because the server is inside; the own keys of a person; the text size; Khmer and input methods; two screens; Windows itself; the real Claude and Codex.
