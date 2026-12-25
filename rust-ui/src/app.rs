@@ -28,7 +28,7 @@ use crate::windows::waker;
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, ViewportId, pos2};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -368,6 +368,8 @@ pub struct App {
     pub area: Area,
     pub renaming: Option<Renaming>,
     pub undo: Undo,
+    /// Errors of threads whose bar the person closed.
+    pub seen_errors: HashSet<String>,
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
@@ -469,6 +471,7 @@ impl App {
             area: Area::default(),
             renaming: None,
             undo: Undo::default(),
+            seen_errors: HashSet::new(),
             question: None,
             notice: None,
             stored,
@@ -1264,6 +1267,7 @@ impl App {
             self.room = self.composer(ui, content);
             if self.open.is_some() {
                 self.turn_map(ui, chat);
+                self.broken_bar(ui, content);
             }
             if self.viewers.shown() {
                 viewers::border(ui, chat);

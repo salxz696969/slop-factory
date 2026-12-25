@@ -304,6 +304,7 @@ pub mod icons {
         FOLDER_PLUS '\u{e0d9}'
         SERVER '\u{e153}'
         WORKFLOW '\u{e425}'
+        GAUGE '\u{e1bf}'
         GIT_BRANCH '\u{e0e2}'
         FILE '\u{e0c0}'
         FILE_TEXT '\u{e0cc}'

@@ -200,9 +200,11 @@ fn is_answered(item: &Item) -> bool {
 /// The lines of a conversation, from its entries and what the person opened.
 pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
     let mut rows = Vec::new();
+    let limit = open.limit();
     let shown: Vec<usize> = (0..open.items.len())
         .filter(|place| is_shown(&open.items[*place]) && !open.is_taken_back(&open.items[*place]))
         .filter(|place| !repeats_answer(open, &open.items[*place]))
+        .filter(|place| limit.is_none_or(|limit| !open.repeats_limit(limit, &open.items[*place])))
         .collect();
     let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);
     let mut at = 0;
@@ -855,6 +857,9 @@ impl App {
 
     fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
         match row {
+            Row::Person(item) if self.shell_height(ui, *item, width).is_some() => {
+                self.shell_height(ui, *item, width).unwrap_or_default() + 28.0
+            }
             Row::Person(item) => {
                 let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
@@ -874,6 +879,7 @@ impl App {
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
+            Row::Failure(item) if crate::limited::is_limit(&self.conversation.items[*item]) => 28.0,
             Row::Failure(item) => 28.0 + self.failure_text(ui, *item, width).size().y,
         }
     }
@@ -1080,9 +1086,17 @@ impl App {
             }
             Row::Foot { item, stopped } => self.foot(ui, *item, *stopped, rect),
             Row::Failure(item) => {
-                icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, theme::ERROR_TEXT);
-                body(theme::ERROR_TEXT).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), "Provider error");
+                let is_limit = crate::limited::is_limit(&self.conversation.items[*item]);
+                let (color, name) = match is_limit {
+                    true => (theme::WARNING_TEXT, "Usage limit reached."),
+                    false => (theme::ERROR_TEXT, "Provider error"),
+                };
+                icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, color);
+                body(color).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), name);
                 self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0);
+                if is_limit {
+                    return;
+                }
                 let text = self.failure_text(ui, *item, rect.width());
                 let id = ui.scope_id().with(("failure", *item));
                 markdown::text(ui, rect.min + vec2(32.0, 27.0), &text, &[], id);
@@ -1162,8 +1176,12 @@ impl App {
     }
 
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
+        if let Some((bottom, copied)) = self.shell_block(ui, item, rect) {
+            self.person_foot(ui, item, rect, bottom, Some(copied));
+            return;
+        }
         let entry = &self.conversation.items[item];
-        let (id, at) = (entry.id.clone(), entry.started_at);
+        let id = entry.id.clone();
         let most = (rect.width() * 0.8 - 24.0).floor();
         let painter = ui.painter().clone();
         let Some((.., document)) = self.timeline.documents.get(&id) else { return };
@@ -1216,22 +1234,30 @@ impl App {
                 self.toggle(&id);
             }
         }
-        if self.timeline.near == Some(item) {
-            let top = bubble.bottom() + 4.0;
-            let copy = square(rect.right() - 28.0, top, 24.0);
-            if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
-                ui.copy_text(split_reference(&self.conversation.items[item].text).1.to_owned());
-            }
-            let mut end = rect.right() - 36.0;
-            if self.can_rewind(item) {
-                if small_button(ui, pos2(rect.right() - 54.0, top), "Edit from here", icons::PENCIL) {
-                    self.ask_rewind(item);
-                }
-                end -= 26.0;
-            }
-            let text = xs(MUTED).lay(&painter, &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
-            painter.galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
+        self.person_foot(ui, item, rect, bubble.bottom(), None);
+    }
+
+    /// The time and the buttons below a message of the person. Shows when the pointer is near.
+    fn person_foot(&mut self, ui: &mut Ui, item: usize, rect: Rect, bottom: f32, copied: Option<String>) {
+        if self.timeline.near != Some(item) {
+            return;
         }
+        let at = self.conversation.items[item].started_at;
+        let top = bottom + 4.0;
+        let copy = square(rect.right() - 28.0, top, 24.0);
+        if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
+            let whole = || split_reference(&self.conversation.items[item].text).1.to_owned();
+            ui.copy_text(copied.unwrap_or_else(whole));
+        }
+        let mut end = rect.right() - 36.0;
+        if self.can_rewind(item) {
+            if small_button(ui, pos2(rect.right() - 54.0, top), "Edit from here", icons::PENCIL) {
+                self.ask_rewind(item);
+            }
+            end -= 26.0;
+        }
+        let text = xs(MUTED).lay(ui.painter(), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
+        ui.painter().galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
     }
 
     /// A new thread that begins as a copy of this one up to that turn.
@@ -1246,7 +1272,9 @@ impl App {
     }
 
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
-        if self.timeline.near != Some(item) {
+        let stopped = stopped || self.conversation.items[item].status == "interrupted";
+        let near = self.timeline.near == Some(item);
+        if !near && !stopped {
             return;
         }
         let painter = ui.painter().clone();
@@ -1264,7 +1292,7 @@ impl App {
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
-        if let Some(run) = run.filter(ended) {
+        if let Some(run) = run.filter(|run| !stopped && ended(run)) {
             let fork = icon_button(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
             if fork.on_hover_text("Fork from this response").clicked() {
                 self.fork_from(&run);

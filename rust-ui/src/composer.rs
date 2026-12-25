@@ -212,7 +212,8 @@ impl App {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();
         } else {
-            taken += self.reply_strip(ui, frame);
+            let reply = self.reply_strip(ui, frame);
+            taken += reply + self.limit_bar(ui, frame.with_min_y(frame.top() - reply));
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -246,6 +247,7 @@ impl App {
         let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
         let picked =
             question.is_some() && self.stored.answers.get(&holds).is_some_and(|answers| !answers.picked.is_empty());
+        let mut goes_on = false;
         if question.is_some() {
             if !busy {
                 right += 37.0;
@@ -269,6 +271,8 @@ impl App {
                 if stop_button(ui, round) {
                     self.stop();
                 }
+            } else if empty && request.is_none() && self.conversation.limit().is_some() {
+                goes_on = play_button(ui, round) || sends.is_some();
             } else {
                 let on = !empty && self.connected;
                 let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
@@ -304,6 +308,9 @@ impl App {
             self.send_and_go(held, busy, &text);
         } else if sends.is_some_and(|held| held.command) {
             self.send_first_waiting();
+        }
+        if goes_on && self.connected {
+            self.go_on();
         }
         // A button that is not there now must not open its menu later.
         self.composer.opens = None;
@@ -1672,6 +1679,17 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
         ));
     }
     Some(format!("Update {agent} to v{needed} or newer to use {names}."))
+}
+
+/// Goes on with what ended too early.
+fn play_button(ui: &Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("go on"), Sense::click());
+    let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+    ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
+    let at = rect.center();
+    let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
+    ui.painter().add(egui::Shape::convex_polygon(points, TEXT, egui::Stroke::new(1.5, TEXT)));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Resume").clicked()
 }
 
 fn stop_button(ui: &Ui, rect: Rect) -> bool {
