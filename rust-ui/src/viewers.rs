@@ -543,6 +543,12 @@ impl App {
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
         if std::mem::take(&mut self.viewers.find_file) {
             edit.request_focus();
+            self.viewers.search.clear();
+        }
+        let first = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let first = self.viewers.found.first().filter(|_| first && self.viewers.search.trim() == self.viewers.searched);
+        if let Some(path) = first.map(|entry| entry.path.clone()) {
+            return self.open_view(View::File(path));
         }
         theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
         if self.viewers.search.is_empty() {

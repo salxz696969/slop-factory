@@ -189,11 +189,11 @@ impl App {
 
     pub fn post_activity(&self, body: Value, answer: fn(Result<Value, String>) -> Option<Answer>) -> Option<()> {
         let cookie = self.stored.sessions.get(&self.address)?.clone();
-        let (address, send, ctx) = (self.address.clone(), self.log.send.clone(), self.ctx.clone());
+        let (address, send, wake) = (self.address.clone(), self.log.send.clone(), crate::windows::waker(&self.ctx));
         let work = move || {
             if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body)) {
                 let _ = send.send(answer);
-                ctx.request_repaint();
+                wake();
             }
         };
         self.log.work.send(Box::new(work)).ok()

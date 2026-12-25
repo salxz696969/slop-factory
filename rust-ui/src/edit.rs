@@ -193,6 +193,14 @@ impl App {
         for place in unused {
             self.edits.remove(&place);
         }
+        // Laid out, a file takes a hundred times the memory of its text, so only the one on the screen is.
+        let shown = match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::File(path)) => place_of(&self.view_folder(), path),
+            _ => String::new(),
+        };
+        for (_, edit) in self.edits.iter_mut().filter(|(place, _)| **place != shown) {
+            edit.drawn = None;
+        }
     }
 
     /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.

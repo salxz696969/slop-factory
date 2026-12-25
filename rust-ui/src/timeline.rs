@@ -581,11 +581,11 @@ impl App {
         if let (Some(cursor), Some(thread), true) = (&self.conversation.history, &self.open, wanted && !waits) {
             let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
             let path = format!("/api/orchestration/threads/{thread}/history?cursor={cursor}");
-            let (address, ctx) = (self.address.clone(), self.ctx.clone());
+            let (address, wake) = (self.address.clone(), crate::windows::waker(&self.ctx));
             let (send, answer) = mpsc::channel();
             std::thread::spawn(move || {
                 let _ = send.send(client::get(&address, &cookie, &path));
-                ctx.request_repaint();
+                wake();
             });
             self.timeline.older = Some(Older { cursor: cursor.clone(), answer });
         }

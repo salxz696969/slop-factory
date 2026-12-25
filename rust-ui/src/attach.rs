@@ -255,11 +255,11 @@ impl App {
     pub fn choose_files(&mut self) {
         #[cfg(windows)]
         {
-            let (send, key, ctx) = (self.attachments.send.clone(), self.draft_key(), self.ctx.clone());
+            let (send, key, wake) = (self.attachments.send.clone(), self.draft_key(), crate::windows::waker(&self.ctx));
             std::thread::spawn(move || {
                 let paths = rfd::FileDialog::new().set_title("Attach files").pick_files();
                 let _ = send.send(News::Chosen(key, paths.unwrap_or_default()));
-                ctx.request_repaint();
+                wake();
             });
         }
         #[cfg(not(windows))]
@@ -351,12 +351,12 @@ impl App {
         let relative = outcome.ok().and_then(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
         let Some(relative) = relative else { return self.say(format!("{name} is not there any more.")) };
         let (address, draft) = (format!("{}{relative}", self.address), draft.to_owned());
-        let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
+        let (send, wake) = (self.attachments.send.clone(), crate::windows::waker(&self.ctx));
         std::thread::spawn(move || {
             let answer = ureq::get(&address).call();
             let bytes = answer.and_then(|mut answer| answer.body_mut().with_config().limit(MOST_BACK).read_to_vec());
             let _ = send.send(News::Back(draft, name, bytes.map_err(|error| error.to_string())));
-            ctx.request_repaint();
+            wake();
         });
     }
 
@@ -367,7 +367,7 @@ impl App {
     /// The server said where the file goes.
     pub fn hear_upload(&mut self, key: &str, outcome: Result<Value, String>) {
         let (address, cookie) = (self.address.clone(), self.stored.sessions.get(&self.address).cloned());
-        let (send, ctx) = (self.attachments.send.clone(), self.ctx.clone());
+        let (send, wake) = (self.attachments.send.clone(), crate::windows::waker(&self.ctx));
         let Some(file) = self.attached(key) else { return };
         let answer = match outcome {
             Ok(answer) => answer,
@@ -394,7 +394,7 @@ impl App {
                 },
             };
             let _ = send.send(News::Sent(key, id, sent.map(|_| ())));
-            ctx.request_repaint();
+            wake();
         });
     }
 

@@ -1048,7 +1048,6 @@ impl Terminals {
     async fn watch_commands(self) {
         // What each terminal was doing at the last look, and for how many looks.
         let mut seen: HashMap<(Key, u64), (u64, Running, u32)> = HashMap::new();
-        let mut system = Some(sysinfo::System::new());
         let mut skipped = 0;
         loop {
             let mut now = Vec::new();
@@ -1086,12 +1085,11 @@ impl Terminals {
                 continue;
             }
             skipped = 0;
-            let mut reader = system.take().unwrap_or_default();
-            let read = tokio::task::spawn_blocking(move || (Table::read(&mut reader), reader));
-            let Ok((table, reader)) = read.await else {
+            // It keeps a handle to every program of the computer, so it goes again after each look.
+            let read = tokio::task::spawn_blocking(|| Table::read(&mut sysinfo::System::new()));
+            let Ok(table) = read.await else {
                 continue;
             };
-            system = Some(reader);
             let mut next = HashMap::new();
             for (slot, run, mark) in now {
                 let Some(running) = self.look(&slot, &table) else {

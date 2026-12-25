@@ -95,6 +95,7 @@ impl App {
         let mut side = self.sides.remove(id).unwrap_or_else(|| {
             let mut side = App::with(&self.ctx, self.stored.for_another(None), self.address.clone());
             side.is_side = true;
+            side.draws_in(ui.ctx().viewport_id());
             side.open = Some(id.to_owned());
             // What was not sent there is kept here while it is not on the screen.
             side.stored.copy_unsent(&self.stored, id);

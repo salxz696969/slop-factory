@@ -24,11 +24,12 @@ use crate::stored::Stored;
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
 use crate::viewers::{self, View, Viewers};
+use crate::windows::waker;
 use crate::{Options, Server, clock, text_size, theme};
-use eframe::egui::{self, Rect, Ui, pos2};
+use eframe::egui::{self, Rect, Ui, ViewportId, pos2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long one picture may wait for news of the server to be taken in.
@@ -281,6 +282,7 @@ pub enum Page {
 
 pub struct App {
     pub ctx: egui::Context,
+    window: Arc<Mutex<ViewportId>>,
     pub address: String,
     pub page: Page,
     pub client: Option<Client>,
@@ -404,6 +406,7 @@ impl App {
         let address = client::read_link(&server).map_or(server.clone(), |(address, _)| address);
         let mut app = App {
             ctx: ctx.clone(),
+            window: Arc::new(Mutex::new(ViewportId::ROOT)),
             address,
             page: Page::SignIn { link: server, problem: None, answer: None },
             client: None,
@@ -486,9 +489,22 @@ impl App {
     }
 
     fn connect(&mut self, cookie: String) {
-        let ctx = self.ctx.clone();
-        self.client = Some(Client::start(&self.address, cookie, move || ctx.request_repaint()));
+        let (ctx, window) = (self.ctx.clone(), self.window.clone());
+        let wake = move || {
+            let window = *window.lock().unwrap_or_else(PoisonError::into_inner);
+            ctx.request_repaint_of(window);
+            // Only the first window listens for those that are hidden.
+            if window != ViewportId::ROOT && ctx.input_for(window, |input| input.viewport().visible()) == Some(false) {
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+        };
+        self.client = Some(Client::start(&self.address, cookie, wake));
         self.page = Page::Main;
+    }
+
+    /// The window of the system that this state is drawn in, which is what its connection wakes.
+    pub fn draws_in(&self, window: ViewportId) {
+        *self.window.lock().unwrap_or_else(PoisonError::into_inner) = window;
     }
 
     fn sign_in(&mut self) {
@@ -500,10 +516,10 @@ impl App {
         let (send, receive) = mpsc::channel();
         (*problem, *answer) = (None, Some(receive));
         self.address.clone_from(&address);
-        let ctx = self.ctx.clone();
+        let wake = waker(&self.ctx);
         std::thread::spawn(move || {
             let _ = send.send(client::sign_in(&address, &code));
-            ctx.request_repaint();
+            wake();
         });
     }
 

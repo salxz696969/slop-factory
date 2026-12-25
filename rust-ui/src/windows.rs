@@ -16,6 +16,12 @@ struct Extra {
     app: Arc<Mutex<App>>,
 }
 
+/// What draws this window again when something is ready on another thread. The other windows rest.
+pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
+    let (ctx, window) = (ctx.clone(), ctx.viewport_id());
+    move || ctx.request_repaint_of(window)
+}
+
 /// Windows that were closed in so short a time were closed as one, so they come back together.
 const TOGETHER: i64 = 120_000;
 
@@ -40,6 +46,7 @@ impl Windows {
     fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
         self.count += 1;
         let id = ViewportId::from_hash_of(("window", self.count));
+        app.draws_in(id);
         let last = app.stored.window;
         let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
         let mut builder = ViewportBuilder::default()
@@ -62,6 +69,7 @@ impl Windows {
         let place = ctx.input_for(extra.id, |input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
         let mut other = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
         self.main.change_places(&mut other);
+        self.main.draws_in(ViewportId::ROOT);
         other.leave();
         // What was typed in a closed window and not sent is still there in the first one.
         self.main.adopt(&mut other);
@@ -112,10 +120,13 @@ impl Windows {
 }
 
 impl eframe::App for Windows {
-    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.main.listen_hidden();
         for extra in &self.extras {
-            extra.app.lock().unwrap_or_else(PoisonError::into_inner).listen_hidden();
+            // Those that can be seen are drawn when they have news, and listen then.
+            if ctx.input_for(extra.id, |input| input.viewport().visible()) == Some(false) {
+                extra.app.lock().unwrap_or_else(PoisonError::into_inner).listen_hidden();
+            }
         }
     }
 
@@ -176,8 +187,6 @@ impl eframe::App for Windows {
                     ui.ctx().request_repaint_of(ViewportId::ROOT);
                 }
             });
-            // News for any window wakes the first one, which passes it on.
-            ctx.request_repaint_of(extra.id);
         }
     }
 }
