@@ -34,7 +34,7 @@ pub struct Edit {
     /// Contents that this program sent without hearing that they arrived, as the server names them.
     sent: Vec<String>,
     /// The text that was laid out last, so that it is done once for each change.
-    drawn: Option<(String, Arc<Galley>)>,
+    drawn: Option<(String, f32, Arc<Galley>)>,
 }
 
 /// A changed file as the next start finds it.
@@ -89,6 +89,11 @@ impl Edit {
         })
     }
 
+    #[cfg(test)]
+    pub fn changed(before: &str, now: &str) -> Edit {
+        Edit { text: now.into(), ..Edit::new(before).unwrap() }
+    }
+
     pub fn from_unsaved(unsaved: &Unsaved) -> Edit {
         let Unsaved { text, saved, windows_lines } = unsaved.clone();
         Edit { text, saved, windows_lines, saving: None, replace: false, sent: Vec::new(), drawn: None }
@@ -111,19 +116,26 @@ impl Edit {
         if self.windows_lines { text.replace('\n', "\r\n") } else { text.to_owned() }
     }
 
-    fn lay_out(&mut self, ui: &Ui, text: &str, name: &str, look: Type) -> Arc<Galley> {
-        if let Some((_, galley)) = self.drawn.as_ref().filter(|(drawn, _)| drawn == text) {
+    fn lay_out(&mut self, ui: &Ui, text: &str, name: &str, look: Type, most: f32) -> Arc<Galley> {
+        if let Some((.., galley)) = self.drawn.as_ref().filter(|(drawn, wide, _)| drawn == text && *wide == most) {
             return galley.clone();
         }
-        let galley = ui.painter().layout_job(job(text, name, look));
-        self.drawn = Some((text.to_owned(), galley.clone()));
+        let galley = ui.painter().layout_job(job(text, name, look, most));
+        self.drawn = Some((text.to_owned(), most, galley.clone()));
         galley
     }
 }
 
-fn job(text: &str, name: &str, look: Type) -> LayoutJob {
+/// Where each line of the text begins, which can take several rows.
+fn tops(galley: &Galley) -> Vec<f32> {
+    let ends = galley.rows.iter().map(|row| row.ends_with_newline);
+    let begins = std::iter::once(true).chain(ends).zip(&galley.rows);
+    begins.filter(|(begins, _)| *begins).map(|(_, row)| row.pos.y).collect()
+}
+
+fn job(text: &str, name: &str, look: Type, most: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    job.wrap.max_width = f32::INFINITY;
+    job.wrap.max_width = most;
     for (piece, color, slanted) in highlight::colors(text, name) {
         job.append(&text[piece], 0.0, TextFormat { italics: slanted, ..Type { color, ..look }.format() });
     }
@@ -229,18 +241,21 @@ impl App {
     }
 
     /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.
-    pub fn edit_view(&mut self, ui: &mut Ui, area: Rect, path: &str) -> bool {
+    /// `right` is where its own buttons begin.
+    pub fn edit_view(&mut self, ui: &mut Ui, area: Rect, right: f32, path: &str) -> bool {
         let file = place_of(&self.view_folder(), path);
         let Some(mut edit) = self.edits.remove(&file) else { return false };
         let painter = ui.painter().clone();
         let changed = edit.is_changed();
-        let save = square(area.right() - 36.0, area.top() + 2.0, 24.0);
+        let save = square(right - 28.0, area.top() + 2.0, 24.0);
         let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
         let mut wanted = icon_button(ui, save, "Save file", icons::SAVE, 14.0, color).on_hover_text("Ctrl+S").clicked();
         if changed {
+            // It is more than looked at now, so the next file from the tree gets a tab of its own.
+            self.viewers.glance.take_if(|glance| glance == path);
             let words = if edit.saving.is_some() { "Saving…" } else { "Not saved" };
             let words = xs(MUTED).lay(&painter, words, 80.0);
-            painter.galley(pos2(save.left() - 38.0 - words.size().x, area.top() + 6.0), words, MUTED);
+            painter.galley(pos2(save.left() - 6.0 - words.size().x, area.top() + 6.0), words, MUTED);
         }
         let body = area.with_min_y(area.top() + 32.0);
         let look = sm(TEXT).size(13.0, LINE).mono();
@@ -252,18 +267,23 @@ impl App {
         if ui.memory(|memory| memory.has_focus(id)) {
             wanted |= ui.input_mut(|input| take_shortcut(input, Modifiers::COMMAND, Key::S));
         }
+        // Long lines go on in the next row, unless the person wants them in one.
+        let wraps = !self.stored.long_file_lines;
+        let most = if wraps { (body.width() - side - 12.0).max(40.0) } else { f32::INFINITY };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        let mut scroll = egui::ScrollArea::both().id_salt(("edit", &file)).auto_shrink(false);
+        let mut scroll = egui::ScrollArea::new([!wraps, true]).id_salt(("edit", &file)).auto_shrink(false);
         if let Some((_, line)) = self.viewers.goto.take_if(|(file, _)| file == path) {
-            scroll = scroll.vertical_scroll_offset(crate::viewers::offset_of(line, LINE, body.height()));
+            let text = edit.text.clone();
+            let top = tops(&edit.lay_out(ui, &text, &name, look, most)).get(line.saturating_sub(1)).copied();
+            scroll = scroll.vertical_scroll_offset((top.unwrap_or(0.0) - body.height() / 3.0).max(0.0));
         }
         scroll.show(&mut inside, |ui| {
             let corner = ui.max_rect().min;
             let mut text = std::mem::take(&mut edit.text);
             let mut layouter =
-                |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| edit.lay_out(ui, text.as_str(), &name, look);
-            let wide = ui.clip_rect().width() - side;
-            ui.horizontal_top(|ui| {
+                |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| edit.lay_out(ui, text.as_str(), &name, look, most);
+            let wide = body.width() - side - if wraps { 12.0 } else { 0.0 };
+            let galley = ui.horizontal_top(|ui| {
                 ui.add_space(side);
                 egui::TextEdit::multiline(&mut text)
                     .id(id)
@@ -273,17 +293,21 @@ impl App {
                     .desired_width(wide)
                     .min_size(vec2(0.0, body.height()))
                     .layouter(&mut layouter)
-                    .show(ui);
+                    .show(ui)
+                    .galley
             });
+            let tops = tops(&galley.inner);
             edit.text = text;
             // The numbers stay where they are when the text is scrolled sideways.
-            let clip = ui.clip_rect();
+            let clip = ui.clip_rect().intersect(body);
             theme::fill(ui.painter(), clip.with_max_x(clip.left() + side - 6.0), 0.0, theme::CANVAS);
-            let first = ((clip.top() - corner.y) / LINE).floor().max(0.0) as usize;
-            let last = (((clip.bottom() - corner.y) / LINE).ceil().max(0.0) as usize).min(lines);
-            for line in first..last {
+            let first = tops.partition_point(|top| corner.y + top + LINE < clip.top());
+            for (line, top) in tops.iter().enumerate().skip(first) {
+                if corner.y + top > clip.bottom() {
+                    break;
+                }
                 let number = Type { color: tint(MUTED, 0.6), ..look }.lay(ui.painter(), &(line + 1).to_string(), 90.0);
-                let at = pos2(clip.left() + side - 16.0 - number.size().x, corner.y + line as f32 * LINE);
+                let at = pos2(clip.left() + side - 16.0 - number.size().x, corner.y + top);
                 ui.painter().galley(at, number, Color32::PLACEHOLDER);
             }
         });

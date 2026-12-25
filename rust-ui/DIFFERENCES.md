@@ -103,6 +103,10 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the file is on the left and the tree with its search stays on the right, so that the next file is one click away. Above the file are its path (`demo-shop > README.md`) and buttons to open it in an editor, wrap lines, show it as a page, copy, download, and hide the tree.
 - **Rust:** a new tab with the file only. For the next one, go back to the tab Files. There is one button, for text or page.
 - **Where:** `viewers.rs`, the view of a file.
+- **State:** repaired, by a test and in the window (`file_tree.rs`). The tree with its search stays at the right of the file, can be made wider
+  and hidden, and a click there shows the next file in the same tab, unless the file was changed. Above the file are its path and
+  buttons to wrap lines, show a page, copy and hide the tree. Not there: opening it in an editor, because the Rust server
+  knows no editors, and downloading, because the file is on this computer already. The parts of the path open no menus yet.
 
 ### S10. Ctrl+Tab does not go back to the last thread
 

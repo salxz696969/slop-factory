@@ -115,6 +115,11 @@ pub struct Stored {
     pub split_changes: bool,
     /// Long lines of changes go on beyond the edge instead of in the next row.
     pub long_lines: bool,
+    /// The same for files.
+    pub long_file_lines: bool,
+    /// The tree beside an open file is hidden.
+    pub tree_hidden: bool,
+    pub tree_width: Option<f32>,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
     /// The reply that the next message of a thread answers.
@@ -175,6 +180,9 @@ impl Stored {
             chat_width: self.chat_width,
             split_changes: self.split_changes,
             long_lines: self.long_lines,
+            long_file_lines: self.long_file_lines,
+            tree_hidden: self.tree_hidden,
+            tree_width: self.tree_width,
             bar_colors: self.bar_colors.clone(),
             browser: self.browser.for_another(),
             folder: self.folder.clone(),

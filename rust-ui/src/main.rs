@@ -23,6 +23,7 @@ mod edit;
 mod emoji;
 mod file_icons;
 mod file_picker;
+mod file_tree;
 mod folds;
 mod highlight;
 mod inside;
