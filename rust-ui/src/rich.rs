@@ -303,10 +303,7 @@ impl Pen<'_> {
                 if look.bold {
                     base = base.weight(700.0);
                 }
-                if look.code {
-                    base = Type { size: base.size * 0.92, ..base }.mono();
-                }
-                let mut format = base.format();
+                let mut format = if look.code { base.code(theme::CODE_IN_DRAFT) } else { base.format() };
                 if look.slanted && !look.code {
                     format.font_id.family = FontFamily::Name("italic".into());
                 }
@@ -316,6 +313,8 @@ impl Pen<'_> {
                 if look.code {
                     format.background = tint(MUTED, 0.12);
                     format.expand_bg = 2.0;
+                    // The background is as high as the words around it, and code is smaller.
+                    format.background_margin = egui::Margin { top: -3, bottom: -2, ..egui::Margin::ZERO };
                 }
                 format
             }
