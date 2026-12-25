@@ -120,11 +120,16 @@ if (process.env.STANDIN_MEMORY && resumed) {
     .filter(Boolean)
     .map((line) => JSON.parse(line))
     .filter((line) => line.type === "user" || line.type === "assistant");
+  // After going back the file holds both ways, and the newest one counts.
+  const known = new Map(memory.map((line) => [line.uuid, line]));
+  const all = memory;
+  memory = [];
+  for (let line = all.at(-1); line; line = known.get(line.parentUuid)) memory.unshift(line);
   const until = option("--resume-session-at");
   if (until) {
-    const last = memory.findIndex(({ uuid }) => uuid === until);
-    if (last === -1) refuse(`No message found with message.uuid of: ${until}`);
-    memory.length = last + 1;
+    if (!known.has(until)) refuse(`No message found with message.uuid of: ${until}`);
+    memory = [];
+    for (let line = known.get(until); line; line = known.get(line.parentUuid)) memory.unshift(line);
   }
   if (session !== resumed) {
     const copied = memory;

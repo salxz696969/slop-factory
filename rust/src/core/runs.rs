@@ -54,6 +54,11 @@ impl Plan {
         self.provider_thread["nativeThreadRef"]["nativeId"].as_str()
     }
 
+    /// The message of Claude after which its conversation goes on, when a person went back there.
+    pub fn goes_back_to(&self) -> Option<&str> {
+        self.provider_thread["nativeConversationHeadRef"]["nativeId"].as_str()
+    }
+
     /// The agent did not copy its conversation, so it will read what was said.
     pub fn without_copy(&mut self) {
         if let Some(copy) = self.copy.take() {

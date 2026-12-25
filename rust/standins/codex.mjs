@@ -403,9 +403,13 @@ class Turn {
       case "error":
       case "limit": {
         const limit = scenario.name === "limit";
+        // The real one writes it in its own time zone and without seconds.
+        const [, again] = /at (.+)/.exec(text) ?? [];
         this.error = {
           message: limit
-            ? "You've hit your usage limit. Try again later."
+            ? again
+              ? `You\u2019ve hit your usage limit. Upgrade to Pro or try again at ${again}.`
+              : "You've hit your usage limit. Try again later."
             : "The stand-in fails, as asked.",
           codexErrorInfo: limit ? "usageLimitExceeded" : "internalServerError",
           additionalDetails: null,

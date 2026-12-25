@@ -2,8 +2,9 @@
 //! as taken back, and the files of the thread's own worktree can go back with them. The rules are
 //! those of `Orchestrator.ts`, `CheckpointRollbackService.ts` and `CheckpointRestoreSafety.ts`.
 //!
-//! The original lets the agent take back its own conversation. Here a new one starts with what was
-//! said up to that point, as after a change of agent (`prompt::earlier`).
+//! Claude goes on in its own conversation after the last message that stays (`point`). Where that is
+//! not known, and with Codex, a new one starts with what was said up to that point, as after a
+//! change of agent (`prompt::earlier`).
 
 use super::commands::Then;
 use super::events::{self, Event, Table, get, get_of, list};
@@ -401,6 +402,60 @@ async fn note(app: &App, request: &str, more: Value) -> Result<(), Failure> {
         .await
 }
 
+/// The message of Claude after which its own conversation goes on, as the record of the conversation
+/// names it, or nothing there when no turn came later. As `resolveClaudeRollbackResumeSessionAt`.
+/// `None` when it needs a new conversation.
+fn point(
+    tx: &Connection,
+    thread: &str,
+    conversation: &Value,
+    ordinal: i64,
+) -> Result<Option<Value>, Failure> {
+    if conversation["driver"] != "claudeAgent"
+        || conversation["nativeThreadRef"]["nativeId"].is_null()
+        || ordinal == 0
+    {
+        return Ok(None);
+    }
+    let Some((turn, _)) = turn_at(tx, thread, ordinal)? else {
+        return Ok(None);
+    };
+    let (native, is_last): (Option<String>, bool) = tx.query_row(
+        "SELECT json_extract(turn.payload_json, '$.nativeTurnRef.nativeId'),
+           NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns later
+             WHERE later.provider_thread_id = turn.provider_thread_id AND later.ordinal > turn.ordinal)
+         FROM orchestration_v2_projection_provider_turns turn WHERE turn.provider_turn_id = ?1",
+        [turn],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    // Claude did not name every turn.
+    let native = native.filter(|native| !native.starts_with("turn:"));
+    Ok(match native {
+        Some(native) => {
+            Some(json!({ "driver": "claudeAgent", "nativeId": native, "strength": "weak" }))
+        }
+        None if is_last => Some(Value::Null),
+        None => None,
+    })
+}
+
+/// Claude wrote something after the point it went back to, so its conversation ends there now.
+pub async fn went_on(app: &App, thread: &str, conversation: &str) -> Result<(), Failure> {
+    let (thread, conversation) = (thread.to_owned(), conversation.to_owned());
+    app.db
+        .write(move |tx| {
+            let Some(mut record) = get(tx, Table::ProviderThreads, &conversation)? else {
+                return Ok(());
+            };
+            record["nativeConversationHeadRef"] = Value::Null;
+            record["updatedAt"] = json!(time::now());
+            let meta = json!({ "driver": record["driver"], "providerInstanceId": record["providerInstanceId"] });
+            let event = Event::new("provider-thread.updated", record, meta);
+            events::append(tx, &thread, None, vec![event]).map(|_| ())
+        })
+        .await
+}
+
 /// Marks what came after a point as taken back. Gives the numbers of the snapshots that are not
 /// valid any more.
 fn take_back(
@@ -422,6 +477,7 @@ fn take_back(
                 run["providerThreadId"] == other["id"] && run["ordinal"].as_i64() > Some(ordinal)
             })
     });
+    let point = point(tx, id, &active, ordinal)?;
     // Another account that did a part of what is taken back would remember it, when the person
     // comes back to it.
     for mut changed in std::iter::once(active).chain(others) {
@@ -436,13 +492,20 @@ fn take_back(
                 .max()
         };
         let meta = json!({ "driver": changed["driver"], "providerInstanceId": changed["providerInstanceId"] });
+        let is_active = changed["id"] == conversation;
         merge(
             &mut changed,
             &json!({
-                "nativeThreadRef": null, "nativeConversationHeadRef": null, "contextUsage": null,
-                "status": "not_loaded", "lastRunOrdinal": last, "updatedAt": now,
+                "contextUsage": null, "status": "not_loaded", "lastRunOrdinal": last, "updatedAt": now,
             }),
         );
+        match &point {
+            Some(point) if is_active => changed["nativeConversationHeadRef"] = point.clone(),
+            _ => merge(
+                &mut changed,
+                &json!({ "nativeThreadRef": null, "nativeConversationHeadRef": null }),
+            ),
+        }
         events.push(Event::new("provider-thread.updated", changed, meta));
     }
     let mut numbers = Vec::new();

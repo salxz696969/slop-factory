@@ -3,6 +3,7 @@
 
 use super::accounts::{self, Account};
 use super::events::{Event, Table, get};
+use super::limits;
 use super::program::{self, Program};
 use super::questions;
 use super::runs::{self, End, Plan, text};
@@ -45,6 +46,8 @@ struct Shared {
     gone: AtomicBool,
     /// Since when no thread uses it.
     unused: Lock<Option<Instant>>,
+    /// What it said last about the limits of its account.
+    limits: Lock<limits::Heard>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -139,14 +142,15 @@ impl Shared {
             conversations: Lock::default(),
             gone: AtomicBool::new(false),
             unused: Lock::default(),
+            limits: Lock::default(),
         });
         let (listening, app) = (shared.clone(), app.clone());
         tokio::spawn(async move {
-            let mut limits = super::limits::Heard::default();
             while let Ok(Some(line)) = output.next_line().await {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
                     if message["method"] == "account/rateLimits/updated" {
-                        let changed = limits.take(&message["params"]["rateLimits"]);
+                        let changed =
+                            held(&listening.limits).take(&message["params"]["rateLimits"]);
                         let account = &listening.launch.account.id;
                         super::providers::limits_changed(&app, account, changed);
                     }
@@ -207,6 +211,26 @@ impl Shared {
         if is_request && !sent {
             self.refuse(&id);
         }
+    }
+
+    /// When the limit ends that stopped a turn: what the account says, else what the message says, else
+    /// what the account answers when it is asked.
+    async fn reset(&self, message: &str) -> Option<String> {
+        let now = time::now_ms();
+        let known = held(&self.limits).reset(now);
+        if known.is_some() {
+            return known;
+        }
+        let zone = limits::zone(self.launch.account.variable("TZ").as_deref());
+        if let Some(at) = limits::reset_in_words(message, now, &zone) {
+            return Some(at);
+        }
+        let limit = Duration::from_secs(10);
+        let asked = self.ask_within("account/rateLimits/read", &Value::Null, limit);
+        let answer = asked.await.ok()?;
+        let mut held = held(&self.limits);
+        held.take(limits::of_plan(&answer));
+        held.reset(now)
     }
 
     fn refuse(&self, id: &Value) {
@@ -833,11 +857,16 @@ impl Conversation {
                 } else {
                     Some(turn["error"].clone())
                 };
-                let (status, why) = match text(turn, "status") {
+                let (status, mut why) = match text(turn, "status") {
                     "interrupted" => ("interrupted", None),
                     "failed" => ("failed", Some(why_failed(error.as_ref()))),
                     _ => ("completed", None),
                 };
+                if let Some(why) = &mut why
+                    && why["class"] == "usage_limit"
+                {
+                    why["resetAt"] = json!(self.shared.reset(text(why, "message")).await);
+                }
                 if let Some(active) = state.turn.take() {
                     self.finish(app, &mut state, active, status, why).await?;
                 }
@@ -1154,7 +1183,12 @@ fn why_failed(error: Option<&Value>) -> Value {
             .and_then(|info| info.keys().next().cloned())
     });
     let class = match code.as_deref() {
-        Some("usageLimitExceeded") => "usage_limit",
+        Some("usageLimitExceeded" | "rateLimitExceeded") => "usage_limit",
+        Some("responseTooManyFailedAttempts")
+            if info["responseTooManyFailedAttempts"]["httpStatusCode"] == 429 =>
+        {
+            "usage_limit"
+        }
         Some(
             "httpConnectionFailed"
             | "responseStreamConnectionFailed"

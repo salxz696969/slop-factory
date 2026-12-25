@@ -406,6 +406,7 @@ pub fn earlier(tx: &Connection, plan: &Plan, native: &str) -> Result<Before, Fai
                  LEFT JOIN orchestration_v2_projection_provider_turns t
                    ON t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
                  WHERE r.thread_id = ?1 AND r.provider_thread_id = ?2 AND r.ordinal < ?3
+                   AND r.status <> 'rolled_back'
                    AND json_extract(r.payload_json, '$.startedAt') IS NOT NULL
                  ORDER BY r.ordinal DESC, t.ordinal DESC LIMIT 1",
             )?
