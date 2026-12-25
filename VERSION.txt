@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 2
+
+SHA-256: 36805194c3997620f145e987e087711e03754dc9204ee58a0c10c1497bd3ee2e
+Commit:  47fb95596b0a013281b3615e53e24e8da9b52a9e of cloud/folder-dialog
+
+New: the dialogs behind "Open folder" and "Attach files" belong to the window they were opened from. They stay in front of it, and it takes no clicks or keys until they are answered or cancelled; then it is in front again. Other windows of the app go on working. It also has all of version 2 before it.
