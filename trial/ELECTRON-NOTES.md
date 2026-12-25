@@ -4,6 +4,7 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 
 ## State
 
+- A session that started on 25 December, 00:00 UTC, works through `trial/REVIEW.md`.
 - The app runs on Linux and matches the browser version. Everything in the job was walked through.
 - The Windows build is on `cloud/electron-build`, made from the commit in its `COMMIT.txt`.
 - The build from 7048af46 was tried on real Windows with made-up data and stand-ins: the list, a long thread,
