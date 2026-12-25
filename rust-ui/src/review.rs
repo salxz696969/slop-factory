@@ -199,7 +199,8 @@ pub fn comment(ui: &Ui, place: Rect, id: &str, text: &str) -> bool {
     painter.rect_filled(place.with_max_x(place.left() + 1.0), 0.0, theme::FOCUS);
     icons::MESSAGE_CIRCLE.at(painter, place.min + vec2(12.0, 13.0), 14.0, theme::FOCUS);
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    sm(TEXT).within(painter, place.min + vec2(38.0, 10.0), &line, place.width() - 80.0);
+    let (line, color) = if line.is_empty() { ("Quote", MUTED) } else { (line.as_str(), TEXT) };
+    sm(color).within(painter, place.min + vec2(38.0, 10.0), line, place.width() - 80.0);
     let cross = square(place.right() - 34.0, place.top() + 8.0, 24.0);
     crate::bar::icon_button(ui, cross, &format!("Remove comment {id}"), icons::X, 14.0, MUTED).clicked()
 }
