@@ -148,10 +148,53 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - No in-app browser: its tab says so.
 
-## Speed
+## Speed and memory
 
-A thread with 60 long turns takes about 1.5 ms of processor for each picture in the slow debug build
-(99 of 100 below 5 ms), measured on 24 December while scrolling through all of it.
+Measured on 25 December in the cloud, optimized, on Linux with a renderer that runs on the processor (so its memory and
+work count here too). **Windows has other numbers**; `trial/measure.mjs` is for those.
+
+A thread with 2,000 messages that are all loaded, drawn 1000 x 800 without the rest of the window:
+
+|                                       | Before | Now    |
+| ------------------------------------- | ------ | ------ |
+| Until the first picture               | 433 ms | 7 ms   |
+| Each picture after that               | 0.4 ms | 0.2 ms |
+| Memory of the test program            | 194 MB | 29 MB  |
+| Texts that are kept laid out          | 2,000  | 52     |
+
+The whole program with its server inside, 303 threads, one of them with 1,000 turns:
+
+| What                                        | Private memory | Open files | Processor          |
+| ------------------------------------------- | -------------- | ---------- | ------------------ |
+| Started, at rest                            | 63 MB          | 34         | 1.2% of one core   |
+| Long thread open                            | 108 MB         | 34         |                    |
+| 300 other threads opened, then 200 again    | 165 MB, steady | 34         |                    |
+| Four replies of 3,000 words at once         | 73 to 83 MB    | 58         | 7% of one core     |
+| Six side chats, one after another           | 103 MB         | 82         |                    |
+| 60 MB of terminal output while minimized    | 116 MB         | 85         | 0.3%, then nothing |
+| Seven files and pictures opened and closed  | 221 MB, steady | 40         |                    |
+| Ten more windows                            | 198 MB         | 98         | 11%                |
+| Those closed                                | 163 MB         | 38         |                    |
+| Minimized                                   |                |            | 0%                 |
+| Closing, until the program is gone          |                |            | about 50 ms        |
+
+The rows are from several starts. What is really in use was followed with `heaptrack`: 55 MB during 300 thread changes,
+60 MB after the files were closed, 58 MB after each round of six windows. So nothing leaks; the rest
+of the private memory is what the allocator of Linux keeps for later. The open files besides are agents: each has a few until it was
+idle for two minutes.
+
+What keeps it that way:
+
+- **Only rows within one screen of the visible part are laid out** (`App::measure`). The others have the height they had, or
+  a guess from the length of their text. `Timeline::place` is the row that stays where it is when a guess was wrong, when older
+  messages come, when the window gets another width, and when the person comes back to the thread. No other place may set the scroll
+  position of a conversation.
+- **A chunk is confirmed after it was used** (`Client::heard`), so the server waits for a slow window. egui does not draw a
+  minimized window: `Windows::logic` listens for it.
+- **Only the window with news is drawn** (`App::draws_in`, and `windows::waker` for work on other threads). A plain
+  `ctx.request_repaint()` from another thread wakes only the first window.
+- Pictures of messages are kept only near the screen once there are more than twelve, and only the file in front is laid out.
+- The end of the program waits at most a second for the log, and a plain request ends after a minute without an answer.
 
 ## Trying the window here
 
@@ -243,6 +286,7 @@ The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is
 
 ## Next
 
+- Links to files are words, and the web app shows chips with an icon. It also looks for such a file in other projects.
 - On a real Windows: the sealed sign-in after a restart, files copied in Explorer and pasted, a very long paste into
   PowerShell, a minimized window while an agent writes much.
 - A comment that is being typed on a changed line is lost with the program.
