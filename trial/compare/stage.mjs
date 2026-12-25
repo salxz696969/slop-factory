@@ -404,7 +404,7 @@ function makeOld(data, title, days) {
 }
 
 /** A copy of the seed for one side, with every path in its database changed to that side's. */
-function copySeed(seed, side) {
+export function copySeed(seed, side) {
   const folder = NodePath.join(root, side);
   NodeFS.rmSync(folder, { recursive: true, force: true });
   NodeFS.cpSync(seed, folder, { recursive: true });

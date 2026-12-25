@@ -1,0 +1,183 @@
+# Differences of the Rust only version from today's app
+
+**What a person would miss first**
+
+1. Files: Ctrl+P and Enter do not open a file, the tree goes away when a file is open, and Ctrl+Alt+B opens nothing and forgets the open tabs.
+2. Messages that are not where they belong: one sent during a reply is hidden after it, one typed in the search field of the model picker goes to the agent, and Ctrl+Z brings back words of another thread.
+3. Escape in the message box ends the typing without a sign, until the box is clicked again.
+4. After a stop, waiting messages cannot be started with Enter or a button Play.
+5. Find in a long thread counts the match and then shows another place.
+
+Found by doing the same steps in both, side by side, with the same window size (1440 x 900), on two copies of the same made-up data and with the same stand-in agents: today's app with the TypeScript server in a browser, and the Rust window with its server inside. Rust: commit `9f2f3dca` of `cloud/rust-full`, compared on 25 December, on Linux with a virtual screen. `trial/compare/rust-window.mjs` keeps both open and runs small scripts in them.
+
+**Serious**: something used every day does not work or does something else than asked. **Medium**: missing or visibly different. **Small**: a word, a place or a color. "Where" is the likely place in `rust-ui/src`, found by reading and not by fixing.
+
+Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names under "Known differences", and what comes from the Rust server, which is in `trial/DIFFERENCES.md`.
+
+## Serious
+
+### S1. The model picker does not take the keys, and Enter sends them to the agent
+
+- **Steps:** Ctrl+Shift+M, type `luna`, Enter.
+- **Today:** the cursor is in "Search models…". The list gets shorter, and Enter takes the model.
+- **Rust:** the cursor stays in the message box behind the picker. The word lands there, and Enter sends it as a message.
+- **Where:** `composer.rs`, the picker opened by `show_models`: its search field never asks for the focus.
+
+### S2. A message sent during a reply is hidden after it, together with the first part of the reply
+
+- **Steps:** send a message with a long answer, type another one while the answer comes, Enter. Wait for the end.
+- **Today:** everything stays open: the first answer, then the second message with "Steer" above it, then the answer to it. Before the agent has read it, it says "Steer · waiting to be read".
+- **Rust:** only the last answer stays. The message of the person and the whole first answer are behind "Worked for 5s". The same happens to what is typed to decline an approval.
+- **Where:** `timeline.rs:211-217`: `stays` lacks the messages of the person, and all text before the last answer counts as work.
+
+### S3. Escape in the message box ends the typing
+
+- **Steps:** type something in the message box, Escape, then go on typing or press Backspace.
+- **Today:** the cursor stays in the box.
+- **Rust:** the box loses the focus. Backspace and arrows do nothing until the box is clicked.
+- **Where:** `composer.rs:275`, the text field: egui gives up the focus at Escape, unless the event filter of the field keeps it.
+
+### S4. Ctrl+Z puts words of another thread into the message box
+
+- **Steps:** type `hello there` in one thread and delete it. Open another thread, move it to the Archive with Ctrl+Shift+S, and press Ctrl+Z as today's app offers.
+- **Today:** the thread comes back out of the Archive.
+- **Rust:** the thread stays in the Archive, and `hello there` stands in the message box of the thread that is open now, ready to be sent.
+- **Where:** `composer.rs:277`: all threads share one text field and so its list of steps to undo. It must be emptied, or have an own id, for each thread. `thread.undo` is missing in `shortcuts.rs`.
+
+### S5. Waiting messages do not go on after a stop
+
+- **Steps:** send a long message, add two with Ctrl+Enter, press Escape to stop, then Enter in the empty box.
+- **Today:** the round button becomes Play. Enter or a click goes on with the queue ("Resumed thread"), and both messages are answered.
+- **Rust:** the button is a gray arrow, and Enter does nothing. The messages wait until "Send now" is clicked at each one.
+- **Where:** `composer.rs`, the round button and Enter with an empty box, when the queue is held.
+
+### S6. Ctrl+P does not open a file
+
+- **Steps:** Ctrl+P, type `cart`, Enter.
+- **Today:** a box over the window, like the command palette, with files, the found letters in bold and arrow keys. Enter opens `cart.ts`.
+- **Rust:** the panel opens at its tab Files with the word in the search field. Enter and the arrows do nothing, and the file must be clicked. The tab stays afterwards.
+- **Where:** `shortcuts.rs:243` (`filePicker.toggle`) and the search field in `viewers.rs`.
+
+### S7. Ctrl+Alt+B opens nothing, and forgets the tabs when it closes
+
+- **Steps:** Ctrl+Alt+B in a thread without a panel. Then open some files, press Ctrl+Alt+B twice.
+- **Today:** the first time the panel opens with "Open a surface": Browser, Files, Diff, Pull request, Side chat, each with a letter as its key. Later the panel closes and comes back with all its tabs.
+- **Rust:** the first time nothing happens. Later the panel closes, and the second press does not bring it back.
+- **Where:** `shortcuts.rs:233`: it empties `viewers.tabs`, and it does nothing when no panel is shown.
+
+### S8. Find in a long thread shows the wrong place
+
+- **Steps:** open "A long talk" (45 turns), Ctrl+F, type `Step 9`.
+- **Today:** it says 1/1, goes to "Step 9" and marks the words.
+- **Rust:** it says 1/1 but stands at the first message, "Step 1". "Step 9" is below the window, and the words are not marked. It is still so after 2.5 seconds; pressing Enter goes there.
+- **Where:** `timeline.rs:589`: the scrolling is asked for once, while older messages are still being loaded above.
+
+### S9. The tree goes away when a file is open
+
+- **Steps:** open Files, click `README.md`.
+- **Today:** the file is on the left and the tree with its search stays on the right, so that the next file is one click away. Above the file are its path (`demo-shop > README.md`) and buttons to open it in an editor, wrap lines, show it as a page, copy, download, and hide the tree.
+- **Rust:** a new tab with the file only. For the next one, go back to the tab Files. There is one button, for text or page.
+- **Where:** `viewers.rs`, the view of a file.
+
+## Medium
+
+### M1. A clicked answer to a question waits for Submit
+
+- **Steps:** send `ask a question`, click "Blue".
+- **Today:** the only question is answered at once.
+- **Rust:** "Blue" is chosen, and a click on Submit is needed as well.
+- **Where:** `composer.rs`, where `picked` is set.
+
+### M2. The cross of a question gives an error
+
+- **Steps:** click the mark at the top right of the question.
+- **Today:** it is an arrow that makes the question one line, "Color · Which color do you want?", so that the text above can be read. Another click opens it.
+- **Rust:** it is a cross, and it says "The question was not dismissed. This question needs an answer. Answer it or stop the turn." It cannot be made small.
+- **Where:** `composer.rs:611`.
+
+### M3. The answered question is hidden
+
+- **Steps:** open the thread "ask a question".
+- **Today:** "Which color do you want? **Blue**" stands above the answer.
+- **Rust:** it is behind "Worked for 447ms".
+- **Where:** `timeline.rs`, `stays`, as in S2.
+
+### M4. A new thread does not take the model of the open one
+
+- **Steps:** open a thread of Claude, Ctrl+N. Then the same with one of Codex.
+- **Today:** the new thread has the model of the thread that was open.
+- **Rust:** always the model chosen last on the page for new threads.
+- **Where:** `composer.rs:809` and `sidebar.rs:29`.
+
+### M5. A new thread keeps the access of the last new one
+
+- **Steps:** choose Supervised for a new thread, send it, Ctrl+N.
+- **Today:** the next one has Full access again, as set.
+- **Rust:** Supervised stays for all new threads of the project.
+- **Where:** `composer.rs:978`: the choice under `new:<project>` is not taken away after sending.
+
+### M6. A reached limit and a broken agent look like any other error
+
+- **Steps:** send `hit the limit`, then `please die`.
+- **Today:** a yellow line "Usage limit reached." and a bar above the message box with "Reset time unavailable; retry manually" and Play. When the agent breaks, a red bar at the top of the thread says so, with a cross.
+- **Rust:** both times only a red line "Provider error". No bar and no way to try again.
+- **Where:** `timeline.rs:890` and `composer.rs`.
+
+### M7. Moving a thread to the Archive goes to another thread
+
+- **Steps:** Ctrl+Shift+S in an open thread.
+- **Today:** the thread stays open. Below the list it says "Done, **Ctrl+Z to undo**".
+- **Rust:** the next thread opens and counts as read. Nothing says what happened.
+- **Where:** `actions.rs:192` (`settle_open`).
+
+### M8. Renaming breaks the list
+
+- **Steps:** title of a thread, "Rename thread".
+- **Rust:** the field shows, but the groups below move up and are drawn over the row, until the field closes.
+- **Where:** `actions.rs`, `rename_field`: `ui.put` moves the place for the next group.
+
+### M9. The command palette has less
+
+- **Steps:** Ctrl+Shift+P.
+- **Today:** the newest threads are below the actions, with state, project, branch and time. Also: New thread in…, Restart agent session, New thread on main, Mark unread, Copy other, Delete, Go to file, Search project contents, Open usage. Only from the server: Move to project…, New project.
+- **Rust:** all of these are missing. It has some that today's app lacks: Copy folder path, Files, Changes, Terminal, Show or hide the thread list.
+- **Where:** `palette.rs`, `commands` and `found`.
+
+### M10. The model picker has less
+
+- **Today:** a star for favorites at each model and a list of them, "Ultracode", a button to add an account, and "Update Claude Code to v2.1.321 or newer to use Claude Fable 5.2." with "Provider settings".
+- **Rust:** none of these.
+- **Where:** `composer.rs`, the picker.
+
+### M11. A Markdown file opens as a page
+
+- **Steps:** Files, `README.md`.
+- **Today:** the text with line numbers, ready to be changed.
+- **Rust:** the finished page. Its picture is only a link "Logo".
+- **Where:** `viewers.rs`, `pictures.rs`.
+
+### M12. The map of a long thread knows only what is loaded
+
+- **Steps:** open "A long talk".
+- **Today:** the marks at the left edge show all 45 turns at once.
+- **Rust:** 10 marks for the newest turns; more come while scrolling up.
+- **Where:** `minimap.rs`.
+
+### M13. The thread menus have less
+
+- **Today:** "Copy other" with a list behind it; "New thread on main", which uses the branch of the thread; "Mark unread" also when the thread is unread.
+- **Rust:** "Copy thread ID" and more directly in the menu, "New thread" without the branch, and no "Mark unread" at an unread thread.
+- **Where:** `actions.rs`, `title_menu.rs`.
+
+## Small
+
+1. **What is behind a window** (palette, settings, usage, activity) is blurred in today's app and only darker in Rust.
+2. **The palette** keeps its height with few results, and says "14m" instead of "14m ago". "demo-shop" in "New thread in **demo-shop**" is not bold.
+3. **The menu for the folder** of a new thread opens above its button instead of below, without the heading "Workspace". The one for the branch says "Search branches" instead of "Search refs…", and a check instead of "current".
+4. **Ctrl+Shift+A** opens a list of four access modes at the bottom right. Today's app opens the model picker with four icons beside each other and the words of the chosen one.
+5. **Waiting messages** have a solid line around them instead of a dashed one, no "Ctrl ↵" beside the first "Send now", and arrows also at the first one.
+6. **Files:** the search field has no focus when the tab opens, and "Expand all folders" is missing. A file replaces the tab Files in today's app.
+7. **Changes:** the button for the tree of files is missing at the right end, and so is "Copy path" at each file.
+8. **The terminal** has no scroll bar, and folders are lighter blue.
+9. **A stopped reply** has a button to fork in Rust, but not in today's app.
+10. **The title** of the open thread shows no arrow for its menu when the mouse is over it.
