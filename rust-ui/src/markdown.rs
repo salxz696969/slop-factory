@@ -549,11 +549,12 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
     if let Some(pointer) = response.ctx.pointer_interact_pos().filter(|_| response.contains_pointer()) {
         crate::copied::on_letter(ui, id, galley.cursor_from_pos(pointer - at).index.into());
     }
+    let mut on_link = false;
     if !links.is_empty()
         && let Some(pointer) = response.hover_pos()
         && let Some((range, address, row)) = link_at(galley, links, pointer - at)
     {
-        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+        on_link = true;
         // The address is shown first, because the words of a link can say anything.
         crate::copied::over_link(ui, (id, range.start), address, row.translate(at.to_vec2()));
         if response.clicked() {
@@ -575,6 +576,10 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         TEXT,
         Stroke::NONE,
     );
+    // The selection of egui sets the cursor for text, so the hand comes after it.
+    if on_link {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     crate::find::mark(ui, at, galley);
 }
 

@@ -356,6 +356,7 @@ mod tests {
         copied: Vec<String>,
         shapes: Vec<egui::epaint::ClippedShape>,
         field: String,
+        cursor: egui::CursorIcon,
     }
 
     impl Page {
@@ -364,7 +365,8 @@ mod tests {
             theme::install(&ctx);
             ctx.set_zoom_factor(zoom);
             let (document, field) = (Document::default(), "words in a field".to_owned());
-            let mut page = Page { ctx, document, down: 0.0, time: 1.0, copied: vec![], shapes: vec![], field };
+            let cursor = egui::CursorIcon::Default;
+            let mut page = Page { ctx, document, down: 0.0, time: 1.0, copied: vec![], shapes: vec![], field, cursor };
             page.draw(0.1, vec![]);
             page.draw(0.1, vec![]);
             page
@@ -384,6 +386,7 @@ mod tests {
                 show(ui);
             });
             output.textures_delta.clear();
+            self.cursor = output.platform_output.cursor_icon;
             self.copied.extend(output.platform_output.commands.into_iter().filter_map(|command| match command {
                 OutputCommand::CopyText(text) => Some(text),
                 _ => None,
@@ -457,6 +460,20 @@ mod tests {
             page.to(0.05, link);
             page.wait(0.7);
             assert_eq!(page.copied.len(), 3);
+        }
+    }
+
+    #[test]
+    fn the_mouse_is_a_hand_on_a_link_and_a_text_cursor_beside_it() {
+        let mut page = Page::new(1.0);
+        for (words, cursor) in [
+            ("first link", egui::CursorIcon::PointingHand),
+            ("Some words", egui::CursorIcon::Text),
+            ("main.rs", egui::CursorIcon::PointingHand),
+        ] {
+            page.to(0.05, page.place(words));
+            page.draw(0.05, vec![]);
+            assert_eq!(page.cursor, cursor, "{words}");
         }
     }
 
