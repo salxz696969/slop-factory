@@ -680,6 +680,7 @@ impl App {
             self.terminals.forget();
         }
         self.bring_unsent();
+        self.attachments.lost.clear();
         self.fetch_restoring();
     }
 
@@ -1561,7 +1562,7 @@ pub mod tests {
         app.fetch_restoring();
         let (id, _) = wire.asked("assets.createUrl");
         app.finish(id, failed());
-        assert!(app.stored.restoring.is_empty());
+        assert!(app.files_to_send().is_err());
     }
 
     #[test]

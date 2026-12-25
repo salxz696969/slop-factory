@@ -46,6 +46,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - On startup, every unreferenced file older than 24 hours inside `attached` is deleted. If that directory is a Windows junction pointing to another folder, unrelated documents in that folder are deleted too.
 - **Confidence:** High.
 - **Fix:** Validate the directory's resolved location and delete only files recorded as application-owned attachments.
+- **State:** Fixed. Only files with the names this program gives, an id and an ending, are deleted, and nothing at all when the folder is a link or a junction. Tried with a link on Linux; Rust counts a junction of Windows as a link too.
 
 **6. High — A failed recovery write permanently discards file edits.**
 
@@ -94,6 +95,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Edit an earlier message containing files while the HTTP connection briefly fails. If the WebSocket remains connected, the download error removes the attachment's restoration record. The message can subsequently be submitted without that file.
 - **Confidence:** High.
 - **Fix:** Keep failed restoration records and provide retry and removal actions.
+- **State:** Fixed. A file that did not come back stays with the draft as a line that says why, with buttons to try again and to remove it, and the message cannot go without it unnoticed. A new connection tries again by itself.
 
 **12. Medium — Closing a window discards answers selected in another window.**
 
@@ -138,6 +140,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Close side chats repeatedly while an attachment restoration is pending. Each closure can request the same outstanding attachment again. Every response starts another thread and potentially allocates up to 256 MB. Thread creation can panic when the operating system runs out of resources.
 - **Confidence:** High for duplicate downloads and unbounded workers. Program termination depends on resource exhaustion.
 - **Fix:** Deduplicate active restorations, bound concurrent downloads and use the configured HTTP timeouts.
+- **State:** Fixed. Each file is asked for once at a time. All windows and side chats share one thread that fetches one file after another, with the time limits of the other plain requests and five minutes for the content. Files that a closed side chat waited for are not fetched any more, and one that arrives while its side chat is open goes there.
 
 **17. Medium — Closing the whole viewer panel retains image textures.**
 

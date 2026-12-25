@@ -9,10 +9,10 @@ use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, LazyLock, mpsc};
 use std::time::Duration;
 
 /// The server takes no larger pictures. They go along as files, which the agent opens itself.
@@ -20,6 +20,8 @@ const MOST_PICTURE: u64 = 10 << 20;
 const MOST_FILE: u64 = 2 << 30;
 /// A file that comes back from an earlier message is held in memory.
 const MOST_BACK: u64 = 256 << 20;
+/// So long it may take. The others wait for it.
+const LONGEST_BACK: Duration = Duration::from_secs(5 * 60);
 const TILE: f32 = 64.0;
 const GAP: f32 = 8.0;
 const LINE: f32 = 28.0;
@@ -96,6 +98,28 @@ impl Attached {
     }
 }
 
+type Work = Box<dyn FnOnce() + Send>;
+
+/// Files of earlier messages come back one after another, for all windows, so that few are in memory at once.
+static ONE_BY_ONE: LazyLock<mpsc::Sender<Work>> = LazyLock::new(|| {
+    let (send, receive) = mpsc::channel::<Work>();
+    // Without the thread nobody receives, and each file says that it did not come back.
+    let _ = std::thread::Builder::new().name("files".into()).spawn(move || receive.iter().for_each(|work| work()));
+    send
+});
+
+fn fetch(address: &str) -> Result<Vec<u8>, ureq::Error> {
+    let request = client::PLAIN.get(address).config().timeout_recv_body(Some(LONGEST_BACK)).build();
+    request.call()?.body_mut().with_config().limit(MOST_BACK).read_to_vec()
+}
+
+/// A file of an earlier message in a draft: the draft and the id of the file.
+type Wanted = (String, String);
+
+fn wanted(draft: &str, file: &Value) -> Wanted {
+    (draft.to_owned(), file["id"].as_str().unwrap_or_default().to_owned())
+}
+
 /// What the threads beside the window tell it.
 enum News {
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -111,6 +135,12 @@ pub struct Attachments {
     all: HashMap<String, Vec<Attached>>,
     /// Pictures of files that are not on the server yet.
     previews: Pictures,
+    /// Files that are asked for or on their way back.
+    coming: HashSet<Wanted>,
+    /// Files that did not come back, and why. They wait for the person.
+    pub lost: HashMap<Wanted, String>,
+    /// Ends with this state, and then nobody waits for its files.
+    alive: Arc<()>,
     /// When Ctrl was held last.
     held: f64,
     send: mpsc::Sender<News>,
@@ -120,7 +150,16 @@ pub struct Attachments {
 impl Default for Attachments {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        Attachments { all: HashMap::new(), previews: Pictures::default(), held: 0.0, send, receive }
+        Attachments {
+            all: HashMap::new(),
+            previews: Pictures::default(),
+            coming: HashSet::new(),
+            lost: HashMap::new(),
+            alive: Arc::new(()),
+            held: 0.0,
+            send,
+            receive,
+        }
     }
 }
 
@@ -148,9 +187,24 @@ impl Attachments {
     }
 }
 
+/// Whether this program gave a file its name: an id and an ending.
+fn is_copy(path: &Path) -> bool {
+    let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
+    let parts = name.split('-').map(|part| part.bytes().all(|one| one.is_ascii_hexdigit()).then_some(part.len()));
+    path.extension().is_some() && parts.eq([8, 4, 4, 4, 12].map(Some))
+}
+
 /// Deletes copies that no draft names, such as those of messages that were sent just before an end.
 pub fn delete_forgotten(folder: &Path, named: &[PathBuf]) {
-    for entry in std::fs::read_dir(folder.join(FOLDER)).into_iter().flatten().flatten() {
+    let folder = folder.join(FOLDER);
+    // A link or a junction leads to a folder of somebody else.
+    if !std::fs::symlink_metadata(&folder).is_ok_and(|about| about.is_dir()) {
+        return;
+    }
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if !is_copy(&entry.path()) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
         let age = entry.metadata().and_then(|about| about.modified()).ok().and_then(|time| time.elapsed().ok());
         if age.is_some_and(|age| age > FORGOTTEN) && !named.contains(&entry.path()) {
             let _ = std::fs::remove_file(entry.path());
@@ -198,10 +252,10 @@ pub fn size_name(bytes: u64) -> String {
     }
 }
 
-/// Tiles for pictures, then a line for each file. Gives the height of both.
-fn room(files: &[Attached], width: f32) -> f32 {
+/// Tiles for pictures, then a line for each file and for those that come back. Gives the height of all.
+fn room(files: &[Attached], coming: usize, width: f32) -> f32 {
     let pictures = files.iter().filter(|file| file.picture).count();
-    let others = files.len() - pictures;
+    let others = files.len() - pictures + coming;
     let in_row = ((width + GAP) / (TILE + GAP)).floor().max(1.0) as usize;
     let mut height = 0.0;
     if pictures > 0 {
@@ -352,11 +406,18 @@ impl App {
     /// Fetches a file of an earlier message, to send it again with this draft.
     /// It is written down until it is here, so that a new connection or start asks again.
     pub fn bring_back(&mut self, draft: &str, file: Value) {
-        self.stored.restoring.entry(draft.to_owned()).or_default().push(file.clone());
+        let files = self.stored.restoring.entry(draft.to_owned()).or_default();
+        if !files.iter().any(|one| one["id"] == file["id"]) {
+            files.push(file.clone());
+        }
         self.fetch_back(draft, file);
     }
 
     fn fetch_back(&mut self, draft: &str, file: Value) {
+        let wanted = wanted(draft, &file);
+        if self.attachments.lost.contains_key(&wanted) || !self.attachments.coming.insert(wanted) {
+            return;
+        }
         let payload = json!({ "resource": { "_tag": "attachment", "attachmentId": file["id"] } });
         self.ask("assets.createUrl", payload, Topic::Restore(draft.to_owned(), file));
     }
@@ -384,25 +445,71 @@ impl App {
         place.is_some()
     }
 
-    pub fn hear_restore(&mut self, draft: &str, file: Value, outcome: Result<Value, String>) {
-        if outcome.as_ref().is_err_and(|problem| problem == client::LOST || problem == client::AWAY) {
-            return;
+    /// The person wants a file that did not come back.
+    pub fn fetch_again(&mut self, draft: &str, file: &Value) {
+        self.attachments.lost.remove(&wanted(draft, file));
+        self.fetch_back(draft, file.clone());
+    }
+
+    /// The message goes without this file of the earlier one.
+    pub fn leave_out(&mut self, draft: &str, file: &Value) {
+        self.attachments.lost.remove(&wanted(draft, file));
+        self.end_restore(draft, file);
+    }
+
+    /// The file stays with the draft, and the person can try it again or leave it out.
+    fn not_back(&mut self, draft: &str, file: &Value, why: String) {
+        let waits =
+            self.stored.restoring.get(draft).is_some_and(|files| files.iter().any(|one| one["id"] == file["id"]));
+        // A side chat asks for its files itself.
+        if waits && !self.sides.contains_key(draft) {
+            self.say(format!("{} did not come back. {why}", name_of(file)));
+            self.attachments.lost.insert(wanted(draft, file), why);
         }
-        let relative = outcome.ok().and_then(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
-        let Some(relative) = relative else {
-            if self.end_restore(draft, &file) {
-                self.say(format!("{} is not there any more.", name_of(&file)));
+    }
+
+    /// The download of a file ended.
+    fn came_back(&mut self, draft: &str, file: &Value, outcome: Result<Vec<u8>, String>) {
+        self.attachments.coming.remove(&wanted(draft, file));
+        match outcome {
+            Ok(bytes) => {
+                let owner = match self.sides.get_mut(draft) {
+                    Some(side) => side,
+                    None => self,
+                };
+                if owner.end_restore(draft, file) {
+                    owner.attach_bytes(draft, name_of(file), bytes);
+                }
             }
-            return;
+            // Without a connection it is asked for again with the next one.
+            Err(_) if !self.connected => {}
+            Err(problem) => self.not_back(draft, file, problem),
+        }
+    }
+
+    pub fn hear_restore(&mut self, draft: &str, file: Value, outcome: Result<Value, String>) {
+        self.attachments.coming.remove(&wanted(draft, &file));
+        let relative = match outcome {
+            Err(problem) if problem == client::LOST || problem == client::AWAY => return,
+            Err(problem) => return self.not_back(draft, &file, problem),
+            Ok(answer) => answer["relativeUrl"].as_str().map(str::to_owned),
         };
+        let Some(relative) = relative else {
+            return self.not_back(draft, &file, "It is not there any more.".into());
+        };
+        self.attachments.coming.insert(wanted(draft, &file));
         let (address, draft) = (format!("{}{relative}", self.address), draft.to_owned());
         let (send, wake) = (self.attachments.send.clone(), crate::windows::waker(&self.ctx));
-        std::thread::spawn(move || {
-            let answer = ureq::get(&address).call();
-            let bytes = answer.and_then(|mut answer| answer.body_mut().with_config().limit(MOST_BACK).read_to_vec());
-            let _ = send.send(News::Back(draft, file, bytes.map_err(|error| error.to_string())));
-            wake();
-        });
+        let (alive, back) = (Arc::downgrade(&self.attachments.alive), (draft.clone(), file.clone()));
+        let work = move || {
+            if alive.strong_count() > 0 {
+                let _ = send.send(News::Back(draft, file, fetch(&address).map_err(|error| error.to_string())));
+                wake();
+            }
+        };
+        if ONE_BY_ONE.send(Box::new(work)).is_err() {
+            self.came_back(&back.0, &back.1, Err("The computer is too busy.".into()));
+        }
     }
 
     fn attached(&mut self, key: &str) -> Option<&mut Attached> {
@@ -454,18 +561,7 @@ impl App {
                     }
                     self.composer.focus = true;
                 }
-                News::Back(draft, file, Ok(bytes)) => {
-                    if self.end_restore(&draft, &file) {
-                        self.attach_bytes(&draft, name_of(&file), bytes);
-                    }
-                }
-                // Without a connection it is asked for again with the next one.
-                News::Back(..) if !self.connected => {}
-                News::Back(draft, file, Err(problem)) => {
-                    if self.end_restore(&draft, &file) {
-                        self.say(format!("{} did not come back. {problem}", name_of(&file)));
-                    }
-                }
+                News::Back(draft, file, outcome) => self.came_back(&draft, &file, outcome),
                 News::Sent(key, id, outcome) => {
                     if let Some(file) = self.attached(&key) {
                         file.state = match outcome {
@@ -515,13 +611,16 @@ impl App {
     }
 
     pub fn files_room(&self, width: f32) -> f32 {
-        self.attachments.all.get(&self.draft_key()).map_or(0.0, |files| room(files, width))
+        let draft = self.draft_key();
+        let coming = self.stored.restoring.get(&draft).map_or(0, Vec::len);
+        room(self.attachments.all.get(&draft).map_or(&[], Vec::as_slice), coming, width)
     }
 
     /// The files of the open draft, above its text.
     pub fn attached_files(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
         let draft = self.draft_key();
-        let Some(files) = self.attachments.all.get(&draft) else { return };
+        let coming = self.stored.restoring.get(&draft).cloned().unwrap_or_default();
+        let files = self.attachments.all.get(&draft).map_or(&[][..], Vec::as_slice);
         let painter = ui.painter().clone();
         let (mut x, mut y) = (at.x, at.y);
         let mut gone = None;
@@ -581,6 +680,37 @@ impl App {
             }
             y += LINE + 4.0;
         }
+        let (mut wanted_again, mut left_out) = (None, None);
+        for file in &coming {
+            let name = name_of(file);
+            crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &name);
+            let why = self.attachments.lost.get(&wanted(&draft, file));
+            let (about, color) = match why {
+                None => ("Coming back…".to_owned(), MUTED),
+                Some(why) => (format!("Did not come back: {why}"), theme::ERROR_TEXT),
+            };
+            let about = xs(color).lay(&painter, &about, width / 2.0);
+            let left = at.x + width - 54.0 - about.size().x;
+            sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &name, left - at.x - 36.0);
+            painter.galley(pos2(left, y + 6.0), about, color);
+            let id = file["id"].as_str().unwrap_or_default();
+            let place = |right: f32| square(at.x + width - right, y + 3.0, 22.0);
+            let retry = format!("Try again {id}");
+            if why.is_some() && icon_button(ui, place(48.0), &retry, icons::REFRESH_CW, 12.0, theme::WARNING).clicked()
+            {
+                wanted_again = Some(file);
+            }
+            if icon_button(ui, place(22.0), &format!("Remove {id}"), icons::X, 12.0, MUTED).clicked() {
+                left_out = Some(file);
+            }
+            y += LINE + 4.0;
+        }
+        if let Some(file) = wanted_again {
+            self.fetch_again(&draft, file);
+        }
+        if let Some(file) = left_out {
+            self.leave_out(&draft, file);
+        }
         if let Some(key) = shown {
             self.enlarged = Some((key, true));
         }
@@ -605,10 +735,14 @@ impl App {
 
     /// What the message says about its files, or why it cannot go yet.
     pub fn files_to_send(&self) -> Result<Vec<Value>, &'static str> {
-        if self.stored.restoring.contains_key(&self.draft_key()) {
+        let draft = self.draft_key();
+        if let Some(files) = self.stored.restoring.get(&draft) {
+            if files.iter().any(|file| self.attachments.lost.contains_key(&wanted(&draft, file))) {
+                return Err("A file did not come back. Try it again or remove it.");
+            }
             return Err("The files are still on their way. Send the message in a moment.");
         }
-        let files = self.attachments.all.get(&self.draft_key()).into_iter().flatten();
+        let files = self.attachments.all.get(&draft).into_iter().flatten();
         let ready = files.map(|file| match &file.state {
             State::Ready(id) => Ok(json!({
                 "type": if file.picture { "image" } else { "file" }, "id": id,
@@ -703,6 +837,68 @@ mod tests {
         });
         assert!(gone);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_forgotten_copies_of_this_program_are_deleted() {
+        let folder = std::env::temp_dir().join(new_id());
+        let mine = folder.join(FOLDER);
+        std::fs::create_dir_all(&mine).unwrap();
+        let old = |path: PathBuf| {
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - 2 * FORGOTTEN).unwrap();
+            path
+        };
+        let copy = || format!("{}.png", new_id());
+        let (forgotten, named, other) = (old(mine.join(copy())), old(mine.join(copy())), old(mine.join("Letter.docx")));
+        delete_forgotten(&folder, std::slice::from_ref(&named));
+        assert!(!forgotten.exists() && named.exists() && other.exists());
+        // The folder leads somewhere else.
+        #[cfg(unix)]
+        {
+            let elsewhere = folder.join("elsewhere");
+            std::fs::rename(&mine, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &mine).unwrap();
+            delete_forgotten(&folder, &[]);
+            assert!(elsewhere.join(named.file_name().unwrap()).exists());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_did_not_come_back_is_asked_for_once_and_can_be_tried_again() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let file = json!({ "id": "f", "name": "a.png" });
+        app.rewound("a", "words", vec![file.clone()], Vec::new());
+        // Each side chat that closes asks for all files again.
+        app.fetch_restoring();
+        let (id, _) = wire.asked("assets.createUrl");
+        assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+        app.finish(id, Err("Busy.".into()));
+        assert_eq!(app.stored.restoring["a"], [file.clone()]);
+        app.send(false);
+        assert_eq!(app.stored.draft("a"), "words");
+        app.fetch_restoring();
+        assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+        app.fetch_again("a", &file);
+        let (id, _) = wire.asked("assets.createUrl");
+        app.finish(id, Err("Busy.".into()));
+        app.leave_out("a", &file);
+        app.send(false);
+        assert_eq!(wire.command().1["text"], "words");
+    }
+
+    #[test]
+    fn a_file_that_comes_back_goes_into_the_open_side_chat() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let (mut side, _side) = crate::app::fake::window();
+        let file = json!({ "id": "f", "name": "a.txt" });
+        side.stored.restoring.insert("b".into(), vec![file.clone()]);
+        app.sides.insert("b".into(), Box::new(side));
+        app.came_back("b", &file, Ok(b"text".to_vec()));
+        app.came_back("b", &file, Ok(b"text".to_vec()));
+        assert_eq!((app.sides["b"].attachments.all["b"].len(), app.attachments.any("b")), (1, false));
+        assert!(app.sides["b"].stored.restoring.is_empty());
     }
 
     #[test]

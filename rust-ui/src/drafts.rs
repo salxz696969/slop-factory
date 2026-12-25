@@ -155,8 +155,13 @@ impl Stored {
         for (key, answers) in std::mem::take(&mut other.answers) {
             self.answers.entry(key).or_insert(answers);
         }
-        for (key, mut files) in std::mem::take(&mut other.restoring) {
-            self.restoring.entry(key).or_default().append(&mut files);
+        for (key, files) in std::mem::take(&mut other.restoring) {
+            let own = self.restoring.entry(key).or_default();
+            for file in files {
+                if !own.iter().any(|one| one["id"] == file["id"]) {
+                    own.push(file);
+                }
+            }
         }
         for (key, editing) in std::mem::take(&mut other.editing) {
             if self.draft(&key).trim().is_empty() && !self.editing.contains_key(&key) {
