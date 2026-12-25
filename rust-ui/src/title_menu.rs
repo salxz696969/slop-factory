@@ -4,7 +4,7 @@ use crate::actions::{Question, Renaming};
 use crate::app::App;
 use crate::bar::menu_label;
 use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 /// The frame of a menu in the web app.
@@ -15,16 +15,39 @@ pub fn frame() -> egui::Frame {
 
 /// A line of a menu with an icon and perhaps the keys that do the same.
 fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
+    line_of(ui, icon, text, keys, danger).clicked()
+}
+
+fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
     let (mark, color) = if danger { (ERROR_TEXT, ERROR_TEXT) } else { (tint(MUTED, 0.8), TEXT) };
     icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
-    sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 40.0);
-    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    let keys = xs(MUTED).lay(ui.painter(), keys, 120.0);
+    sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A line of a menu to choose from, with something small at its end.
+pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if response.hovered() || chosen {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    let detail = xs(MUTED).lay(ui.painter(), detail, 120.0);
+    sm(TEXT).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
+    ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A line that opens another menu beside this one.
+pub fn more(ui: &mut Ui, text: &str, inside: impl FnOnce(&mut Ui)) {
+    let line = option(ui, text, "", false);
+    icons::CHEVRON_RIGHT.at(ui.painter(), line.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+    egui::containers::menu::SubMenu::new().show(ui, &line, inside);
 }
 
 fn divider(ui: &mut Ui) {
@@ -54,11 +77,14 @@ impl App {
     fn title_menu(&mut self, ui: &mut Ui) {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
-        if line(ui, icons::TEXT_SEARCH, "Find in thread", &self.shortcuts.label("chat.find"), false) {
+        if line(ui, icons::TEXT_SEARCH, "Find in thread", "", false) {
             self.open_find();
         }
-        if line(ui, icons::SQUARE_PEN, "New thread", &self.shortcuts.label("chat.new"), false) {
-            self.show_draft();
+        let folder = thread.worktree_path.clone().or_else(|| self.root_of(&thread.project_id)).unwrap_or_default();
+        if let Some(branch) = thread.branch.clone().or_else(|| self.branches.current_of(&folder))
+            && line(ui, icons::MESSAGE_SQUARE_PLUS, &format!("New thread on {branch}"), "", false)
+        {
+            self.draft_beside(&thread);
         }
         let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
         if line(ui, icons::PIN, pin, &self.shortcuts.label("thread.pin"), false) {
@@ -84,20 +110,12 @@ impl App {
             self.command("The thread was not marked as unread", command);
         }
         divider(ui);
-        if line(ui, icons::LINK, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
+        if line(ui, icons::MESSAGE_SQUARE, "Copy link", "", false) {
             ui.copy_text(self.thread_link(&thread.id));
         }
-        if line(ui, icons::COPY, "Copy thread ID", "", false) {
-            ui.copy_text(thread.id.clone());
-        }
-        if let Some(branch) = &thread.branch
-            && line(ui, icons::COPY, "Copy branch", "", false)
-        {
-            ui.copy_text(branch.clone());
-        }
-        if line(ui, icons::COPY, "Copy path", "", false) {
-            ui.copy_text(self.view_folder());
-        }
+        let more = line_of(ui, icons::COPY, "Copy other", "", false);
+        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+        self.copy_menu(ui, &more, &thread);
         divider(ui);
         if line(ui, icons::TRASH_2, "Delete", "", true) {
             self.question = Some(Question::DeleteThread { id: thread.id.clone(), title: thread.title });
