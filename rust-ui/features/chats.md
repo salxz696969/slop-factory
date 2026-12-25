@@ -7,7 +7,7 @@ This file says what is done, so that another session can go on.
 
 ## Point 11: Alt+C goes to the message box
 
-**Alt+C**, the command `composer.focus`, is in `src/to_box.rs`. It was free, can be changed in `keybindings.json`, and is "Write
+**Alt+C**, the command `chat.focus`, is in `src/to_box.rs`. It was free, can be changed in `keybindings.json`, and is "Write
 in the main chat" in the command palette.
 
 - It works from a page, the fields around a page, terminals, files, changes and comments, side chats, the thread list, the
@@ -25,6 +25,10 @@ Choices:
 - It is for the window of the app, and nothing listens to the key while another program is in front.
 - A new tab that asks for its project closes, as with Escape.
 - In a dialog that forgets its text when it is closed, such as "Add project", the text is gone as after Escape.
+
+Merged: `cloud/rust-features` had a version of its own, made at the same time. This one stayed. Taken over from there: its name `chat.focus`, that
+Alt alone opens no menu of the window, that every key of the app that leaves a page takes the keyboard at once, the order of keys out
+of pages, and its tests. For the last merge: the notes about two versions of point 11 in `FEATURES.md` can go.
 
 Tests: `to_box.rs` has one for every place, `webview2.rs` one with real windows. That one and the others there ran in Wine.
 

@@ -670,7 +670,7 @@ mod tests {
         type Open = fn(&mut App);
         let popups: [(&str, Open); 5] = [
             ("title", |app| click(app, 400.0, 71.0, PointerButton::Primary)),
-            ("tab", |app| click(app, 224.0, 22.0, PointerButton::Primary)),
+            ("tab", |app| click(app, 170.0, 22.0, PointerButton::Secondary)),
             ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
             ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
             ("thread", |app| click(app, 100.0, 150.0, PointerButton::Secondary)),

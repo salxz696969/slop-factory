@@ -7,7 +7,7 @@ use crate::webview;
 use eframe::egui::text::CCursorRange;
 use eframe::egui::{Context, Event, FocusDirection, InputState, Key, Popup, TextEdit, Ui};
 
-pub const COMMAND: &str = "composer.focus";
+pub const COMMAND: &str = "chat.focus";
 
 /// In so many pictures the box must have got the keyboard. Usually it needs two.
 const TRIES: u8 = 30;

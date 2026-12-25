@@ -13,7 +13,7 @@ pub fn frame() -> egui::Frame {
 }
 
 /// A line of a menu with an icon and perhaps the keys that do the same.
-fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
+pub fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
     let line = line_of(ui, icon, text, keys, danger);
     crate::keyboard::line(ui, line).clicked()
 }
@@ -164,7 +164,10 @@ impl App {
             self.question = Some(Question::RemoveProject { id: project.to_owned(), title: known.title });
         }
         divider(ui);
-        if line(ui, icons::X, "Close tab", "", false) {
+        // The key closes the tab in front.
+        let front = self.stored.active.as_deref() == Some(project);
+        let close = if front { self.shortcuts.label("project.close") } else { String::new() };
+        if line(ui, icons::X, "Close tab", &close, false) {
             self.close_tab(project);
         }
         if self.stored.tabs.len() > 1 && line(ui, icons::FOLDER, "Close other tabs", "", false) {

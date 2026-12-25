@@ -2,6 +2,7 @@
 // Speaks `codex app-server`, as the recorded transcripts in apps/server/testkit show it.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
@@ -527,6 +528,13 @@ const plan = {
   accountId: "acc-1",
 };
 
+const resetsFile = NodePath.join(
+  process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex"),
+  "standin-resets",
+);
+const spentResets = () =>
+  NodeFS.existsSync(resetsFile) ? Number(NodeFS.readFileSync(resetsFile, "utf8")) : 0;
+
 const methods = {
   initialize: () => ({
     userAgent: "standin/0.159.0 (Linux; x86_64)",
@@ -577,9 +585,26 @@ const methods = {
     clearTimeout(logins.get(loginId));
     return { status: "canceled" };
   },
+  // Spends one of the saved resets, and counts them in the home.
+  "account/rateLimitResetCredit/consume": ({ idempotencyKey }) => {
+    log("consume", { idempotencyKey });
+    if (spentResets() >= 2) return { outcome: "noCredit" };
+    NodeFS.mkdirSync(NodePath.dirname(resetsFile), { recursive: true });
+    NodeFS.writeFileSync(resetsFile, String(spentResets() + 1));
+    return { outcome: "reset" };
+  },
   "account/rateLimits/read": () =>
     process.env.STANDIN_PLAN
-      ? plan
+      ? {
+          ...plan,
+          rateLimits: spentResets()
+            ? { ...plan.rateLimits, primary: { ...plan.rateLimits.primary, usedPercent: 0 } }
+            : plan.rateLimits,
+          rateLimitResetCredits: {
+            ...plan.rateLimitResetCredits,
+            availableCount: 2 - spentResets(),
+          },
+        }
       : {
           rateLimits: {
             limitId: "codex",

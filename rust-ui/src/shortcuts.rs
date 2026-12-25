@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 51] = [
+const USUAL: [(&str, &str, &str); 54] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -62,6 +62,10 @@ const USUAL: [(&str, &str, &str); 51] = [
     // Not in the list of the web app, which has them beside it.
     ("ctrl+shift+n", "window.new", ""),
     ("alt+c", crate::to_box::COMMAND, ""),
+    // As VS Code opens what was open before, and a folder.
+    ("ctrl+r", "project.existing", "!terminalFocus && !previewFocus"),
+    ("ctrl+o", "project.folder", "!terminalFocus"),
+    ("ctrl+shift+w", "project.close", ""),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -366,6 +370,12 @@ impl App {
                 self.command("The thread was not changed", command);
             }
             "window.new" => self.open_window(None),
+            "project.existing" => self.open_projects(),
+            "project.folder" => self.open_folder(),
+            "project.close" => match self.stored.active.clone() {
+                Some(project) => self.close_tab(&project),
+                None => self.say("Home always stays open."),
+            },
             _ => return false,
         }
         true
