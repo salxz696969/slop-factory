@@ -1,7 +1,7 @@
 //! What opens beside a conversation: the files of the project and its changes.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, square, tab_cross};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
@@ -514,40 +514,44 @@ impl App {
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
-            let words = if glance { slanted(&painter, &name) } else { xs(TEXT).lay(&painter, &name, 160.0) };
+            let sounds = matches!(&view, View::Page(id) if self.browser.tabs.get(id).is_some_and(|tab| tab.audible));
+            // The icon, perhaps the loudspeaker, the name and the cross share 144 points.
+            let start = if sounds { 40.0 } else { 22.0 };
+            let most = 144.0 - start - 22.0;
+            let words = if glance { slanted(&painter, &name, most) } else { xs(TEXT).lay(&painter, &name, most) };
             let on = place == self.viewers.active;
-            let tab = Rect::from_min_size(pos2(left, top), vec2(24.0 + words.size().x + 8.0, 24.0));
+            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
-            if on || response.hovered() {
+            let near = ui.rect_contains_pointer(tab);
+            if on || near {
                 theme::fill(&painter, tab, 6.0, if on { rgb(0x202330) } else { theme::HOVER });
             }
             if on {
                 front = Some((place, tab));
             }
-            let color = if on { TEXT } else { MUTED };
-            if response.hovered() {
-                icons::X.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, TEXT);
-            } else if let View::File(path) = &view {
-                file_icons::draw(&painter, tab.min + vec2(8.0, 6.0), 12.0, path);
+            let color = if on || near { TEXT } else { MUTED };
+            if let View::File(path) = &view {
+                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
             } else if let View::Page(id) = &view {
-                self.page_tab_icon(&painter, square(tab.left() + 8.0, tab.top() + 6.0, 12.0), id, color);
+                self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
-                icon.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, color);
+                icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
             }
-            painter.galley_with_override_text_color(tab.min + vec2(24.0, 4.0), words, color);
-            let on_cross = response.interact_pointer_pos().is_some_and(|at| at.x < tab.left() + 22.0);
+            painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
+            let cross = tab_cross(ui, tab, ("view", place), &format!("Close {name}"), color);
+            let response = response.on_hover_text(&name);
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
             }
-            if response.middle_clicked() || (response.clicked() && on_cross) {
+            if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
                 closes = Some(place);
             } else if response.clicked() {
                 opens = Some(view.clone());
             }
             left = tab.right() + 4.0;
             if let View::Page(id) = &view {
-                if self.sound_button(ui, square(left, top + 4.0, 16.0), id).is_some() {
-                    left += 20.0;
+                if sounds {
+                    self.sound_button(ui, square(tab.left() + 22.0, top + 4.0, 16.0), id);
                 }
                 let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
                 menu.show(|ui| self.page_tab_menu(ui, place, id));
@@ -1032,10 +1036,10 @@ fn change_line(
 
 /// How far down a file is scrolled so that a line stands in the upper part.
 /// The name of a file that is only looked at.
-fn slanted(painter: &egui::Painter, name: &str) -> std::sync::Arc<egui::Galley> {
+fn slanted(painter: &egui::Painter, name: &str, width: f32) -> std::sync::Arc<egui::Galley> {
     let format = egui::TextFormat { italics: true, ..xs(TEXT).format() };
     let mut job = LayoutJob::single_section(name.to_owned(), format);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(160.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     painter.layout_job(job)
 }
 
@@ -1099,6 +1103,48 @@ mod tests {
         asked.sort();
         assert_eq!(asked, ["docs/one.png", "two.png"]);
         assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+    }
+
+    #[test]
+    fn the_cross_at_the_right_of_a_tab_closes_and_does_not_open_it() {
+        let (mut app, _wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let long = format!("{}.txt", "a long name ".repeat(12));
+        for name in [&long, "b.txt", "c.txt"] {
+            app.open_view(View::File(name.into()));
+        }
+        let press = |app: &mut App, events: Vec<egui::Event>| {
+            let (ctx, mut widths) = (app.ctx.clone(), Vec::new());
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
+            let mut picture = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                let wide = |name: &str| 44.0 + xs(TEXT).lay(ui.painter(), name, 100.0).size().x;
+                widths = vec![wide(&long), wide("b.txt")];
+                app.view_panel(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0)));
+            });
+            picture.textures_delta.clear();
+            widths
+        };
+        let click = |app: &mut App, x: f32, button: egui::PointerButton| {
+            let pos = egui::pos2(x, 26.0);
+            press(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let modifiers = egui::Modifiers::NONE;
+                press(app, vec![egui::Event::PointerButton { pos, button, pressed, modifiers }]);
+            }
+            press(app, Vec::new())
+        };
+        let widths = click(&mut app, 690.0, egui::PointerButton::Primary);
+        assert!(widths[0] > 130.0 && widths[0] <= 144.0, "a long name is cut before the cross: {widths:?}");
+        let names = |app: &App| app.viewers.tabs.iter().map(|tab| tab.look().1).collect::<Vec<_>>();
+        let second = 8.0 + widths[0] + 4.0;
+        click(&mut app, second + 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app).len(), app.viewers.active), (3, 1), "the icon opens the tab");
+        click(&mut app, second + widths[1] + 4.0 + widths[1] - 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app)[1].as_str(), names(&app).len(), app.viewers.active), ("b.txt", 2, 1));
+        click(&mut app, 8.0 + widths[0] - 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app), app.viewers.active), (vec!["b.txt".to_owned()], 0));
+        click(&mut app, 8.0 + widths[1] - 12.0, egui::PointerButton::Middle);
+        assert!(app.viewers.tabs.is_empty());
     }
 
     #[test]

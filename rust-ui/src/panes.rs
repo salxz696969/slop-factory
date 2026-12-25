@@ -2,7 +2,7 @@
 //! one over the other, and the list at the right edge shows all groups.
 
 use crate::app::App;
-use crate::bar::icon_button;
+use crate::bar::{icon_button, tab_cross};
 use crate::terminal::name_of;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -158,17 +158,13 @@ impl App {
                         theme::fill(ui.painter(), row, 6.0, tint(theme::HOVER, if on { 1.0 } else { 0.6 }));
                     }
                     let color = if on || near { TEXT } else { MUTED };
-                    let cross = Rect::from_min_size(row.min + vec2(6.0, 4.0), vec2(16.0, 16.0));
                     let label = name_of(&self.terminals, id);
-                    if near {
-                        let name = format!("Close {label}");
-                        if icon_button(ui, cross, &name, icons::X, 12.0, color).on_hover_text(&name).clicked() {
-                            click = Click::Close(id.clone());
-                        }
-                    } else {
-                        icons::SQUARE_TERMINAL.draw(ui.painter(), cross.center(), 12.0, color);
+                    icons::SQUARE_TERMINAL.at(ui.painter(), row.min + vec2(6.0, 6.0), 12.0, color);
+                    xs(color).within(ui.painter(), row.min + vec2(22.0, 4.0), &label, row.width() - 52.0);
+                    let name = format!("Close {label}");
+                    if tab_cross(ui, row, id, &name, color).on_hover_text(&name).clicked() {
+                        click = Click::Close(id.clone());
                     }
-                    xs(color).within(ui.painter(), row.min + vec2(24.0, 4.0), &label, row.width() - 32.0);
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if click == Click::None && response.clicked() {
                         click = Click::Show(id.clone());
@@ -241,6 +237,35 @@ mod tests {
         let mut groups = vec![group(&["a", "b"], true), group(&["c"], false)];
         settle(&mut groups, &["b".into(), "x".into()]);
         assert_eq!(groups, [group(&["b"], true), group(&["x"], false)]);
+    }
+
+    #[test]
+    fn the_cross_at_the_right_of_a_terminal_closes_and_does_not_show_it() {
+        let (app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let groups = [group(&["term-1"], false), group(&["term-2"], false)];
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(LIST, 300.0));
+        // The second group has its heading at 74 and its terminal at 99.
+        let click = |x: f32| {
+            let at = pos2(x, 116.0);
+            let mut found = Vec::new();
+            for step in 0..4 {
+                let button = egui::PointerButton::Primary;
+                let pressed = step == 2;
+                let event = match step {
+                    0 | 1 => egui::Event::PointerMoved(at),
+                    _ => egui::Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE },
+                };
+                let input = egui::RawInput { events: vec![event], ..Default::default() };
+                let ctx = app.ctx.clone();
+                let draw = |ui: &mut Ui| found.push(app.terminal_list(ui, area, &groups, "term-1").1);
+                ctx.run_ui(input, draw).textures_delta.clear();
+            }
+            found.retain(|click| *click != Click::None);
+            found
+        };
+        assert_eq!(click(LIST - 5.0 - 12.0), [Click::Close("term-2".into())]);
+        assert_eq!(click(14.0), [Click::Show("term-2".into())], "the icon is no cross");
     }
 
     #[test]

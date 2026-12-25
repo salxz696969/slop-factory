@@ -19,6 +19,21 @@ pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// The cross at the right end of a tab, dimmer than its words until the mouse is on it. A click on it is
+/// none on the tab, because it is laid over the tab.
+pub fn tab_cross(ui: &Ui, tab: Rect, id: impl egui::AsIdSalt, name: &str, color: Color32) -> Response {
+    let rect = square(tab.right() - 20.0, tab.center().y - 8.0, 16.0);
+    let response = ui.interact(rect, ui.scope_id().with(("cross", id)), Sense::click());
+    let near = response.hovered() || response.has_focus();
+    if response.hovered() {
+        theme::fill(ui.painter(), rect, 4.0, theme::CONTROL);
+    }
+    icons::X.draw(ui.painter(), rect.center(), 12.0, if near { color } else { tint(color, 0.6) });
+    let (enabled, name) = (ui.is_enabled(), name.to_owned());
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn square(left: f32, top: f32, size: f32) -> Rect {
     Rect::from_min_size(pos2(left, top), Vec2::splat(size))
 }
