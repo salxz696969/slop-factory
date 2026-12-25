@@ -1417,6 +1417,8 @@ impl App {
         if !near && !stopped {
             return;
         }
+        // The buttons of a stopped reply and those under the mouse can be there together.
+        let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt(("foot", item)).max_rect(rect));
         let painter = ui.painter().clone();
         let mut x = rect.left() + 4.0;
         if stopped {

@@ -79,8 +79,8 @@ pub enum Kind {
     Message,
     /// It starts a side chat.
     Side,
-    /// It goes on with this reply, which ended at a limit.
-    GoOn(String),
+    /// It goes on with this reply, which was stopped or ended at a limit, and with what waits behind it.
+    GoOn(String, bool),
 }
 
 impl Composer {
@@ -312,8 +312,8 @@ impl App {
                 if stop_button(ui, round) {
                     self.stop();
                 }
-            } else if empty && request.is_none() && self.conversation.limit().is_some() {
-                goes_on = play_button(ui, round) || sends.is_some();
+            } else if empty && !self.stored.editing.contains_key(&key) && self.conversation.can_go_on() {
+                goes_on = play_button(ui, round) || sends.is_some_and(|held| !held.command);
             } else {
                 let on = !empty && self.connected;
                 let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
@@ -1625,7 +1625,7 @@ impl App {
                     match kind {
                         Kind::Message => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
                         Kind::Side => self.ask_for_side(thread, unsent, files, model),
-                        Kind::GoOn(run) => self.ask_to_go_on(thread, &run, &model),
+                        Kind::GoOn(run, queue) => self.ask_to_go_on(thread, &run, queue, &model),
                     }
                 }
             }

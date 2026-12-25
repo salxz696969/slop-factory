@@ -6,7 +6,7 @@ use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
-use crate::model::{Conversation, Item, ModelSelection};
+use crate::model::{Conversation, Item, ModelSelection, Run};
 use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -38,6 +38,27 @@ impl Conversation {
         self.items.iter().rev().find(|item| item.run_id.as_ref() == Some(&run.id) && is_limit(item))
     }
 
+    /// The reply that can go on where it ended, because the person stopped it or a limit did.
+    fn unfinished(&self) -> Option<&str> {
+        // One that was taken back before it began did nothing.
+        let ran = |run: &&Run| run.status != "queued" && !(run.status == "cancelled" && run.started_at.is_none());
+        let last = self.runs.values().filter(ran).max_by_key(|run| run.ordinal)?;
+        (last.status == "interrupted" || self.limit().is_some()).then_some(last.id.as_str())
+    }
+
+    /// Messages wait until the person lets them go on, as after a stop.
+    fn holds_queue(&self) -> bool {
+        self.runs.values().any(|run| run.status == "queued" && run.queue_held)
+    }
+
+    /// Whether Play in the empty message box has something to do.
+    pub fn can_go_on(&self) -> bool {
+        match self.unfinished() {
+            Some(_) => self.open_request().is_none(),
+            None => self.holds_queue(),
+        }
+    }
+
     /// Entries that only repeat what the bar above the message box says, as long as it is there.
     pub fn repeats_limit(&self, limit: &Item, item: &Item) -> bool {
         let last = |item: &Item| {
@@ -57,19 +78,26 @@ fn words_of(error: &str) -> String {
 }
 
 impl App {
-    /// Goes on with the reply that ended at a limit.
+    /// Goes on with the reply that was stopped or ended at a limit, and with the messages that wait behind it.
     pub fn go_on(&mut self) {
-        let run = self.conversation.limit().and_then(|item| item.run_id.clone());
-        let (Some(run), Some(thread)) = (run, self.open.clone()) else { return };
+        let Some(thread) = self.open.clone() else { return };
+        // Enter once more, before the server has answered.
+        if self.topics.values().any(|asked| matches!(&asked.topic, Topic::GoesOn(known, _) if *known == thread)) {
+            return;
+        }
+        let queue = self.conversation.holds_queue();
+        let Some(run) = self.conversation.unfinished().map(str::to_owned) else {
+            return self.release_queue(&thread);
+        };
         let (unsent, files, model) = (Unsent::default(), Vec::new(), self.chosen_model());
         // The reply must not go on with the access that is being taken away.
-        let held = Held { unsent, files, model, queued: false, kind: Kind::GoOn(run.clone()) };
+        let held = Held { unsent, files, model, queued: false, kind: Kind::GoOn(run.clone(), queue) };
         if let Some(Held { model, .. }) = self.composer.hold(&thread, held) {
-            self.ask_to_go_on(&thread, &run, &model);
+            self.ask_to_go_on(&thread, &run, queue, &model);
         }
     }
 
-    pub fn ask_to_go_on(&mut self, thread: &str, run: &str, model: &ModelSelection) {
+    pub fn ask_to_go_on(&mut self, thread: &str, run: &str, queue: bool, model: &ModelSelection) {
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": "", "attachments": [], "modelSelection": model,
@@ -77,8 +105,19 @@ impl App {
         });
         command["dispatchMode"] = json!({ "type": "start_immediately" });
         command["deliveryIntent"] = "auto".into();
-        let topic = Topic::Sent { draft: thread.to_owned(), unsent: Unsent::default(), launch: false, stays: true };
-        self.ask("orchestration.dispatchCommand", command, topic);
+        self.ask("orchestration.dispatchCommand", command, Topic::GoesOn(thread.to_owned(), queue));
+    }
+
+    fn release_queue(&mut self, thread: &str) {
+        self.command("The messages still wait", json!({ "type": "queue.resume", "threadId": thread }));
+    }
+
+    pub fn hear_going_on(&mut self, thread: &str, queue: bool, outcome: Result<Value, String>) {
+        match outcome {
+            Ok(_) if queue => self.release_queue(thread),
+            Ok(_) => {}
+            Err(problem) => self.say(format!("The reply did not go on. {problem}")),
+        }
     }
 
     /// The bar above the message box for a reached limit. Gives its height.
@@ -204,5 +243,36 @@ mod tests {
     fn errors_inside_of_json_are_read() {
         assert_eq!(words_of(r#"{"error":{"message":"Too long"}}"#), "Too long");
         assert_eq!(words_of("plain"), "plain");
+    }
+
+    #[test]
+    fn enter_in_an_empty_box_goes_on_after_a_stop() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let run = |id: &str, ordinal: u8, status: &str| json!({ "id": id, "ordinal": ordinal, "status": status, "queueHeld": status == "queued" });
+        let show = |app: &mut App, runs: Value| {
+            let thread = json!({ "id": "a", "projectId": "p", "lineage": {} });
+            let projection = json!({ "thread": thread, "runs": runs });
+            app.conversation = Conversation::default();
+            let snapshot = json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection });
+            let _ = app.conversation.apply(snapshot);
+        };
+        show(&mut app, json!([run("r1", 1, "completed")]));
+        assert!(!app.conversation.can_go_on());
+        show(&mut app, json!([run("r1", 1, "interrupted"), run("r2", 2, "queued")]));
+        assert!(app.conversation.can_go_on());
+        app.go_on();
+        app.go_on();
+        let (id, sent) = wire.command();
+        assert_eq!(sent["manualContinuationOfRunId"], "r1");
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "message.dispatch"), "only once");
+        app.show_thread("b");
+        app.finish(id, Ok(Value::Null));
+        let (_, sent) = wire.command();
+        assert_eq!((sent["type"].as_str(), sent["threadId"].as_str()), (Some("queue.resume"), Some("a")));
+        // Without a stopped reply only the messages go on.
+        app.show_thread("a");
+        show(&mut app, json!([run("r1", 1, "completed"), run("r2", 2, "queued")]));
+        app.go_on();
+        assert_eq!(wire.command().1["type"], "queue.resume");
     }
 }

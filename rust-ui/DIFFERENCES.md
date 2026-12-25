@@ -71,6 +71,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the round button becomes Play. Enter or a click goes on with the queue ("Resumed thread"), and both messages are answered.
 - **Rust:** the button is a gray arrow, and Enter does nothing. The messages wait until "Send now" is clicked at each one.
 - **Where:** `composer.rs`, the round button and Enter with an empty box, when the queue is held.
+- **State:** repaired, by a test and in the window. The round button is Play as soon as something can go on: a stopped reply too, also when
+  nothing waits, as in today's app. Enter goes on with that reply and then with all that waits.
 
 ### S6. Ctrl+P does not open a file
 
