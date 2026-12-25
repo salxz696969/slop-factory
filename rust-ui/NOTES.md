@@ -47,7 +47,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `panes.rs`         | Which terminals stand together, their list, buttons and keys                  |
 | `terminal.rs`      | Terminals                                                                     |
 | `actions.rs`       | Thread menu, rename, questions, all keys                                      |
-| `palette.rs`       | Ctrl+K and the idea box                                                       |
+| `palette.rs`       | Ctrl+Shift+P and the idea box                                                       |
 | `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                           |
 | `dialogs.rs`       | Add a project                                                                 |
 | `pages.rs`         | The pages over the window; ideas                                              |
@@ -60,6 +60,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `activity.rs`      | The activity page                                                             |
 | `light.rs`         | The light over the words of what runs now                                     |
 | `limits.rs`        | Rings and the usage page                                                      |
+| `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`     |
 | `log.rs`           | What goes into the activity log                                               |
 | `inside.rs`        | The server in the same program                                                |
 | `theme.rs`         | Colors, fonts, icons, text styles                                             |
@@ -80,7 +81,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `replies.rs`       | Answering one reply, going back to an earlier message                         |
 | `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed  |
 | `chips.rs`         | Files and threads in the message box as chips                                 |
-| `search.rs`        | Search in the thread list, and messages in Ctrl+K                             |
+| `search.rs`        | Search in the thread list, and messages in the command palette                             |
 | `title_menu.rs`    | Menus of the title and of a project tab                                       |
 | `windows.rs`       | Several windows                                                               |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
@@ -175,13 +176,14 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
+[WISHES.md](WISHES.md) goes through all that the owner asked for, one by one.
+
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings: no installing or updating of an agent, no "Connect a ChatGPT account instead", no order of models and none of the
   person's own, no "Auto-compact after" and "Compact idle threads" of Claude, no licenses. Only Codex and Claude can be added.
-- **"Account priority" is only kept.** The list, its models and their order can be changed as in the web app, but the Rust server
-  does not move a chat to another account when one has nothing left, and new chats do not skip such an account. The settings
-  say so below the list. With `--server` and the TypeScript server it works. Its models come from a plain list instead of
-  the large one of the message box.
+- "Account priority" works since `17ca37e8`: `rust/src/core/limited.rs` moves chats, and `for_new_thread` there chooses the account of a
+  new one. The sentence below the list in the settings still says otherwise. The models of the list come from a plain list
+  instead of the large one of the message box.
 - The triangle for a full disk or a busy computer: on Windows the Rust server sees only the disk, as the TypeScript one does. The
   heaviest agents stand in it only with the TypeScript server, without "Move", and rows of threads have no triangle.
 - "Dismiss notice" counts for its window and for those that are opened from it later, not for the others that are open.
@@ -439,7 +441,7 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
    arrows of the field, and with a new word after them. This is what went wrong before.
    Then, without a click: Ctrl+Tab held shows the list of threads and letting go opens one; type a letter, which must be in the
    message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
-4. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
+4. Menu with three dots, right click on the tab, Ctrl+Shift+P, Alt+N, settings, Ctrl+F: all on top of the page, at once.
 5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
    place. Then Alt+Tab away and back.
 6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.

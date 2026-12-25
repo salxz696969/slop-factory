@@ -306,7 +306,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `server.disableAcpRegistryProvider`        | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
 | `server.getDatabaseStorage`                | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.getNpmRelease`                     | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
-| `server.getProcessDiagnostics`             | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
+| `server.getProcessDiagnostics`             | the list behind RAM                     | Which programs use the memory                                         | extra   | there, memory only |
 | `server.getProcessResourceHistory`         | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.getResourceTelemetryHistory`       | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.getStorageCleanupReport`           | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |

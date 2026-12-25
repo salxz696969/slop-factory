@@ -30,6 +30,8 @@ its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 - That nothing typed gets lost: a draft with a pasted picture, then end the program in the Task Manager and start it again;
   a changed file, then another thread; two windows with different drafts, then close one.
 - After an update the window should still be signed in, and `window.json` must show `windows:` instead of the session.
+- A click on RAM in the bottom bar: it lists the programs of Windows, which was never tried on Windows.
+- A click on a web link in a reply: the page opens beside the chat.
 - The real Claude and Codex. In the cloud only stand-ins answered.
 - Signing in and out in the settings. It changes the real sign-in of that account, also for today's app and the terminal.
 - A terminal (Ctrl+J). Wine has no PowerShell, so on Windows only the opening of the panel was seen.
@@ -44,13 +46,13 @@ tabs and the four groups; conversations with live replies, tool calls, Markdown,
 messages; sending, stopping, queueing, model, effort and access; approvals and questions, also after a
 restart; new thread, also in a worktree; rename, archive, delete, fork; files and pictures with a message;
 lists after `@` and `/`; commands with `!`; terminal; files, PDF and changes with branches and commits; find;
-Ctrl+K; Alt+N; activity and ideas; accounts in the settings; limits; adding and removing projects; a server
+Ctrl+Shift+P; Alt+N; activity and ideas; accounts in the settings; limits; adding and removing projects; a server
 that goes away and comes back; import of a copy.
 
 Under Wine the published program was started, typed in, copied and pasted in, and opened its file picker.
 
 New on 25 December: the text size of Windows; the turn map; answering one reply; search in the list and in all
-messages (Ctrl+K); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
+messages (Ctrl+Shift+P); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
 their lines; changing and saving text files; the color of a project. "Edit from here" was tried with both
 servers, with pictures, over several turns, and with "Revert files too" in a worktree.
 
@@ -60,8 +62,8 @@ All of it was tried on Linux. The program from `20f8dc9e` was only started, type
 
 ## What is missing
 
-See "Known differences" in [NOTES.md](NOTES.md). The most important: speech, and chats that go on with
-another account when one has nothing left. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+See "Known differences" in [NOTES.md](NOTES.md). The most important: speech and pull
+requests. [WISHES.md](WISHES.md) lists the wishes of the owner one by one. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 
