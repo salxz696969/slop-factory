@@ -7,6 +7,7 @@ use crate::clock;
 use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
+use crate::motion;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
@@ -1206,7 +1207,7 @@ impl App {
             Row::Person(item) => self.person(ui, *item, rect),
             Row::Fold { run, label, open, at } => {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
-                let color = if response.hovered() { TEXT } else { MUTED };
+                let color = motion::blend(MUTED, TEXT, motion::lit(ui, &response, response.hovered()));
                 let end = body(color).at(&painter, rect.min + vec2(4.0, 4.0), label);
                 let arrow = if *open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
                 arrow.at(&painter, rect.min + vec2(8.0 + end, 8.4), 14.0, color);
@@ -1334,12 +1335,15 @@ impl App {
     ) -> bool {
         let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
         let painter = ui.painter();
+        let near = motion::lit(ui, &response, response.hovered());
         let color = match icon {
             icons::CIRCLE_ALERT => theme::WARNING_TEXT,
             icons::FACTORY => TEXT,
-            _ if response.hovered() => TEXT,
-            _ => MUTED,
+            _ => motion::blend(MUTED, TEXT, near),
         };
+        let open = arrow && self.timeline.opened.contains(key);
+        let turned = f32::from(u8::from(open));
+        let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::SLOWER);
         icon.at(
             painter,
             rect.min + vec2(6.0, 5.6),
@@ -1353,9 +1357,7 @@ impl App {
         painter.galley(line, words.clone(), color);
         // A thought can be opened, which its words alone do not tell.
         if arrow && icon == icons::CLOCK {
-            let open = self.timeline.opened.contains(key);
-            let arrow = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-            arrow.draw(painter, line + vec2(end + 14.0, 12.0), 14.0, color);
+            motion::chevron(painter, line + vec2(end + 14.0, 12.0), 14.0, color, turned);
         }
         if live && ui.is_rect_visible(rect) {
             crate::light::over(ui, line, &words, TEXT);
@@ -1372,9 +1374,12 @@ impl App {
         if response.hovered() {
             let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
             self.time_at_end(painter, end, at, 5.6);
-            if arrow {
-                icons::CHEVRON_RIGHT.at(painter, pos2(rect.right() - 16.0, rect.top() + 7.6), 12.0, tint(MUTED, 0.7));
-            }
+        }
+        // The arrow of an open line stays, and points down.
+        let shown = if open { 1.0 } else { near };
+        if arrow && icon != icons::CLOCK && shown > 0.0 {
+            let center = pos2(rect.right() - 10.0, rect.top() + 13.6);
+            motion::chevron(painter, center, 12.0, tint(MUTED, 0.7 * shown), turned);
         }
         response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
@@ -1444,9 +1449,13 @@ impl App {
 
     /// The time and the buttons below a message of the person. Shows when the pointer is near.
     fn person_foot(&mut self, ui: &mut Ui, item: usize, rect: Rect, bottom: f32, copied: Option<String>) {
-        if self.timeline.near != Some(item) {
+        let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
+        let shown = motion::shows(ui.ctx(), id, self.timeline.near == Some(item), motion::SLOWER);
+        if shown == 0.0 {
             return;
         }
+        let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt(("person foot", item)).max_rect(rect));
+        ui.multiply_opacity(shown);
         let at = self.conversation.items[item].started_at;
         let top = bottom + 4.0;
         let copy = square(rect.right() - 28.0, top, 24.0);
@@ -1479,11 +1488,14 @@ impl App {
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
         let stopped = stopped || self.conversation.items[item].status == "interrupted";
         let near = self.timeline.near == Some(item);
-        if !near && !stopped {
+        let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
+        let shown = motion::shows(ui.ctx(), id, near || stopped, motion::SLOWER);
+        if shown == 0.0 {
             return;
         }
         // The buttons of a stopped reply and those under the mouse can be there together.
         let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt(("foot", item)).max_rect(rect));
+        ui.multiply_opacity(shown);
         let painter = ui.painter().clone();
         let mut x = rect.left() + 4.0;
         if stopped {

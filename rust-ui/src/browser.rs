@@ -845,14 +845,16 @@ impl App {
     }
 
     /// Puts each page where its tab is, at the end of a picture, when all that lies over it is drawn.
-    pub fn place_pages(&mut self, ui: &Ui) {
+    /// Gives the place of the page that is on the screen.
+    pub fn place_pages(&mut self, ui: &Ui) -> Option<Rect> {
         if self.is_side {
-            return;
+            return None;
         }
         self.browser.find_window(ui);
         self.keyboard_follows_front();
         let shown = self.browser.shown.take();
-        let Some(window) = self.browser.window() else { return };
+        let window = self.browser.window()?;
+        let mut on_screen = None;
         if let Some((id, _)) = &shown {
             self.make_page(id, window);
         }
@@ -868,6 +870,7 @@ impl App {
                 webview::place(page, window, Place { area: tab.place, ..Place::default() });
                 continue;
             };
+            on_screen = Some(area);
             let covers = covers::find(ui.ctx(), area);
             if !covers.dimmed {
                 (tab.picture, tab.picture_asked) = (None, false);
@@ -889,6 +892,7 @@ impl App {
         if shown.is_some() {
             self.browser.to_page = None;
         }
+        on_screen
     }
 
     /// Pages for agents are there without being seen.

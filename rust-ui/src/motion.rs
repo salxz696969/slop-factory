@@ -1,0 +1,599 @@
+//! What moves, how long and along which curve, as in the web app (`vscodeMotion.css` and the components).
+//!
+//! A value goes from where it is to a new goal, can turn around halfway, and asks for pictures only until it is
+//! there. Things that lie over the window get their opening and closing in `layers`, at the end of each picture:
+//! what is gone is drawn from the shapes of its last picture, so nothing in it can be clicked or typed in.
+
+use eframe::egui::{
+    self, Context, Id, LayerId, Order, Pos2, Rect, Response, Shape, Ui, Vec2, emath::TSTransform, epaint,
+    epaint::ClippedShape, layers::ShapeIdx, pos2, vec2,
+};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Windows has "Animation effects" switched off, so everything is at its end at once.
+static STILL: AtomicBool = AtomicBool::new(false);
+
+pub fn follow_system() {
+    STILL.store(!slop_factory_webview::animations(), Ordering::Relaxed);
+}
+
+/// `cubic-bezier` of CSS.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curve(f32, f32, f32, f32);
+
+impl Curve {
+    /// How far the value is after this part of the time.
+    fn at(self, time: f32) -> f32 {
+        if time <= 0.0 || time >= 1.0 {
+            return time.clamp(0.0, 1.0);
+        }
+        let along = |one: f32, two: f32, t: f32| {
+            let rest = 1.0 - t;
+            3.0 * rest * rest * t * one + 3.0 * rest * t * t * two + t * t * t
+        };
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..20 {
+            let middle = (low + high) / 2.0;
+            if along(self.0, self.2, middle) < time { low = middle } else { high = middle }
+        }
+        along(self.1, self.3, (low + high) / 2.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    seconds: f32,
+    curve: Curve,
+}
+
+const fn motion(milliseconds: u16, curve: Curve) -> Motion {
+    Motion { seconds: milliseconds as f32 / 1000.0, curve }
+}
+
+const LINEAR: Curve = Curve(0.0, 0.0, 1.0, 1.0);
+const POPUP: Curve = Curve(0.22, 1.0, 0.36, 1.0);
+/// The curve of Tailwind when a component names none, and its `ease-out`.
+const USUAL: Curve = Curve(0.4, 0.0, 0.2, 1.0);
+const TAILWIND_OUT: Curve = Curve(0.0, 0.0, 0.2, 1.0);
+const EASE: Curve = Curve(0.25, 0.1, 0.25, 1.0);
+const EASE_OUT: Curve = Curve(0.0, 0.0, 0.58, 1.0);
+
+const OPEN: Motion = motion(250, POPUP);
+const CLOSE: Motion = motion(150, POPUP);
+const BACKDROP: Motion = motion(200, USUAL);
+const MEDIA: Motion = motion(200, Curve(0.4, 0.0, 0.2, 1.0));
+const TOOLTIP: Motion = motion(100, LINEAR);
+const TOAST: Motion = motion(500, POPUP);
+const TOAST_FADE: Motion = motion(500, EASE);
+/// What only appears, such as the field that searches a thread.
+const APPEAR: Motion = motion(150, TAILWIND_OUT);
+/// `transition-colors`, `transition-opacity` and `transition-transform` without a time.
+pub const COLORS: Motion = motion(150, USUAL);
+/// The same with `duration-200`.
+pub const SLOWER: Motion = motion(200, USUAL);
+/// Parts that fold, and the rows of the thread list.
+pub const FOLD: Motion = motion(150, EASE_OUT);
+/// Words that say something for some seconds.
+pub const NOTE: Motion = motion(200, TAILWIND_OUT);
+/// The thumb of a switch.
+pub const THUMB: Motion = motion(150, EASE);
+/// The mark beside the chosen account of the model picker.
+pub const MARK: Motion = motion(200, TAILWIND_OUT);
+
+/// A value on its way.
+#[derive(Clone, Copy, Debug)]
+pub struct Glide {
+    from: f32,
+    goal: f32,
+    start: f64,
+    seconds: f32,
+    curve: Curve,
+}
+
+impl Glide {
+    pub fn at(value: f32) -> Self {
+        Glide { from: value, goal: value, start: 0.0, seconds: 0.0, curve: LINEAR }
+    }
+
+    pub fn value(&self, now: f64) -> f32 {
+        let time = (now - self.start) as f32;
+        if self.seconds <= 0.0 || time >= self.seconds {
+            return self.goal;
+        }
+        self.from + (self.goal - self.from) * self.curve.at(time / self.seconds)
+    }
+
+    pub fn moves(&self, now: f64) -> bool {
+        self.from != self.goal && now - self.start < f64::from(self.seconds)
+    }
+
+    /// Another goal, from where the value is. Turning around takes only as long as the way back, as in CSS.
+    pub fn go(&mut self, goal: f32, motion: Motion, now: f64) {
+        if goal == self.goal {
+            return;
+        }
+        let value = self.value(now);
+        let whole = (self.goal - self.from).abs();
+        let turns = self.moves(now) && goal == self.from && whole > 0.0;
+        let part = if turns { (value - self.from).abs() / whole } else { 1.0 };
+        *self = Glide { from: value, goal, start: now, seconds: motion.seconds * part, curve: motion.curve };
+    }
+
+    /// Goes another way: the same as `go`, but it starts elsewhere.
+    pub fn from(value: f32, goal: f32, motion: Motion, now: f64) -> Self {
+        let mut glide = Glide::at(value);
+        glide.go(goal, motion, now);
+        glide
+    }
+}
+
+/// How something that lies over the window comes and goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Popup,
+    Media,
+    Tooltip,
+    Toast,
+    Appears,
+}
+
+/// Layers that are painted on without being windows of egui.
+fn loose() -> [(LayerId, Kind); 5] {
+    let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
+    [
+        (layer(Order::Foreground, "notice"), Kind::Toast),
+        (layer(Order::Foreground, "clones"), Kind::Toast),
+        (layer(Order::Tooltip, "thread card"), Kind::Popup),
+        (layer(Order::Tooltip, "turn preview"), Kind::Popup),
+        (layer(Order::Middle, "find"), Kind::Appears),
+    ]
+}
+
+struct Layer {
+    kind: Kind,
+    shown: Glide,
+    backdrop: Glide,
+    closing: bool,
+    /// Where it grows from.
+    origin: Pos2,
+    shapes: Vec<ClippedShape>,
+}
+
+#[derive(Default)]
+struct Moving {
+    values: HashMap<Id, (Glide, f64)>,
+    layers: HashMap<LayerId, Layer>,
+    /// Where the mouse was pressed last, and when.
+    pressed: Option<(Pos2, f64)>,
+}
+
+type Shared = std::sync::Arc<egui::mutex::Mutex<Moving>>;
+
+/// Each window has its own, because the same names stand in all of them.
+fn moving(ctx: &Context) -> Shared {
+    let id = Id::unique("motion").with(ctx.viewport_id());
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<Shared>(id).clone())
+}
+
+/// Nobody sees the window, or wants to see things move.
+pub fn still(ctx: &Context) -> bool {
+    STILL.load(Ordering::Relaxed)
+        || ctx.input(|input| input.viewport().minimized == Some(true) || input.viewport().occluded == Some(true))
+}
+
+/// The value on its way to `goal`. The first time it is `first`.
+fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
+    let now = ctx.input(|input| input.time);
+    if still(ctx) {
+        moving(ctx).lock().values.insert(id, (Glide::at(goal), now));
+        return goal;
+    }
+    let moving = moving(ctx);
+    let mut moving = moving.lock();
+    if first == goal && !moving.values.contains_key(&id) && first == 0.0 {
+        return goal;
+    }
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first), now));
+    *seen = now;
+    glide.go(goal, motion, now);
+    let (value, moves) = (glide.value(now), glide.moves(now));
+    if value == 0.0 && goal == 0.0 {
+        moving.values.remove(&id);
+    }
+    drop(moving);
+    if moves {
+        ctx.request_repaint();
+    }
+    value
+}
+
+/// A value that starts at its goal, as a thing in the web app that was just made.
+pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
+    value(ctx, id, goal, goal, motion)
+}
+
+/// How much something shows, from 0 to 1, that begins hidden.
+pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
+    value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
+}
+
+/// How far a color is that changes under the mouse.
+pub fn lit(ui: &Ui, response: &Response, on: bool) -> f32 {
+    shows(ui.ctx(), response.id.with("lit"), on, COLORS)
+}
+
+/// The colors between two, as a transition in CSS shows them.
+pub fn blend(from: egui::Color32, to: egui::Color32, part: f32) -> egui::Color32 {
+    let channel = |place: usize| {
+        let (a, b) = (from.to_array()[place], to.to_array()[place]);
+        (f32::from(a) + (f32::from(b) - f32::from(a)) * part).round() as u8
+    };
+    egui::Color32::from_rgba_premultiplied(channel(0), channel(1), channel(2), channel(3))
+}
+
+/// How many shapes the layer of this part has, for `press`.
+pub fn mark(ui: &Ui) -> usize {
+    ui.ctx().graphics(|graphics| graphics.get(ui.layer_id()).map_or(0, |list| list.all_entries().len()))
+}
+
+/// What was painted there since `mark`.
+pub fn painted(ui: &Ui, since: usize) -> Vec<ClippedShape> {
+    let layer = ui.layer_id();
+    ui.ctx().graphics(|graphics| {
+        graphics.get(layer).map_or(Vec::new(), |list| list.all_entries().skip(since).cloned().collect())
+    })
+}
+
+/// A button gets a little smaller while it is held down. `since` is the `mark` from before it was painted.
+pub fn press(ui: &Ui, response: &Response, since: usize) {
+    let held = response.is_pointer_button_down_on() && response.enabled();
+    let part = shows(ui.ctx(), response.id.with("held"), held, COLORS);
+    if part > 0.0 {
+        let change = about(response.rect.center(), 1.0 - 0.03 * part);
+        ui.ctx().graphics_mut(|graphics| {
+            if let Some(list) = graphics.get_mut(ui.layer_id()) {
+                let end = list.next_idx();
+                list.transform_after_rounding_range(ShapeIdx(since.min(end.0)), end, change);
+            }
+        });
+    }
+}
+
+/// Another size around a point that stays.
+fn about(origin: Pos2, scale: f32) -> TSTransform {
+    TSTransform::new(origin.to_vec2() * (1.0 - scale), scale)
+}
+
+pub fn fade(shape: &mut Shape, by: f32) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| fade(shape, by)),
+        // Its letters are shared with the next pictures, so they stay as they are.
+        Shape::Text(text) => text.opacity_factor *= by,
+        other => epaint::shape_transform::adjust_colors(other, move |color| *color = color.gamma_multiply(by)),
+    }
+}
+
+fn is_there(shape: &Shape) -> bool {
+    match shape {
+        Shape::Noop => false,
+        Shape::Vec(shapes) => shapes.iter().any(is_there),
+        _ => true,
+    }
+}
+
+/// The dark behind a dialog, which only fades.
+fn is_backdrop(shape: &Shape, screen: Rect) -> bool {
+    matches!(shape, Shape::Rect(it) if it.blur_width == 0.0 && it.rect.contains_rect(screen))
+}
+
+/// The place of all that is painted, without shadows and without the dark behind it.
+fn place(shapes: &[ClippedShape], screen: Rect) -> Rect {
+    let solid = shapes.iter().filter(|it| is_there(&it.shape) && !is_backdrop(&it.shape, screen));
+    let solid = solid.filter(|it| !matches!(&it.shape, Shape::Rect(it) if it.blur_width > 0.0));
+    let places = solid.map(|it| it.shape.visual_bounding_rect().intersect(it.clip_rect));
+    places.filter(|place| place.is_finite() && place.is_positive()).fold(Rect::NOTHING, Rect::union)
+}
+
+impl Layer {
+    fn new(kind: Kind, now: f64) -> Self {
+        let shown = Glide::from(0.0, 1.0, Self::timing(kind, true), now);
+        let backdrop = Glide::from(0.0, 1.0, BACKDROP, now);
+        Layer { kind, shown, backdrop, closing: false, origin: Pos2::ZERO, shapes: Vec::new() }
+    }
+
+    fn timing(kind: Kind, open: bool) -> Motion {
+        match (kind, open) {
+            (Kind::Popup, true) => OPEN,
+            (Kind::Popup, false) => CLOSE,
+            (Kind::Media, _) => MEDIA,
+            (Kind::Tooltip, _) => TOOLTIP,
+            (Kind::Toast, _) => TOAST,
+            (Kind::Appears, _) => APPEAR,
+        }
+    }
+
+    fn go(&mut self, open: bool, now: f64) {
+        self.closing = !open;
+        let goal = f32::from(u8::from(open));
+        self.shown.go(goal, Self::timing(self.kind, open), now);
+        self.backdrop.go(goal, BACKDROP, now);
+    }
+
+    fn moves(&self, now: f64) -> bool {
+        self.shown.moves(now) || self.backdrop.moves(now)
+    }
+
+    /// Where its parts are now, and how much they show.
+    fn change(&self, now: f64, screen: Rect) -> (TSTransform, f32) {
+        let shown = self.shown.value(now);
+        match self.kind {
+            Kind::Popup | Kind::Media => {
+                let least = match (self.kind, self.closing) {
+                    (Kind::Popup, false) => 0.97,
+                    (Kind::Popup, true) => 0.99,
+                    _ => 0.98,
+                };
+                (about(self.origin, least + (1.0 - least) * shown), shown)
+            }
+            Kind::Tooltip | Kind::Appears => (TSTransform::IDENTITY, shown),
+            Kind::Toast => {
+                // It comes in from the right at once in full color, and fades only when it goes.
+                let away = (screen.right() - self.origin.x).max(0.0) * (1.0 - shown);
+                let time = (now - self.shown.start) as f32 / TOAST.seconds;
+                let part = if self.closing { 1.0 - TOAST_FADE.curve.at(time.clamp(0.0, 1.0)) } else { 1.0 };
+                (TSTransform::from_translation(vec2(away, 0.0)), part)
+            }
+        }
+    }
+
+    fn move_shape(&self, it: &mut ClippedShape, now: f64, screen: Rect, change: TSTransform, shown: f32) {
+        if is_backdrop(&it.shape, screen) {
+            return fade(&mut it.shape, self.backdrop.value(now));
+        }
+        if shown < 1.0 {
+            fade(&mut it.shape, shown);
+        }
+        if change != TSTransform::IDENTITY {
+            it.clip_rect = change.mul_rect(it.clip_rect);
+            it.transform_after_tessellation = change * it.transform_after_tessellation;
+        }
+    }
+}
+
+/// Moves what opened, and draws what closed a little longer. Called once at the end of each picture.
+///
+/// A web page lies above all that is drawn, with holes for menus. Something half transparent in such a hole would show
+/// no page behind it, so over a page (`page` is its place) nothing moves.
+pub fn layers(ctx: &Context, page: Option<Rect>) {
+    let (now, screen, step) = ctx.input(|input| (input.time, input.content_rect(), f64::from(input.predicted_dt)));
+    // The picture is seen one step from now, so the first one after a click already shows something.
+    let seen = now + step.min(1.0 / 60.0);
+    let moving = moving(ctx);
+    let mut moving = moving.lock();
+    let pressed = ctx.input(|input| {
+        input.events.iter().rev().find_map(|event| match event {
+            egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+    });
+    if let Some(pos) = pressed {
+        moving.pressed = Some((pos, now));
+    }
+    moving.values.retain(|_, (_, seen)| *seen >= now);
+    if still(ctx) {
+        moving.layers.clear();
+        return;
+    }
+    let media = Id::unique("enlarged");
+    let known: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
+    let known = known.into_iter().filter_map(|layer| match layer.order {
+        Order::Foreground if layer.id == media => Some((layer, Kind::Media)),
+        Order::Foreground => Some((layer, Kind::Popup)),
+        Order::Tooltip => Some((layer, Kind::Tooltip)),
+        _ => None,
+    });
+    let mut kinds: HashMap<LayerId, Kind> = known.collect();
+    kinds.extend(loose());
+    let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
+    let mut again = false;
+    ctx.graphics_mut(|graphics| {
+        for (layer, kind) in kinds {
+            let list = graphics.get(layer);
+            let there = list.is_some_and(|list| list.all_entries().any(|it| is_there(&it.shape)));
+            let over = |shapes: &[ClippedShape]| {
+                page.is_some_and(|page| {
+                    shapes.iter().any(|it| is_backdrop(&it.shape, screen)) || place(shapes, screen).intersects(page)
+                })
+            };
+            if there {
+                let new = !moving.layers.contains_key(&layer);
+                let known = moving.layers.entry(layer).or_insert_with(|| Layer::new(kind, now));
+                known.go(true, now);
+                known.shapes = list.map(|list| list.all_entries().cloned().collect()).unwrap_or_default();
+                if new {
+                    let place = place(&known.shapes, screen);
+                    let has_backdrop = known.shapes.iter().any(|it| is_backdrop(&it.shape, screen));
+                    known.origin = match kind {
+                        Kind::Toast => place.min,
+                        // A menu grows out of the button that was pressed.
+                        Kind::Popup if !has_backdrop && layer.order == Order::Foreground => {
+                            pressed.map_or(place.center(), |at| place.clamp(at))
+                        }
+                        Kind::Popup if layer.order == Order::Tooltip => pos2(place.left(), place.center().y),
+                        _ => place.center(),
+                    };
+                }
+                if known.moves(now) && over(&known.shapes) {
+                    (known.shown, known.backdrop) = (Glide::at(1.0), Glide::at(1.0));
+                }
+                if known.moves(now) {
+                    again = true;
+                    let (change, shown) = known.change(seen, screen);
+                    let list = graphics.entry(layer);
+                    for place in 0..list.next_idx().0 {
+                        list.mutate_shape(ShapeIdx(place), |it| known.move_shape(it, seen, screen, change, shown));
+                    }
+                }
+            } else if let Some(known) = moving.layers.get_mut(&layer) {
+                if !known.closing {
+                    known.go(false, now);
+                }
+                if known.kind == Kind::Appears || !known.moves(now) || over(&known.shapes) {
+                    moving.layers.remove(&layer);
+                    continue;
+                }
+                again = true;
+                let (change, shown) = known.change(seen, screen);
+                let list = graphics.entry(layer);
+                for mut it in known.shapes.iter().cloned() {
+                    known.move_shape(&mut it, seen, screen, change, shown);
+                    let place = list.add(it.clip_rect, it.shape);
+                    list.mutate_shape(place, |added| {
+                        added.transform_after_tessellation = it.transform_after_tessellation;
+                    });
+                }
+            }
+        }
+    });
+    drop(moving);
+    if again {
+        ctx.request_repaint();
+    }
+}
+
+/// An arrow that turns by a quarter when its part opens. `open` is 1 when it points down.
+pub fn chevron(painter: &egui::Painter, center: Pos2, size: f32, color: egui::Color32, open: f32) {
+    let font = egui::FontId::new(size, egui::FontFamily::Name("icons".into()));
+    let galley = painter.layout_no_wrap(crate::theme::icons::CHEVRON_RIGHT.0.to_string(), font, color);
+    let at: Pos2 = center - galley.size() / 2.0;
+    if open <= 0.0 {
+        painter.galley(at, galley, color);
+    } else if open >= 1.0 {
+        crate::theme::icons::CHEVRON_DOWN.draw(painter, center, size, color);
+    } else {
+        let angle = open * std::f32::consts::FRAC_PI_2;
+        let half: Vec2 = galley.size() / 2.0;
+        let corner = center - egui::emath::Rot2::from_angle(angle) * half;
+        painter.add(epaint::TextShape::new(corner, galley, color).with_angle(angle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Color32, RawInput, ViewportId};
+    use std::time::Duration;
+
+    #[test]
+    fn a_value_arrives_and_can_turn_around_halfway() {
+        let mut glide = Glide::at(0.0);
+        glide.go(1.0, FOLD, 10.0);
+        assert_eq!(glide.value(10.0), 0.0);
+        let half = glide.value(10.075);
+        assert!(half > 0.6 && half < 0.8, "ease-out is past the middle after half of the time: {half}");
+        glide.go(0.0, FOLD, 10.075);
+        assert!((glide.value(10.075) - half).abs() < 1e-5, "it goes on from where it is");
+        // The way back is shorter, and so is its time.
+        assert!(glide.value(10.13) < half && glide.moves(10.13));
+        assert!(!glide.moves(10.075 + 0.15 * f64::from(half) + 0.001));
+        assert_eq!(glide.value(11.0), 0.0);
+    }
+
+    #[test]
+    fn the_curves_are_those_of_css() {
+        assert!((EASE.at(0.5) - 0.8024).abs() < 0.001);
+        assert!((USUAL.at(0.5) - 0.7756).abs() < 0.002, "{}", USUAL.at(0.5));
+        assert!((LINEAR.at(0.3) - 0.3).abs() < 0.001);
+        assert_eq!((POPUP.at(0.0), POPUP.at(1.0)), (0.0, 1.0));
+    }
+
+    /// Draws one picture, and gives the shapes and whether another one is wanted at once.
+    fn draw(ctx: &Context, time: f64, ui: impl FnMut(&mut Ui)) -> (Vec<ClippedShape>, bool) {
+        let mut ui = ui;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            time: Some(time),
+            ..RawInput::default()
+        };
+        let output = ctx.run_ui(input, |inside| {
+            ui(inside);
+            layers(inside.ctx(), None);
+        });
+        let mut output = output;
+        output.textures_delta.clear();
+        let wait = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+        (output.shapes, wait < Duration::from_millis(20))
+    }
+
+    #[test]
+    fn a_dialog_grows_and_goes_and_then_nothing_is_drawn() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let place = Rect::from_min_size(pos2(200.0, 200.0), vec2(400.0, 200.0));
+        let dialog = |ui: &mut Ui| {
+            egui::Modal::new(Id::unique("d")).frame(egui::Frame::NONE).show(ui.ctx(), |ui| {
+                ui.allocate_exact_size(place.size(), egui::Sense::click());
+                ui.painter().rect_filled(ui.min_rect(), 0.0, Color32::RED);
+            });
+        };
+        let panel = |shapes: &[ClippedShape]| {
+            shapes.iter().find_map(|it| match &it.shape {
+                Shape::Rect(shape) if shape.fill.r() > 0 && shape.fill.g() == 0 => {
+                    Some((it.transform_after_tessellation.scaling, shape.fill.a()))
+                }
+                _ => None,
+            })
+        };
+        draw(&ctx, 0.0, |_| {});
+        draw(&ctx, 0.99, dialog);
+        draw(&ctx, 1.0, dialog);
+        let (shapes, again) = draw(&ctx, 1.02, dialog);
+        let (scale, alpha) = panel(&shapes).unwrap();
+        assert!(again && scale > 0.97 && scale < 1.0 && alpha > 0 && alpha < 255, "{scale} {alpha}");
+        draw(&ctx, 1.3, dialog);
+        draw(&ctx, 1.35, dialog);
+        let (shapes, again) = draw(&ctx, 1.4, dialog);
+        assert_eq!((panel(&shapes), again), (Some((1.0, 255)), false));
+        // It is closed, but still there for a moment. It takes no click, because it is only a picture.
+        draw(&ctx, 2.0, |_| {});
+        let (shapes, again) = draw(&ctx, 2.03, |_| {});
+        let (scale, alpha) = panel(&shapes).unwrap();
+        assert!(again && (0.99..1.0).contains(&scale) && alpha < 255, "{scale} {alpha}");
+        assert_eq!(ctx.layer_id_at(place.center()).map(|layer| layer.order), Some(Order::Background));
+        draw(&ctx, 2.3, |_| {});
+        draw(&ctx, 2.35, |_| {});
+        let (shapes, again) = draw(&ctx, 2.4, |_| {});
+        assert_eq!((panel(&shapes), again), (None, false));
+    }
+
+    #[test]
+    fn a_value_at_rest_asks_for_no_picture() {
+        let ctx = Context::default();
+        let id = Id::unique("v");
+        let mut seen = Vec::new();
+        // egui draws one more picture after each that was asked for.
+        for (time, on) in [
+            (0.0, false),
+            (0.5, false),
+            (0.9, false),
+            (1.0, true),
+            (1.05, true),
+            (1.2, true),
+            (1.3, true),
+            (2.0, false),
+            (2.05, true),
+            (3.0, true),
+            (3.1, true),
+        ] {
+            let mut value = 0.0;
+            let (_, again) = draw(&ctx, time, |ui| value = shows(ui.ctx(), id, on, COLORS));
+            seen.push((value, again));
+        }
+        assert_eq!((seen[2], seen[3]), ((0.0, false), (0.0, true)));
+        assert!(seen[4].0 > 0.0 && seen[4].0 < 1.0 && seen[4].1);
+        assert_eq!((seen[5].0, seen[6]), (1.0, (1.0, false)));
+        assert!(seen[8].0 < 1.0 && seen[8].1);
+        assert_eq!(seen[10], (1.0, false));
+    }
+}

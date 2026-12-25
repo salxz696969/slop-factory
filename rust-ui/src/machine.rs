@@ -236,8 +236,9 @@ impl App {
         }
         let head = Rect::from_min_size(card.min, vec2(card.width() - 240.0, 44.0));
         let toggle = ui.interact(head, ui.scope_id().with("authorized clients"), Sense::click());
-        let arrow = if self.machine.closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
-        arrow.at(&painter, pos2(card.left() + 17.0, middle - 7.0), 14.0, MUTED);
+        let open = f32::from(u8::from(!self.machine.closed));
+        let open = crate::motion::toward(ui.ctx(), toggle.id.with("arrow"), open, crate::motion::COLORS);
+        crate::motion::chevron(&painter, pos2(card.left() + 24.0, middle), 14.0, MUTED, open);
         let title = pos2(card.left() + 41.0, middle - 10.0);
         let wide = sm(TEXT).weight(500.0).at(&painter, title, "Authorized clients");
         let mut count = vec![count_of(self.machine.clients.len(), "client")];

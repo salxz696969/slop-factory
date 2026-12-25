@@ -459,6 +459,8 @@ pub struct App {
     pub area: Area,
     pub renaming: Option<Renaming>,
     pub undo: Undo,
+    /// How the rows of the thread list move.
+    pub rows: crate::rows::Rows,
     /// Notes about agents that the person closed.
     pub seen_notes: HashSet<String>,
     /// Errors of threads whose bar the person closed.
@@ -584,6 +586,7 @@ impl App {
             area: Area::default(),
             renaming: None,
             undo: Undo::default(),
+            rows: Default::default(),
             seen_errors: HashSet::new(),
             question: None,
             notice: None,
@@ -1257,6 +1260,7 @@ impl App {
             return;
         }
         self.scale_asked = self.now;
+        crate::motion::follow_system();
         if let Some(old) = self.text_scale {
             let new = text_size::scale();
             if new != old {
@@ -1596,7 +1600,9 @@ impl App {
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
-        self.place_pages(ui);
+        // A side chat is drawn in the picture of its window.
+        let page = self.place_pages(ui);
+        crate::motion::layers(ui.ctx(), page);
         self.note_keyboard(ui);
         self.remember(ui);
         self.status.end(&self.ctx);

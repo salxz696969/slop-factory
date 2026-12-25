@@ -4,6 +4,7 @@
 //! talking to it needs `unsafe`, which the rest of the app forbids. Everything here belongs to the thread
 //! of the windows.
 
+mod desktop;
 mod keyboard;
 pub mod rules;
 mod wire;
@@ -19,6 +20,7 @@ mod system;
 
 use std::path::PathBuf;
 
+pub use desktop::animations;
 pub use system::*;
 pub use wire::*;
 

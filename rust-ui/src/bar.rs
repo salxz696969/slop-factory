@@ -9,11 +9,30 @@ use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 /// A square button without a frame, as `ghost` in the web app.
 pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
+    icon_button_with(ui, rect, name, color, |painter, center, color| icon.draw(painter, center, size, color))
+}
+
+/// The same with an arrow that points down when `open` is 1 and right when it is 0.
+pub fn turning_button(ui: &Ui, rect: Rect, name: &str, size: f32, color: Color32, open: f32) -> Response {
+    icon_button_with(ui, rect, name, color, |painter, center, color| {
+        crate::motion::chevron(painter, center, size, color, open);
+    })
+}
+
+fn icon_button_with(
+    ui: &Ui,
+    rect: Rect,
+    name: &str,
+    color: Color32,
+    draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
+) -> Response {
+    let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("icon", name)), Sense::click());
     if response.hovered() {
         theme::fill(ui.painter(), rect, 8.0, theme::HOVER);
     }
-    icon.draw(ui.painter(), rect.center(), size, if response.hovered() { TEXT } else { color });
+    draw(ui.painter(), rect.center(), if response.hovered() { TEXT } else { color });
+    crate::motion::press(ui, &response, since);
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)

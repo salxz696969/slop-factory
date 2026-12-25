@@ -2,10 +2,12 @@
 
 use crate::actions::{Done, Renaming};
 use crate::app::App;
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, square, turning_button};
 use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
+use crate::motion;
 use crate::pages::Sheet;
+use crate::rows::Place;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -24,6 +26,26 @@ fn look(group: Group) -> (Icon, Color32) {
         Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::WARNING),
         Group::Working => (icons::LOADER, theme::INFO),
         Group::Archive => (icons::ARCHIVE, theme::GRAY),
+    }
+}
+
+/// One group of the list, before it is drawn.
+struct Part<'a> {
+    group: Group,
+    key: String,
+    threads: &'a [Thread],
+    shown: Vec<&'a Thread>,
+    /// How many are behind "Show more".
+    hidden: usize,
+    closed: bool,
+    /// The open thread is in it.
+    selected: bool,
+    height: f32,
+}
+
+impl Part<'_> {
+    fn rows(&self) -> f32 {
+        self.shown.len() as f32 * ROW
     }
 }
 
@@ -118,7 +140,21 @@ impl App {
     /// Says for some seconds that a thread went to Archive, and how it comes back.
     fn undo_line(&mut self, ui: &mut Ui, line: Rect) {
         let done = self.undo.list(self.now);
-        let Some(word) = done.first().map(Done::word) else { return };
+        let share = motion::shows(ui.ctx(), ui.scope_id().with("undo words"), !done.is_empty(), motion::NOTE);
+        let note = egui::Id::unique("undo words").with(ui.ctx().viewport_id());
+        let Some(word) = done.first().map(Done::word) else {
+            // The last words stay until they have faded, without a click in them.
+            if let Some((words, undo)) = ui.data(|data| data.get_temp::<(String, String)>(note)).filter(|_| share > 0.0)
+            {
+                let look = |color| xs(tint(color, share)).size(11.0, 16.0);
+                let undo = look(TEXT).lay(ui.painter(), &undo, line.width());
+                let words = look(MUTED).lay(ui.painter(), &words, line.width());
+                let at = pos2(line.right() - undo.size().x, line.top() + 4.0);
+                ui.painter().galley(at - vec2(4.0 + words.size().x, 0.0), words, MUTED);
+                ui.painter().galley(at, undo, TEXT);
+            }
+            return;
+        };
         let words = match (done.len(), word) {
             (1, "done") => "Done,".to_owned(),
             (1, _) => "Discarded,".to_owned(),
@@ -127,10 +163,11 @@ impl App {
         };
         // It goes away without a movement of the mouse.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-        let look = xs(MUTED).size(11.0, 16.0);
+        let look = xs(tint(MUTED, share)).size(11.0, 16.0);
         let keys = self.shortcuts.label("thread.undo");
         let undo = if keys.is_empty() { "Undo".to_owned() } else { format!("{keys} to undo") };
-        let button = xs(TEXT).size(11.0, 16.0).lay(ui.painter(), &undo, line.width());
+        ui.data_mut(|data| data.insert_temp(note, (words.clone(), undo.clone())));
+        let button = xs(tint(TEXT, share)).size(11.0, 16.0).lay(ui.painter(), &undo, line.width());
         let rect = Rect::from_min_size(pos2(line.right() - button.size().x, line.top() + 4.0), button.size());
         let words = look.lay(ui.painter(), &words, line.width());
         let at = pos2(rect.left() - 4.0 - words.size().x, rect.top());
@@ -154,13 +191,38 @@ impl App {
             ui.painter().galley(at, text, MUTED);
             return;
         }
-        for (group, threads) in groups {
-            self.group(ui, group, &threads);
+        let time = ui.input(|input| input.time);
+        let parts: Vec<Part> = groups.iter().map(|(group, threads)| self.part(*group, threads)).collect();
+        let (mut top, mut places, mut shelves) = (0.0, Vec::new(), String::new());
+        for part in &parts {
+            let mut place = |key: String, down: f32, height: f32| {
+                places.push(Place { key, top: top + down, height, group: part.group });
+            };
+            place(part.key.clone(), 0.0, HEAD);
+            for (number, thread) in part.shown.iter().enumerate() {
+                place(thread.id.clone(), HEAD + number as f32 * ROW, ROW);
+            }
+            if part.hidden > 0 {
+                place(format!("{} more", part.key), HEAD + part.rows(), MORE);
+            }
+            top += part.height + 8.0;
+            shelves += if part.closed { "-" } else { "+" };
+        }
+        shelves += if self.all_done { "all" } else { "" };
+        let still = crate::motion::still(ui.ctx());
+        self.rows.update(places, shelves, still, time);
+        self.rows.draw_leaving(ui.painter(), time);
+        for part in parts {
+            self.group(ui, part);
             ui.add_space(8.0);
+        }
+        if self.rows.moving(time) {
+            ui.ctx().request_repaint();
         }
     }
 
-    fn group(&mut self, ui: &mut Ui, group: Group, threads: &[Thread]) {
+    /// Which rows of a group show, and how high it is.
+    fn part<'a>(&self, group: Group, threads: &'a [Thread]) -> Part<'a> {
         let key = format!("{group:?}");
         let is_archive = group == Group::Archive;
         let closed = if is_archive { !self.stored.archive_open } else { self.stored.collapsed.contains(&key) };
@@ -184,8 +246,21 @@ impl App {
             (true, false) => HEAD + 4.0,
             (false, false) => HEAD + rows + 4.0,
         };
+        Part { group, key, threads, shown, hidden, closed, selected, height }
+    }
+
+    fn group(&mut self, ui: &mut Ui, part: Part) {
+        let rows = part.rows();
+        let Part { group, key, threads, shown, hidden, closed, selected, height } = part;
+        let is_archive = group == Group::Archive;
+        let open = self.open.clone().unwrap_or_default();
+        let time = ui.input(|input| input.time);
         let (space, _) = ui.allocate_exact_size(vec2(255.0, height), Sense::hover());
-        let panel = Rect::from_min_size(space.min + vec2(8.0, 0.0), vec2(239.0, height));
+        // The panel ends with its last row, also while that moves.
+        let last = if hidden > 0 { Some(format!("{key} more")) } else { shown.last().map(|it| it.id.clone()) };
+        let down = self.rows.now(&key, time).0;
+        let end = last.map_or(down, |last| self.rows.now(&last, time).0);
+        let panel = Rect::from_min_size(space.min + vec2(8.0, down), vec2(239.0, (height + end - down).max(HEAD)));
         let (icon, color) = look(group);
         let painter = ui.painter().clone();
         let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
@@ -202,8 +277,9 @@ impl App {
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 9.0), group.name());
         let count = threads.len().to_string();
         xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 11.0), &count);
-        let arrow = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
-        let arrow = icon_button(ui, square(panel.left() + 206.0, panel.top() + 7.0, 24.0), &key, arrow, 14.0, MUTED);
+        let turned = motion::toward(ui.ctx(), response.id.with("arrow"), f32::from(u8::from(!closed)), motion::COLORS);
+        let arrow = square(panel.left() + 206.0, panel.top() + 7.0, 24.0);
+        let arrow = turning_button(ui, arrow, &key, 14.0, MUTED, turned);
         let mut turns = arrow.clicked() != response.double_clicked();
         if response.clicked() {
             if group == Group::Archive {
@@ -219,19 +295,25 @@ impl App {
         if turns && is_archive {
             self.stored.archive_open = closed;
         } else if turns && !self.stored.collapsed.remove(&key) {
-            self.stored.collapsed.insert(key);
+            self.stored.collapsed.insert(key.clone());
         }
 
         for (place, thread) in shown.iter().enumerate() {
-            let top = panel.top() + HEAD + place as f32 * ROW;
+            let (away, share) = self.rows.now(&thread.id, time);
+            let top = space.top() + HEAD + place as f32 * ROW + away;
             let row = Rect::from_min_size(pos2(panel.left() + 5.0, top + 1.0), vec2(229.0, 54.0));
             if ui.is_rect_visible(row) {
                 self.status.drawn.thread_rows = true;
+                let (since, before) = (motion::mark(ui), ui.opacity());
+                ui.multiply_opacity(share);
                 self.row(ui, row, thread, color, thread.id == open);
+                ui.set_opacity(before);
+                self.rows.keep(thread.id.clone(), motion::painted(ui, since));
             }
         }
         if hidden > 0 {
-            let top = panel.top() + HEAD + rows + 1.0;
+            let (away, share) = self.rows.now(&format!("{key} more"), time);
+            let top = space.top() + HEAD + rows + 1.0 + away;
             let more = Rect::from_min_size(pos2(panel.left() + 5.0, top), vec2(229.0, 28.0));
             let response = ui.interact(more, ui.scope_id().with("more"), Sense::click());
             let hovered = response.hovered();
@@ -239,7 +321,7 @@ impl App {
                 theme::fill(&painter, more, 8.0, tint(color, 0.18));
             }
             let text = if self.all_done { "Show less".into() } else { format!("Show {hidden} more") };
-            xs(if hovered { TEXT } else { MUTED }).at(&painter, more.min + vec2(10.0, 6.0), &text);
+            xs(tint(if hovered { TEXT } else { MUTED }, share)).at(&painter, more.min + vec2(10.0, 6.0), &text);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.all_done = !self.all_done;
             }

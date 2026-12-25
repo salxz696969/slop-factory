@@ -317,7 +317,8 @@ impl App {
             } else {
                 let on = !empty && self.connected;
                 let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
-                let fill = if on && response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+                let near = crate::motion::lit(ui, &response, on && response.hovered());
+                let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
                 painter.circle_filled(round.center(), 18.0, tint(fill, if on { 1.0 } else { 0.5 }));
                 icons::ARROW_UP.draw(&painter, round.center(), 20.0, tint(TEXT, if on { 1.0 } else { 0.5 }));
                 if on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -934,9 +935,8 @@ impl App {
             let top = panel.top() + 41.5 + lines + 12.0 + place as f32 * 50.0;
             let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
             let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
-            if response.hovered() {
-                theme::fill(&painter, row, 8.0, tint(TEXT, 0.05));
-            }
+            let near = crate::motion::lit(ui, &response, response.hovered());
+            theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
             let answers = self.stored.answers.get(&key);
             let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
             // Own words count instead of an option.
@@ -947,7 +947,7 @@ impl App {
                 painter.circle_filled(dot, 7.5, PRIMARY);
                 painter.circle_filled(dot, 3.0, TEXT);
             }
-            let color = if chosen || response.hovered() { TEXT } else { tint(TEXT, 0.7) };
+            let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
             sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
             let about = option["description"].as_str().unwrap_or_default();
             xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
@@ -1233,7 +1233,9 @@ impl App {
             self.composer.marked = None;
         }
         let mark = |center: egui::Pos2| {
-            let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
+            let id = egui::Id::unique("mark of the account");
+            let y = crate::motion::toward(ui.ctx(), id, center.y, crate::motion::MARK);
+            let bar = Rect::from_center_size(pos2(area.left() + 38.5, y), vec2(3.0, 20.0));
             theme::fill(&painter, bar, 2.0, PRIMARY);
         };
         let center = area.min + vec2(22.0, 22.0);
@@ -1856,7 +1858,8 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
 /// Goes on with what ended too early.
 fn play_button(ui: &Ui, rect: Rect) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("go on"), Sense::click());
-    let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+    let near = crate::motion::lit(ui, &response, response.hovered());
+    let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
     let at = rect.center();
     let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
@@ -1866,7 +1869,8 @@ fn play_button(ui: &Ui, rect: Rect) -> bool {
 
 fn stop_button(ui: &Ui, rect: Rect) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("stop"), Sense::click());
-    let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+    let near = crate::motion::lit(ui, &response, response.hovered());
+    let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
@@ -1874,6 +1878,7 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
 
 /// A button with words: blue for the main one, gray for the others.
 pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Response {
+    let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
     let painter = ui.painter();
     let fill = match (main, response.hovered()) {
@@ -1885,6 +1890,7 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
     painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
     crate::keyboard::ring(painter, &response, 8.0);
+    crate::motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

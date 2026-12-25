@@ -154,7 +154,8 @@ pub fn install(ctx: &egui::Context) {
         style.spacing.scroll = egui::style::ScrollStyle::thin();
         // Lists end where they end. The bounce would also pull the text away when older messages are added.
         style.spacing.scroll.kinetic.rubber_band = false;
-        style.animation_time = 0.1;
+        // egui must not fade what `motion.rs` moves.
+        style.animation_time = 0.0;
     });
 }
 

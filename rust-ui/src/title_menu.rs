@@ -70,10 +70,14 @@ impl App {
         let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
         let response = ui.interact(place, ui.scope_id().with("title"), Sense::click());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        if response.hovered() || open {
-            let end = pos2(place.right() - 4.0, at.y + 3.0);
+        let near = response.hovered() || open;
+        let end = pos2(place.right() - 4.0, at.y + 3.0);
+        if near {
             theme::fill(ui.painter(), place.with_max_x(end.x + 20.0), 6.0, theme::HOVER);
-            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, MUTED);
+        }
+        let shown = crate::motion::lit(ui, &response, near);
+        if shown > 0.0 {
+            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, tint(MUTED, shown));
         }
         ui.painter().galley(at, words, TEXT);
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));

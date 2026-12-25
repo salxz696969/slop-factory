@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::bar::square;
+use crate::motion::COLORS;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 
@@ -92,10 +93,12 @@ impl App {
                 let place = square(chat.left() + 26.0, top, 20.0);
                 let name = if icon == icons::CHEVRON_UP { "Previous turn" } else { "Next turn" };
                 let button = ui.interact(place, ui.scope_id().with(name), Sense::click());
-                if button.hovered() && target.is_some() {
-                    arrows = true;
-                    theme::fill(ui.painter(), place, 4.0, theme::HOVER);
-                    icon.draw(ui.painter(), place.center(), 14.0, TEXT);
+                let near = button.hovered() && target.is_some();
+                arrows |= near;
+                let shown = crate::motion::lit(ui, &button, near);
+                if shown > 0.0 {
+                    theme::fill(ui.painter(), place, 4.0, tint(theme::HOVER, shown));
+                    icon.draw(ui.painter(), place.center(), 14.0, tint(TEXT, shown));
                 }
                 if button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     wanted = target.or(wanted);
@@ -103,7 +106,9 @@ impl App {
             }
         }
         // Beside a narrow chat the map would cover text, so it shows only under the pointer.
-        if wide || pointer.is_some() || arrows {
+        let id = response.id;
+        let shown = crate::motion::shows(ui.ctx(), id.with("map"), wide || pointer.is_some() || arrows, COLORS);
+        if shown > 0.0 {
             let strips = strips(count, height);
             let active = at.map(|at| strip_of(at, count, strips));
             let mut lit = vec![false; strips];
@@ -116,12 +121,15 @@ impl App {
                     Some(2) => 10.0,
                     _ => 8.0,
                 };
+                let id = id.with(("strip", strip));
+                let long = crate::motion::toward(ui.ctx(), id, long, COLORS);
+                let lit = crate::motion::toward(ui.ctx(), id.with("lit"), f32::from(u8::from(lit)), COLORS);
                 let y = rail.top() + strip as f32 / (strips - 1) as f32 * height - 1.0;
                 let shape = Rect::from_min_size(pos2(rail.left(), y), vec2(long, 2.0));
                 let share = if away == Some(0) { 0.6 } else { 0.25 };
-                ui.painter().rect_filled(shape, 1.0, tint(MUTED, share));
-                if lit {
-                    ui.painter().rect_filled(shape, 1.0, tint(TEXT, 0.55));
+                ui.painter().rect_filled(shape, 1.0, tint(MUTED, share * shown));
+                if lit > 0.0 {
+                    ui.painter().rect_filled(shape, 1.0, tint(TEXT, 0.55 * lit * shown));
                 }
             }
         }

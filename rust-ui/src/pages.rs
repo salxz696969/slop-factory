@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::icon_button;
 use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
+use crate::motion;
 use crate::palette::{SCRIM, idea_field};
 use crate::spend::{Spend, TABS};
 use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
@@ -87,8 +88,11 @@ pub fn pair(ui: &Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) 
 pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let rect = Rect::from_min_size(at, vec2(30.0, 18.0));
     let response = ui.interact(rect.expand(4.0), ui.scope_id().with(("switch", name)), Sense::click());
-    theme::fill(ui.painter(), rect, 9.0, if on { PRIMARY } else { theme::ACTIVE });
-    let x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
+    let goal = f32::from(u8::from(on));
+    let color = motion::toward(ui.ctx(), response.id.with("color"), goal, motion::SLOWER);
+    let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
+    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::ACTIVE, PRIMARY, color));
+    let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
     ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
