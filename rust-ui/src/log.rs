@@ -7,11 +7,15 @@ use crate::clock;
 use crate::viewers::View;
 use serde_json::{Map, Value, json};
 use std::sync::mpsc;
+use std::time::Duration;
 
 /// Without a key or a move of the mouse for this long, the person is away.
 const AWAY: i64 = 5 * 60_000;
 const SEND: i64 = 20_000;
 const STRETCH: i64 = 300_000;
+/// A server that does not answer must hold up neither the next request for ever nor the end of the program.
+const MOST_WAIT: Duration = Duration::from_secs(20);
+const LAST_WAIT: Duration = Duration::from_millis(1500);
 
 pub enum Answer {
     Ideas(Result<Value, String>),
@@ -168,7 +172,8 @@ impl App {
         }
         let events: Vec<Value> = std::mem::take(&mut self.log.queue);
         if let Some(cookie) = self.stored.sessions.get(&self.address) {
-            let _ = client::post(&self.address, cookie, "/api/activity", &json!({ "op": "log", "events": events }));
+            let body = json!({ "op": "log", "events": events });
+            let _ = client::post(&self.address, cookie, "/api/activity", &body, LAST_WAIT);
         }
     }
 
@@ -176,7 +181,7 @@ impl App {
         let cookie = self.stored.sessions.get(&self.address)?.clone();
         let (address, send, ctx) = (self.address.clone(), self.log.send.clone(), self.ctx.clone());
         let work = move || {
-            if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body)) {
+            if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body, MOST_WAIT)) {
                 let _ = send.send(answer);
                 ctx.request_repaint();
             }

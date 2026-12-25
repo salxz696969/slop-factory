@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::composer::{button, take_shortcut};
 use crate::minimap::plain;
+use crate::model::Item;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -267,6 +268,14 @@ impl App {
         strip.height()
     }
 
+    /// The message that this one answers, as its own notes say.
+    fn answered_by(&self, item: usize) -> Option<String> {
+        let records = self.conversation.items[item].more.get("context")?["records"].as_array()?;
+        let record = records.iter().find(|record| record["kind"] == "response")?;
+        let id = record["citation"]["messageId"].as_str().or(record["itemId"].as_str())?;
+        Some(id.to_owned())
+    }
+
     /// The first words of the answered reply, at the top of a message. A click goes to that reply.
     pub fn quote(&mut self, ui: &mut Ui, place: Rect, label: &str, of: usize) {
         let painter = ui.painter().clone();
@@ -275,6 +284,16 @@ impl App {
         let color = if response.hovered() { TEXT } else { MUTED };
         sm(color).within(&painter, place.min + vec2(10.0, 6.0), label, place.width() - 20.0);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if let Some(id) = self.answered_by(of) {
+                let there = |item: &Item| item.id == id || item.message_id.as_ref() == Some(&id);
+                // A reply that is further up is loaded first.
+                if self.conversation.items.iter().any(there) || self.conversation.history.is_some() {
+                    self.timeline.goto = Some(id);
+                } else {
+                    self.say("The answered reply is not in this thread.");
+                }
+                return;
+            }
             let earlier = self.conversation.items[..of].iter().rev();
             let mut replies = earlier.filter(|item| item.kind == "assistant_message");
             let found = replies.find(|item| {

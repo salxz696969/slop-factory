@@ -1,5 +1,6 @@
 //! What a measuring program may ask this window, with `--status-port`. Off unless that is given, and
-//! only for programs on this computer.
+//! only for programs on this computer. The session is given only to a program that knows the key from the
+//! command line, because with it one can do everything the window can.
 
 use eframe::egui;
 use serde_json::{Value, json};
@@ -37,7 +38,7 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn listen(port: Option<u16>, ctx: &egui::Context) -> Result<Self, String> {
+    pub fn listen(port: Option<u16>, key: Option<String>, ctx: &egui::Context) -> Result<Self, String> {
         let Some(port) = port else { return Ok(Status::default()) };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .map_err(|error| format!("The status port {port} cannot be used: {error}"))?;
@@ -47,7 +48,7 @@ impl Status {
         let answer_all = move || {
             for stream in listener.incoming().flatten() {
                 // One program asks at a time, and one that hangs is left after two seconds.
-                let _ = answer(stream, port, &shared, &ctx);
+                let _ = answer(stream, port, key.as_deref(), &shared, &ctx);
             }
         };
         std::thread::Builder::new().name("status".into()).spawn(answer_all).map_err(|error| error.to_string())?;
@@ -81,7 +82,13 @@ impl Status {
     }
 }
 
-fn answer(stream: TcpStream, port: u16, seen: &Mutex<Seen>, ctx: &egui::Context) -> std::io::Result<()> {
+fn answer(
+    stream: TcpStream,
+    port: u16,
+    key: Option<&str>,
+    seen: &Mutex<Seen>,
+    ctx: &egui::Context,
+) -> std::io::Result<()> {
     let limit = Some(Duration::from_secs(2));
     stream.set_read_timeout(limit)?;
     stream.set_write_timeout(limit)?;
@@ -100,7 +107,7 @@ fn answer(stream: TcpStream, port: u16, seen: &Mutex<Seen>, ctx: &egui::Context)
     let (status, body) = match seen.lock() {
         // A page in a browser could reach this port under a name of its own.
         Ok(_) if host != format!("127.0.0.1:{port}") => ("403 Forbidden", json!({ "error": "wrong host" })),
-        Ok(mut seen) => reply(&first, &mut seen),
+        Ok(mut seen) => reply(&first, key, &mut seen),
         Err(_) => ("500 Internal Server Error", json!({ "error": "the window failed" })),
     };
     if first.starts_with("POST ") {
@@ -114,12 +121,18 @@ fn answer(stream: TcpStream, port: u16, seen: &Mutex<Seen>, ctx: &egui::Context)
     (&stream).write_all((head + &body).as_bytes())
 }
 
-fn reply(first: &str, seen: &mut Seen) -> (&'static str, Value) {
+fn reply(first: &str, key: Option<&str>, seen: &mut Seen) -> (&'static str, Value) {
     let mut words = first.split(' ');
-    match (words.next(), words.next()) {
+    let (method, address) = (words.next(), words.next().unwrap_or_default());
+    let (path, question) = address.split_once('?').unwrap_or((address, ""));
+    let given = question.split('&').find_map(|part| part.strip_prefix("key=")).and_then(crate::shortcuts::decoded);
+    match (method, Some(path)) {
         (Some("GET"), Some("/list-visible")) => ("200 OK", json!({ "visible": seen.list })),
         (Some("GET"), Some("/long-visible")) => ("200 OK", json!({ "visible": seen.long })),
-        (Some("GET"), Some("/session")) => ("200 OK", json!({ "cookie": seen.cookie })),
+        // Measuring goes on without a session when no key was agreed on.
+        (Some("GET"), Some("/session")) if key.is_none_or(str::is_empty) => ("200 OK", json!({ "cookie": null })),
+        (Some("GET"), Some("/session")) if given.as_deref() == key => ("200 OK", json!({ "cookie": seen.cookie })),
+        (Some("GET"), Some("/session")) => ("403 Forbidden", json!({ "error": "wrong key" })),
         (Some("POST"), Some("/open-long")) => {
             seen.wanted = true;
             ("200 OK", json!({ "opening": LONG_THREAD }))
@@ -138,7 +151,7 @@ mod tests {
         let port = probe.local_addr().unwrap().port();
         drop(probe);
         let ctx = egui::Context::default();
-        let mut status = Status::listen(Some(port), &ctx).unwrap();
+        let mut status = Status::listen(Some(port), Some("k y".into()), &ctx).unwrap();
         let ask = |what: &str, host: &str| {
             let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             write!(stream, "{what} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
@@ -157,7 +170,12 @@ mod tests {
         assert_eq!(status.begin(&ctx, Some("bench-long"), Some(&cookie)), None);
         assert!(ask("GET /list-visible", &own).ends_with(r#"{"visible":true}"#));
         assert!(ask("GET /long-visible", &own).ends_with(r#"{"visible":true}"#));
-        assert!(ask("GET /session", &own).ends_with(r#"{"cookie":"t3_session=x"}"#));
+        assert!(ask("GET /session?key=k%20y", &own).ends_with(r#"{"cookie":"t3_session=x"}"#));
+        for wrong in ["/session", "/session?key=", "/session?key=k"] {
+            assert!(ask(&format!("GET {wrong}"), &own).starts_with("HTTP/1.1 403"), "{wrong}");
+        }
+        let mut seen = Seen { cookie: Some(cookie.clone()), ..Seen::default() };
+        assert_eq!(reply("GET /session?key= HTTP/1.1", None, &mut seen).1, json!({ "cookie": null }));
         // The next picture shows another thread, without messages.
         status.begin(&ctx, Some("other"), Some(&cookie));
         assert!(ask("GET /long-visible", &own).ends_with(r#"{"visible":false}"#));

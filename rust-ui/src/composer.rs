@@ -49,6 +49,8 @@ pub struct Composer {
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
+    /// The choice of the access lies over the list of models.
+    picks_mode: bool,
     /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
     pub opens: Option<&'static str>,
     /// The next new thread starts behind the page for new ones.
@@ -868,10 +870,17 @@ impl App {
         let width = 31.0 + name.size().x + 4.0 + effort.size().x + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
-        if std::mem::take(&mut self.composer.show_models) {
+        // With full access the choice of it is only there.
+        let mode = self.composer.opens == Some("mode") && self.open.is_some();
+        if mode {
+            self.composer.opens = None;
+        }
+        if std::mem::take(&mut self.composer.show_models) || mode {
+            self.composer.picks_mode = mode;
             egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        self.composer.picks_mode &= open;
         if response.hovered() || open {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
@@ -1065,11 +1074,47 @@ impl App {
             }
             top += 8.0;
         }
-        self.mode_button(ui, area.right() - 12.0, foot + 9.0, xs(MUTED), 14.0);
+        self.mode_in_picker(ui, area, foot);
+    }
+
+    /// The access at the end of the list of models. Only one popup can be open, so the choice is a part of
+    /// this one.
+    fn mode_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
+        let response = self.mode_face(ui, area.right() - 12.0, foot + 9.0, xs(MUTED), 14.0);
+        if response.clicked() {
+            self.composer.picks_mode = !self.composer.picks_mode;
+        }
+        if !self.composer.picks_mode {
+            return;
+        }
+        let size = vec2(338.0, MODES.len() as f32 * 48.0 + 8.0);
+        let panel = Rect::from_min_size(pos2(area.right() - 8.0 - size.x, foot - size.y + 4.0), size);
+        theme::fill(ui.painter(), panel, 8.0, rgb(0x1b1b1e));
+        theme::outline(ui.painter(), panel, 8.0, tint(TEXT, 0.1));
+        // What lies below takes no clicks here.
+        ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(4.0)));
+        inside.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        if self.mode_rows(&mut inside) {
+            self.composer.picks_mode = false;
+            self.composer.focus = true;
+            ui.close();
+        }
     }
 
     /// How much the agent may do without asking.
     fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32) -> f32 {
+        let response = self.mode_face(ui, right, line, look, icon_size);
+        self.open_menu(&response, "mode");
+        egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
+            ui.set_width(330.0);
+            self.mode_rows(ui);
+        });
+        response.rect.left() - 8.0
+    }
+
+    /// The button with the access that counts now.
+    fn mode_face(&self, ui: &Ui, right: f32, line: f32, look: Type, icon_size: f32) -> Response {
         let mode = self.chosen_mode();
         let (_, name, about, icon) = MODES.iter().find(|(id, ..)| *id == mode).copied().unwrap_or(MODES[3]);
         let painter = ui.painter().clone();
@@ -1077,33 +1122,36 @@ impl App {
         let width = words.size().x + icon_size + 6.0 + 16.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
-        self.open_menu(&response, "mode");
         if response.hovered() {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
         icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
         let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
         painter.galley(at, words, look.color);
-        egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
-            ui.set_width(330.0);
-            for (id, name, about, icon) in MODES {
-                let (row, response) = ui.allocate_exact_size(vec2(330.0, 48.0), Sense::click());
-                if response.hovered() {
-                    theme::fill(ui.painter(), row, 6.0, theme::HOVER);
-                }
-                icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, MUTED);
-                sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
-                xs(MUTED).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
-                if id == mode {
-                    icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
-                }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.change_mode(id);
-                }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about)
+    }
+
+    /// The four kinds of access. Gives whether one was chosen.
+    fn mode_rows(&mut self, ui: &mut Ui) -> bool {
+        let mode = self.chosen_mode();
+        let mut chosen = false;
+        for (id, name, about, icon) in MODES {
+            let (row, response) = ui.allocate_exact_size(vec2(330.0, 48.0), Sense::click());
+            if response.hovered() {
+                theme::fill(ui.painter(), row, 6.0, theme::HOVER);
             }
-        });
-        response.on_hover_text(about);
-        rect.left() - 8.0
+            icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, MUTED);
+            sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
+            xs(MUTED).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
+            if id == mode {
+                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.change_mode(id);
+                chosen = true;
+            }
+        }
+        chosen
     }
 
     /// Another access counts for a thread once the server has it. Until then its messages wait.

@@ -1,7 +1,8 @@
 //! Pictures from the server: loaded beside the window, made smaller if they are very large.
 
 use eframe::egui::{self, ColorImage, TextureHandle};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc;
 
 /// Larger pictures are made smaller, because each one is held in the memory of the graphics card.
@@ -18,6 +19,8 @@ type Loaded = (String, Result<ColorImage, String>);
 
 pub struct Pictures {
     all: HashMap<String, Picture>,
+    /// Pictures that were to be drawn and are not here.
+    pub missed: RefCell<BTreeSet<String>>,
     send: mpsc::Sender<Loaded>,
     receive: mpsc::Receiver<Loaded>,
 }
@@ -25,7 +28,7 @@ pub struct Pictures {
 impl Default for Pictures {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        Pictures { all: HashMap::new(), send, receive }
+        Pictures { all: HashMap::new(), missed: RefCell::default(), send, receive }
     }
 }
 
@@ -87,6 +90,16 @@ impl Pictures {
             let _ = send.send((key, read()));
             ctx.request_repaint();
         });
+    }
+
+    /// How many are on their way.
+    pub fn loading(&self) -> usize {
+        self.all.values().filter(|picture| matches!(picture, Picture::Loading)).count()
+    }
+
+    /// Gives the memory of the others back.
+    pub fn keep(&mut self, wanted: impl Fn(&str) -> bool) {
+        self.all.retain(|key, _| wanted(key));
     }
 
     pub fn forget(&mut self, key: &str) {

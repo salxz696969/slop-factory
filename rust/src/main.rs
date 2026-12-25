@@ -204,6 +204,11 @@ pub async fn run_inside(
     serve(options, ready, stop).await
 }
 
+/// The folder as the system writes it, or why this program must not write there.
+pub fn check_allowed(folder: &Path) -> Result<PathBuf, Failure> {
+    home::check_allowed(folder)
+}
+
 /// Copies a data folder. The original is only read.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
     home::import(from, to)

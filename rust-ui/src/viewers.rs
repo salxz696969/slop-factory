@@ -68,6 +68,8 @@ pub struct Viewers {
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
     pub find_file: bool,
+    /// The line of a file to bring to the screen, counted from 1.
+    pub goto: Option<(String, usize)>,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
     folders: BTreeMap<String, Option<Vec<Entry>>>,
@@ -80,7 +82,7 @@ pub struct Viewers {
     pub folder: String,
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
-    as_source: BTreeSet<String>,
+    pub as_source: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
     open_changes: BTreeSet<String>,
     /// The comment being written on a changed line.
@@ -141,7 +143,7 @@ pub fn is_picture(path: &str) -> bool {
     matches!(end.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
 }
 
-fn is_markdown(path: &str) -> bool {
+pub fn is_markdown(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".md")
 }
 
@@ -645,7 +647,10 @@ impl App {
                 let base = sm(TEXT).size(13.0, CODE_LINE).mono();
                 let digits = lines.len().to_string().len().max(2) as f32 * 7.8;
                 let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                let scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
+                let mut scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
+                if let Some((_, line)) = self.viewers.goto.take_if(|(file, _)| file == path) {
+                    scroll = scroll.vertical_scroll_offset(offset_of(line, CODE_LINE, body.height()));
+                }
                 scroll.show_rows(&mut inside, CODE_LINE, lines.len() + 1, |ui, range| {
                     for number in range {
                         let Some(line) = lines.get(number) else {
@@ -951,6 +956,11 @@ fn change_line(
     }
     crate::markdown::text(ui, start, &galley, &[], id);
     ui.set_clip_rect(clip);
+}
+
+/// How far down a file is scrolled so that a line stands in the upper part.
+pub fn offset_of(line: usize, high: f32, room: f32) -> f32 {
+    (line.saturating_sub(1) as f32 * high - room / 3.0).max(0.0)
 }
 
 fn middle_words(ui: &Ui, area: Rect, words: &str) {
