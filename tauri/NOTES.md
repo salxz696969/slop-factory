@@ -23,6 +23,11 @@ came of the review (`REVIEW.md`): downloads, emptying a profile, previews of a d
 The parts of it in `src/pages.rs` compile for Windows and nothing more: WebView2 cannot be downloaded in the
 sandbox. Popups and finding use parts of WebView2 that were not used before, so look at them first.
 
+**25 December, for the comparison:** it has the newest `main` (gray Archive that is closed at each start, close
+buttons on the right, visible account emails, a sign-in folder for each added account) and the server of
+`cloud/rust-app`, so signing in, Usage, warnings and branch names work as there. An added Codex account keeps its
+sign-in apart (`rust/src/core/codex_home.rs`). Tried with stand-ins on Linux only.
+
 The Windows build is on `cloud/tauri-build`. `START.txt` in it says how to start.
 
 ## How it works

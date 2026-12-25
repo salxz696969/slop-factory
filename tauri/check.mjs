@@ -414,7 +414,8 @@ const checks = {
     await app.locator("[data-thread-item]").first().click({ button: "right" });
     await app.getByRole("menuitem", { name: /^Delete/ }).click();
     await until("a picture behind the question", () =>
-      app.evaluate(() => !document.querySelector("[data-tauri-page] img").hidden),
+      // Other tabs of the thread have an element too, which can come first.
+      app.evaluate(() => document.querySelector("[data-tauri-page] img:not([hidden])") !== null),
     );
     await picture("question");
     await app.getByRole("button", { name: "Confirm" }).click();
