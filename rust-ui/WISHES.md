@@ -97,4 +97,4 @@ wishes replace earlier ones, so what counts is how `main` behaves now.
 
 - Today's app writes the project and the thread in the title of the window. Here it says "Slop Factory", with the number.
 - Today's app puts a thought into the group "Ran 1 command and changed 1 file". Here it stands above that group.
-- "Move to project…" and "Copy file path" are missing in the menus. No wish asked for them.
+- "Copy file path" is missing in the menus. No wish asked for it.

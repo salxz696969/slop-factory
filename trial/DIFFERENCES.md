@@ -35,9 +35,8 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Rust:** none.
 - **Where:** capabilities `voiceTranscription` and `cloudVoiceTranscription`.
 
-#### 14. Two entries are missing from menus
+#### 14. An entry is missing from menus
 
-- **"Move to project…"** in the thread menu (capability `threadWorkspaceMoves`, method `threads.moveWorkspace`).
 - **"New project"**, "Start a new Git repository from a name", in the command palette and behind the + next to the project tabs (`projects.createNew`).
 - **Check:** `02-lists`.
 

@@ -44,7 +44,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `projects.ensureScratch`            | web, phone       | "My laptop" does not open                                                   | app     | missing     |
 | `projects.createNew`                | phone            | Nothing: no screen asks for it                                              | app     | done        |
 | `projects.createFromThread`         | web              | The action fails with a message in the thread menu                          | extra   | missing     |
-| `threads.moveWorkspace`             | web, phone       | The action fails with a message when moving a thread to another folder      | extra   | missing     |
+| `threads.moveWorkspace`             | web, phone       | The action fails with a message when moving a thread to another folder      | extra   | done        |
 | `projects.listEntries`              | web, phone       | The file viewer is empty                                                    | tools   | done before |
 | `projects.readFile`                 | web, phone       | A file does not open                                                        | tools   | done before |
 | `projects.searchEntries`            | web, phone       | Typing @ in the message box finds no files                                  | tools   | missing     |
