@@ -125,6 +125,24 @@ fn tell_state(app: &AppHandle, key: &Key, state: &State) {
     tell(app, &key.0, &Told::State { tab, state });
 }
 
+/// A page that is not there yet, or behind the picture of itself, gets the keyboard later.
+fn focus_when_shown(key: &Key) -> Result<()> {
+    let ready = with(key, |page| {
+        let seen = page.place.shown && !page.place.covered;
+        let live = page.live.clone().filter(|_| seen && page.waiting_focus)?;
+        page.waiting_focus = false;
+        Some(live)
+    });
+    match ready.flatten() {
+        // SAFETY: the page is alive, and this is the thread it was made on.
+        Some(live) => unsafe {
+            live.controller
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+        },
+        None => Ok(()),
+    }
+}
+
 /// The keys that go to the app while a page has the keyboard, besides the fixed ones.
 pub fn set_keys(keys: HashSet<String>) {
     HOST.with_borrow_mut(|host| host.keys = keys);
@@ -171,18 +189,19 @@ pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
             adopt(app, &key, popup);
             Ok(())
         }
+        Action::Focus => {
+            with(&key, |page| page.waiting_focus = true);
+            focus_when_shown(&key)
+        }
         Action::Leave => {
+            with(&key, |page| page.waiting_focus = false);
             focus_app(app, label);
             Ok(())
         }
         other => match live(&key) {
             // SAFETY: the page is alive, and this is the thread it was made on.
             Some(live) => unsafe { act_on(&live, other) },
-            None => {
-                let focus = matches!(other, Action::Focus);
-                with(&key, |page| page.waiting_focus |= focus);
-                Ok(())
-            }
+            None => Ok(()),
         },
     };
     blame("a request of the app", result);
@@ -208,7 +227,6 @@ unsafe fn act_on(live: &Live, action: Action) -> Result<()> {
                 controller.SetZoomFactor(factor)
             }
             Action::Mute { muted } => webview.cast::<ICoreWebView2_8>()?.SetIsMuted(muted),
-            Action::Focus => controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),
             Action::Find {
                 text,
                 forward,
@@ -575,21 +593,22 @@ fn make_popup(
 /// The tab `key` takes the page of a popup.
 fn adopt(app: &AppHandle, key: &Key, popup: u32) {
     let from = popup_key(&key.0, popup);
-    // The tab may have made a page before it knew better.
-    if with(&from, |_| ()).is_some() {
-        close(key);
+    if with(&from, |page| page.closed) != Some(false) {
+        // It closed itself in the meantime, so its tab goes as well.
+        close(&from);
+        return tell(app, &key.0, &Told::Closed { tab: &key.1 });
     }
+    // The tab may have made a page before it knew better.
+    close(key);
     let state = HOST.with_borrow_mut(|host| {
-        let page = host.pages.remove(&from).filter(|page| !page.closed)?;
+        let page = host.pages.remove(&from)?;
         page.name.replace(key.clone());
         let state = page.state.clone();
         host.pages.insert(key.clone(), page);
         Some(state)
     });
-    match state {
-        Some(state) => tell_state(app, key, &state),
-        // It closed itself in the meantime, so its tab goes as well.
-        None => tell(app, &key.0, &Told::Closed { tab: &key.1 }),
+    if let Some(state) = state {
+        tell_state(app, key, &state);
     }
 }
 
@@ -655,13 +674,9 @@ unsafe fn welcome(
             webview,
         };
         // Closed again in the meantime.
-        let Some((zoom, url, focus)) = with(key, |page| {
+        let Some((zoom, url)) = with(key, |page| {
             page.live = Some(live.clone());
-            (
-                page.state.zoom_factor,
-                page.waiting_url.take(),
-                page.waiting_focus,
-            )
+            (page.state.zoom_factor, page.waiting_url.take())
         }) else {
             return live.controller.Close();
         };
@@ -675,10 +690,6 @@ unsafe fn welcome(
         live.controller.SetZoomFactor(zoom)?;
         follow(app, name, &live)?;
         blame("the place of a new page", arrange(key));
-        if focus {
-            let reason = COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-            blame("the focus of a new page", live.controller.MoveFocus(reason));
-        }
         if !navigates {
             return Ok(());
         }
@@ -1168,8 +1179,9 @@ fn arrange(key: &Key) -> Result<()> {
             width,
             height,
             SWP_NOACTIVATE | seen,
-        )
+        )?;
     }
+    focus_when_shown(key)
 }
 
 /// Gives a PNG of what the page shows. Without one, `done` is dropped.
