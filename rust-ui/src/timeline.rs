@@ -8,7 +8,7 @@ use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::pictures::Picture;
-use crate::replies::{answered, context_id, small_button, split_reference};
+use crate::replies::{small_button, split_reference};
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -91,9 +91,9 @@ pub struct Timeline {
     /// Where the pointer was in the last picture, to show the buttons of that message.
     near: Option<usize>,
     /// An older page of the conversation that is on its way.
-    older: Option<mpsc::Receiver<Result<Value, String>>>,
+    older: Option<Older>,
     /// When the server could not give older messages. It is asked again after the person did something.
-    no_older: Option<i64>,
+    pub older_failed: Option<i64>,
     /// How far the person scrolled and how high everything was in the last picture.
     offset: f32,
     total: f32,
@@ -111,6 +111,12 @@ pub struct Timeline {
     placed: bool,
 }
 
+struct Older {
+    /// Where the page ends. After a new start of the conversation it does not fit any more.
+    cursor: String,
+    answer: mpsc::Receiver<Result<Value, String>>,
+}
+
 /// A row, and how far its top is below the upper edge of the screen.
 #[derive(Clone, Debug)]
 pub struct Place {
@@ -122,11 +128,6 @@ impl Timeline {
     /// A conversation as the person left it.
     pub fn at(place: Option<Place>) -> Self {
         Timeline { place, ..Timeline::default() }
-    }
-
-    /// The connection is a new one, so what failed before can work now.
-    pub fn ask_again(&mut self) {
-        self.no_older = None;
     }
 
     pub fn whole(&self) -> f32 {
@@ -556,36 +557,37 @@ impl App {
     /// Asks for older messages when the person comes near the first one that is here, or looks for
     /// words in the whole thread. Gives whether an older page was added.
     fn load_older(&mut self, scrolls_up: bool) -> bool {
-        if let Some(outcome) = self.timeline.older.as_ref().and_then(|older| older.try_recv().ok()) {
-            self.timeline.older = None;
+        if let Some(outcome) = self.timeline.older.as_ref().and_then(|older| older.answer.try_recv().ok()) {
+            let asked = self.timeline.older.take().map(|older| older.cursor);
             match outcome {
+                Ok(_) if asked != self.conversation.history => {}
                 Ok(page) => {
                     self.conversation.add_older(page);
                     self.timeline.near = None;
                     return true;
                 }
                 Err(problem) => {
-                    self.timeline.no_older = Some(self.now);
+                    self.timeline.older_failed = Some(self.now);
                     self.say(format!("Older messages could not be loaded. {problem}"));
                 }
             }
         }
         let asks = scrolls_up || self.timeline.goto.is_some();
-        self.timeline.no_older.take_if(|failed| asks && self.now - *failed > 1_000);
+        self.timeline.older_failed.take_if(|failed| asks && self.now - *failed > 1_000);
         // Before the first picture nobody knows yet how far it is to the top.
         let near = self.timeline.total > 0.0 && self.timeline.offset < 1500.0;
         let wanted = near || self.find.is_some() || self.timeline.goto.is_some();
-        let waits = self.timeline.older.is_some() || self.timeline.no_older.is_some() || !self.conversation.loaded;
+        let waits = self.timeline.older.is_some() || self.timeline.older_failed.is_some() || !self.conversation.loaded;
         if let (Some(cursor), Some(thread), true) = (&self.conversation.history, &self.open, wanted && !waits) {
             let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
             let path = format!("/api/orchestration/threads/{thread}/history?cursor={cursor}");
             let (address, ctx) = (self.address.clone(), self.ctx.clone());
-            let (send, older) = mpsc::channel();
+            let (send, answer) = mpsc::channel();
             std::thread::spawn(move || {
                 let _ = send.send(client::get(&address, &cookie, &path));
                 ctx.request_repaint();
             });
-            self.timeline.older = Some(older);
+            self.timeline.older = Some(Older { cursor: cursor.clone(), answer });
         }
         false
     }
@@ -664,7 +666,7 @@ impl App {
         }
         // It may be further up, in a part that is still to be loaded.
         let may_come =
-            !self.conversation.loaded || (self.conversation.history.is_some() && self.timeline.no_older.is_none());
+            !self.conversation.loaded || (self.conversation.history.is_some() && self.timeline.older_failed.is_none());
         if may_come && self.timeline.goto.is_none() {
             self.timeline.goto = goto;
         }
@@ -692,10 +694,7 @@ impl App {
             return Some((row, None));
         }
         let id = goto.as_ref()?;
-        let row = find(&|item| {
-            let message = item.message_id.as_ref();
-            item.id == *id || message.is_some_and(|message| message == id || context_id(message) == *id)
-        })?;
+        let row = find(&|item| item.id == *id || item.message_id.as_ref() == Some(id))?;
         *goto = None;
         Some((row, Some(24.0)))
     }
@@ -1175,8 +1174,7 @@ impl App {
         self.show_media(ui, rect.right_top(), places);
         if let Some(label) = quote {
             let place = Rect::from_min_size(bubble.min + vec2(12.0, 12.0), vec2(width - 24.0, 32.0));
-            let of = answered(&self.conversation.items[item].text).map(str::to_owned);
-            self.quote(ui, place, &label, of.as_deref().unwrap_or_default(), item);
+            self.quote(ui, place, &label, item);
         }
         if long && !opened {
             // The last lines go over into the color of the bubble, so that the cut is no surprise.

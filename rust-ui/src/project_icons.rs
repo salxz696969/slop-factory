@@ -10,6 +10,7 @@ use crate::pictures::{Picture, decode, fetch};
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, ColorImage, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Names and signs of all icons in the font: first those of today, then older names of some of them.
 /// Made from `lucide-react`, so that a name chosen in the web app is found here.
@@ -17,6 +18,8 @@ const NAMES: &str = include_str!("../assets/lucide-names.txt");
 /// Icons of projects are drawn small, so larger pictures need not be kept.
 const SIDE: u32 = 64;
 const MOST_FOUND: usize = 60;
+/// So many icons are loaded side by side.
+const AT_ONCE: usize = 4;
 
 const SECTIONS: [(&str, &str); 6] = [
     (
@@ -59,9 +62,6 @@ pub fn glyph(name: &str) -> Option<Icon> {
     let line = NAMES.lines().filter_map(|line| line.split_once(' ')).find(|(known, _)| same(known))?;
     u32::from_str_radix(line.1, 16).ok().and_then(char::from_u32).map(Icon)
 }
-
-/// How many icons are read at the same time.
-const AT_ONCE: usize = 4;
 
 fn search(words: &str) -> Vec<&'static str> {
     let words = words.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("-");
@@ -165,23 +165,24 @@ fn smaller(picture: ColorImage) -> ColorImage {
 }
 
 impl App {
-    /// Asks for the icons of projects without one that was chosen, each once.
+    /// Asks for the icons that the last picture wanted to show, each once, and forgets those of projects that
+    /// are gone or have another icon now.
     pub fn want_project_icons(&mut self) {
         self.favicons.take_loaded(&self.ctx);
         if !self.connected {
             return;
         }
-        let laptop = self.laptop.clone().unwrap_or_default();
-        let without = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && it.id != laptop);
-        let mut without: Vec<_> = without.filter(|it| chosen(it).is_none()).map(|it| (key_of(it), it)).collect();
-        // The icon of a project that is gone or has another one now is not kept.
-        self.favicons.keep(|key| without.iter().any(|(known, _)| known == key));
-        without.retain(|(key, _)| self.favicons.get(key).is_none());
-        // Those with a tab come first, and never more than a few at once.
-        without.sort_by_key(|(_, it)| !self.stored.tabs.contains(&it.id));
+        let missed = std::mem::take(&mut *self.favicons.missed.borrow_mut());
+        if missed.is_empty() {
+            return;
+        }
+        let projects: BTreeSet<String> = self.shell.projects.iter().map(key_of).collect();
+        self.favicons.keep(|key| projects.contains(key));
         let room = AT_ONCE.saturating_sub(self.favicons.loading());
-        let first = without.into_iter().take(room);
-        let wanted: Vec<_> = first.map(|(key, it)| (key, it.workspace_root.clone(), it.favicon_path.clone())).collect();
+        let without = self.shell.projects.iter().filter(|it| missed.contains(&key_of(it)));
+        let without = without.filter(|it| self.favicons.get(&key_of(it)).is_none()).take(room);
+        let wanted: Vec<_> =
+            without.map(|it| (key_of(it), it.workspace_root.clone(), it.favicon_path.clone())).collect();
         for (key, folder, path) in wanted {
             self.favicons.expect(&key);
             let mut resource = json!({ "_tag": "project-favicon", "cwd": folder });
@@ -214,13 +215,23 @@ impl App {
         let color = crate::bar::identity(project).0;
         if let Some((kind, what)) = chosen(project) {
             draw(ui, rect, kind, &what, color);
-        } else if let Some(Picture::Ready(texture)) = self.favicons.get(&key_of(project)) {
+            return;
+        }
+        let key = key_of(project);
+        if let Some(Picture::Ready(texture)) = self.favicons.get(&key) {
             let size = texture.resolution_vec2();
             let place = Rect::from_center_size(rect.center(), size * (rect.width() / size.max_elem()));
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let shape = egui::epaint::RectShape::filled(place, place.width() / 4.0, Color32::WHITE);
             ui.painter().add(shape.with_texture(texture.id(), whole));
         } else {
+            if self.connected && self.favicons.get(&key).is_none() {
+                self.favicons.missed.borrow_mut().insert(key);
+                // When several are on their way, the next one that arrives draws the window again.
+                if self.favicons.loading() < AT_ONCE {
+                    ui.ctx().request_repaint();
+                }
+            }
             letters_tile(ui, rect, &monogram(&project.title), color);
         }
     }

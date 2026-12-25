@@ -220,8 +220,8 @@ impl App {
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         let mut scroll = egui::ScrollArea::both().id_salt(("edit", path)).auto_shrink(false);
-        if let Some(offset) = self.viewers.line_at(path, LINE, body.height()) {
-            scroll = scroll.vertical_scroll_offset(offset);
+        if let Some((_, line)) = self.viewers.goto.take_if(|(file, _)| file == path) {
+            scroll = scroll.vertical_scroll_offset(crate::viewers::offset_of(line, LINE, body.height()));
         }
         scroll.show(&mut inside, |ui| {
             let corner = ui.max_rect().min;

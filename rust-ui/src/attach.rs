@@ -640,7 +640,12 @@ mod tests {
         assert!(next.has_files());
         let files = next.attachments.take("a");
         next.forget_files(&files);
-        assert!(!kept.path.exists());
+        // Windows deletes a file when its last reader is done, which here is the one for the preview.
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            !kept.path.exists()
+        });
+        assert!(gone);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

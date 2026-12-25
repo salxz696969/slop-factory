@@ -21,9 +21,8 @@ use crate::search::Search;
 use crate::shortcuts::Shortcuts;
 use crate::status::Status;
 use crate::stored::Stored;
-use crate::terminal::Terminals;
+use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
-use crate::typing::Typing;
 use crate::viewers::{self, View, Viewers};
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
@@ -55,8 +54,8 @@ pub enum Topic {
     TerminalList,
     OpenTerminal(String, String),
     Terminal(String, String),
-    /// A part of a large paste.
-    Typed(String, String),
+    /// One piece of a long text for a terminal.
+    Written(String, String),
     /// The entries of a folder, by its path in the project.
     Folder(String),
     Found(String),
@@ -308,7 +307,8 @@ pub struct App {
     /// What the message box took of the height in the last picture.
     pub room: f32,
     pub terminals: Terminals,
-    pub typing: Typing,
+    /// Long texts for terminals, by thread and terminal, also of threads that are not on the screen.
+    pub writes: HashMap<(String, String), Writes>,
     /// Thread and number of each terminal the server has.
     pub known_terminals: Vec<(String, String)>,
     /// The number the next thread of each project will have.
@@ -425,7 +425,7 @@ impl App {
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
-            typing: Typing::default(),
+            writes: HashMap::new(),
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
@@ -605,7 +605,7 @@ impl App {
             Event::Values(id, values) => {
                 self.hear(id, values);
                 if let Some(client) = &self.client {
-                    client.took(id);
+                    client.heard(id);
                 }
             }
             Event::Done(id, outcome) => self.finish(id, outcome),
@@ -621,7 +621,7 @@ impl App {
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
         self.stop_topics(Topic::is_stream);
         self.viewers.folder.clear();
-        self.timeline.ask_again();
+        self.timeline.older_failed = None;
         self.favicons.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
@@ -753,7 +753,7 @@ impl App {
                 self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
             }
             (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
-            (Some(Topic::Typed(owner, id)), outcome) => self.hear_typed(owner, id, outcome),
+            (Some(Topic::Written(owner, id)), outcome) => self.hear_written(owner, id, outcome),
             (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
             (Some(Topic::Named { path, line }), outcome) => self.hear_named(path, line, outcome),
@@ -881,8 +881,10 @@ impl App {
         self.timeline = Timeline::at(self.places.get(id).cloned());
         self.find = None;
         self.composer.focus = true;
-        if let Some(thread) = self.shell.threads.get(id) {
-            self.stored.open.insert(thread.project_id.clone(), id.to_owned());
+        // The list does not know a thread yet that was started just now, in the project on the screen.
+        let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
+        if let Some(project) = project.or_else(|| self.project_id()) {
+            self.stored.open.insert(project, id.to_owned());
         }
         self.follow();
         self.leave_terminals();
@@ -1293,7 +1295,7 @@ pub mod fake {
                 match order {
                     Order::Request { id, tag, payload } => self.open.push((id, tag, payload)),
                     Order::Cancel(id) => self.open.retain(|(known, ..)| *known != id),
-                    Order::Took(_) => {}
+                    Order::Heard(_) => {}
                 }
             }
             let place = self.open.iter().position(|(_, known, _)| *known == tag);

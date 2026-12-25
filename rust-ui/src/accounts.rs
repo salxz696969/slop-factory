@@ -236,13 +236,29 @@ impl App {
 
     /// A field whose text counts when it is left. Gives the text if it is another one then.
     fn typed(&mut self, ui: &mut Ui, place: Rect, key: &str, now: &str, usual: &str, mono: bool) -> Option<String> {
+        self.typed_as(ui, place, key, now, usual, mono, false)
+    }
+
+    /// The same, with dots instead of letters for a secret.
+    #[allow(clippy::too_many_arguments)]
+    fn typed_as(
+        &mut self,
+        ui: &mut Ui,
+        place: Rect,
+        key: &str,
+        now: &str,
+        usual: &str,
+        mono: bool,
+        secret: bool,
+    ) -> Option<String> {
         let painter = ui.painter().clone();
         theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
         let look = if mono { sm(TEXT).size(13.0, 20.0).mono() } else { sm(TEXT) };
         let text = self.pages.typing.entry(key.to_owned()).or_insert_with(|| now.to_owned());
         let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
         let inner = place.shrink2(vec2(10.0, 4.0));
-        let edit = ui.put(inner, edit.id(ui.scope_id().with(key)).font(look.format().font_id));
+        let edit = edit.password(secret).id(ui.scope_id().with(key)).font(look.format().font_id);
+        let edit = ui.put(inner, edit);
         if text.is_empty() {
             theme::Type { color: MUTED, ..look }.within(&painter, inner.min, usual, inner.width());
         }
@@ -277,7 +293,8 @@ impl App {
             let field = Rect::from_min_size(pos2(left + wide * 0.42, y), vec2(wide * 0.58, 28.0));
             let now = if secret { "" } else { one["value"].as_str().unwrap_or_default() };
             let usual = if secret { "Stored, and never shown" } else { "value" };
-            if let Some(value) = self.typed(ui, field, &format!("{id}/variable/{name}"), now, usual, true) {
+            let key = format!("{id}/variable/{name}");
+            if let Some(value) = self.typed_as(ui, field, &key, now, usual, true, secret) {
                 let mut all = known.clone();
                 all[place] = json!({ "name": name, "value": value, "sensitive": secret, "valueRedacted": false });
                 change = Some(all);
@@ -296,7 +313,9 @@ impl App {
                 let place = Rect::from_min_max(pos2(left + wide * wide_from, y), pos2(left + wide * wide_to, y + 28.0));
                 theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
                 let look = sm(TEXT).size(13.0, 20.0).mono();
-                let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
+                // A new variable is always kept secret, so its value is not shown either.
+                let edit = egui::TextEdit::singleline(text).password(usual == "value");
+                let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
                 let inner = place.shrink2(vec2(10.0, 4.0));
                 let edit =
                     ui.put(inner, edit.id(ui.scope_id().with(("new variable", usual))).font(look.format().font_id));

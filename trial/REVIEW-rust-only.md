@@ -1,4 +1,6 @@
-Findings 13 to 20, 29 and 32 to 34 are being done on cloud/rust-full-rest.
+Findings 1 to 17 and 21 to 34 are done on cloud/rust-full since `cb959637`. Findings 18, 19 and 20 are done on
+cloud/rust-full-rest, which holds all of cloud/rust-full up to `d18f9ccb`; both sessions had also done 13, 15, 16, 32
+and 34, and there the version of cloud/rust-full stays. Take the newest commit of cloud/rust-full-rest, not `f29bf664`.
 
 # Rust-only app review
 
@@ -114,7 +116,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - The client sends the entire paste in one RPC. Pasting more than 65,536 UTF-16 units exceeds the original server's limit in `packages/contracts/src/terminal.ts:288`.
 - **Confidence:** High.
 - **Fix:** Split and order terminal writes using the existing protocol's paste framing.
-- **State:** Fixed in `rust-ui/src/typing.rs` as the web app does it: parts of 65,536 units with the marks of the protocol, one after another, later typing behind them, and Ctrl+C or Ctrl+D ends the paste.
+- **State:** Fixed as the web app does it: parts of 65,536 units with the marks of the protocol, one after another, later typing behind them, and Ctrl+C or Ctrl+D ends the paste.
 
 **14. Medium — Image and PDF previews retain obsolete file contents.**
 
@@ -291,7 +293,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - If several replies begin with the same words, clicking a quotation opens the nearest matching reply, even when the quotation referred to an earlier one.
 - **Confidence:** High.
 - **Fix:** Navigate using the message ID already stored in the reply's citation.
-- **State:** Fixed. The id in the reference decides, not the first words, and pages further up are loaded until the reply is there.
+- **State:** Fixed. The id in the message decides, not the first words, and pages further up are loaded until the reply is there.
 
 ### Memory, handles and responsiveness
 

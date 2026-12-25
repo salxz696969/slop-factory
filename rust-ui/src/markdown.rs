@@ -3,7 +3,6 @@
 
 use crate::file_icons;
 use crate::highlight;
-use crate::links;
 use crate::theme::{self, BORDER, Icon, MUTED, SURFACE, TEXT, Type, body, icons, rgb, sm, tint};
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
@@ -167,10 +166,13 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
             ui.set_cursor_icon(egui::CursorIcon::PointingHand);
             // The address is shown first, because the words of a link can say anything.
             response = response.on_hover_text(address);
-            if response.clicked() && (is_web(address) || crate::shortcuts::thread_of(address).is_some()) {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(address));
-            } else if response.clicked() && links::file_of(address).is_some() {
-                links::open(ui.ctx(), address);
+            if response.clicked() {
+                if is_web(address) || crate::shortcuts::thread_of(address).is_some() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(address));
+                } else if crate::links::file_of(address).is_some() {
+                    // The window takes this out again and shows the file beside the chat.
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}{address}", crate::links::FILE)));
+                }
             }
         }
     }
@@ -463,7 +465,7 @@ impl<'a> Builder<'a> {
                 Event::Code(text) => {
                     let start = words.letters;
                     words.code(&text, look);
-                    if !look.link && links::file_in_code(&text).is_some() {
+                    if !look.link && crate::links::is_file(&text) {
                         words.links.push((start..words.letters, text.to_string()));
                     }
                 }

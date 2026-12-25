@@ -35,7 +35,7 @@ fn units(text: &str) -> usize {
 
 /// The short id that the web app makes from the long one of a message, so that a reply to the same
 /// response is the same reference in both.
-pub fn context_id(message: &str) -> String {
+fn context_id(message: &str) -> String {
     let id = format!("response_{message}");
     let plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-');
     if id.chars().all(plain) && id.len() <= 128 {
@@ -90,13 +90,6 @@ pub fn split_reference(text: &str) -> (Option<&str>, &str) {
         Some((Some(label), rest.trim_start()))
     });
     found.unwrap_or((None, text))
-}
-
-/// The id of the reply that a message answers. Several replies can begin with the same words.
-pub fn answered(text: &str) -> Option<&str> {
-    let (label, _) = split_reference(text);
-    let rest = text.strip_prefix('[')?.strip_prefix(label?)?;
-    rest.strip_prefix("](")?.strip_prefix(REFERENCE)?.strip_prefix("response/")?.split(')').next()
 }
 
 /// A message as it reads: what it refers to by its name, without the address behind it.
@@ -275,20 +268,42 @@ impl App {
         strip.height()
     }
 
+    /// The message that this one answers, as its own notes say.
+    fn answered_by(&self, item: usize) -> Option<String> {
+        let records = self.conversation.items[item].more.get("context")?["records"].as_array()?;
+        let record = records.iter().find(|record| record["kind"] == "response")?;
+        let id = record["citation"]["messageId"].as_str().or(record["itemId"].as_str())?;
+        Some(id.to_owned())
+    }
+
     /// The first words of the answered reply, at the top of a message. A click goes to that reply.
-    pub fn quote(&mut self, ui: &mut Ui, place: Rect, label: &str, reply: &str, of: usize) {
+    pub fn quote(&mut self, ui: &mut Ui, place: Rect, label: &str, of: usize) {
         let painter = ui.painter().clone();
         theme::fill(&painter, place, 8.0, tint(Color32::BLACK, 0.35));
         let response = ui.interact(place, ui.scope_id().with(("quote", of)), Sense::click());
         let color = if response.hovered() { TEXT } else { MUTED };
         sm(color).within(&painter, place.min + vec2(10.0, 6.0), label, place.width() - 20.0);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            // A page further up loads by itself until the reply is there.
-            let there = |it: &Item| it.message_id.as_ref().is_some_and(|message| context_id(message) == reply);
-            if self.conversation.history.is_some() || self.conversation.items.iter().any(there) {
-                self.timeline.goto = Some(reply.to_owned());
-            } else {
-                self.say("The answered reply is not in this thread any more.");
+            if let Some(id) = self.answered_by(of) {
+                let there = |item: &Item| item.id == id || item.message_id.as_ref() == Some(&id);
+                // A reply that is further up is loaded first.
+                if self.conversation.items.iter().any(there) || self.conversation.history.is_some() {
+                    self.timeline.goto = Some(id);
+                } else {
+                    self.say("The answered reply is not in this thread.");
+                }
+                return;
+            }
+            let earlier = self.conversation.items[..of].iter().rev();
+            let mut replies = earlier.filter(|item| item.kind == "assistant_message");
+            let found = replies.find(|item| {
+                let words = plain_all(&item.text);
+                let words: String = words.replace(['[', ']', '\\'], " ");
+                words.split_whitespace().collect::<Vec<_>>().join(" ").starts_with(label)
+            });
+            match found.map(|item| item.id.clone()) {
+                Some(id) => self.timeline.goto = Some(id),
+                None => self.say("The answered reply is further up. Scroll up to load it."),
             }
         }
     }
@@ -333,7 +348,6 @@ mod tests {
         assert!(id.len() <= 128 && id.chars().all(|it| it.is_ascii_alphanumeric() || it == '_' || it == '-'));
         let sent = with_reference(&record, "Say that again");
         assert_eq!(split_reference(&sent), (record["label"].as_str(), "Say that again"));
-        assert_eq!(answered(&sent), Some(id));
         assert_eq!(split_reference("[a](https://b.c) d"), (None, "[a](https://b.c) d"));
     }
 
