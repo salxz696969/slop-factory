@@ -62,21 +62,21 @@ Also seen in the list on the left, and done:
 
 ## Small
 
-- **1. What is behind a window. State:** stays darker without a blur, which would cost speed and memory.
+- **1. What is behind a window. State:** done: blurred, from a small picture that is taken when the window opens.
 - **2. The palette. State:** done: it is as high as its results, says "14m ago", and the project is bold.
 - **3. The menus for folder and branch. State:** done: below its button with "Workspace", "Search refs..." and "current".
 - **4. Ctrl+Shift+A. State:** done: four icons in the model picker, with the words of the one under the mouse.
 - **5. Waiting messages. State:** done: a dashed line, "Ctrl ↵" at the first one, and arrows only under the mouse with two or more.
 - **6. Files. State:** done: the search field has the keyboard, and "Expand all folders" opens all but those that Git leaves out.
-- **7. Changes. State:** "Copy path" is there under the mouse. The tree of the changed files is missing.
+- **7. Changes. State:** done: "Copy path" under the mouse, and the tree of the changed files.
 - **8. The terminal. State:** done: a scroll bar that can be dragged, and the sixteen colors of today's app.
 - **9. A stopped reply. State:** done: no button to fork.
 - **10. The title. State:** done: an arrow under the mouse.
 - **11. The lists after `@`, `/` and `$`. State:** they grow out of the box, with the same rows. **`/clear` is missing**, because
   the Rust server cannot start a fresh session in a thread yet: it ignores `freshContext`. It needs a new conversation
   with the agent, and that handoffs, going back and forks stop at it (`contextBoundary.ts` in today's server).
-- **12. Blocks of code. State:** one-line shell commands of a finished reply run in the terminal. The button to wrap lines is
-  missing: long lines always wrap.
+- **12. Blocks of code. State:** done: one-line shell commands of a finished reply run in the terminal, and a button wraps long
+  lines or lets them go on.
 - **13. A long message of the person. State:** done: it folds from 352 pixels on.
 - **14. A fork. State:** done: the heading names the thread it came from, and a click goes there.
 - **15. A side chat. State:** done: it gets a title with its first message, and "Context from ..." stands at its top.

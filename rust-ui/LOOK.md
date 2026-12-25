@@ -5,4 +5,91 @@ what is not and why, the numbers, and what the laptop must check.
 
 ## State
 
-Started on 25 December 2026. Motion comes first; nothing is done yet.
+Done on 25 December 2026, except for what stands under "Still different". Program: `cloud/rust-look-build`, made from `8b28ad20`. The one before it on that
+branch (`f23f6661`) has the motion and brighter text without ClearType. How it works and how to carry it to a newer egui: "Motion" and "ClearType" in
+[NOTES.md](NOTES.md).
+
+## Motion
+
+Times and curves were read from `apps/web`, and the running web app was asked with `document.getAnimations()` what it plays for each action.
+The window was filmed at 60 pictures a second for the menu, the command palette and a thread that goes to Archive.
+
+| What                                             | How                                                                     |
+| ------------------------------------------------ | ----------------------------------------------------------------------- |
+| Menus, lists, dialogs, palette, card of a thread | 250 ms from 97% and invisible, 150 ms to 99%; the dark behind in 200 ms |
+| Hints                                            | 100 ms, only see-through                                                |
+| Notices, cards of a clone                        | 500 ms from the right, and back                                         |
+| Rows of the thread list                          | 150 ms: slide, or fade when they come, go, or pass "Working"            |
+| Parts of a reply that is being written           | 600 ms fade                                                             |
+| Words and icons under the mouse                  | 150 or 200 ms, as the component says                                    |
+| Switches, arrows that turn, turn map, buttons    | 100 to 200 ms; a button that is held is 3% smaller                      |
+| A question that folds                            | 150 ms                                                                  |
+
+- **The thread list, the views beside the chat, the terminal and the message box of a new thread jump.** They do so in the web app too: its
+  setting `panelAnimationDurationMs` is 0 unless somebody changes it, and no motion was seen when they opened.
+- What closed is drawn from its last picture. It takes no click and no key.
+- Over a web page of the browser nothing moves, because a hole in the page would show no page behind a half transparent menu.
+- "Animation effects" of Windows switched off means no motion.
+
+## Text
+
+`src/specimen.rs` draws the lines of `trial/look/specimen.html` with our fonts and compares each with Chrome's picture. Without the lines in Consolas,
+a font that the cloud does not have.
+
+|                             | Mean difference of a pixel | Light, Chrome is 1 |
+| --------------------------- | -------------------------- | ------------------ |
+| Before (`Gamma(0.8)`)       | 8.19                       | 0.88               |
+| The best that egui has      | 7.35                       | 0.99               |
+| ClearType, as in `patched/` | 2.46                       | 1.00               |
+
+Icons are thinner than before, like the drawings of the web app, and have no colored edges.
+
+## Also the same now
+
+- What is behind a dialog is blurred. The graphics card does it once when the dialog opens, from a picture a quarter as wide and high (about 0.3 MB).
+- Scroll bars: 6 wide and always there. The conversation goes on below the message box and fades below the heading.
+- A thought stands with the tool calls around it, and shows its whole text in one line.
+- The lists after `@` and `/`: no icons at commands, and the next row looks out below. The list of files is as high as the command palette.
+- The mark of OpenAI beside a model is gray, the arrow of the empty box too, and the box has no light line around it.
+- The tree of the changed files (7) and the button that wraps long lines of code (12) of [DIFFERENCES-MEDIUM.md](DIFFERENCES-MEDIUM.md).
+
+Compared side by side at 1440 x 900: list, thread, tool calls, question, live reply, message box with its lists, model picker, palette, menus, idea box,
+new thread, files, changes, terminal, settings, Usage, Activity. A live reply also at 1000 x 700. The window also at 120%.
+
+## Still different
+
+- The grays, voice and pull requests: on purpose.
+- `/clear` (11): the Rust server cannot start a fresh session in a thread yet. `/secret` and `/usage-limits` are missing too.
+- Drawing on a picture (18).
+- A long word with a hyphen in it goes to the next line as a whole, and Chrome breaks it after the hyphen.
+- The blurred picture behind a dialog stands still while a reply grows behind it.
+- Chrome draws text with gray edges on some surfaces that are see-through. Here all text has ClearType.
+- Not compared side by side in this round: approvals, notices, the find bar, the window to add a project.
+
+## Numbers
+
+Linux in the cloud, optimized, with a renderer that runs on the processor, the same data and the same steps. **Windows has other numbers.**
+
+|                                              | Before     | Now        |
+| -------------------------------------------- | ---------- | ---------- |
+| `slop-factory.exe`                           | 41,073,152 | 41,214,464 |
+| Private memory at rest, two threads open     | 86.1 MB    | 90.6 MB    |
+| The same after scrolling a long thread       | 88.5 MB    | 93.2 MB    |
+| Processor at rest, 60 seconds                | 10.6%      | 12.5%      |
+| Requests to the screen in 25 seconds at rest | 1,051      | 1,052      |
+| Processor time for 400 steps of the wheel    | 17.8 s     | 18.7 s     |
+
+The processor at rest differs from run to run (8.1% before and 7.8% with ClearType in an earlier, quieter run of 30 seconds), and the requests to the screen
+show that nothing is drawn more often. The time of a single picture was not measured, only the processor time while scrolling.
+
+## What the laptop must check
+
+1. Text beside Chrome: the same sentence in both. Also code in Consolas, and text in menus and on the blue messages.
+2. ClearType off in Windows (`cttune`), then a new start: gray edges, and nothing else changes.
+3. Menus, palette, settings, idea box: smooth at the speed of the screen, and typing right after the key loses no letter.
+4. "Animation effects" off in the settings of Windows: everything jumps within five seconds.
+5. A dialog over a page of the browser, and a menu over it: no flash, no wrong place.
+6. A second window on a screen with another scaling: text, blur and motion.
+7. Memory and processor at rest, minimized too, against the program from `cloud/rust-full-build`.
+
+Seen in Wine only: the program starts, asks Windows for ClearType and draws it, and blurs behind the palette.

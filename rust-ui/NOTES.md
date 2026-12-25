@@ -166,6 +166,8 @@ egui has no ClearType, so `patched/epaint` and `patched/egui_glow` are changed c
 - `egui_glow/src/painter.rs` asks for OpenGL 3.3 and blends with `ONE_MINUS_SRC1_COLOR`; `shader/fragment.glsl` says how much each
   color covers, with the contrast of Skia. When the driver refuses, `lcd::switch(false)` brings gray edges back.
 - `cleartype.rs` asks Windows whether ClearType is on. It counts from the next start. On Linux `SLOP_FACTORY_CLEARTYPE=1` shows it.
+- What is behind a dialog is blurred by `egui_glow/src/blur.rs`, another new file: `motion.rs` draws a mesh with the texture
+  `blur::behind(key)`, and the painter takes the picture when it first meets it.
 - Icons stay gray, because their fonts name `HintingTarget::Mono` (`theme.rs`).
 
 **For a newer egui:** `diff -r` the copies with 0.38.1 from crates.io, take the new versions, and put those changes in again; the parts
