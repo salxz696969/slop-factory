@@ -1,4 +1,5 @@
 import {
+  DEFAULT_BROWSER_PROFILE_ID,
   type DesktopPreviewBridge,
   type DesktopPreviewOpenLinkEvent,
   type DesktopPreviewTabDefaults,
@@ -56,16 +57,7 @@ type Action =
   | { readonly do: "zoom"; readonly factor: number }
   | { readonly do: "mute"; readonly muted: boolean }
   | {
-      readonly do:
-        | "back"
-        | "forward"
-        | "reload"
-        | "hardReload"
-        | "stop"
-        | "focus"
-        | "clearCookies"
-        | "clearCache"
-        | "close";
+      readonly do: "back" | "forward" | "reload" | "hardReload" | "stop" | "focus" | "close";
     };
 
 interface Page {
@@ -216,7 +208,7 @@ function createTab(tabId: string, defaults?: DesktopPreviewTabDefaults): Promise
   if (!pages.has(tabId)) {
     pages.set(tabId, {
       zoom: defaults?.zoomFactor ?? 1,
-      profile: "default",
+      profile: DEFAULT_BROWSER_PROFILE_ID,
       opened: false,
       state: null,
     });
@@ -255,12 +247,11 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
       resetZoom: askOpened({ do: "zoom", factor: 1 }),
       setZoomFactor: (tabId, factor) => askOpened({ do: "zoom", factor })(tabId),
       setAudioMuted: (tabId, muted) => askOpened({ do: "mute", muted })(tabId),
-      // A profile is cleared through a page that uses it, and the menu belongs to one.
-      clearCookies: (_environmentId, profileId) => clear("clearCookies", profileId),
-      clearCache: (_environmentId, profileId) => clear("clearCache", profileId),
+      clearCookies: (_environmentId, profileId) => clear("cookies", profileId),
+      clearCache: (_environmentId, profileId) => clear("cache", profileId),
       getPreviewConfig: (_environmentId, profileId) =>
         Promise.resolve({
-          partition: profileId ?? "default",
+          partition: profileId ?? DEFAULT_BROWSER_PROFILE_ID,
           webPreferences: "",
           preloadUrl: null,
         }),
@@ -305,8 +296,11 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
     }
   : null;
 
-async function clear(what: "clearCookies" | "clearCache", profileId = "default"): Promise<void> {
-  for (const [tabId, page] of pages) {
-    if (page.opened && page.profile === profileId) return ask(tabId, { do: what });
-  }
+/** Also works without an open page of the profile, and answers once its data is gone. */
+async function clear(
+  what: "cookies" | "cache",
+  profile: string = DEFAULT_BROWSER_PROFILE_ID,
+): Promise<void> {
+  const incognito = profile === INCOGNITO_BROWSER_PROFILE_ID;
+  await internals?.invoke("clear_profile", { profile, incognito, what });
 }

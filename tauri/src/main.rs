@@ -86,6 +86,26 @@ async fn page_picture(window: WebviewWindow, tab: String) -> Result<tauri::ipc::
     Ok(tauri::ipc::Response::new(png))
 }
 
+/// Empties a profile of the browser panel. The answer comes when it is empty.
+#[tauri::command]
+async fn clear_profile(
+    window: WebviewWindow,
+    profile: String,
+    incognito: bool,
+    what: wire::Data,
+) -> Result<(), String> {
+    let (send, mut done) = tauri::async_runtime::channel(1);
+    let app = window.app_handle().clone();
+    window
+        .run_on_main_thread(move || {
+            pages::clear(&app, profile, incognito, what, move |result| {
+                let _ = send.try_send(result);
+            });
+        })
+        .map_err(|error| error.to_string())?;
+    done.recv().await.ok_or("The browser gave no answer.")?
+}
+
 /// The app starts to listen. Pages that a reload of the app left behind go away.
 #[tauri::command]
 fn pages_ready(window: WebviewWindow) -> Result<Overlay, String> {
@@ -218,7 +238,12 @@ fn run() -> Result<(), String> {
     let origin = shell.origin();
     let app = tauri::Builder::default()
         .manage(shell)
-        .invoke_handler(tauri::generate_handler![page, page_picture, pages_ready])
+        .invoke_handler(tauri::generate_handler![
+            page,
+            page_picture,
+            clear_profile,
+            pages_ready
+        ])
         .setup(move |app| {
             // Only the app itself, on its own port, in its own windows. The panel's web pages are
             // made without Tauri and have no way to reach these commands at all.
@@ -228,6 +253,7 @@ fn run() -> Result<(), String> {
                 .window("app-*")
                 .permission("allow-page")
                 .permission("allow-page-picture")
+                .permission("allow-clear-profile")
                 .permission("allow-pages-ready");
             app.add_capability(capability)?;
             let window = open_window(app.handle(), None, None)?;

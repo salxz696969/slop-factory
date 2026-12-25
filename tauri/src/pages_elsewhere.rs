@@ -1,7 +1,7 @@
 //! Only WebView2 can hold real pages here. Elsewhere this says what it was asked, for tests of
 //! everything around it.
 
-use crate::wire::{Action, Nav, State, Told, tell};
+use crate::wire::{Action, Data, Nav, State, Told, tell};
 use tauri::AppHandle;
 
 pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
@@ -23,6 +23,17 @@ pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
 }
 
 pub fn picture(_label: &str, _tab: &str, _done: impl FnOnce(Vec<u8>) + 'static) {}
+
+pub fn clear(
+    _app: &AppHandle,
+    profile: String,
+    incognito: bool,
+    what: Data,
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    println!("clear {profile} {incognito} {what:?}");
+    done(Ok(()));
+}
 
 pub fn moved(_label: &str) {}
 

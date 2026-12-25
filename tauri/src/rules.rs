@@ -2,6 +2,7 @@
 //! focus. Apart from `pages.rs`, so that it is tested on every system.
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 /// Pages from the web and nothing else: no local files, no settings pages, no other programs.
@@ -12,6 +13,21 @@ pub fn may_open(address: &str) -> bool {
         "about" => matches!(url.path(), "blank" | "srcdoc"),
         _ => false,
     })
+}
+
+/// The name WebView2 gets for a profile. It allows few signs, 64 of them, and takes `A` for `a`, so
+/// a name that would not survive that is replaced by one that no other profile has.
+pub fn profile_name(profile: &str) -> String {
+    let plain = |sign: u8| matches!(sign, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    if profile.len() <= 60 && profile.bytes().all(plain) {
+        return format!("p-{profile}");
+    }
+    let hash = Sha256::digest(profile);
+    let short: String = hash[..20]
+        .iter()
+        .map(|part| format!("{part:02x}"))
+        .collect();
+    format!("h-{short}")
 }
 
 /// A key press as the app page hears it.
@@ -125,6 +141,40 @@ mod tests {
         ] {
             assert!(!may_open(address), "{address}");
         }
+    }
+
+    #[test]
+    fn no_two_profiles_have_one_name() {
+        let own = "profile-0b5f2c1e-7d0a-4f6e-9a43-2f8f6b1c9d10";
+        let long = "x".repeat(63);
+        let names = [
+            "default",
+            "work.a",
+            "work_a",
+            "work a",
+            "Work-a",
+            "work-a",
+            "ärbeit",
+            "\u{1f600}",
+            &long,
+            &format!("{long}y"),
+            own,
+        ]
+        .map(profile_name);
+        let mut different = names.to_vec();
+        different.sort();
+        different.dedup();
+        assert_eq!(different.len(), names.len());
+        for name in &names {
+            assert!(name.len() <= 64, "{name}");
+            assert!(
+                name.bytes()
+                    .all(|sign| matches!(sign, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+            );
+        }
+        // Those the app makes keep the folder they have.
+        assert_eq!(names[0], "p-default");
+        assert_eq!(profile_name(own), format!("p-{own}"));
     }
 
     #[test]

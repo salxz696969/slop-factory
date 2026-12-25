@@ -52,9 +52,16 @@ pub enum Action {
         muted: bool,
     },
     Focus,
-    ClearCookies,
-    ClearCache,
     Close,
+}
+
+/// What a profile can forget.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Data {
+    /// Everything that keeps a person signed in.
+    Cookies,
+    Cache,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

@@ -8,8 +8,8 @@
 
 use crate::Shell;
 use crate::rules::{self, Held};
-use crate::wire::{Action, Nav, Place, State, Told, tell};
-use std::cell::RefCell;
+use crate::wire::{Action, Data, Nav, Place, State, Told, tell};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use tauri::{AppHandle, Manager};
@@ -26,9 +26,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, RegisterClassW, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WINDOW_EX_STYLE, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_MESSAGE, HWND_TOP, RegisterClassW,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WINDOW_EX_STYLE, WNDCLASSW,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -60,12 +60,15 @@ struct Page {
     navigation: u64,
 }
 
+/// What needs WebView2, and hears when it did not start.
+type Wish = Box<dyn FnOnce(&AppHandle, Result<ICoreWebView2Environment>)>;
+
 #[derive(Default)]
 enum Environment {
     #[default]
     None,
-    /// The pages that wait for it.
-    Coming(Vec<Key>),
+    /// What waits for it.
+    Coming(Vec<Wish>),
     There(ICoreWebView2Environment),
 }
 
@@ -172,12 +175,6 @@ unsafe fn act_on(live: &Live, action: Action) -> Result<()> {
             }
             Action::Mute { muted } => webview.cast::<ICoreWebView2_8>()?.SetIsMuted(muted),
             Action::Focus => controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),
-            Action::ClearCookies => clear(
-                webview,
-                COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES
-                    | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
-            ),
-            Action::ClearCache => clear(webview, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
             _ => Ok(()),
         }
     }
@@ -188,14 +185,97 @@ unsafe fn protocol(webview: &ICoreWebView2, method: PCWSTR, parameters: PCWSTR) 
     unsafe { webview.CallDevToolsProtocolMethod(method, parameters, &done) }
 }
 
-unsafe fn clear(webview: &ICoreWebView2, what: COREWEBVIEW2_BROWSING_DATA_KINDS) -> Result<()> {
-    let done = ClearBrowsingDataCompletedHandler::create(Box::new(|result| result));
-    unsafe {
-        let profile = webview.cast::<ICoreWebView2_13>()?.Profile()?;
-        profile
-            .cast::<ICoreWebView2Profile2>()?
-            .ClearBrowsingData(what, &done)
+/// Empties a profile, with or without a page that uses it, and says when that is done or why not.
+pub fn clear(
+    app: &AppHandle,
+    profile: String,
+    incognito: bool,
+    what: Data,
+    done: impl FnOnce(std::result::Result<(), String>) + 'static,
+) {
+    let done = move |result: Result<()>| done(result.map_err(|error| error.message()));
+    let open = HOST.with_borrow(|host| {
+        let mut pages = host.pages.values();
+        pages.find_map(|page| page.live.clone().filter(|_| page.profile == profile))
+    });
+    if let Some(live) = open {
+        // SAFETY: the page is alive, and this is the thread it was made on.
+        return unsafe { clear_through(&live.webview, what, done) };
     }
+    with_environment(app, move |_, environment| {
+        // A profile can only be reached through a page. This one is never seen and goes nowhere.
+        let made = move |result: Result<ICoreWebView2Controller>| {
+            let controller = match result {
+                Ok(controller) => controller,
+                Err(error) => return done(Err(error)),
+            };
+            // SAFETY: called on the thread of the windows with a controller that was just made.
+            unsafe {
+                match controller.CoreWebView2() {
+                    Ok(webview) => clear_through(&webview, what, move |result| {
+                        let _ = controller.Close();
+                        done(result);
+                    }),
+                    Err(error) => done(Err(error)),
+                }
+            }
+        };
+        match environment {
+            Ok(environment) => {
+                make_controller(&environment, HWND_MESSAGE, &profile, incognito, made)
+            }
+            Err(error) => made(Err(error)),
+        }
+    });
+}
+
+/// # Safety
+/// Only on the thread that made the page.
+unsafe fn clear_through(
+    webview: &ICoreWebView2,
+    what: Data,
+    done: impl FnOnce(Result<()>) + 'static,
+) {
+    let kinds = match what {
+        Data::Cookies => {
+            COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE
+                | COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS
+        }
+        Data::Cache => COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+    };
+    let (done, failed) = once(done);
+    let ready = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        done(result);
+        Ok(())
+    }));
+    let asked = unsafe {
+        webview
+            .cast::<ICoreWebView2_13>()
+            .and_then(|webview| webview.Profile())
+            .and_then(|profile| profile.cast::<ICoreWebView2Profile2>())
+            .and_then(|profile| profile.ClearBrowsingData(kinds, &ready))
+    };
+    if let Err(error) = asked {
+        failed(Err(error));
+    }
+}
+
+/// Two ways to one answer, of which the first counts: a call that WebView2 refuses never calls back.
+fn once<T: 'static>(answer: impl FnOnce(T) + 'static) -> (impl Fn(T) + 'static, impl Fn(T)) {
+    let first = Rc::new(Cell::new(Some(answer)));
+    let second = first.clone();
+    let give = move |result| {
+        if let Some(answer) = first.take() {
+            answer(result);
+        }
+    };
+    let give_too = move |result| {
+        if let Some(answer) = second.take() {
+            answer(result);
+        }
+    };
+    (give, give_too)
 }
 
 fn navigate(app: &AppHandle, key: &Key, url: String) -> Result<()> {
@@ -228,7 +308,7 @@ unsafe extern "system" fn frame_procedure(
 /// An empty child window that holds one page.
 fn make_frame(parent: HWND) -> Result<HWND> {
     thread_local! {
-        static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static REGISTERED: Cell<bool> = const { Cell::new(false) };
     }
     let class = w!("SLOP_FACTORY_PAGE");
     // SAFETY: the class name and the procedure live as long as the program.
@@ -314,37 +394,60 @@ fn open(
             state: &state,
         },
     );
+    let key = key.clone();
+    with_environment(app, move |app, environment| match environment {
+        Ok(environment) => make_page(app, &key, &environment),
+        Err(error) => {
+            let reason = format!("WebView2 did not start: {}", error.message());
+            give_up(app, &key, &reason);
+        }
+    });
+    Ok(())
+}
+
+/// Starts WebView2 when it does not run yet. After a failure the next wish tries again.
+fn with_environment(
+    app: &AppHandle,
+    wish: impl FnOnce(&AppHandle, Result<ICoreWebView2Environment>) + 'static,
+) {
+    let wish: Wish = Box::new(wish);
     enum Next {
         Make,
         Wait,
-        Use(ICoreWebView2Environment),
+        Use(Wish, ICoreWebView2Environment),
     }
     let next = HOST.with_borrow_mut(|host| match &mut host.environment {
         Environment::None => {
-            host.environment = Environment::Coming(vec![key.clone()]);
+            host.environment = Environment::Coming(vec![wish]);
             Next::Make
         }
         Environment::Coming(waiting) => {
-            waiting.push(key.clone());
+            waiting.push(wish);
             Next::Wait
         }
-        Environment::There(environment) => Next::Use(environment.clone()),
+        Environment::There(environment) => Next::Use(wish, environment.clone()),
     });
     match next {
-        Next::Make => make_environment(app).inspect_err(|error| no_browser(app, error)),
-        Next::Wait => Ok(()),
-        Next::Use(environment) => make_page(app, key, &environment)
-            .inspect_err(|error| give_up(app, key, &error.message())),
+        Next::Make => {
+            if let Err(error) = make_environment(app) {
+                came(app, Err(error));
+            }
+        }
+        Next::Wait => {}
+        Next::Use(wish, environment) => wish(app, Ok(environment)),
     }
 }
 
-/// Every page that waits says that it cannot load, and the next one tries again.
-fn no_browser(app: &AppHandle, error: &windows::core::Error) {
-    let waiting = HOST.with_borrow_mut(|host| std::mem::take(&mut host.environment));
-    if let Environment::Coming(waiting) = waiting {
-        for key in waiting {
-            let reason = format!("WebView2 did not start: {}", error.message());
-            give_up(app, &key, &reason);
+/// WebView2 runs, or did not start. Everything that waits hears it.
+fn came(app: &AppHandle, result: Result<ICoreWebView2Environment>) {
+    let now = match &result {
+        Ok(environment) => Environment::There(environment.clone()),
+        Err(_) => Environment::None,
+    };
+    let before = HOST.with_borrow_mut(|host| std::mem::replace(&mut host.environment, now));
+    if let Environment::Coming(waiting) = before {
+        for wish in waiting {
+            wish(app, result.clone());
         }
     }
 }
@@ -365,24 +468,8 @@ fn make_environment(app: &AppHandle) -> Result<()> {
     let app = app.clone();
     let ready = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
         move |result, environment| {
-            let environment = match (result, environment) {
-                (Ok(()), Some(environment)) => environment,
-                (result, _) => {
-                    let error = result.err().unwrap_or_else(windows::core::Error::empty);
-                    no_browser(&app, &error);
-                    return Ok(());
-                }
-            };
-            let there = Environment::There(environment.clone());
-            let before =
-                HOST.with_borrow_mut(|host| std::mem::replace(&mut host.environment, there));
-            if let Environment::Coming(waiting) = before {
-                for key in waiting {
-                    if let Err(error) = make_page(&app, &key, &environment) {
-                        give_up(&app, &key, &error.message());
-                    }
-                }
-            }
+            let environment = environment.ok_or_else(windows::core::Error::empty);
+            came(&app, result.and(environment));
             Ok(())
         },
     ));
@@ -400,50 +487,54 @@ fn make_environment(app: &AppHandle) -> Result<()> {
     }
 }
 
-/// Names of profiles are names of folders, with few signs allowed.
-fn profile_name(profile: &str) -> String {
-    let plain = |sign: char| {
-        if sign.is_ascii_alphanumeric() || sign == '-' {
-            sign
-        } else {
-            '_'
-        }
-    };
-    format!(
-        "p-{}",
-        profile.chars().take(60).map(plain).collect::<String>()
-    )
-}
-
-fn make_page(app: &AppHandle, key: &Key, environment: &ICoreWebView2Environment) -> Result<()> {
+fn make_page(app: &AppHandle, key: &Key, environment: &ICoreWebView2Environment) {
     // Closed again while WebView2 started.
     let Some((frame, profile, incognito)) = with(key, |page| {
-        (page.frame, profile_name(&page.profile), page.incognito)
+        (page.frame, page.profile.clone(), page.incognito)
     }) else {
-        return Ok(());
+        return;
     };
-    let (made_app, made_key) = (app.clone(), Rc::new(key.clone()));
+    let (app, key) = (app.clone(), Rc::new(key.clone()));
+    make_controller(environment, frame, &profile, incognito, move |controller| {
+        // SAFETY: called on the thread of the windows with a controller that was just made.
+        let made = controller.and_then(|controller| unsafe { welcome(&app, &key, controller) });
+        if let Err(error) = made {
+            let reason = format!("The page could not be made: {}", error.message());
+            give_up(&app, &key, &reason);
+        }
+    });
+}
+
+/// A page in `parent` that keeps its data in `profile`. `made` hears the result, also of a failure.
+fn make_controller(
+    environment: &ICoreWebView2Environment,
+    parent: HWND,
+    profile: &str,
+    incognito: bool,
+    made: impl FnOnce(Result<ICoreWebView2Controller>) + 'static,
+) {
+    let (made, failed) = once(made);
     let ready = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
         move |result, controller| {
-            let made = result.and_then(|()| {
-                let controller = controller.ok_or_else(windows::core::Error::empty)?;
-                // SAFETY: called on the thread of the windows with a controller that was just made.
-                unsafe { welcome(&made_app, &made_key, controller) }
-            });
-            if let Err(error) = made {
-                let reason = format!("The page could not be made: {}", error.message());
-                give_up(&made_app, &made_key, &reason);
-            }
+            let controller = controller.ok_or_else(windows::core::Error::empty);
+            made(result.and(controller));
             Ok(())
         },
     ));
-    // SAFETY: the frame lives until the page is closed, which also happens on this thread.
-    unsafe {
-        let environment = environment.cast::<ICoreWebView2Environment10>()?;
-        let options = environment.CreateCoreWebView2ControllerOptions()?;
-        options.SetIsInPrivateModeEnabled(incognito)?;
-        options.SetProfileName(&HSTRING::from(profile))?;
-        environment.CreateCoreWebView2ControllerWithOptions(frame, &options, &ready)
+    // SAFETY: called on the thread of the windows. The parent lives until its page is closed, which
+    // also happens there.
+    let asked = unsafe {
+        environment
+            .cast::<ICoreWebView2Environment10>()
+            .and_then(|environment| {
+                let options = environment.CreateCoreWebView2ControllerOptions()?;
+                options.SetIsInPrivateModeEnabled(incognito)?;
+                options.SetProfileName(&HSTRING::from(rules::profile_name(profile)))?;
+                environment.CreateCoreWebView2ControllerWithOptions(parent, &options, &ready)
+            })
+    };
+    if let Err(error) = asked {
+        failed(Err(error));
     }
 }
 
