@@ -79,6 +79,7 @@ pub enum Topic {
     Picture(String),
     ProjectIcon(String),
     Pdf(String),
+    Whole(String),
     /// Changes, with the number of the question.
     Changes(u64),
     Commits,
@@ -241,6 +242,7 @@ impl Topic {
             | Topic::Named { .. }
             | Topic::File(_)
             | Topic::Pdf(_)
+            | Topic::Whole(_)
             | Topic::Changes(_)
             | Topic::Commits
             | Topic::Contents(_)
@@ -919,6 +921,7 @@ impl App {
             (Some(Topic::ProjectIcon(key)), outcome) => self.hear_project_icon(key, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
             (Some(Topic::Pdf(path)), outcome) => self.hear_pdf(path, outcome),
+            (Some(Topic::Whole(path)), outcome) => self.hear_whole(path, outcome),
             (Some(Topic::Changes(asked)), outcome) => self.hear_changes(asked, outcome),
             (Some(Topic::Spend { asked, days, periods, again }), outcome) => {
                 self.hear_spend(asked, days, periods, again, outcome);

@@ -18,8 +18,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
-/// Larger files are only shown.
-const MOST: usize = 300_000;
+/// Larger files are only shown: the server reads and writes no more of one.
+const MOST: usize = 1024 * 1024;
+/// So are files with a longer line, which is laid out anew as a whole with each letter.
+const LONGEST: usize = 300_000;
 const LINE: f32 = 20.0;
 
 /// A file as the person changes it, with line feeds only.
@@ -82,7 +84,8 @@ impl Edit {
         let all = contents.matches('\n').count();
         // Line ends of two kinds could not be written back as they were.
         let known = (windows == 0 || windows == all) && contents.matches('\r').count() == windows;
-        (known && contents.len() <= MOST).then(|| {
+        let short = contents.len() <= LONGEST || contents.split('\n').all(|line| line.len() <= LONGEST);
+        (known && short && contents.len() <= MOST).then(|| {
             let text = contents.replace("\r\n", "\n");
             let windows_lines = windows > 0;
             Edit::from_unsaved(&Unsaved { saved: text.clone(), text, windows_lines })
@@ -381,6 +384,52 @@ mod tests {
         assert_eq!((sent["contents"].as_str(), &sent["ifRevisions"]), (Some("two"), &json!([revision("one")])));
         app.finish(id, Ok(Value::Null));
         assert!(!app.edits[&place].is_changed() && !app.waits());
+    }
+
+    /// Draws the file `a.rs` once and gives how long that took.
+    fn draw(app: &mut App, events: Vec<egui::Event>) -> std::time::Duration {
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0));
+        let input = egui::RawInput { screen_rect: Some(area), events, ..Default::default() };
+        let start = std::time::Instant::now();
+        let ctx = app.ctx.clone();
+        ctx.run_ui(input, |ui| {
+            app.edit_view(ui, area, area.right(), "a.rs");
+        })
+        .textures_delta
+        .clear();
+        start.elapsed()
+    }
+
+    #[test]
+    fn a_file_of_a_megabyte_can_be_changed() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        app.open_view(View::File("a.rs".into()));
+        let line = "    let value = call(\"a text\", 42); // and why\n";
+        let text = line.repeat(1024 * 1024 / line.len());
+        app.refresh_edit("a.rs", Some(&text));
+        let place = place_of("/p", "a.rs");
+        app.viewers.goto = Some(("a.rs".into(), 20_000));
+        let first = draw(&mut app, Vec::new());
+        let field = app.ctx.memory(|memory| memory.focused());
+        assert!(field.is_none());
+        let press = |pressed| egui::Event::PointerButton {
+            pos: pos2(500.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![egui::Event::PointerMoved(pos2(500.0, 300.0)), press(true)]);
+        draw(&mut app, vec![press(false)]);
+        let typed: Vec<_> = (0..5).map(|_| draw(&mut app, vec![egui::Event::Text("x".into())])).collect();
+        let still = draw(&mut app, Vec::new());
+        println!("first {first:?}, typed {typed:?}, still {still:?}");
+        assert!(app.edits[&place].text.contains("xxxxx"));
+        app.save_file(&place);
+        let (_, sent) = wire.asked("projects.writeFile");
+        assert_eq!(sent["contents"].as_str().map(str::len), Some(text.len() + 5));
+        assert!(Edit::new(&"a\n".repeat(MOST / 2 + 1)).is_none());
+        assert!(Edit::new(&"a".repeat(LONGEST + 1)).is_none());
     }
 
     #[test]

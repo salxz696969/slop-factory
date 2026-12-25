@@ -23,7 +23,7 @@ fn look(group: Group) -> (Icon, Color32) {
         Group::Done => (icons::CHECK, theme::SUCCESS),
         Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::WARNING),
         Group::Working => (icons::LOADER, theme::INFO),
-        Group::Archive => (icons::ARCHIVE, theme::VIOLET),
+        Group::Archive => (icons::ARCHIVE, theme::GRAY),
     }
 }
 
@@ -145,9 +145,8 @@ impl App {
 
     fn group(&mut self, ui: &mut Ui, group: Group, threads: &[Thread]) {
         let key = format!("{group:?}");
-        // Archive starts closed, so for it the note says that it was opened.
-        let noted = self.stored.collapsed.contains(&key);
-        let closed = noted != (group == Group::Archive);
+        let is_archive = group == Group::Archive;
+        let closed = if is_archive { !self.stored.archive_open } else { self.stored.collapsed.contains(&key) };
         let open = self.open.clone().unwrap_or_default();
         let selected = threads.iter().any(|thread| thread.id == open);
         let short = |place: usize, thread: &Thread| {
@@ -200,7 +199,9 @@ impl App {
                 }
             }
         }
-        if turns && !self.stored.collapsed.remove(&key) {
+        if turns && is_archive {
+            self.stored.archive_open = closed;
+        } else if turns && !self.stored.collapsed.remove(&key) {
             self.stored.collapsed.insert(key);
         }
 
@@ -447,7 +448,7 @@ mod tests {
         };
         // Below the groups with one thread, none and none.
         let archive = pos2(100.0, 46.0 + 42.0 + 6.0 + (HEAD + ROW + 12.0) + 2.0 * (HEAD + 12.0) + 18.0);
-        let closed = |app: &App| !app.stored.collapsed.contains("Archive");
+        let closed = |app: &App| !app.stored.archive_open;
         assert!(closed(&app));
         click(&mut app, archive);
         assert_eq!((app.open.as_deref(), closed(&app)), (Some("a"), false));

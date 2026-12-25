@@ -217,6 +217,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("slop-shadow-{}", crate::time::uuid()));
         let (shared, own) = (folder.join("codex"), folder.join("codex-2"));
         fs::create_dir_all(shared.join("sessions")).unwrap();
+        // Wine says that it made a link and makes none.
+        let link = folder.join("link");
+        if make_link(&shared, &link).is_err() || !is_link(&link) {
+            return fs::remove_dir_all(folder).unwrap();
+        }
         for (name, text) in [
             ("sessions/a.jsonl", "talk"),
             ("auth.json", "first"),

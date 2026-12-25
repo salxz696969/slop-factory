@@ -187,7 +187,10 @@ deleted. The tool above was written after that; it refuses to start when it find
 - "Dismiss notice" counts for its window and for those that are opened from it later, not for the others that are open.
 - Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
   shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
-- Files over 300 KB, and files with two kinds of line ends, are only shown.
+- Files with two kinds of line ends, or with a line over 300 KB, are only shown. So are files over 1 MB, as in the web app, up to
+  64 MB; the web app shows the lines of a file up to 256 MB. A line shows its first 20,000 bytes there.
+- Each letter typed in a file of 1 MB took 80 ms in the cloud, optimized and beside other builds, because the whole file is colored and laid
+  out again. One of 300 KB takes about a third of that.
 - The browser: see "The browser" below for what it lacks.
 
 ## Speed and memory
@@ -458,10 +461,17 @@ at once; terminals of two threads; a link to a line of a file. The tests also ra
 
 The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is of no use on another computer.
 
+## The trial with real threads
+
+`trial/prepare-trial.mjs` makes a copy in which nothing goes on by itself, and `trial/REAL-DATA.md` says what the server does at a
+start, which keys are left out and how to go back. `trial/prepare-trial.check.mjs` shows it with stand-ins. **What the server newly does by
+itself at a start must be added to all three.**
+
 ## Next
 
 - Links to files are words, and the web app shows chips with an icon. It also looks for such a file in other projects.
-- On a real Windows: the sealed sign-in after a restart, files copied in Explorer and pasted, a very long paste into
+- On a real Windows: a second Codex account with a `Shadow home path`, because Wine makes no links (`shadow_home.rs`); the sealed
+  sign-in after a restart, files copied in Explorer and pasted, a very long paste into
   PowerShell, a minimized window while an agent writes much.
 - A comment that is being typed on a changed line is lost with the program.
 - Costs and tokens on the usage page with the history of the real agents, next to the web app.

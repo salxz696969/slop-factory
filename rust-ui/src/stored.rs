@@ -103,6 +103,9 @@ pub struct Stored {
     /// The thread each tab last showed.
     pub open: BTreeMap<String, String>,
     pub collapsed: BTreeSet<String>,
+    /// Archive is closed again at each start.
+    #[serde(skip)]
+    pub archive_open: bool,
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
@@ -305,11 +308,12 @@ mod tests {
         // What could not be written is tried again, and not taken for written.
         std::fs::create_dir(folder.join("window.new")).unwrap();
         stored.collapsed.insert("c".into());
+        stored.archive_open = true;
         assert!(stored.save().is_err());
         std::fs::remove_dir(folder.join("window.new")).unwrap();
         assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
-        assert!(again.collapsed.contains("c"));
+        assert!(again.collapsed.contains("c") && !again.archive_open);
         assert_eq!(again.tabs, ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]

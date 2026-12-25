@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_project_gets_the_letters_and_color_of_the_web_app() {
-        assert_eq!(identity(&named("demo-app")), (theme::VIOLET, "DA".into()));
+        assert_eq!(identity(&named("demo-app")), (theme::rgb(0xa684ff), "DA".into()));
         assert_eq!(identity(&named("notes")), (theme::rgb(0xff6467), "NS".into()));
         assert_eq!(monogram("web2 app"), "W2");
         assert_eq!(monogram("--"), "PR");
