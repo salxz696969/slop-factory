@@ -36,24 +36,46 @@ fn places(area: Rect) -> [(Button, Rect); 3] {
     std::array::from_fn(|number| (ALL[number], place(number)))
 }
 
-/// The signs that Windows 11 draws, 10 points large.
+/// The signs that Windows 11 draws, 10 points large. All lines fill whole pixels, or they look gray beside each other.
 fn sign(painter: &Painter, middle: Pos2, button: Button, is_large: bool, color: Color32) {
-    let line = Stroke::new(1.0, color);
-    let from = middle - vec2(5.0, 5.0);
+    let scale = painter.pixels_per_point();
+    let whole = |points: f32| (points * scale).round() / scale;
+    let thick = scale.floor().max(1.0) / scale;
+    let line = Stroke::new(thick, color);
+    let side = whole(10.0);
+    let from = pos2(whole(middle.x - side / 2.0), whole(middle.y - side / 2.0));
     let at = |x: f32, y: f32| from + vec2(x, y);
+    // The middle of the first and of the last line of pixels.
+    let (first, last) = (thick / 2.0, side - thick / 2.0);
     match button {
-        Button::Minimize => drop(painter.hline(from.x..=from.x + 10.0, middle.y, line)),
+        Button::Minimize => {
+            let top = whole((side - thick) / 2.0);
+            painter.rect_filled(Rect::from_min_max(at(0.0, top), at(side, top + thick)), 0.0, color);
+        }
         Button::Maximize if is_large => {
-            painter.rect_stroke(Rect::from_min_max(at(0.0, 2.0), at(8.0, 10.0)), 1.0, line, StrokeKind::Inside);
-            let behind = vec![at(2.5, 2.0), at(2.5, 0.5), at(9.5, 0.5), at(9.5, 7.5), at(8.0, 7.5)];
+            let step = whole(2.0);
+            painter.rect_stroke(
+                Rect::from_min_max(at(0.0, step), at(side - step, side)),
+                1.0,
+                line,
+                StrokeKind::Inside,
+            );
+            let end = side - step - first;
+            let behind = vec![
+                at(step + first, step),
+                at(step + first, first),
+                at(last, first),
+                at(last, end),
+                at(side - step, end),
+            ];
             painter.add(Shape::line(behind, line));
         }
         Button::Maximize => {
-            painter.rect_stroke(Rect::from_min_size(from, vec2(10.0, 10.0)), 1.5, line, StrokeKind::Inside);
+            painter.rect_stroke(Rect::from_min_size(from, vec2(side, side)), 1.5, line, StrokeKind::Inside);
         }
         Button::Close => {
-            painter.line_segment([at(0.5, 0.5), at(9.5, 9.5)], line);
-            painter.line_segment([at(9.5, 0.5), at(0.5, 9.5)], line);
+            painter.line_segment([at(first, first), at(last, last)], line);
+            painter.line_segment([at(last, first), at(first, last)], line);
         }
     }
 }
