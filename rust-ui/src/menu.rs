@@ -12,8 +12,10 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc;
 
-const ROW: f32 = 32.0;
+const ROW: f32 = 28.0;
 const MOST_ROWS: usize = 9;
+/// How far the list stands in from the sides of the message box.
+const INSET: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -353,14 +355,15 @@ impl App {
         self.run_bar(ui, frame);
         let word = self.menu.word.clone()?;
         let shown = self.menu.choices.len().min(MOST_ROWS);
-        let height = if shown == 0 { 40.0 } else { shown as f32 * ROW + 12.0 };
-        let panel = Rect::from_min_max(frame.left_top() - vec2(0.0, height + 6.0), frame.right_top() - vec2(0.0, 6.0));
+        let height = if shown == 0 { 40.0 } else { shown as f32 * ROW + 16.0 };
+        // It grows out of the box, so it has no lower edge of its own.
+        let panel = Rect::from_min_max(frame.min + vec2(INSET, -height), pos2(frame.right() - INSET, frame.top()));
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("menu"));
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(panel));
-        ui.set_clip_rect(panel.expand(2.0));
+        ui.set_clip_rect(panel);
         let painter = ui.painter().clone();
-        theme::fill(&painter, panel, 14.0, rgb(0x1b1b1e));
-        theme::outline(&painter, panel, 14.0, tint(TEXT, 0.09));
+        theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, rgb(0x282828));
+        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, tint(TEXT, 0.05));
         ui.interact(panel, ui.scope_id().with("menu panel"), Sense::click());
         if shown == 0 {
             let words = match (self.menu.loading, word.kind) {
@@ -369,7 +372,7 @@ impl App {
                 (_, Kind::Skill) => "No skills found. Try / to browse provider commands.",
                 (_, Kind::Command) => "No matching command.",
             };
-            xs(MUTED).at(&painter, panel.min + vec2(18.0, 12.0), words);
+            xs(MUTED).at(&painter, panel.min + vec2(20.0, 14.0), words);
             return None;
         }
         let first = (self.menu.place + 1).saturating_sub(MOST_ROWS);
@@ -377,17 +380,17 @@ impl App {
         for (line, place) in (first..first + shown).enumerate() {
             let Some(choice) = self.menu.choices.get(place) else { break };
             let row = Rect::from_min_size(
-                pos2(panel.left() + 6.0, panel.top() + 6.0 + line as f32 * ROW),
-                vec2(panel.width() - 12.0, ROW),
+                pos2(panel.left() + 8.0, panel.top() + 8.0 + line as f32 * ROW),
+                vec2(panel.width() - 16.0, ROW),
             );
             let response = ui.interact(row, ui.scope_id().with(("choice", place)), Sense::click());
             if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                 self.menu.place = place;
             }
             if place == self.menu.place {
-                theme::fill(&painter, row, 8.0, tint(TEXT, 0.09));
+                theme::fill(&painter, row, 8.0, tint(TEXT, 0.08));
             }
-            let at = row.min + vec2(10.0, 8.0);
+            let at = row.min + vec2(8.0, 6.0);
             match word.kind {
                 Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, MUTED),
                 Kind::Path => crate::file_icons::draw(&painter, at, 16.0, &choice.name),
@@ -395,8 +398,8 @@ impl App {
                 Kind::Command => icons::SQUARE_TERMINAL.at(&painter, at, 16.0, MUTED),
             }
             let name =
-                xs(TEXT).weight(500.0).within(&painter, row.min + vec2(34.0, 8.0), &choice.name, row.width() * 0.45);
-            xs(MUTED).within(&painter, row.min + vec2(42.0 + name, 8.0), &choice.about, row.width() - 54.0 - name);
+                xs(TEXT).weight(500.0).within(&painter, row.min + vec2(32.0, 6.0), &choice.name, row.width() * 0.45);
+            xs(MUTED).within(&painter, row.min + vec2(40.0 + name, 6.0), &choice.about, row.width() - 48.0 - name);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(place);
             }

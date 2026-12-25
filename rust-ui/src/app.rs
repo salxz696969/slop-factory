@@ -43,6 +43,8 @@ const LAST_LOG: Duration = Duration::from_millis(1_000);
 /// A thread that was on the screen this long, in milliseconds, does not end the program by being opened.
 const HARMLESS: i64 = 2_000;
 
+/// This one goes sooner and has a check.
+pub const SAVED: &str = "Idea saved";
 pub const BAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
@@ -1282,7 +1284,11 @@ impl App {
             self.host_asked = self.now;
             self.ask("server.getHostResources", json!({}), Topic::Host);
         }
-        if self.notice.as_ref().is_some_and(|(_, since)| self.now - since > 8_000) {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(words, since)| self.now - since > if words == SAVED { 2_000 } else { 8_000 })
+        {
             self.notice = None;
         }
         // Counters of running threads move each second; the rest can wait for the next look at the computer.
@@ -1314,11 +1320,23 @@ impl App {
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
         let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420.0);
-        let size = text.size() + egui::vec2(32.0, 20.0);
+        let saved = words == SAVED;
+        let sides = if saved { 72.0 } else { 32.0 };
+        let size = text.size() + egui::vec2(sides, 20.0);
         let rect = Rect::from_min_size(pos2(area.right() - size.x - 16.0, area.top() + 8.0), size);
         theme::fill(&painter, rect, 12.0, theme::CONTROL);
         theme::outline(&painter, rect, 12.0, theme::INPUT);
-        painter.galley(rect.min + egui::vec2(16.0, 10.0), text, theme::TEXT);
+        let left = if saved { 36.0 } else { 16.0 };
+        painter.galley(rect.min + egui::vec2(left, 10.0), text, theme::TEXT);
+        if saved {
+            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::SUCCESS);
+            let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
+            above.set_clip_rect(rect);
+            let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
+            if crate::bar::icon_button(&above, cross, "Close", theme::icons::X, 14.0, theme::MUTED).clicked() {
+                self.notice = None;
+            }
+        }
     }
 
     fn sign_in_page(&mut self, ui: &mut Ui) {
@@ -1523,6 +1541,7 @@ impl App {
             let box_top = content.bottom() - self.room;
             if self.open.is_some() {
                 self.timeline(ui, content.with_max_y(box_top));
+                self.run_clicked();
             }
             self.room = self.composer(ui, content);
             if self.open.is_some() {

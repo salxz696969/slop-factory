@@ -193,6 +193,9 @@ fn from_to(start: i64, end: i64, week: bool) -> String {
     let (start, end) = (at(start), at(end));
     let day = if week { start.format("%a ").to_string() } else { String::new() };
     let first = if start.format("%p").to_string() == end.format("%p").to_string() { "%-I:%M" } else { "%-I:%M %p" };
+    if start.format("%H:%M").to_string() == end.format("%H:%M").to_string() {
+        return format!("{day}{}", end.format("%-I:%M %p"));
+    }
     format!("{day}{} – {}", start.format(first), end.format("%-I:%M %p"))
 }
 

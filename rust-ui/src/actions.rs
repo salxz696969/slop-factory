@@ -542,7 +542,8 @@ impl App {
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
             // While a question is open these keys choose its answers.
             let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
-            if !asks && pressed(alt, key) {
+            let missing = view == View::Changes && !self.has_git() && !self.viewers.tabs.contains(&view);
+            if !asks && pressed(alt, key) && !missing {
                 self.toggle_view(view);
             }
         }

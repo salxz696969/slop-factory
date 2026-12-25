@@ -790,15 +790,31 @@ impl App {
         }
     }
 
+    /// What a picture is called, wherever it is from.
+    fn picture_name(&self, key: &str, own: bool) -> String {
+        if own {
+            let file = self.attachments.all.values().flatten().find(|file| file.key == key);
+            return file.map(|file| file.name.clone()).unwrap_or_default();
+        }
+        let files =
+            self.conversation.items.iter().filter_map(|item| item.more.get("attachments")?.as_array()).flatten();
+        let mut named = files.filter(|file| crate::timeline::picture_key(file) == key);
+        let name = named.find_map(|file| file["name"].as_str());
+        name.map_or_else(|| key.rsplit(['/', '\\', '\0']).next().unwrap_or_default().to_owned(), str::to_owned)
+    }
+
     /// One picture over the whole window.
     pub fn enlarged_picture(&mut self, ui: &mut Ui) {
         let Some((key, own)) = self.enlarged.clone() else { return };
         let picture = if own { self.attachments.previews.get(&key) } else { self.pictures.get(&key) };
         let area = ui.ctx().content_rect();
+        let name = self.picture_name(&key, own);
         let modal = egui::Modal::new(egui::Id::unique("enlarged")).frame(egui::Frame::NONE);
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.82)).show(ui.ctx(), |ui| {
             let (rect, response) = ui.allocate_exact_size(area.size() - vec2(48.0, 48.0), Sense::click());
-            crate::viewers::draw_picture(ui, rect, picture);
+            crate::viewers::draw_picture(ui, rect.with_min_y(rect.top() + 40.0), picture);
+            let look = sm(tint(Color32::WHITE, 0.9)).weight(500.0);
+            look.within(ui.painter(), rect.min + vec2(0.0, 6.0), &name, rect.width() - 48.0);
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
             icon_button(ui, close, "Close picture", icons::X, 18.0, TEXT).clicked() || response.clicked()
         });

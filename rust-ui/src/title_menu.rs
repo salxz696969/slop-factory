@@ -72,7 +72,9 @@ impl App {
         let response = ui.interact(place, ui.scope_id().with("title"), Sense::click());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         if response.hovered() || open {
-            theme::fill(ui.painter(), place, 6.0, theme::HOVER);
+            let end = pos2(place.right() - 4.0, at.y + 3.0);
+            theme::fill(ui.painter(), place.with_max_x(end.x + 20.0), 6.0, theme::HOVER);
+            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, MUTED);
         }
         ui.painter().galley(at, words, TEXT);
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));

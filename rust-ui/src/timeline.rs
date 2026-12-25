@@ -25,7 +25,7 @@ const ATTACHED: &str = "attachment:";
 /// More pictures than this are kept only near the screen. One can take 16 MB.
 const MOST_PICTURES: usize = 12;
 
-fn picture_key(file: &Value) -> String {
+pub fn picture_key(file: &Value) -> String {
     format!("{ATTACHED}{}", file["id"].as_str().unwrap_or_default())
 }
 
@@ -498,7 +498,7 @@ fn describe(item: &Item, root: &str) -> (Icon, String) {
         "system_notice" => (icons::CIRCLE_ALERT, first_line(item.field("message"))),
         "notification" => (icons::FACTORY, item.field("summary").to_owned()),
         "proposed_plan" => (icons::CHECK, "Proposed plan".into()),
-        "fork" => (icons::GIT_FORK, "Thread forked".into()),
+        "fork" => (icons::GIT_FORK, "Forked from conversation".into()),
         "thread_created" => (icons::ZAP, "Thread created".into()),
         kind => (icons::ZAP, if title.is_empty() { kind.replace('_', " ") } else { title }),
     }
@@ -931,6 +931,7 @@ impl App {
             document.update(ui.painter(), text, width);
             (*version, *wide) = (entry.version, width);
         }
+        document.runs = entry.kind == "assistant_message" && !entry.streaming && !self.is_side;
         document.height
     }
 

@@ -21,6 +21,8 @@ pub struct Branches {
     /// The folder the list belongs to.
     folder: String,
     all: Vec<Branch>,
+    /// The server looked, and the folder does not belong to Git.
+    no_git: bool,
     asked: Option<std::time::Instant>,
     search: String,
     /// The one that Enter takes.
@@ -99,6 +101,11 @@ impl App {
         &self.branches.all
     }
 
+    /// Whether the open folder has changes to show. As long as nobody knows, it does.
+    pub fn has_git(&self) -> bool {
+        !(self.branches.no_git && self.branches.folder == self.view_folder())
+    }
+
     pub fn look_for_branches(&mut self) {
         let folder = self.branches.folder.clone();
         self.branches.asked = Some(std::time::Instant::now());
@@ -111,6 +118,7 @@ impl App {
         }
         // A folder without Git has no branches, which is no mistake.
         let answer = outcome.unwrap_or_default();
+        self.branches.no_git = answer["isRepo"] == false;
         let refs = answer["refs"].as_array().into_iter().flatten();
         self.branches.all = refs
             .filter_map(|one| {
@@ -143,7 +151,7 @@ impl App {
         let edit = edit.id(id);
         let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
         if self.branches.search.is_empty() {
-            sm(MUTED).at(ui.painter(), field.min, "Search branches");
+            sm(MUTED).at(ui.painter(), field.min, "Search refs...");
         }
         if edit.changed() {
             (self.branches.marked, moved) = (0, true);
@@ -155,7 +163,7 @@ impl App {
         let mut clicked = None;
         if shown.is_empty() {
             let (line, _) = ui.allocate_exact_size(vec2(260.0, 30.0), Sense::hover());
-            sm(MUTED).at(ui.painter(), line.min + vec2(8.0, 5.0), "No branches");
+            sm(MUTED).at(ui.painter(), line.min + vec2(8.0, 5.0), "No refs found.");
         }
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             for (place, branch) in shown.iter().enumerate() {
@@ -169,7 +177,12 @@ impl App {
                 }
                 let icon = if chosen == Some(branch.name.as_str()) { icons::CHECK } else { icons::GIT_BRANCH };
                 if ui.is_rect_visible(row) {
-                    menu_words(ui, row, Some(icon), &branch.name, marked);
+                    let word = if branch.current { "current" } else { "" };
+                    let word = xs(MUTED).lay(ui.painter(), word, 60.0);
+                    let place = row.with_max_x(row.right() - word.size().x);
+                    menu_words(ui, row, None, "", marked);
+                    menu_words(ui, place, Some(icon), &branch.name, false);
+                    ui.painter().galley(pos2(place.right() - 8.0, row.top() + 7.0), word, MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (marked && enter) {
                     clicked = Some(branch.name.clone());
@@ -192,6 +205,9 @@ impl App {
         if has_branches && self.branches.asked.is_none_or(|asked| asked.elapsed().as_secs() >= 10) {
             self.look_for_branches();
         }
+        if !self.has_git() {
+            return;
+        }
         let chosen = self.composer.worktrees.get(&key).cloned();
         let beside = self.composer.folders.contains_key(&key);
         let name = match (beside, chosen.is_some()) {
@@ -204,8 +220,9 @@ impl App {
             return;
         }
         self.open_menu(&response, "workspace");
-        egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
+        egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_START).show(|ui| {
             ui.set_width(210.0);
+            crate::bar::menu_label(ui, "Workspace");
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
             if beside {
                 let worktree = menu_item(ui, icon(true), "Current worktree");

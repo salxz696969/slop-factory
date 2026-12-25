@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 /// Longer texts are shown as they are, because they are laid out again with each letter.
 const MOST: usize = 30_000;
+/// The room for the icon of a chip.
+const ICON: f32 = 17.0;
 
 /// A block of code between its two fences, in bytes. Without an end it goes on to the end of the text.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,6 +216,8 @@ fn pieces(words: &str, start: usize, chips: &[Chip], caret: Option<usize>) -> Ve
 /// What is drawn behind or beside the text.
 #[derive(Clone)]
 enum Extra {
+    /// The icon before the words of a chip.
+    Chip(Chip),
     Code {
         fence: Fence,
         named: bool,
@@ -243,6 +247,8 @@ struct Pen<'a> {
     text: &'a str,
     job: LayoutJob,
     chips: Vec<Chip>,
+    /// The chips with their icon, in the order of the text.
+    icons: Vec<Chip>,
 }
 
 impl Pen<'_> {
@@ -272,11 +278,16 @@ impl Pen<'_> {
             (chip.label.clone(), shown),
             (chip.label.end..chip.all.end, hidden(base.line)),
         ];
-        for (part, format) in parts {
+        for (place, (part, format)) in parts.into_iter().enumerate() {
+            // The icon stands before the words.
+            let before = if place == 1 && part.start >= range.start { ICON } else { 0.0 };
             let part = part.start.max(range.start)..part.end.min(range.end);
             if part.start < part.end {
-                self.add(part, 0.0, format);
+                self.add(part, before, format);
             }
+        }
+        if range.contains(&chip.label.start) {
+            self.icons.push(chip.clone());
         }
     }
 
@@ -372,7 +383,7 @@ impl Pen<'_> {
 }
 
 fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>) -> Laid {
-    let mut pen = Pen { text, job: LayoutJob::default(), chips: chips::chips(text) };
+    let mut pen = Pen { text, job: LayoutJob::default(), chips: chips::chips(text), icons: Vec::new() };
     let mut extras = Vec::new();
     if is_plain(text) {
         pen.job.append(text, 0.0, body(TEXT).format());
@@ -401,6 +412,7 @@ fn lay(ui: &Ui, text: &str, width: f32, caret: Option<usize>) -> Laid {
             }
         }
     }
+    extras.extend(pen.icons.into_iter().map(Extra::Chip));
     let mut job = pen.job;
     job.wrap.max_width = width;
     let galley = ui.painter().layout_job(job);
@@ -446,6 +458,12 @@ impl Laid {
         let mut shapes = Vec::new();
         for extra in &self.extras {
             match extra {
+                Extra::Chip(chip) => {
+                    let words = row(chip.label.start);
+                    let place = Rect::from_min_max(pos2(words.left() - ICON, words.top()), words.left_bottom());
+                    let place = place.shrink2(vec2(0.0, 2.0)).expand2(vec2(3.0, 0.0));
+                    shapes.push(Shape::rect_filled(place, 3.0, tint(theme::PRIMARY, 0.3)));
+                }
                 Extra::Quote(line) => {
                     let (first, last) = (row(line.start), row(line.end));
                     let bar = Rect::from_min_max(pos2(at.x, first.top()), pos2(at.x + 2.0, last.bottom()));
@@ -490,6 +508,16 @@ impl Laid {
     /// The icons of the languages, which can only be drawn over the boxes.
     pub fn icons(&self, ui: &Ui, at: egui::Pos2) {
         for extra in &self.extras {
+            if let Extra::Chip(chip) = extra {
+                let cursor = CCursor::new(letters_of(&self.text, chip.label.start));
+                let words = self.galley.pos_from_cursor(cursor).translate(at.to_vec2());
+                let place = pos2(words.left() - ICON, words.center().y - 7.0);
+                let target = &self.text[chip.label.end + 2..chip.all.end - 1];
+                match crate::markdown::named(target) {
+                    Some((icon, color)) => icon.at(ui.painter(), place, 14.0, color),
+                    None => file_icons::draw(ui.painter(), place, 14.0, &self.text[chip.label.clone()]),
+                }
+            }
             if let Extra::Code { fence, named: true } = extra {
                 let cursor = CCursor::new(letters_of(&self.text, fence.open.start));
                 let top = at.y + self.galley.pos_from_cursor(cursor).top();

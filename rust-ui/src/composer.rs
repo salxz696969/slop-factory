@@ -1717,7 +1717,7 @@ impl App {
             let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
             let size = vec2(words.size().x + 26.0, 38.0);
             let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
-            theme::outline(&painter, bubble, 16.0, tint(MUTED, 0.4));
+            theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
             painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
             let line = top + 42.0;
             let thread = self.open.clone();
@@ -1732,15 +1732,25 @@ impl App {
             {
                 self.edit_waiting(run);
             }
-            let send = Rect::from_min_size(pos2(right - 56.0 - 88.86, line), vec2(88.86, 24.0));
+            let wide = if place == 0 { 88.86 + 50.0 } else { 88.86 };
+            let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
             let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
             if response.hovered() {
                 theme::fill(&painter, send, 8.0, theme::HOVER);
             }
             icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
             xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
+            if place == 0 {
+                let end = crate::palette::key_cap(ui, send.min + vec2(80.0, 2.0), "Ctrl", MUTED);
+                crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
+            }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.send_waiting(run);
+            }
+            // Alone it has no place to go to, and else the arrows come with the mouse.
+            let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + 70.0));
+            if queued.len() < 2 || !ui.rect_contains_pointer(row) {
+                continue;
             }
             for (up, icon, x) in
                 [(false, icons::CHEVRON_DOWN, send.left() - 26.0), (true, icons::CHEVRON_UP, send.left() - 50.0)]

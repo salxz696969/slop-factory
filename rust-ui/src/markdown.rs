@@ -53,6 +53,16 @@ enum Part {
         at: Vec2,
         text: String,
     },
+    /// Runs this command in a terminal.
+    Run {
+        at: Vec2,
+        command: String,
+    },
+}
+
+/// Where a command waits that was clicked, until the window takes it.
+pub fn clicked_command() -> egui::Id {
+    egui::Id::unique("command to run")
 }
 
 struct Block {
@@ -71,6 +81,8 @@ pub struct Document {
     /// Tags of HTML are shown as they were typed, as in a message of the person. In other texts only
     /// the words between them are shown.
     pub keep_tags: bool,
+    /// Commands for a shell have a button that runs them.
+    pub runs: bool,
     /// How large the pictures are that are here, by their address. The others are shown as links.
     sizes: HashMap<String, Vec2>,
 }
@@ -159,6 +171,9 @@ impl Document {
                 top += if block.heading { 20.0 } else { GAP };
             }
             for (number, part) in block.parts.iter().enumerate() {
+                if matches!(part, Part::Run { .. }) && !self.runs {
+                    continue;
+                }
                 show_part(ui, part, pos2(at.x, top), id.with((place, number)));
             }
             top += block.height;
@@ -184,6 +199,13 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         // Whoever has the picture draws it.
         Part::Picture { .. } => {}
         Part::File { at, name } => file_icons::draw(ui.painter(), corner + *at, 14.0, name),
+        Part::Run { at, command } => {
+            let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
+            let run = crate::bar::icon_button(ui, rect, "Run in terminal", icons::PLAY, 12.0, MUTED);
+            if run.on_hover_text("Run in terminal").clicked() {
+                ui.data_mut(|data| data.insert_temp(clicked_command(), command.clone()));
+            }
+        }
         Part::Copy { at, text } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let response = ui.interact(rect, id, egui::Sense::click());
@@ -351,7 +373,7 @@ struct Inline {
 }
 
 /// The sign and the color of something a message names by its link in this app.
-fn named(address: &str) -> Option<(Icon, Color32)> {
+pub fn named(address: &str) -> Option<(Icon, Color32)> {
     match address.strip_prefix("t3-context://v1/")?.split('/').next()? {
         "thread" => Some((icons::MESSAGES_SQUARE, rgb(0x52dfd7))),
         "review-comment" => Some((icons::MESSAGE_CIRCLE, rgb(0xcdc4ff))),
@@ -769,6 +791,9 @@ impl<'a> Builder<'a> {
         }
         self.parts.push(Part::Text { at: vec2(left + 15.39, self.top + 43.36), galley, links: Vec::new() });
         self.parts.push(Part::Copy { at: vec2(left + width - 31.0, self.top + 7.0), text: code.to_owned() });
+        if let Some(command) = command_of(name, code) {
+            self.parts.push(Part::Run { at: vec2(left + width - 57.0, self.top + 7.0), command: command.to_owned() });
+        }
         self.top += height;
     }
 
@@ -881,6 +906,20 @@ impl<'a> Builder<'a> {
         self.parts.push(Part::Copy { at: vec2(self.width - 20.0, self.top + 2.5), text: copied.join("\n") });
         self.top += 26.5;
     }
+}
+
+/// The one line of a block that can be run as it is seen, and nothing that only looks like it.
+fn command_of<'a>(language: &str, code: &'a str) -> Option<&'a str> {
+    let shells = ["sh", "bash", "zsh", "fish", "shell", "powershell", "pwsh"];
+    let command = code.strip_suffix('\n').filter(|_| shells.contains(&language))?;
+    let unseen = |letter: char| {
+        letter.is_control()
+            || matches!(letter, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+            || matches!(letter, '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+            || matches!(letter, '\u{600}'..='\u{605}' | '\u{6dd}' | '\u{70f}' | '\u{890}' | '\u{891}' | '\u{8e2}')
+    };
+    let command = command.trim();
+    (!command.is_empty() && !command.ends_with('\\') && !code[..code.len() - 1].contains(unseen)).then_some(command)
 }
 
 fn longest_word(galley: &Galley) -> f32 {
@@ -1028,6 +1067,23 @@ pub mod tests {
             words("**https://a.dev/a_b&c=1.** `www.a.b` [www.x.y](https://b.dev)"),
             ["https://a.dev/a_b&c=1", "https://b.dev"]
         );
+    }
+
+    #[test]
+    fn only_a_command_that_is_seen_as_a_whole_can_be_run() {
+        assert_eq!(command_of("sh", "npm test\n"), Some("npm test"));
+        for (language, code) in [
+            ("rust", "npm test\n"),
+            ("sh", "npm test"),
+            ("sh", "npm test\nrm -rf x\n"),
+            ("sh", "npm test \\\n"),
+            ("bash", "echo \u{202e}a\n"),
+            ("bash", "echo a\u{200b}b\n"),
+            ("bash", "echo\rrm\n"),
+            ("sh", " \n"),
+        ] {
+            assert_eq!(command_of(language, code), None, "{code:?}");
+        }
     }
 
     #[test]

@@ -279,6 +279,7 @@ impl App {
                 Some(view) => self.open_view(view),
                 None => return false,
             },
+            "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
             "preview.toggle" => self.toggle_view(View::Browser),
             preview if preview.starts_with("preview.") => return self.page_command(preview),

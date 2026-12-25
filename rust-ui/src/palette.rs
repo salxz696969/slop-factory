@@ -754,7 +754,7 @@ impl App {
                 self.composer.focus = true;
             }
         }
-        self.say("Idea saved");
+        self.say(crate::app::SAVED);
     }
 }
 

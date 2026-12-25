@@ -260,6 +260,7 @@ pub mod icons {
         MESSAGE_SQUARE '\u{e117}'
         MAXIMIZE_2 '\u{e113}'
         CHEVRONS_UP_DOWN '\u{e211}'
+        PLAY '\u{e13c}'
         CHEVRONS_DOWN_UP '\u{e228}'
         FILES '\u{e0cf}'
         LINK '\u{e102}'
@@ -393,6 +394,26 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
 /// A border inside the edge, as in CSS.
 pub fn outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0, color), egui::StrokeKind::Inside);
+}
+
+/// The same with a line in short pieces, for what is not sent yet.
+pub fn dashed(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    let rect = rect.shrink(0.5);
+    let mut points = Vec::new();
+    let corners = [
+        (rect.right_top() + egui::vec2(-radius, radius), -0.25),
+        (rect.right_bottom() + egui::vec2(-radius, -radius), 0.0),
+        (rect.left_bottom() + egui::vec2(radius, -radius), 0.25),
+        (rect.left_top() + egui::vec2(radius, radius), 0.5),
+    ];
+    for (middle, from) in corners {
+        points.extend((0..=8).map(|step| {
+            let angle = (from + step as f32 / 32.0) * std::f32::consts::TAU;
+            middle + radius * egui::Vec2::angled(angle)
+        }));
+    }
+    points.extend(points.first().copied());
+    painter.extend(egui::Shape::dashed_line(&points, egui::Stroke::new(1.0, color), 3.0, 3.0));
 }
 
 /// The part of a line across, one pixel high.

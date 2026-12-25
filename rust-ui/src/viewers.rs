@@ -271,6 +271,7 @@ impl App {
         self.forget_file_pictures();
         self.viewers.folder = folder;
         self.refresh_views();
+        self.branches();
     }
 
     /// Opens a view, or closes it when it is the one on screen.
@@ -648,6 +649,9 @@ impl App {
                 (View::Changes, icons::FILE_DIFF, "Diff"),
                 (View::Browser, icons::GLOBE, "Browser"),
             ] {
+                if view == View::Changes && !self.has_git() {
+                    continue;
+                }
                 if crate::bar::menu_item(ui, Some(icon), name).clicked() {
                     self.open_view(view);
                 }
@@ -890,8 +894,17 @@ impl App {
                 if ui.is_rect_visible(head) {
                     let response = ui.interact(head, ui.scope_id().with(("change", &file.path)), Sense::click());
                     change_head(ui, head, file, open, response.hovered());
+                    let near = response.hovered() || ui.rect_contains_pointer(head);
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         toggled = Some(file.path.clone());
+                    }
+                    if near {
+                        let name = format!("Copy path of {}", file.path);
+                        let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
+                        let copy = icon_button(ui, place, &name, icons::COPY, 12.0, MUTED);
+                        if copy.on_hover_text("Copy path").clicked() {
+                            ui.copy_text(file.path.clone());
+                        }
                     }
                 }
                 y += 32.0;

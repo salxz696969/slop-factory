@@ -28,7 +28,7 @@ impl App {
     fn is_missing(&self, what: Opens) -> Option<&'static str> {
         match what {
             Opens::Files if self.view_folder().is_empty() => Some("Available when a project is open."),
-            Opens::Diff if self.view_folder().is_empty() => Some("Available for Git repositories."),
+            Opens::Diff if self.view_folder().is_empty() || !self.has_git() => Some("Available for Git repositories."),
             Opens::Side if self.open.is_none() => Some("Available after the first message."),
             _ => None,
         }

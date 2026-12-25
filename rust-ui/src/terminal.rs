@@ -257,6 +257,8 @@ pub struct Terminals {
     /// The active terminal had the keyboard in the last picture.
     pub has_keyboard: bool,
     pub wish: Option<Wish>,
+    /// What a new terminal runs as soon as its shell is there.
+    command: Option<(String, String)>,
 }
 
 /// The name in the list: what the server calls it, or its number.
@@ -285,6 +287,7 @@ impl Default for Terminals {
             focus: false,
             has_keyboard: false,
             wish: None,
+            command: None,
         }
     }
 }
@@ -421,7 +424,10 @@ impl App {
             Ok(_) if !self.has_terminal(&owner, &id) || self.follows(&owner, &id) => {}
             Ok(_) => {
                 let attach = json!({ "threadId": owner, "terminalId": id, "maxHistoryBytes": 524_288 });
-                self.ask("terminal.attach", attach, Topic::Terminal(owner, id));
+                self.ask("terminal.attach", attach, Topic::Terminal(owner.clone(), id.clone()));
+                if let Some((_, command)) = self.terminals.command.take_if(|(wanted, _)| *wanted == id) {
+                    self.write_terminal(&owner, &id, &format!("{command}\r"));
+                }
             }
             Err(problem) => {
                 let shown = self.terminals.owner == owner;
@@ -506,6 +512,20 @@ impl App {
             let left = self.stored.terminals.get(owner).and_then(|groups| panes::beside(groups, id));
             self.close_terminal(owner, id, left);
         }
+    }
+
+    /// Runs a command of a reply that the person clicked, in a new terminal, so that it does not end up in
+    /// a program that waits for something else.
+    pub fn run_clicked(&mut self) {
+        let command = self.ctx.data_mut(|data| data.remove_temp::<String>(crate::markdown::clicked_command()));
+        let Some((command, owner)) = command.zip(self.terminal_owner()) else { return };
+        if self.terminals.list.is_empty() && self.known_terminals.iter().any(|(thread, _)| *thread == owner) {
+            self.reopen_terminals();
+        }
+        self.terminals.owner.clone_from(&owner);
+        (self.terminals.shown, self.area) = (true, Area::Terminal);
+        self.add_terminal(&owner);
+        self.terminals.command = Some((self.terminals.active.clone(), command));
     }
 
     pub fn toggle_terminals(&mut self) {
