@@ -83,7 +83,11 @@ pub enum Topic {
     SwitchedBranch(String),
     /// The folders inside a path, for a new project.
     Folders(String),
-    NewProject(String),
+    /// A project that is being added, and the page the person was on.
+    NewProject {
+        id: String,
+        page: String,
+    },
     /// Costs and tokens: the number of the question, its days and their names, and whether to ask again.
     Spend {
         asked: u64,
@@ -844,7 +848,13 @@ impl App {
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
-            (Some(Topic::NewProject(id)), outcome) => match outcome {
+            (Some(Topic::NewProject { id, page }), outcome) => match outcome {
+                // The person went on somewhere else, so it only gets its tab.
+                Ok(_) if self.draft_key() != page => {
+                    if !self.stored.tabs.contains(&id) {
+                        self.stored.tabs.push(id);
+                    }
+                }
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
@@ -1699,6 +1709,18 @@ pub mod tests {
         app.show_thread("b");
         app.finish(id, Ok(json!({ "threadId": "a" })));
         assert_eq!(app.open.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_new_project_does_not_take_the_person_away() {
+        let (mut app, _wire) = window();
+        let topic = || Topic::NewProject { id: "q".into(), page: "a".into() };
+        app.show_thread("b");
+        app.conclude(topic(), Ok(Value::Null));
+        assert_eq!(app.open.as_deref(), Some("b"));
+        app.show_thread("a");
+        app.conclude(topic(), Ok(Value::Null));
+        assert_eq!(app.stored.active.as_deref(), Some("q"));
     }
 
     #[test]

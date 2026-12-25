@@ -179,4 +179,5 @@ No files were changed, and no servers or subagents were started.
 - **Going on after a reached limit** did not wait for a change of the access that was on its way. It waits now, as a message does.
 - **Words typed while a new thread starts** stayed on the page for new threads when the thread came to the screen. They go along with it, as in the web app.
 - **The words of an earlier message that come back** took the keyboard to the message box, also when another thread was on the screen by then. Now only in their own thread.
-- **Left as they are, the same in the web app:** a new project comes to the screen when the server has it, and a new thread does not wait for a change of the branch.
+- **A new project** came to the screen when the server had it, also when the person was somewhere else by then. Now it only gets its tab, as the web app checks it too.
+- **Left as it is:** a new thread does not wait for a change of the branch that was asked for just before. The message box of the web app was not seen to wait for it either.

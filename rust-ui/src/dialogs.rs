@@ -268,7 +268,8 @@ impl App {
             "title": folder.rsplit(['/', '\\']).next().unwrap_or(folder), "workspaceRoot": folder,
             "createdAt": crate::clock::iso_now(),
         });
-        self.ask("projects.mutate", payload, Topic::NewProject(id));
+        let page = self.draft_key();
+        self.ask("projects.mutate", payload, Topic::NewProject { id, page });
     }
 
     pub fn remove_project(&mut self, id: &str) {
