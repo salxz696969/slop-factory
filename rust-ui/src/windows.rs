@@ -8,6 +8,7 @@ use crate::stored::Stored;
 use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 struct Extra {
     id: ViewportId,
@@ -111,16 +112,29 @@ impl Windows {
 }
 
 impl eframe::App for Windows {
-    /// Agents go on using their pages while the window is minimized and nothing is drawn.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+        let is_away = |id| ctx.input_for(id, |input| input.viewport().minimized == Some(true));
+        self.main.listen_hidden();
+        // Agents go on using their pages while a window is minimized and nothing is drawn.
+        if is_away(ViewportId::ROOT) {
             self.main.serve_agents(ctx);
+        }
+        for extra in &self.extras {
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            app.listen_hidden();
+            if is_away(extra.id) {
+                app.serve_agents(ctx);
+            }
         }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
+        }
+        let end = Instant::now() + Duration::from_millis(500);
+        for extra in &self.extras {
+            extra.app.lock().unwrap_or_else(PoisonError::into_inner).end_log(end);
         }
         // After the last answers, so that it holds what did not arrive.
         self.note();

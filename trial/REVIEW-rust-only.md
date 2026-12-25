@@ -1,6 +1,6 @@
-Findings 1 to 17, 21 to 34 are done on cloud/rust-full since `cb959637`, also 13 to 17, 29 and 32 to 34, which were
-announced for cloud/rust-full-rest: nothing more to do there for these. Findings 18, 19 and 20 are taken from
-cloud/rust-full-rest next, so please leave its commit `f29bf664` as it is.
+**All 34 findings are fixed or were fixed already on 25 December 2026.** Two sessions did it side by side, on
+`cloud/rust-full` and `cloud/rust-full-rest`, and all of it is on `cloud/rust-full`. Every finding was compared with the
+source first, and all of them were right. **State** under each says what came out, and what was seen beyond a test.
 
 # Rust-only app review
 
@@ -17,6 +17,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Selecting Supervised updates the Rust UI immediately. If the server rejects that change or disconnects, the local selection remains. A subsequent message can run with full access. The original waits for the mode change to succeed before proceeding.
 - **Confidence:** High.
 - **Fix:** Confirm the selected access mode with the server before dispatching a message.
+- **State:** Fixed in `f7a2907f`. A message waits until the server has the other access. If that is refused, the old access is on the screen again and the message stays in the box. Seen in the window: Supervised, then a message at once, and the agent asked.
 
 **2. High — Terminal output can appear under the wrong thread.**
 
@@ -25,6 +26,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Switch threads while a terminal is opening. Its delayed response creates a subscription for the previous thread. Incoming output is matched using only the terminal ID, which can be `term-1` in both threads. The user could read output from one project while executing commands in another.
 - **Confidence:** High.
 - **Fix:** Match subscriptions and output against both thread and terminal IDs. Cancel pending attachments when leaving a thread.
+- **State:** Fixed in `cb959637`. Terminals know their thread, an answer or output for another one is dropped, and one shell is never followed twice.
 
 **3. High — Pasting files outside the composer can upload them unexpectedly.**
 
@@ -33,6 +35,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - On Windows, the application checks the clipboard whenever V is released shortly after Ctrl. Pasting a file while using the terminal or another input can attach and immediately upload it to the current chat.
 - **Confidence:** High.
 - **Fix:** Apply the original composer's focus and paste-destination checks before reading or uploading clipboard files.
+- **State:** Fixed in `f7a2907f`. Files and pictures are pasted only when the message box has the keyboard, or nothing has it and nothing lies over the box. Files copied in Explorer were not tried on a real Windows.
 
 **4. Medium — Session credentials are stored in plaintext.**
 
@@ -41,6 +44,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - `window.json` contains reusable session cookies. On Windows, the file inherits directory permissions. Anyone with access to that file can obtain the authenticated session.
 - **Confidence:** High. Exposure depends on directory permissions.
 - **Fix:** Store session credentials using Windows DPAPI or Credential Manager.
+- **State:** Fixed in `cb959637` with DPAPI, for the user of the computer. A file from before is sealed when it is written the next time. Tried in Wine, not on a real Windows. On Linux the file is only readable for its user, as before.
 
 **5. Medium — A Windows junction bypasses the `.t3` state-folder restriction.**
 
@@ -49,6 +53,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - A junction pointing into the normal application's data directory passes the UI's component-name check. The Rust UI can then write its state inside the protected directory.
 - **Confidence:** High.
 - **Fix:** Reuse the server's canonical-path validation for the window state directory.
+- **State:** Fixed in `cb959637`: the window asks the server's own check, which knows the real folder behind a link.
 
 ## 2. Lost or damaged data
 
@@ -59,6 +64,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Send a message, start typing another, then lose the connection before the first message succeeds. `or_insert(text)` discards the failed message because the newer draft already occupies its slot.
 - **Confidence:** High.
 - **Fix:** Retain failed messages separately with a copy or retry action.
+- **State:** Fixed in `f7a2907f`. The web app keeps the failed message in a notice with a button to copy it; here it comes back into the box, below the newer words, which is what the web app does for side chats.
 
 **7. High — Editing a queued message can affect an unrelated conversation.**
 
@@ -67,6 +73,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Edit a queued message in thread A, switch to thread B and send a message. The application attempts to edit A's queued run using B's thread ID, having already removed B's draft.
 - **Confidence:** High.
 - **Fix:** Store editing state per thread and retain the draft until the edit succeeds.
+- **State:** Fixed in `f7a2907f`. Each thread has its own change of a waiting message, with a strip that says so and a cross to leave it. What was in the box before was lost too, and comes back now.
 
 **8. Medium — Answers to agent questions can cross between threads.**
 
@@ -75,6 +82,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Answer the first question of a multi-question request, then switch to another thread with pending questions. Both requests share the same selected answers and question position. If their question IDs coincide, an answer can be reused incorrectly.
 - **Confidence:** High for shared state. Incorrect submission depends on the question IDs.
 - **Fix:** Key answers and question position by thread and request ID.
+- **State:** Fixed in `f7a2907f`. What was picked belongs to a thread and a request, and stays until the agent has it.
 
 **9. Medium — Failed state-file writes are treated as successful.**
 
@@ -82,6 +90,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - If writing fails because the disk is full or the file is locked, `self.written` still receives the new contents. Further saves skip the same data, and closing the application can lose the draft.
 - **Confidence:** High.
 - **Fix:** Update `self.written` only after successful replacement.
+- **State:** Fixed in `f7a2907f`. It is tried again each second and the person is told once. A file that cannot be read is put aside instead of written over.
 
 **10. Medium — Unsent screenshots disappear after restart.**
 
@@ -90,6 +99,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Paste a screenshot into a draft and close the application. The text returns on restart, but the screenshot and its attachment state existed only in memory.
 - **Confidence:** High.
 - **Fix:** Persist draft attachment references and restore them with the draft.
+- **State:** Fixed in `f7a2907f`. Pasted pictures lie in the folder `attached` beside the state of the window until their message is sent, other files are remembered by their path. Seen after the program was ended by force.
 
 ## 3. User-visible behaviour
 
@@ -100,6 +110,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Open `README.md` in project A and switch to project B while the request is running. The response is inserted into the active viewer using only the relative path. Project B can display project A's file. Diff request counters can also coincide between threads.
 - **Confidence:** High.
 - **Fix:** Associate every viewer request with its originating thread and workspace.
+- **State:** Fixed in `f7a2907f`. Every request knows the thread, project and folder it was asked in, and an answer about files or changes counts only while that place is on the screen.
 
 **12. Medium — Full-access threads cannot be changed to Supervised through the composer.**
 
@@ -108,6 +119,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - The Rust composer hides its access selector when the current mode is full access. Its model picker has no replacement permission selector. The original exposes permissions in the model picker.
 - **Confidence:** High.
 - **Fix:** Include the permission selector in the model picker.
+- **State:** The review calls it addressed, but it did not work: a click on the access closed the list of models, because only one popup can be open. Fixed in `cb959637`: the choice is a part of that list now, and Ctrl+Shift+A opens it.
 
 **13. Medium — Large terminal pastes are rejected.**
 
@@ -116,6 +128,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - The client sends the entire paste in one RPC. Pasting more than 65,536 UTF-16 units exceeds the original server's limit in `packages/contracts/src/terminal.ts:288`.
 - **Confidence:** High.
 - **Fix:** Split and order terminal writes using the existing protocol's paste framing.
+- **State:** Fixed as the web app does it: parts of 65,536 units with the marks of the protocol, one after another, later typing behind them, and Ctrl+C or Ctrl+D ends the paste.
 
 **14. Medium — Image and PDF previews retain obsolete file contents.**
 
@@ -124,6 +137,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Open a PNG or PDF, then ask an agent to modify it. The refresh code skips images and PDFs that are already cached, leaving the old version displayed.
 - **Confidence:** High.
 - **Fix:** Invalidate those cached previews when refreshing workspace files.
+- **State:** Fixed since `f7a2907f`: pictures and PDF files are read again after each turn, and the old one stays until the new one is there.
 
 **15. Medium — Chat file links cannot open their referenced files.**
 
@@ -132,6 +146,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Clicking a reply's link to `src/main.rs` does nothing. The original opens the file viewer and can navigate to the referenced line.
 - **Confidence:** High.
 - **Fix:** Resolve workspace file links and open the internal viewer following an explicit click.
+- **State:** Fixed in `rust-ui/src/links.rs`: links to files and clear paths in code, such as `src/main.rs:12`, open beside the chat at their line after a click. A path without its first folders is looked for in the project. Still different: the web app shows them as chips with an icon, and looks in other projects too.
 
 **16. Medium — One failed history request prevents further loading.**
 
@@ -140,6 +155,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - A temporary connection failure while scrolling into older messages sets `no_older` permanently for the current conversation. Scrolling again cannot retry.
 - **Confidence:** High.
 - **Fix:** Allow history requests to retry after reconnecting or following a user action.
+- **State:** Fixed. Scrolling up again, going to a message or a new connection asks for the older messages again. It does not repeat by itself.
 
 ## 4. Memory, handles and responsiveness
 
@@ -149,6 +165,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Close file tabs and their decoded contents remain cached. Switch through threads containing open PDFs and each retained viewer can keep its parsed document, textures and worker thread alive, including after its thread is deleted.
 - **Confidence:** High.
 - **Fix:** Release closed viewer contents and keep only lightweight tab descriptions for inactive threads.
+- **State:** Fixed. Threads that are not on the screen keep only their tabs since `f7a2907f`, and a file whose tab was closed while it loaded is not kept any more.
 
 **18. High — Incoming terminal and conversation data can accumulate without a bound.**
 
@@ -156,6 +173,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - A terminal producing continuous output can enqueue data faster than the window processes it. The client acknowledges chunks immediately after putting them into an unbounded channel.
 - **Confidence:** High for the unbounded queue. Actual memory growth depends on output rate.
 - **Fix:** Bound the event queue and acknowledge output after consumption.
+- **State:** Fixed, and worse than written: a minimized window is not drawn, so nothing at all was taken from the queue until it came back. Hidden windows listen now, a chunk is confirmed after it was used, and a flood of output is taken in parts of 12 ms so that the window still draws.
 
 **19. Medium — Long conversations require layout work outside the visible area.**
 
@@ -164,6 +182,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Every frame reconstructs all history rows and measures their heights. Opening a very long conversation also caches formatted documents for off-screen messages. Resizing the window invalidates their widths and repeats the layout work.
 - **Confidence:** High for the implementation. Runtime impact is unmeasured.
 - **Fix:** Virtualize measurement and document layout as well as drawing.
+- **State:** Fixed. Only rows within one screen of the visible part are laid out, the others have the height they had or a guess, and what the person reads stays in its place when a guess was wrong. Numbers are in `rust-ui/NOTES.md`.
 
 **20. Medium — Closing the window can block on an HTTP request.**
 
@@ -172,6 +191,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - If the server becomes unresponsive, closing the application makes a synchronous activity request on the window thread before returning. Server shutdown must wait for that request.
 - **Confidence:** High.
 - **Fix:** Flush activity asynchronously with a bounded shutdown timeout.
+- **State:** Fixed. The last events go out on the thread of the log; closing one of several windows does not wait at all, and the end of the program waits at most one second. Plain requests give up after a minute without an answer, so no thread hangs for ever.
 
 ---
 
@@ -192,6 +212,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - With `--status-port` enabled, any local process can request `/session` and receive the reusable session cookie. Checking the HTTP Host header provides no authentication.
 - **Confidence:** High.
 - **Fix:** Authenticate the measurement client with a private per-run credential.
+- **State:** Fixed in `cb959637`. The port gives the session only when `--status-key <text>` was given and the question ends in `?key=<text>`. Without a key it answers `null`, so `trial/measure.mjs` goes on without a session. NOTES.md says what to change in its settings.
 
 ### 22. Medium — Provider secrets are visible while being entered
 
@@ -200,6 +221,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Entering or replacing an API key displays its characters openly, including during screen sharing.
 - **Confidence:** High.
 - **Fix:** Mask sensitive environment-variable inputs.
+- **State:** Fixed in `cb959637`: dots, for new variables and for those that were kept secret.
 
 ### Lost or damaged data
 
@@ -210,6 +232,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Save `README.md` in project A, switch to project B and save its `README.md`. A's delayed confirmation can mark B's pending edit as saved, even if B's write subsequently fails.
 - **Confidence:** High.
 - **Fix:** Associate save responses with the originating workspace, file and save operation.
+- **State:** Fixed in `f7a2907f`. Changed files are known by their folder and path, and an answer names both.
 
 ### 24. High — Closing an edited file can silently discard its changes
 
@@ -218,6 +241,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Edit a file, close its last viewer tab and switch threads. The unsaved editor state is discarded. The original flushes pending changes when its editor closes.
 - **Confidence:** High.
 - **Fix:** Save pending edits on close or retain them until successfully written.
+- **State:** Fixed in `f7a2907f`. A changed file is saved when its tab closes, another thread comes or the program ends, as in the web app. If that fails the text is kept, also over a restart, and it never replaces what another program wrote without a question.
 
 ### 25. High — Failed sends lose review comments and thread references
 
@@ -226,6 +250,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Send a message containing a review comment. If saving window state occurs before a delayed send failure, the comment record is removed. Retrying restores the text but loses the comment's actual content.
 - **Confidence:** High.
 - **Fix:** Retain context records with the pending send and restore them on failure.
+- **State:** Fixed in `f7a2907f`. Text, files, comments, the answered reply and the choices for a new thread travel as one piece and come back as one.
 
 ### 26. High — Closing secondary windows loses drafts and their context
 
@@ -234,6 +259,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Write different drafts for the same thread in two windows. Closing one silently discards its text when the surviving window already has a draft. Review-comment records and reply references are also excluded from the merge.
 - **Confidence:** High.
 - **Fix:** Share draft state across windows or merge complete drafts without overwriting either version.
+- **State:** Fixed in `f7a2907f`. The window that stays takes over all that was not sent, saved or uploaded, and two texts for the same box stand below each other. Seen with two windows.
 
 ### 27. High — Side-chat drafts disappear when their pane closes
 
@@ -242,6 +268,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Write an unsent follow-up in an existing side chat and close its pane. Its independent `App` is dropped together with the draft.
 - **Confidence:** High.
 - **Fix:** Store side-chat drafts in the parent application's persistent draft store.
+- **State:** Fixed in `f7a2907f`. What is not sent in a side chat is kept in its window and in the file.
 
 ### 28. High — Starting a side chat can discard newer input
 
@@ -250,6 +277,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Send `/side explain this`, then continue typing before the fork completes. The delayed response removes the newer draft. Attachments are omitted, and the model is selected again from whichever thread is currently open.
 - **Confidence:** High.
 - **Fix:** Capture the text, model, attachments and context together when starting the side chat.
+- **State:** Fixed in `f7a2907f`. Text, files and model go along at once and the box is free for the next message. In a side chat or before the first message `/side` also threw its words away; they stay now.
 
 ### 29. Medium — Side-chat deletion bypasses confirmation
 
@@ -258,6 +286,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - An accidental click on the side-chat trash icon immediately requests permanent deletion, even when the confirmation setting is enabled.
 - **Confidence:** High.
 - **Fix:** Respect `confirmThreadDelete` before dispatching the deletion.
+- **State:** Fixed since `f7a2907f`: the bin asks as everywhere else. This version has no switch for that question, so it always asks.
 
 ### User-visible behaviour
 
@@ -268,6 +297,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Search for the same word in projects A and B. A delayed response from A can populate B's search results because responses are matched only by query text.
 - **Confidence:** High.
 - **Fix:** Match search responses against both the query and project ID.
+- **State:** Fixed in `f7a2907f`: an answer counts only for the same words in the same project.
 
 ### 31. Medium — Thread links can open a conversation on the wrong environment
 
@@ -276,6 +306,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - When two environments contain copies of the same thread ID, a link targeting the other environment opens the local conversation. The environment ID is discarded during parsing.
 - **Confidence:** High.
 - **Fix:** Preserve and validate the environment ID before opening the thread.
+- **State:** Fixed in `cb959637`. A link to a thread of another computer says so instead of opening a copy.
 
 ### 32. Medium — Reply references can navigate to the wrong message
 
@@ -284,6 +315,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - If several replies begin with the same words, clicking a quotation opens the nearest matching reply, even when the quotation referred to an earlier one.
 - **Confidence:** High.
 - **Fix:** Navigate using the message ID already stored in the reply's citation.
+- **State:** Fixed. The id in the message decides, not the first words, and pages further up are loaded until the reply is there.
 
 ### Memory, handles and responsiveness
 
@@ -294,6 +326,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Open a streaming side chat, then switch to another thread or close the entire panel. Its independent connection stays alive, while incoming events accumulate because its drawing function no longer drains them.
 - **Confidence:** High. The amount of growth depends on incoming traffic.
 - **Fix:** Disconnect hidden side-chat clients or share the parent's connection and release inactive subscriptions.
+- **State:** Fixed since `f7a2907f`: a side chat that is not on the screen has no window state and no connection. Checked in the source, and its events are taken in a minimized window too.
 
 ### 34. Medium — Project icons accumulate in memory
 
@@ -302,6 +335,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Icons are requested for every eligible project. Removing projects or changing their favicon paths leaves old textures cached until reconnection. Initial loading also starts a worker thread per icon.
 - **Confidence:** High for retention. Peak memory usage is unmeasured.
 - **Fix:** Evict unused icon textures and limit concurrent decoding to visible projects.
+- **State:** Fixed. The icon of a project that is gone, or that has another one now, is not kept; at most four are read at the same time, those with a tab first.
 
 ### Previous review status
 

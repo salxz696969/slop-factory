@@ -73,13 +73,20 @@ impl Stored {
     }
 
     /// Brings words back into a box. What was typed there meanwhile stays in front of them, as in the web app.
+    /// While a waiting message is changed there, they join what comes back after it.
     pub fn put_text(&mut self, key: &str, text: &str) {
-        let now = self.draft(key);
+        let now = match self.editing.get(key) {
+            Some(editing) => &editing.before,
+            None => self.draft(key),
+        };
         if text.trim().is_empty() || now == text {
             return;
         }
         let both = if now.trim().is_empty() { text.to_owned() } else { format!("{now}\n\n{text}") };
-        self.set_draft(key, both);
+        match self.editing.get_mut(key) {
+            Some(editing) => editing.before = both,
+            None => self.set_draft(key, both),
+        }
     }
 
     /// Takes over all that was not sent in another window. Nothing of either side is lost.
@@ -87,6 +94,7 @@ impl Stored {
         self.records.append(&mut other.records);
         for (key, editing) in std::mem::take(&mut other.editing) {
             if self.draft(&key).trim().is_empty() && !self.editing.contains_key(&key) {
+                self.set_draft(&key, other.drafts.remove(&key).unwrap_or_default());
                 self.editing.insert(key, editing);
             } else {
                 self.put_text(&key, &editing.before);
@@ -259,7 +267,7 @@ impl App {
             let Some(Ok(event)) = self.client.as_ref().map(|client| client.events.recv_timeout(left)) else { break };
             self.take_event(event);
         }
-        self.give_up(Topic::holds_text, "No answer came.");
+        self.give_up(Topic::holds_text, crate::client::LOST);
     }
 
     /// Ends requests that nobody will answer any more.

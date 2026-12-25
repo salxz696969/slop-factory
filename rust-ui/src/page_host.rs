@@ -272,10 +272,8 @@ impl App {
         })
     }
 
-    /// The same as at the beginning of a picture, for a window that draws none.
+    /// What a picture does for the pages, for a window that draws none.
     pub fn serve_agents(&mut self, ctx: &egui::Context) {
-        self.now = crate::clock::now();
-        self.listen();
         self.hear_pages(ctx);
         self.offer_tabs();
         self.make_agent_pages();
