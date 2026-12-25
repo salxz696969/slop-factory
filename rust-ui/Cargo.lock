@@ -3645,6 +3645,7 @@ dependencies = [
 name = "slop-factory-webview"
 version = "0.1.0"
 dependencies = [
+ "raw-window-handle",
  "url",
  "webview2-com",
  "windows 0.62.2",

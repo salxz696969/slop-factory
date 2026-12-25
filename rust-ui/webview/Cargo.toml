@@ -9,6 +9,7 @@ description = "Web pages in the window of the Rust only version, with the WebVie
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
