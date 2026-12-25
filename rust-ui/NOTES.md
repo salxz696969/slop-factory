@@ -143,8 +143,8 @@ deleted. The tool above was written after that; it refuses to start when it find
 - No microphone. The web app shows one only with a server that can turn speech into text.
 - Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
   new accounts, no account priority, no order of models and none of the person's own.
-- Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
-  the page says so. A click on a model shows no details, and prices cannot be changed.
+- Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
+  shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
 - No in-app browser: its tab says so.
 
@@ -246,5 +246,4 @@ The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is
 - On a real Windows: the sealed sign-in after a restart, files copied in Explorer and pasted, a very long paste into
   PowerShell, a minimized window while an agent writes much.
 - A comment that is being typed on a changed line is lost with the program.
-- Costs and tokens on the usage page: the Rust server does not count them yet (`server.getUsageSummary`).
-  `trial/MISSING.md` on `cloud/rust-app` says that nobody needs it, but the parts Cost and Tokens of the usage page ask for it.
+- Costs and tokens on the usage page with the history of the real agents, next to the web app.
