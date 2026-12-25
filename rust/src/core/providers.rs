@@ -5,6 +5,7 @@ use super::accounts::{self, Account};
 use super::limits;
 use super::models;
 use super::program::{self, Output, Program};
+use super::reset_credits;
 use super::runs::text;
 use super::turn::merge;
 use crate::App;
@@ -178,6 +179,19 @@ pub async fn look_again(app: &App, id: &str) {
     look_at(app, |account| account.id == id, false).await;
 }
 
+/// What is known of one account.
+pub fn one(app: &App, id: &str) -> Value {
+    let seen = app.shared::<super::Core>().providers.list();
+    let known = seen.into_iter().find(|one| one["instanceId"] == id);
+    known.unwrap_or_default()
+}
+
+/// Looks at the limits of all accounts that share this folder.
+pub async fn look_at_limits(app: &App, driver: &str, home: &Path) {
+    let same = |account: &Account| account.driver == driver && account.home_folder() == home;
+    look_at(app, same, true).await;
+}
+
 fn sign_in_of(app: &App, id: &str) -> Value {
     let seen = app.shared::<super::Core>().providers.list();
     let mut known = seen.into_iter().find(|one| one["instanceId"] == id);
@@ -344,6 +358,17 @@ async fn look(app: &App, account: &Account) -> Value {
     match looked {
         Ok(Ok(found)) => {
             merge(&mut out, &found);
+            // Only the saved sign-in of a subscription has resets.
+            let subscribed = out
+                .as_object_mut()
+                .and_then(|out| out.shift_remove("subscribed"));
+            if subscribed == Some(json!(true))
+                && out["usageLimits"]["unavailable"].is_null()
+                && let Some(credits) =
+                    reset_credits::of_claude(app, account, out["version"].as_str()).await
+            {
+                out["usageLimits"]["resetCredits"] = credits;
+            }
             let advice = models::compatibility(driver, out["version"].as_str());
             if let Some(advice) = advice {
                 out["compatibilityAdvisory"] = advice;
@@ -498,6 +523,8 @@ async fn claude(
         },
         "slashCommands": commands,
         "updateRequiredModels": [],
+        "subscribed": who["subscriptionType"].is_string()
+            && who["apiKeySource"].as_str().is_none_or(|source| source == "none"),
     });
     if signed_in {
         out["usageLimits"] = limits::of_claude(usage);

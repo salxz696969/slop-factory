@@ -526,6 +526,18 @@ const plan = {
   },
   accountId: "acc-1",
 };
+// The requests that spent a reset, one per line. The first one gets no answer with STANDIN_RESET_LOST.
+const resetFile =
+  process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-resets");
+const resets = () =>
+  resetFile && NodeFS.existsSync(resetFile)
+    ? NodeFS.readFileSync(resetFile, "utf8").trim().split("\n")
+    : [];
+if (resets().length) {
+  plan.rateLimits.primary.usedPercent = plan.rateLimits.secondary.usedPercent = 0;
+  plan.rateLimitResetCredits.availableCount = Math.max(0, 2 - resets().length);
+  plan.rateLimitResetCredits.credits.splice(resets().length > 1 ? 0 : 2);
+}
 
 const methods = {
   initialize: () => ({
@@ -576,6 +588,18 @@ const methods = {
   "account/login/cancel": ({ loginId }) => {
     clearTimeout(logins.get(loginId));
     return { status: "canceled" };
+  },
+  "account/rateLimitResetCredit/consume": ({ idempotencyKey }) => {
+    const known = resets();
+    log("reset", { idempotencyKey });
+    if (known.includes(idempotencyKey)) return { outcome: "alreadyRedeemed" };
+    if (known.length >= 2) return { outcome: "noCredit" };
+    if (resetFile) {
+      NodeFS.mkdirSync(NodePath.dirname(resetFile), { recursive: true });
+      NodeFS.appendFileSync(resetFile, `${idempotencyKey}\n`);
+    }
+    if (!known.length && process.env.STANDIN_RESET_LOST) process.exit(1);
+    return { outcome: "reset" };
   },
   "account/rateLimits/read": () =>
     process.env.STANDIN_PLAN

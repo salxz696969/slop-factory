@@ -45,6 +45,16 @@ const accounts = {
       { name: "STANDIN_USED", value: "0.97" },
     ],
   },
+  // Has saved resets, and the answer to the first one gets lost.
+  resets: {
+    driver: "codex",
+    enabled: true,
+    config: { binaryPath: agent("codex"), homePath: NodePath.join(work, "resets-home") },
+    environment: [
+      { name: "STANDIN_PLAN", value: "1" },
+      { name: "STANDIN_RESET_LOST", value: "1" },
+    ],
+  },
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
   // Writes the commit messages.
   writer: {
@@ -338,6 +348,35 @@ const checks = {
     await until("the reset", () => thread.runs().length > 1, 80_000);
     NodeAssert.ok(Date.now() >= at + minute, "it went on too early");
     NodeAssert.equal((await thread.finished(2))[1].status, "completed");
+  },
+  async aResetIsSpentOnlyOnce() {
+    const limits = async (more = {}) => {
+      const { providers } = await client.call("server.refreshProviders", more);
+      return providers.find((one) => one.instanceId === "resets").usageLimits;
+    };
+    const spend = (instanceId = "resets") =>
+      client.call("provider.consumeResetCredit", { instanceId });
+    const before = await until("the limits", async () => {
+      const known = await limits({ instanceId: "resets" });
+      return known?.resetCredits && known;
+    });
+    NodeAssert.equal(before.resetCredits.availableCount, 2);
+    await NodeAssert.rejects(spend(), /Codex could not redeem the reset credit/);
+    // Two windows at once: one repeats the lost request, and the other spends the second reset.
+    const both = await Promise.all([spend(), spend()]);
+    NodeAssert.deepEqual(
+      both.map(({ outcome }) => outcome).sort(),
+      ["alreadyRedeemed", "reset"],
+    );
+    const asked = NodeFS.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const keys = asked.filter((one) => one.kind === "reset").map((one) => one.value.idempotencyKey);
+    NodeAssert.ok(keys.length === 3 && keys[0] === keys[1] && keys[1] !== keys[2]);
+    const after = await limits({ instanceId: "resets" });
+    NodeAssert.deepEqual([after.resetCredits.availableCount, after.windows[0].usedPercent], [0, 0]);
+    NodeAssert.equal((await spend()).outcome, "noCredit");
+    await NodeAssert.rejects(spend("off"), /This provider is disabled/);
+    await NodeAssert.rejects(spend("claudeAgent"), /Usage access/);
+    await NodeAssert.rejects(spend("nobody"), /not found/);
   },
   async feedbackGoesOnlyToCodex() {
     const thread = new Thread("codex");
