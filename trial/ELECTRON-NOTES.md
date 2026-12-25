@@ -17,6 +17,8 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 - Last round, 25 December: the 34 comparison steps of `cloud/rust-compare` ran against `1c986af3` on Linux, and nothing
   new differs from today's app. One thing was fixed after that (`3b8a9cf8`): after the splash the list said "No projects yet" or "No threads in My laptop yet" for up to
   1.5 seconds, before the threads came. It now stays empty until the server has answered. The build has this.
+- For the comparison, 25 December: it has the newest `main` (gray Archive that is closed at each start, close buttons on
+  the right, visible account emails, a sign-in folder for each added account). Nothing newer than that is in it.
 
 ## How it differs from the original desktop app
 
