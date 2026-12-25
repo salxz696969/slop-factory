@@ -1060,3 +1060,97 @@ The following findings above remain wholly or partially open in the inspected so
 The source fix for finding 62 is present. Real Windows behaviour remains unverified.
 
 No files changed, servers started, or runtime tests performed.
+
+## Fifth review, of the changes from dc980a75 to cecc092f
+
+Findings 74 and 77 were compared with the source once more and hold. 74 comes first: it can delete a folder that is not ours. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
+
+Reviewed `origin/cloud/rust-app` at `cecc092f`, limited to changes since `dc980a75`, against `origin/main` at `3d35ecc1`.
+
+All findings are based on source inspection. No files changed, servers started or runtime tests performed.
+
+### Security
+
+#### 74. High — Worktree removal can delete unrelated folders
+
+- **Rust:** `rust/src/git_actions.rs:850–886`
+- **Original:** `apps/server/src/vcs/worktreeRemoval.ts:220–238,303–309`
+- **Failure:** A worktree removal request for a folder named `archive` can recursively delete an unrelated folder named `archive.removing-12345678`. The recovery code trusts the naming pattern and runs before validating worktree ownership, usage or the force flag. The target can be outside the project.
+- **Confidence:** High.
+- **Smallest fix:** Persist a removal record containing the verified worktree identity and temporary path. Recover only recorded removals.
+
+### Lost or damaged data
+
+#### 75. High — Another thread can start working during a file rewind
+
+- **Rust:** `rust/src/core/rewind.rs:202–231,256–292`, `rust/src/core/runs.rs:134–181`
+- **Original:** `apps/server/src/workspace/workspaceLease.ts:206–225`, `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:3824`
+- **Failure:** After the isolation check passes, another window can launch a thread in an overlapping folder. Its agent can modify files while the rewind restores or deletes them.
+- **Confidence:** High for the race.
+- **Smallest fix:** Reserve overlapping workspaces exclusively during restoration and make provider startup respect that reservation.
+
+#### 76. High — A refused commit can corrupt the newly checked-out branch's index
+
+- **Rust:** `rust/src/git_actions.rs:488–515,542–576`
+- **Original:** `apps/server/src/vcs/GitVcsDriverCore.ts:6160–6162`
+- **Failure:** Start a commit on branch A and switch to branch B during staging. The new branch check refuses the commit, but the subsequent recovery can install branch A's saved index into branch B.
+- **Confidence:** High.
+- **Smallest fix:** Save the original HEAD identity and verify it under the index lock before restoring the index.
+
+#### 77. High — Restart can repeat a completed file rewind
+
+- **Rust:** `rust/src/core/rewind.rs:290–302,380–391,410–424`
+- **Failure:** Kill the server after the rewind's database transaction commits but before its outbox entry is completed. Edit a file while the server is stopped. On restart, the pending rewind restores the old snapshot again, discarding the new edit. Interrupted checkpoint-reference cleanup can also be skipped because the affected records are already marked stale.
+- **Confidence:** High.
+- **Smallest fix:** Record the completed restoration and remaining reference cleanup durably in the same transaction as the rollback events.
+
+#### 78. High — Rewinding across provider changes leaves discarded conversation history accessible
+
+- **Rust:** `rust/src/core/rewind.rs:76–83,317–325,344–365`
+- **Original:** `apps/server/src/orchestration-v2/Orchestrator.ts:17575–17596`
+- **Failure:** Complete two turns with Claude, switch to Codex and rewind to the first Claude turn. Rust accepts the checkpoint and marks later runs rolled back, but resets only Codex's native conversation. Switching back to Claude can resume the supposedly discarded second turn.
+- **Confidence:** High.
+- **Smallest fix:** Verify that the target provider turn belongs to the active provider conversation, following the original admission rule.
+
+#### 79. Medium — Rewinding a parent removes context from an existing fork
+
+- **Rust:** `rust/src/core/prompt.rs:463–489,502–508`, `rust/src/core/rewind.rs:355–366`
+- **Original:** `apps/server/src/orchestration-v2/ContextHandoffService.ts:171–185`
+- **Failure:** Fork a conversation containing an important instruction, then rewind its parent before that instruction. The fork still displays the inherited message, but its next agent session omits the message from its context.
+- **Confidence:** High.
+- **Smallest fix:** Construct inherited context using the fork's recorded run IDs.
+
+### User-visible behaviour
+
+#### 80. Medium — Provider changes can race with a pending rewind
+
+- **Rust:** `rust/src/core/commands.rs:1136–1139,1258–1269`, `rust/src/core/rewind.rs:213–219`
+- **Original:** `apps/server/src/orchestration-v2/Orchestrator.ts:5398–5409,3333–3359`
+- **Failure:** Request a rewind in one window and change providers in another. Rust accepts both commands without coordinating them. The pending rewind can fail or complete against the previous provider after the selection changes.
+- **Confidence:** High.
+- **Smallest fix:** Consult the pending rollback effect before accepting provider changes or starting queued work.
+
+#### 81. Medium — Automatic Codex titles can inherit incompatible Daybreak settings
+
+- **Rust:** `rust/src/core/titles.rs:451–496`
+- **Original:** `apps/server/src/textGeneration/CodexTextGeneration.ts:346–357,386`
+- **Failure:** An account configured with `daybreak=true` can fail to generate a title when its text-generation model does not support Daybreak. The original overrides this setting where supported by the installed CLI.
+- **Confidence:** High for the configuration difference.
+- **Smallest fix:** Apply the original version-aware `daybreak=false` override.
+
+### Earlier findings still wholly or partially open
+
+Numbers refer to `trial/REVIEW.md`.
+
+| Finding | Remaining issue                                                                                                                                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Conditional. `home.rs:101–110` continues when filesystem permission restrictions fail.                                                                                                                                     |
+| 9       | Partial. `branches.rs:187–255` still misses certain workspace-file repositories and repositories using a `.git` file.                                                                                                      |
+| 34      | Partial. Stop, steer and approval delivery still use transient tasks (`core/commands.rs:374–398`).                                                                                                                         |
+| 45      | Open. Multiple-repository worktree creation is explicitly refused (`core/launch.rs:226–231`).                                                                                                                              |
+| 64      | Partial. Codex text generation still omits the original's `T3CODE_CODEX_LAUNCH_ARGS` environment override (`core/accounts.rs:72–74`).                                                                                      |
+| 66      | Partial. The second branch check precedes an index listing of up to 512 MB (`git_actions.rs:549–563`), leaving a potentially substantial race window.                                                                      |
+| 67      | Partial. Staging changes made before the post-staging index comparison can still be overwritten (`git_actions.rs:546–576`).                                                                                                |
+| 69      | Partial. Prepared continuations survive a second crash, but their retry counter increments only upon completion, so repeated pre-delivery crashes bypass the limit (`core/recovery.rs:286–292`, `core/events.rs:749–754`). |
+| 70      | Partial. Crash recovery still requires another removal request (`git_actions.rs:850–886`).                                                                                                                                 |
+| 73      | Partial. The new text-generation runner uses asynchronous `taskkill` without a Windows Job Object or confirmed termination (`extra/process.rs:66–75,167–175`). Descendants can survive.                                    |
