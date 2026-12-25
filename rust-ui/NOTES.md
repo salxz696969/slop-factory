@@ -363,6 +363,7 @@ picture among words stays a link. `windows_path` reads a path from the source, b
 
 **Links in replies** have a color and a sign for each place they lead to: `look_of` in `links.rs` chooses by what a click does, and the card at a link has the same color.
 Blue is a page on the web, green one that this computer serves, amber a file (also as code, as in `src/main.rs:12`), pink a picture, violet mail, teal a thread, and gray opens nothing.
+On the blue of a message they are lighter (`theme::on_message`). A hard space holds a sign to its words, for which `text/text_layout.rs` of the changed `epaint` has one more condition.
 
 ## The Windows program in Wine
 

@@ -44,11 +44,7 @@ pub fn look_of(link: &str) -> (Icon, Color32) {
     if thread_of(link).is_some() {
         (icons::MESSAGES_SQUARE, theme::LINK_THREAD)
     } else if crate::markdown::is_web(link) {
-        if crate::addresses::is_own(link) {
-            (icons::LAPTOP, theme::LINK_HERE)
-        } else {
-            (icons::GLOBE, theme::LINK_WEB)
-        }
+        if crate::addresses::is_own(link) { (icons::LAPTOP, theme::LINK_HERE) } else { (icons::GLOBE, theme::LINK_WEB) }
     } else if link.starts_with("mailto:") {
         (icons::MAIL_OPEN, theme::LINK_MAIL)
     } else if file_of(link).is_some() {

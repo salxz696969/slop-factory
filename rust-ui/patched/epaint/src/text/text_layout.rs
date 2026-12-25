@@ -1491,7 +1491,8 @@ impl RowBreakCandidates {
             self.dash = Some(index);
         } else if chr.is_ascii_punctuation() {
             self.punctuation = Some(index);
-        } else if glyphs.len() > 1 && is_cjk(glyphs[1].chr) {
+        } else if chr != '\u{a0}' && glyphs.len() > 1 && is_cjk(glyphs[1].chr) {
+            // A hard space holds on to what follows it, such as the words after the sign of a link.
             self.pre_cjk = Some(index);
         }
         self.any = Some(index);
