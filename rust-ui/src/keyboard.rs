@@ -38,10 +38,6 @@ pub struct Keyboard {
     pub searched_at: i64,
     /// What is typed in the message box now may have been meant for another field.
     stray: bool,
-    /// The person chose the message box with its key, so no page gets the keyboard until they go to one.
-    pub stays_in_box: bool,
-    /// Keys for the next picture: that one for the message box, and what was typed after it.
-    pub waiting: Vec<Event>,
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
     is_covered: bool,
@@ -248,6 +244,7 @@ impl App {
             self.keyboard.typed_at = self.now;
         }
         if clicked {
+            self.to_box.holds = false;
             self.keyboard.stray = false;
         }
         self.keyboard.leaves_field = false;
@@ -286,6 +283,12 @@ impl App {
         }
     }
 
+    /// The person asked for the box, so what is typed now is for nothing else.
+    pub fn keyboard_is_meant_for_box(&mut self) {
+        (self.keyboard.field, self.keyboard.stray, self.keyboard.field_at) = (None, false, 0);
+        self.keyboard.below = Some(self.message_box());
+    }
+
     /// The person is done with the field, also when it closes only later.
     pub fn leave_field(&mut self) {
         self.keyboard.field = None;
@@ -302,11 +305,11 @@ impl App {
         true
     }
 
-    /// Whether a page took the keyboard by itself while the person writes or looks for words.
+    /// Whether a page took the keyboard by itself while the person writes, looks for words or asked for the box.
     pub fn page_disturbs(&self, ctx: &eframe::egui::Context) -> bool {
         let now = crate::clock::now();
         let writes = ctx.memory(|memory| memory.focused().is_some()) && now - self.keyboard.typed_at < WRITING;
-        self.keyboard.stays_in_box || writes || now - self.keyboard.searched_at < SEARCHING
+        writes || self.to_box.holds || now - self.keyboard.searched_at < SEARCHING
     }
 }
 

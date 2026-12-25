@@ -5,7 +5,7 @@ use crate::webview::{Area, Hole};
 use eframe::egui::{self, Color32, Id, LayerId, Order, Rect, Shape, emath::TSTransform, epaint::ClippedShape};
 
 /// Layers that are painted on without egui knowing them as windows. Menus, dialogs and hints of egui are
-/// found by themselves; a new `layer_painter` that can lie over the views belongs in here.
+/// found by themselves, and so is the floating chat, which is an `Area` in `floating.rs`; a new `layer_painter` that can lie over the views belongs in here.
 const LOOSE: [(Order, &str); 7] = [
     (Order::Middle, "find"),
     (Order::Middle, "over the page"),

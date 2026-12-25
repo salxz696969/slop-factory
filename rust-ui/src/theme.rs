@@ -380,6 +380,7 @@ pub mod icons {
         SHIELD_CHECK '\u{e1ff}'
         SHIELD_OFF '\u{e15a}'
         PANEL_RIGHT '\u{e431}'
+        PICTURE_IN_PICTURE_2 '\u{e3af}'
         REDO_2 '\u{e2a0}'
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
@@ -443,8 +444,13 @@ pub const SHADOW: egui::Shadow =
 
 /// A panel that floats over other things.
 pub fn float(painter: &Painter, rect: Rect, radius: f32) {
+    float_in(painter, rect, radius, PANEL);
+}
+
+/// The same in another gray.
+pub fn float_in(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.add(SHADOW.as_shape(rect, radius as u8));
-    fill(painter, rect, radius, PANEL);
+    fill(painter, rect, radius, color);
 }
 
 /// The frame of a menu or a dialog. The line has its color and only keeps the room it had.

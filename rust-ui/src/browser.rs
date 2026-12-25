@@ -250,6 +250,11 @@ impl Browser {
         self.tabs.values().filter_map(|tab| tab.page).any(webview::has_keyboard)
     }
 
+    /// Neither a page nor the address field gets the keyboard that it was about to get.
+    pub fn keep_out(&mut self) {
+        (self.to_page, self.to_address, self.typed) = (None, false, None);
+    }
+
     fn act(&self, tab: &str, action: Action) {
         if let Some(page) = self.page(tab) {
             webview::act(page, action);
@@ -296,8 +301,9 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 20] = [
-    crate::shortcuts::CHAT,
+const OVER_PAGE: [&str; 21] = [
+    crate::floating::COMMAND,
+    crate::to_box::COMMAND,
     "sidebar.toggle",
     "rightPanel.toggle",
     "rightPanel.toggleMaximized",
@@ -402,13 +408,6 @@ impl App {
 
     fn command_in_page(&self, key: Key, modifiers: Modifiers) -> Option<String> {
         self.shortcuts.command_of(key, modifiers, &["previewFocus", "rightPanelOpen"])
-    }
-
-    /// No page has the keyboard or is about to get it.
-    pub fn leave_pages(&mut self) {
-        (self.browser.to_page, self.browser.to_address, self.browser.typed) = (None, false, None);
-        self.keyboard.stays_in_box = true;
-        self.take_keyboard_back();
     }
 
     fn set_up_pages(&self) {
@@ -587,8 +586,8 @@ impl App {
             Event::Focus | Event::FocusAlone if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
             Event::FocusAlone if disturbs => self.take_keyboard_back(),
             Event::Focus | Event::FocusAlone => {
-                self.keyboard.stays_in_box = false;
                 self.leave_field();
+                self.to_box.holds = false;
                 self.share_keys();
                 self.area = Area::View;
                 // A click into the page closes what is open over it, as a click anywhere does.
@@ -914,7 +913,6 @@ impl App {
             }
         }
         if let Some(page) = focus {
-            self.keyboard.stays_in_box = false;
             webview::act(page, Action::Focus);
         }
         if shown.is_some() {
@@ -1355,7 +1353,7 @@ mod tests {
             thread.latest_run_id = Some("r".into());
         }
         app.take_keyboard_back();
-        app.go_to_chat_now();
+        app.go_to_box(&app.ctx.clone());
         draw(&mut app);
         write(&mut app, id, "word");
         for _ in 0..2 {
@@ -1434,6 +1432,7 @@ mod tests {
             }
             let before = (views(&app), app.terminals.shown);
             draw_with(&mut app, 1.0, chat_key_and("xyz"));
+            draw(&mut app);
             assert_eq!(app.stored.draft("a"), "woxyzrd", "{name}");
             draw(&mut app);
             assert!(app.ctx.memory(|memory| memory.has_focus(app.message_box())), "{name}");
@@ -1457,6 +1456,7 @@ mod tests {
         // Before the next picture: the letters go to the window at once, and stand behind the key.
         assert!(!gets_keys(id));
         draw_with(&mut app, 1.0, "xyz".chars().map(|sign| egui::Event::Text(sign.into())).collect());
+        draw(&mut app);
         assert_eq!(app.stored.draft("a"), "woxyzrd");
         // The page takes the keyboard by itself, at once and long after the last letter.
         for typed_before in [0, 60_000] {
@@ -1485,6 +1485,7 @@ mod tests {
         events.extend(chat_key_and("xy"));
         draw_with(&mut app, 1.0, events);
         draw_with(&mut app, 1.0, vec![egui::Event::Text("z".into())]);
+        draw(&mut app);
         assert_eq!((app.idea.text.as_str(), app.stored.draft("a")), ("id", "woxyzrd"));
     }
 

@@ -118,6 +118,10 @@ pub fn take_keyboard(window: Window) {
     });
 }
 
+pub fn keep_keyboard(window: Window) {
+    take_keyboard(window);
+}
+
 pub fn check_keyboard(window: Window) {
     let next = host(|host| {
         let holder =

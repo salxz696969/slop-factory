@@ -41,7 +41,7 @@ const AT_ONCE: Duration = Duration::from_millis(12);
 /// How long the end of the program may wait for the last events of the log.
 const LAST_LOG: Duration = Duration::from_millis(1_000);
 /// A thread that was on the screen this long, in milliseconds, does not end the program by being opened.
-const HARMLESS: i64 = 2_000;
+pub const HARMLESS: i64 = 2_000;
 
 /// This one goes sooner and has a check.
 pub const SAVED: &str = "Idea saved";
@@ -194,6 +194,8 @@ pub enum Topic {
         /// What the message says about its files.
         files: Vec<Value>,
         model: ModelSelection,
+        /// It floats over the window instead of standing beside the thread.
+        floats: bool,
     },
     /// A file of an earlier message, for this draft.
     Restore(String, Value),
@@ -389,6 +391,8 @@ pub struct App {
     pub timeline: Timeline,
     pub composer: Composer,
     pub keyboard: Keyboard,
+    pub to_box: crate::to_box::ToBox,
+    pub float: crate::floating::Float,
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     pub room: f32,
@@ -545,6 +549,8 @@ impl App {
             timeline: Timeline::default(),
             composer: Composer::default(),
             keyboard: Keyboard::default(),
+            to_box: Default::default(),
+            float: Default::default(),
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
@@ -991,8 +997,8 @@ impl App {
             (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
-            (Some(Topic::Side { id, parent, unsent, files, model }), outcome) => match outcome {
-                Ok(_) => self.side_started(&id, &parent, *unsent, files, &model),
+            (Some(Topic::Side { id, parent, unsent, files, model, floats }), outcome) => match outcome {
+                Ok(_) => self.side_started(&id, &parent, *unsent, files, &model, floats),
                 Err(problem) => {
                     self.put_back(&parent, *unsent);
                     self.say(format!("The side chat did not start. {problem}"));
@@ -1111,7 +1117,8 @@ impl App {
         };
         let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
         self.save_edits();
-        self.put_sides_away(|_| false);
+        let floating = self.floats().map(str::to_owned);
+        self.put_sides_away(|id| floating.as_deref() == Some(id));
         self.opened_at = None;
         if let Some(open) = &self.open {
             safe::note_opening(&self.stored.folder, open, true);
@@ -1484,6 +1491,7 @@ impl App {
                 self.palette = Palette::default();
                 self.switcher = None;
                 self.file_picker = Default::default();
+                self.stored.floating.aside = true;
             }
             3 => {
                 self.show_draft();
@@ -1528,7 +1536,7 @@ impl App {
             self.remember(ui);
             return;
         }
-        self.chat_key(ui);
+        self.box_key_pressed(ui);
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);
@@ -1592,7 +1600,9 @@ impl App {
                 _ => None,
             })
         });
-        if let Some(at) = pressed {
+        if pressed.is_some_and(|at| self.is_over_float(at)) {
+            self.area = Area::Chat;
+        } else if let Some(at) = pressed {
             if terminals && strip.contains(at) {
                 self.area = Area::Terminal;
             } else if views_shown && views.contains(at) {
@@ -1607,6 +1617,7 @@ impl App {
         if chat.width() > 0.0 && !self.choosing {
             self.agent_note(ui, content);
         }
+        self.floating_chat(ui, rest.with_max_y(bottom.top()));
         self.clone_cards(ui, content);
         self.show_notice(ui, content);
         self.find_bar(ui, content);
@@ -1622,7 +1633,10 @@ impl App {
         self.rewind_window(ui);
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
-        self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
+        let floating = self.floats().map(str::to_owned);
+        self.put_sides_away(|id| {
+            floating.as_deref() == Some(id) || matches!(&front, Some(View::Side(shown)) if shown == id)
+        });
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);
         crate::motion::layers(ui.ctx(), page);

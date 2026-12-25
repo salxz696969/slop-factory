@@ -39,7 +39,7 @@ impl App {
             Opens::Browser => self.open_view(View::Browser),
             Opens::Files => self.open_view(View::Files),
             Opens::Diff => self.open_view(View::Changes),
-            Opens::Side => self.new_side_chat(),
+            Opens::Side => self.new_side_chat(false),
         }
     }
 

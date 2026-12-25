@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 54] = [
+const USUAL: [(&str, &str, &str); 55] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -61,17 +61,13 @@ const USUAL: [(&str, &str, &str); 54] = [
     ("ctrl+shift+4", "usage.period.quarter", "usagePageOpen"),
     // Not in the list of the web app, which has them beside it.
     ("ctrl+shift+n", "window.new", ""),
+    ("alt+c", crate::to_box::COMMAND, ""),
+    ("alt+f", crate::floating::COMMAND, ""),
     // As VS Code opens what was open before, and a folder.
     ("ctrl+r", "project.existing", "!terminalFocus && !previewFocus"),
     ("ctrl+o", "project.folder", "!terminalFocus"),
     ("ctrl+shift+w", "project.close", ""),
-    // Always back to the message box of the main chat, so it has no condition. See `App::chat_key`.
-    (CHAT_KEYS, CHAT, ""),
 ];
-
-/// The command that puts the keyboard into the message box of the main chat, from anywhere.
-pub const CHAT: &str = "chat.focus";
-const CHAT_KEYS: &str = "alt+c";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Rule {
@@ -180,6 +176,18 @@ impl Shortcuts {
         self.0.iter().rev().find(fits)
     }
 
+    /// How a key is called when it is one of this command now.
+    pub fn keys_for(
+        &self,
+        command: &str,
+        key: Key,
+        place: Option<Key>,
+        modifiers: Modifiers,
+        is: &impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        self.find(&names(key, place), modifiers, is).filter(|rule| rule.command == command).map(Rule::label)
+    }
+
     /// The keys of these commands, for those who have to know them before they are pressed.
     pub fn keys_of(&self, commands: &[&str]) -> Vec<(Key, Modifiers)> {
         let rules = self.0.iter().filter(|rule| commands.contains(&&*rule.command));
@@ -220,12 +228,14 @@ impl Rule {
 }
 
 impl App {
-    /// The conditions of a rule that do not depend on which field has the keyboard.
-    fn is_now(&self, name: &str) -> bool {
+    /// Whether a condition of a rule holds. `undoes` when Ctrl+Z is for the thread list now.
+    pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
         match name {
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
-            "composerEmpty" => !self.has_text(),
+            "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
+            "composerFocus" => ui.memory(|memory| memory.has_focus(self.message_box())),
+            "composerEmpty" => self.is_box_empty(ui.ctx()),
             "turnRunning" => self.ui_busy(),
             "draftThreadRoute" => self.open.is_none(),
             "rightPanelOpen" => self.viewers.shown(),
@@ -236,83 +246,6 @@ impl App {
             "isMac" => cfg!(target_os = "macos"),
             _ => false,
         }
-    }
-
-    /// Whether this event is the key that goes to the main chat, with its name.
-    fn is_chat_key(&self, event: &Event) -> Option<(Key, String)> {
-        let Event::Key { key, physical_key, pressed: true, modifiers, .. } = event else { return None };
-        let rule = self.shortcuts.find(&names(*key, *physical_key), *modifiers, &|name| self.is_now(name))?;
-        (rule.command == CHAT).then(|| (*key, rule.label()))
-    }
-
-    /// The key that goes to the main chat, before anything else in the window hears a key. What was typed before
-    /// it in the same picture still belongs to where the person was, so it and what follows wait for the next one.
-    pub fn chat_key(&mut self, ui: &Ui) {
-        let waited = std::mem::take(&mut self.keyboard.waiting);
-        if !waited.is_empty() {
-            ui.input_mut(|input| drop(input.events.splice(0..0, waited)));
-        }
-        let writes = |event: &Event| {
-            let presses = matches!(event, Event::Key { pressed: true, key, .. } if !is_held(*key));
-            presses || matches!(event, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Copy | Event::Cut)
-        };
-        let events = ui.input(|input| input.events.clone());
-        let found = events.iter().enumerate().find_map(|(at, event)| Some((at, self.is_chat_key(event)?)));
-        let Some((at, (key, label))) = found else { return };
-        if events[..at].iter().any(writes) {
-            ui.input_mut(|input| {
-                let after = input.events.split_off(at);
-                let (keys, others) = after.into_iter().partition(|it| writes(it) || matches!(it, Event::Key { .. }));
-                input.events.extend::<Vec<Event>>(others);
-                self.keyboard.waiting = keys;
-            });
-            ui.ctx().request_repaint();
-            return;
-        }
-        // The key writes nothing. Some systems send its letter beside it.
-        let letter = key.symbol_or_name().to_lowercase();
-        ui.input_mut(|input| {
-            input.events.remove(at);
-            let is_letter = |event: &Event| matches!(event, Event::Text(text) if text.to_lowercase() == letter);
-            if input.events.get(at).is_some_and(is_letter) {
-                input.events.remove(at);
-            }
-        });
-        if self.go_to_chat(ui) {
-            self.log_command(CHAT, Some(&label));
-        }
-        // It was held down, or pressed twice at once.
-        if ui.input(|input| input.events.iter().any(|event| self.is_chat_key(event).is_some())) {
-            self.chat_key(ui);
-        }
-    }
-
-    /// Closes what lies over the main chat and gives its message box the keyboard. The draft and its cursor stay as
-    /// they were. A question that needs a yes or no stays, and then nothing happens.
-    pub fn go_to_chat(&mut self, ui: &Ui) -> bool {
-        if self.question.is_some() || self.rewind.is_some() {
-            return false;
-        }
-        (self.sheet, self.new_account, self.machine.link) = (None, None, None);
-        (self.new_project, self.icon_picker, self.enlarged, self.switcher) = (None, None, None, None);
-        (self.palette.open, self.file_picker.open, self.idea.open, self.choosing) = (false, false, false, false);
-        egui::Popup::close_all(ui.ctx());
-        (self.viewers.full, self.terminals.has_keyboard) = (false, false);
-        self.area = Area::Chat;
-        self.leave_field();
-        self.leave_pages();
-        self.composer.focus = true;
-        self.composer.opens = None;
-        // At once, so that the letters after the key arrive in the box.
-        let id = self.message_box();
-        ui.memory_mut(|memory| memory.request_focus(id));
-        true
-    }
-
-    #[cfg(test)]
-    pub fn go_to_chat_now(&mut self) {
-        let ctx = self.ctx.clone();
-        ctx.run_ui(egui::RawInput::default(), |ui| assert!(self.go_to_chat(ui))).textures_delta.clear();
     }
 
     /// Runs the commands of the keys that were pressed since the last picture.
@@ -330,14 +263,8 @@ impl App {
             keys.collect()
         });
         for (key, place, modifiers) in pressed.into_iter().filter(|(key, ..)| !is_held(*key)) {
-            let in_box = ui.memory(|memory| memory.has_focus(self.message_box()));
-            let typing = ui.ctx().egui_wants_keyboard_input();
             let undoes = std::mem::take(&mut self.undo.has_key);
-            let is = |name: &str| match name {
-                "editableFocus" => typing && !undoes,
-                "composerFocus" => in_box,
-                name => self.is_now(name),
-            };
+            let is = |name: &str| self.holds_now(ui, name, undoes);
             // Escape closes the menu or leaves the field, and stops nothing behind it.
             let elsewhere = self.keyboard.leaves_field || self.choosing || egui::Popup::is_any_open(ui.ctx());
             if !(modifiers.ctrl || modifiers.alt) && elsewhere {
@@ -356,6 +283,8 @@ impl App {
     /// Does what the command says. Gives whether there is such a command, and something for it to do.
     pub fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
         match command {
+            crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
+            crate::floating::COMMAND => self.toggle_float(ui.ctx()),
             "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
@@ -370,7 +299,10 @@ impl App {
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {
-                Some(view) => self.open_view(view),
+                Some(view) => {
+                    self.to_box.holds = false;
+                    self.open_view(view);
+                }
                 None => return false,
             },
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
@@ -401,6 +333,8 @@ impl App {
                     self.read_spend(true, false);
                 }
             }
+            // In a side chat it stops the reply there, and never the one of the main chat.
+            "thread.stop" if self.side_has_keyboard(ui.ctx()) => return self.stop_side(ui.ctx()),
             "thread.stop" if self.ui_busy() => self.stop(),
             "thread.steerQueuedMessage" => return self.send_first_waiting(),
             // With words in the box the key is for moving in them.
@@ -439,7 +373,6 @@ impl App {
                 };
                 self.command("The thread was not changed", command);
             }
-            CHAT => return self.go_to_chat(ui),
             "window.new" => self.open_window(None),
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),

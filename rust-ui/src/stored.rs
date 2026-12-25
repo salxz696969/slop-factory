@@ -155,6 +155,8 @@ pub struct Stored {
     pub aside: Vec<(String, Unsaved)>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
+    /// The chat that floats over the window.
+    pub floating: crate::floating::Floating,
     /// The tabs of the browser, the pages it visited and its profiles.
     pub browser: crate::browser::Kept,
     /// Which terminals of a thread stand together.
@@ -227,6 +229,7 @@ impl Stored {
     /// Forgets that these threads were on the screen, here and in the other windows.
     pub fn leave_closed(&mut self, threads: &[String]) {
         self.open.retain(|_, thread| !threads.contains(thread));
+        self.floating.aside |= self.floating.thread.as_ref().is_some_and(|thread| threads.contains(thread));
         self.others.iter_mut().for_each(|other| other.leave_closed(threads));
     }
 
