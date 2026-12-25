@@ -240,11 +240,11 @@ impl App {
         let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
         let settles = self.settles();
         let id = ui.scope_id().with("room of the box");
-        let ahead = |name: &str, goal: f32, motion, at_once| {
+        let ahead = |ui: &Ui, name: &str, goal: f32, motion, at_once| {
             crate::motion::ahead(ui.ctx(), id.with(name), goal, motion, at_once)
         };
-        let edit_height = ahead("text", self.composer.height.clamp(46.0, MOST_TEXT), crate::motion::ROOM, settles);
-        let files = ahead("files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
+        let edit_height = ahead(ui, "text", self.composer.height.clamp(46.0, MOST_TEXT), crate::motion::ROOM, settles);
+        let files = ahead(ui, "files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
         let height = 17.0 + files + edit_height + 53.0;
         // Where the box stands, from the lower edge.
         let low = match self.open {
@@ -252,7 +252,7 @@ impl App {
             None => area.bottom() - height - (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
         };
         let stays = self.open.is_none() || (settles && !self.composer.moves);
-        let low = ahead("place", low, crate::motion::TRAVEL, stays);
+        let low = ahead(ui, "place", low, crate::motion::TRAVEL, stays);
         let top = area.bottom() - low - height;
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
         // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
@@ -335,8 +335,13 @@ impl App {
         if question.is_some() {
             if !busy {
                 right += 37.0;
-            } else if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
-                self.stop();
+            } else {
+                let place = square(right - 37.0, bottom - 37.0, 28.0);
+                let motion = (crate::motion::COLORS, 0.0);
+                let stop = |ui: &mut Ui, _| stop_button(ui, place);
+                if crate::motion::passing(ui, id.with("small stop"), (true, settles), motion, stop).1 == Some(true) {
+                    self.stop();
+                }
             }
             let ready = !empty || picked;
             let submit = Rect::from_min_size(pos2(right - 113.86, bottom - 37.0), vec2(70.86, 28.0));
@@ -363,7 +368,11 @@ impl App {
                 Round::Send
             };
             let on = what != Round::Send || (!empty && self.connected);
-            let clicked = round_button(ui, round, what, on, settles);
+            let motion = (crate::motion::COLORS, 0.0);
+            let (_, clicked) = crate::motion::passing(ui, id.with("round"), (true, settles), motion, |ui, _| {
+                round_button(ui, round, what, on, settles)
+            });
+            let clicked = clicked == Some(true);
             match what {
                 Round::Stop if clicked => self.stop(),
                 Round::GoOn => goes_on = clicked || sends.is_some_and(|held| !held.command),
@@ -376,7 +385,9 @@ impl App {
             }
             right -= 53.0;
         }
-        let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
+        let line = if question.is_some() { 37.0 } else { 41.0 };
+        let line = bottom - ahead(ui, "line", line, crate::motion::FOLD, settles);
+        right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
         // In a narrow box the access is only its icon, then the name of the model gets short.
         let room = right - left - 45.0;
         let ring = self.ring_width(ui);
@@ -937,13 +948,11 @@ impl App {
         let width = frame.width() - 46.0;
         let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
         let lines = words.rows.len() as f32 * 22.75;
-        let height = if is_small { SMALL_QUESTION } else { 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0 };
+        let full = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
+        let height = if is_small { SMALL_QUESTION } else { full };
         // It opens and closes out of the box, which lies over its lower part.
         let id = ui.scope_id().with(("question panel", &request.id));
-        let height = match settles {
-            true => crate::motion::ahead(ui.ctx(), id, height, crate::motion::FOLD, true),
-            false => crate::motion::grows(ui.ctx(), id, height, crate::motion::FOLD),
-        };
+        let height = crate::motion::ahead_from(ui.ctx(), id, 0.0, height, crate::motion::FOLD, settles);
         let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
         theme::fill(&painter, panel, 16.0, rgb(0x232323));
         theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));
@@ -974,75 +983,81 @@ impl App {
         }
         let head = question["header"].as_str().unwrap_or("Question");
         let after = left + xs(MUTED).within(&painter, pos2(left, panel.top() + 13.0), head, width / 2.0);
-        if is_small {
+        let few = id.with(("in few words", place));
+        crate::motion::passing(ui, few, (is_small, settles), (crate::motion::FOLD, 0.0), |ui, _| {
+            let painter = ui.painter().clone();
             let dot = after + 6.0 + xs(MUTED).at(&painter, pos2(after + 6.0, panel.top() + 13.0), "·") + 6.0;
             let words = question["question"].as_str().unwrap_or_default();
             xs(tint(TEXT, 0.7)).within(&painter, pos2(dot, panel.top() + 13.0), words, (right - dot - 8.0).max(20.0));
-        }
+        });
         let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
         if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
             self.stored.answers.entry(key.clone()).or_default().small = (!is_small).then_some(place);
         }
-        if is_small {
-            return height;
-        }
-        painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
-        let id = text_of(&question["id"]);
-        let many = question["multiSelect"] == true;
-        for (place, option) in options.iter().enumerate() {
-            let label = text_of(&option["label"]);
-            let top = panel.top() + 41.5 + lines + 12.0 + place as f32 * 50.0;
-            let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
-            let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
-            let near = crate::motion::lit(ui, &response, response.hovered());
-            theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
-            let answers = self.stored.answers.get(&key);
-            let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
-            // Own words count instead of an option.
-            let chosen = chosen && self.stored.draft(&key).trim().is_empty();
-            let dot = pos2(left + 8.0, top + 10.0);
-            painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
-            if chosen {
-                painter.circle_filled(dot, 7.5, PRIMARY);
-                painter.circle_filled(dot, 3.0, TEXT);
+        // It goes down with the upper edge of the panel.
+        let body = id.with(("in full", place));
+        let motion = (crate::motion::FOLD, if is_small { full - SMALL_QUESTION } else { 0.0 });
+        crate::motion::passing(ui, body, (!is_small, settles), motion, |ui, _| {
+            let painter = ui.painter().clone();
+            painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
+            let id = text_of(&question["id"]);
+            let many = question["multiSelect"] == true;
+            for (place, option) in options.iter().enumerate() {
+                let label = text_of(&option["label"]);
+                let top = panel.top() + 41.5 + lines + 12.0 + place as f32 * 50.0;
+                let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
+                let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
+                let near = crate::motion::lit(ui, &response, response.hovered());
+                theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
+                let answers = self.stored.answers.get(&key);
+                let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
+                // Own words count instead of an option.
+                let chosen = chosen && self.stored.draft(&key).trim().is_empty();
+                let dot = pos2(left + 8.0, top + 10.0);
+                painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
+                if chosen {
+                    painter.circle_filled(dot, 7.5, PRIMARY);
+                    painter.circle_filled(dot, 3.0, TEXT);
+                }
+                let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
+                sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
+                let about = option["description"].as_str().unwrap_or_default();
+                xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
+                if place < 9 {
+                    let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
+                    let cap = Rect::from_min_size(
+                        pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
+                        vec2(keys.size().x + 6.0, 20.0),
+                    );
+                    theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
+                    painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
+                }
+                let number =
+                    [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+                let by_key = number
+                    .get(place)
+                    .is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
+                    let answers = self.stored.answers.entry(key.clone()).or_default();
+                    let picked = answers.picked.entry(id.clone()).or_default();
+                    if !many {
+                        picked.clear();
+                    }
+                    if !picked.remove(&label) {
+                        picked.insert(label);
+                    }
+                    self.composer.focus = true;
+                    // An option counts instead of own words, which may be meant for later.
+                    if let Some(words) = self.stored.drafts.remove(&key) {
+                        self.stored.put_text(&self.draft_key(), &words);
+                    }
+                    if !many {
+                        // One answer is all there is to choose, so the next question comes, or the agent gets it.
+                        self.answer(&self.draft_key(), request, "");
+                    }
+                }
             }
-            let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
-            sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
-            let about = option["description"].as_str().unwrap_or_default();
-            xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
-            if place < 9 {
-                let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
-                let cap = Rect::from_min_size(
-                    pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
-                    vec2(keys.size().x + 6.0, 20.0),
-                );
-                theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
-                painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
-            }
-            let number =
-                [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-            let by_key =
-                number.get(place).is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
-                let answers = self.stored.answers.entry(key.clone()).or_default();
-                let picked = answers.picked.entry(id.clone()).or_default();
-                if !many {
-                    picked.clear();
-                }
-                if !picked.remove(&label) {
-                    picked.insert(label);
-                }
-                self.composer.focus = true;
-                // An option counts instead of own words, which may be meant for later.
-                if let Some(words) = self.stored.drafts.remove(&key) {
-                    self.stored.put_text(&self.draft_key(), &words);
-                }
-                if !many {
-                    // One answer is all there is to choose, so the next question comes, or the agent gets it.
-                    self.answer(&self.draft_key(), request, "");
-                }
-            }
-        }
+        });
         height
     }
 

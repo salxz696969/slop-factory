@@ -174,6 +174,8 @@ struct Moving {
     values: HashMap<Id, (Glide, f64)>,
     layers: HashMap<LayerId, Layer>,
     passing: HashMap<Id, Passing>,
+    /// What is drawn right now, from the outside in.
+    around: Vec<Id>,
     /// Where the mouse was pressed last, and when.
     pressed: Option<(Pos2, f64)>,
 }
@@ -223,11 +225,6 @@ pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
     value(ctx, id, goal, goal, motion)
 }
 
-/// A value that starts at nothing.
-pub fn grows(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
-    value(ctx, id, 0.0, goal, motion)
-}
-
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
     value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
@@ -268,6 +265,8 @@ struct Passing {
     /// How far it comes up while it appears.
     travel: f32,
     seen: f64,
+    /// What it is a part of. That one's last picture has it too.
+    part_of: Option<Id>,
 }
 
 impl Passing {
@@ -304,9 +303,11 @@ pub fn passing<R>(
         moving.passing.remove(&id);
         return (0.0, None);
     }
-    let new = || Passing { shown: Glide::at(0.0), layer, shapes: Vec::new(), at: 0.0, travel, seen: now };
+    let new =
+        || Passing { shown: Glide::at(0.0), layer, shapes: Vec::new(), at: 0.0, travel, seen: now, part_of: None };
+    let part_of = moving.around.last().copied();
     let it = moving.passing.entry(id).or_insert_with(new);
-    (it.seen, it.travel) = (now, travel);
+    (it.seen, it.travel, it.part_of) = (now, travel, part_of);
     it.shown.go(f32::from(u8::from(there)), motion, now);
     if there && (still || at_once) {
         it.shown = Glide::at(1.0);
@@ -316,13 +317,16 @@ pub fn passing<R>(
         ctx.request_repaint();
     }
     if there {
+        moving.around.push(id);
         drop(moving);
         let (since, opacity) = (mark(ui), ui.opacity());
         ui.multiply_opacity(shown);
         let drawn = draw(ui, travel * (1.0 - shown));
         ui.set_opacity(opacity);
         let shapes = painted(ui, since);
-        if let Some(it) = shared.lock().passing.get_mut(&id) {
+        let mut moving = shared.lock();
+        moving.around.pop();
+        if let Some(it) = moving.passing.get_mut(&id) {
             (it.shapes, it.at) = (shapes, shown);
         }
         return (shown, Some(drawn));
@@ -341,11 +345,14 @@ pub fn passing<R>(
 /// Fades out what was not drawn in this picture any more.
 fn passed(ctx: &Context, moving: &mut Moving, now: f64) -> bool {
     let (still, seen) = (still(ctx), soon(ctx));
+    moving.around.clear();
+    let goes = |it: &Passing| it.seen < now || it.shown.goal == 0.0;
+    let going: Vec<Id> = moving.passing.iter().filter(|(_, it)| goes(it)).map(|(id, _)| *id).collect();
     moving.passing.retain(|_, it| {
         if it.seen >= now {
             return true;
         }
-        if still {
+        if still || it.part_of.is_some_and(|whole| going.contains(&whole)) {
             return false;
         }
         it.shown.go(0.0, COLORS, now);
@@ -362,11 +369,16 @@ fn passed(ctx: &Context, moving: &mut Moving, now: f64) -> bool {
 
 /// A value on its way that is a step ahead, for what must not be late, such as room for a new line of text.
 pub fn ahead(ctx: &Context, id: Id, goal: f32, motion: Motion, at_once: bool) -> f32 {
+    ahead_from(ctx, id, goal, goal, motion, at_once)
+}
+
+/// The same with the value that it begins with.
+pub fn ahead_from(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion, at_once: bool) -> f32 {
     let now = ctx.input(|input| input.time);
     let still = at_once || still(ctx);
     let shared = moving(ctx);
     let mut moving = shared.lock();
-    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(goal), now));
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first), now));
     *seen = now;
     if still {
         *glide = Glide::at(goal)
@@ -746,6 +758,47 @@ mod tests {
         draw(&ctx, 2.35, |_| {});
         let (shapes, again) = draw(&ctx, 2.4, |_| {});
         assert_eq!((panel(&shapes), again), (None, false));
+    }
+
+    #[test]
+    fn what_passes_fades_out_once_and_takes_no_clicks() {
+        let ctx = Context::default();
+        let (outer, inner) = (Id::unique("outer"), Id::unique("inner"));
+        let place = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 50.0));
+        let there = |ui: &mut Ui| {
+            passing(ui, outer, (true, false), (FOLD, 0.0), |ui, _| {
+                ui.painter().rect_filled(place, 0.0, Color32::RED);
+                passing(ui, inner, (true, false), (FOLD, 0.0), |ui, _| {
+                    ui.interact(place, inner, egui::Sense::click());
+                    ui.painter().rect_filled(place, 0.0, Color32::GREEN);
+                });
+            });
+        };
+        let count = |shapes: &[ClippedShape]| {
+            let alphas = shapes.iter().filter_map(|it| match &it.shape {
+                Shape::Rect(shape) => Some(shape.fill.a()),
+                _ => None,
+            });
+            alphas.collect::<Vec<_>>()
+        };
+        draw(&ctx, 0.9, |_| {});
+        let (shapes, again) = draw(&ctx, 1.0, there);
+        assert!(again && count(&shapes).iter().all(|alpha| *alpha < 200), "{:?}", count(&shapes));
+        for time in [1.3, 1.4, 1.5] {
+            draw(&ctx, time, there);
+        }
+        assert_eq!(count(&draw(&ctx, 1.6, there).0), [255, 255]);
+        // Not drawn any more: one picture of both, paler each time, and then nothing.
+        let first = count(&draw(&ctx, 2.0, |_| {}).0);
+        let second = count(&draw(&ctx, 2.06, |_| {}).0);
+        assert_eq!((first.len(), second.len()), (2, 2));
+        assert!(second[0] < first[0] && second[0] > 0, "{first:?} {second:?}");
+        assert!(ctx.read_response(inner).is_none());
+        for time in [2.3, 2.4, 2.5] {
+            draw(&ctx, time, |_| {});
+        }
+        let (shapes, again) = draw(&ctx, 2.6, |_| {});
+        assert!(count(&shapes).is_empty() && !again);
     }
 
     #[test]
