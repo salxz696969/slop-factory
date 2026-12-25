@@ -21,6 +21,18 @@ fn file(folder: &Path, address: &str) -> Option<PathBuf> {
         .then(|| folder.join(path))
 }
 
+/// Reads a file that is really in the folder, and not behind a link that leads out of it.
+async fn read_inside(folder: &Path, path: &Path) -> std::io::Result<Vec<u8>> {
+    let (folder, path) = (
+        tokio::fs::canonicalize(folder).await?,
+        tokio::fs::canonicalize(path).await?,
+    );
+    if !path.starts_with(folder) {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    tokio::fs::read(path).await
+}
+
 pub async fn page(folder: &Path, method: &Method, address: &str, headers: &HeaderMap) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -30,7 +42,7 @@ pub async fn page(folder: &Path, method: &Method, address: &str, headers: &Heade
     };
     // Every address without a file is a page of the app, which reads the address itself.
     let named = path.extension().is_some();
-    let (name, content) = match tokio::fs::read(&path).await {
+    let (name, content) = match read_inside(folder, &path).await {
         Ok(content) => (address, content),
         Err(_) if !named => match tokio::fs::read(folder.join("index.html")).await {
             Ok(content) => ("index.html", content),
@@ -95,6 +107,15 @@ mod tests {
         }
         for address in ["/assets/b.js", "/../x", "/%2e%2e/x", "/C:/x", "/a%5c..%5cx"] {
             assert_eq!(get(address).await.status(), 404, "{address}");
+        }
+        #[cfg(unix)]
+        {
+            let outside = folder.with_extension("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+            std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+            assert_eq!(get("/link/secret.txt").await.status(), 404);
+            std::fs::remove_dir_all(outside).unwrap();
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
