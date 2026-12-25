@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Text of the web app, as Chrome draws it on the owner's Windows</title>
+<!-- specimen.png is this page at 700 x 640, 1.2 times the size, drawn by Chrome on Windows with ClearType.
+     Serve it from the top of the repo, so that the font is found. -->
+<style>
+  @font-face {
+    font-family: "Inter Variable";
+    font-weight: 100 900;
+    src: url("/apps/web/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+      format("woff2");
+  }
+  body {
+    margin: 0;
+    background: #0a0a0d;
+  }
+  p {
+    position: absolute;
+    left: 10px;
+    margin: 0;
+    width: 660px;
+    white-space: nowrap;
+  }
+</style>
+<script>
+  const words = "The quick brown fox jumps over 1,234 lazy dogs: Illinois, WAVE, minimum (file.ts)";
+  const places = [
+    ["#0a0a0d", "#ffffff"],
+    ["#0a0a0d", "#a3a9c6"],
+    ["#282828", "#ffffff"],
+    ["#004f99", "#ffffff"],
+  ];
+  const looks = [
+    "400 14px/20px 'Inter Variable'",
+    "500 14px/20px 'Inter Variable'",
+    "600 14px/20px 'Inter Variable'",
+    "400 12px/16px 'Inter Variable'",
+    "500 12px/16px 'Inter Variable'",
+    "400 13px/20px Consolas",
+  ];
+  let top_ = 10;
+  for (const [background, color] of places) {
+    for (const font of looks) {
+      const line = document.createElement("p");
+      line.textContent = words;
+      line.style.cssText = `top:${top_}px;background:${background};color:${color};font:${font}`;
+      document.documentElement.append(line);
+      top_ += 25;
+    }
+  }
+</script>
