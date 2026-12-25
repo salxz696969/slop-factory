@@ -1,11 +1,13 @@
 //! The owner's own record of what they do in the app, and their ideas for it. Plain files beside
 //! `settings.json`, in the form of `packages/shared/src/activityLog.ts`. They stay on this
-//! computer: nothing here is printed, not even in an error.
+//! computer: nothing here is printed, not even in an error. Only `tips.rs` uses the log for something else: how
+//! often commands were used goes to a small model of the owner's own account.
 
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Http, Registry};
 use crate::time;
+use crate::tips;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodFilter;
@@ -65,6 +67,10 @@ async fn answer(http: Http) -> Response {
         http.app.identity.data_dir.clone(),
         http.app.shared::<Files>(),
     );
+    if asked["op"] == "tips" && asked["ask"] == true {
+        // Its answer is there the next time that a window looks.
+        tokio::spawn(tips::ask_if_due(http.app.clone(), asked["keys"].clone()));
+    }
     let done = tokio::task::spawn_blocking(move || {
         let _held = files.0.lock().unwrap_or_else(|held| held.into_inner());
         carry_out(&folder, &asked, &now)
@@ -90,10 +96,12 @@ fn carry_out(folder: &Path, asked: &Value, now: &str) -> std::io::Result<Value> 
             Ok(json!({}))
         }
         "read" => Ok(json!({ "events": read(folder, text("since"))? })),
+        "tips" => tips::read(folder, time::now_ms()),
         "clear" => {
             for file in months(folder)? {
                 std::fs::remove_file(file)?;
             }
+            tips::forget(folder);
             Ok(json!({}))
         }
         "idea.add" => add_idea(&ideas, text("text"), asked["where"].as_str(), now),
@@ -123,6 +131,7 @@ fn is_request(asked: &Value) -> bool {
             .is_some_and(|all| all.len() <= 200 && all.iter().all(is_event)),
         "read" => text("since").is_some_and(is_time),
         "clear" | "ideas" => true,
+        "tips" => asked["ask"].is_boolean() && tips::is_keys(&asked["keys"]),
         "idea.add" => {
             text("text").is_some_and(|text| length(text) <= LONGEST_IDEA && !text.trim().is_empty())
                 && is_name(&asked["where"])
@@ -245,7 +254,7 @@ fn private(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
     options
 }
 
-fn append(folder: &Path, events: &[Value]) -> std::io::Result<()> {
+pub fn append(folder: &Path, events: &[Value]) -> std::io::Result<()> {
     if events.is_empty() {
         return Ok(());
     }
@@ -269,7 +278,7 @@ fn append(folder: &Path, events: &[Value]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn read(folder: &Path, since: &str) -> std::io::Result<Vec<Value>> {
+pub fn read(folder: &Path, since: &str) -> std::io::Result<Vec<Value>> {
     let mut events = Vec::new();
     for file in months(folder)? {
         if file.file_stem().and_then(|name| name.to_str()) < Some(&since[..7]) {

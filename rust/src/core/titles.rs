@@ -5,7 +5,7 @@ use super::accounts::{self, Account, CLAUDE, CODEX};
 use super::events::{self, Event, Table, get};
 use super::runs::text;
 use super::turn::merge;
-use super::{models, program};
+use super::{limited, models, program};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::process;
@@ -306,6 +306,23 @@ fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
         account.clone(),
         json!({ "instanceId": account.id, "model": model }),
     ))
+}
+
+/// Whether the account for small texts is signed in and has something left, for what can wait.
+pub fn small_text_has_room(app: &App) -> bool {
+    let Ok((account, choice)) = writer(app, &Value::Null) else {
+        return false;
+    };
+    let providers = app.shared::<super::Core>().providers.all();
+    let known = providers
+        .iter()
+        .find(|one| one["instanceId"] == *account.id);
+    known.is_some_and(|one| {
+        let (model, now) = (text(&choice, "model"), time::now_ms());
+        one["status"] == "ready"
+            && one["auth"]["status"] != "unauthenticated"
+            && !limited::is_used(one, model, limited::NEARLY_USED, now)
+    })
 }
 
 /// Asks a model for a small object with these fields. `chosen` is the model that a setting names

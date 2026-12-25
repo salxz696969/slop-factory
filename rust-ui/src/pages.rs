@@ -138,6 +138,7 @@ impl App {
                         self.pages.ideas = Some(list_of(outcome, "ideas"));
                     }
                 }
+                Answer::Tips(outcome) => self.hear_tips(outcome),
                 Answer::Link(outcome) => self.hear_link(outcome),
                 Answer::Revoked(outcome) => {
                     if let Err(problem) = outcome {

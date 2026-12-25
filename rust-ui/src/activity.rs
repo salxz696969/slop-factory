@@ -120,6 +120,9 @@ fn place_name(name: &str) -> String {
 fn command_name(name: &str) -> String {
     let known = match name {
         "layout.chat" => "Show or hide the chat",
+        "composer.context" => "Choose the size of the context window",
+        "tip.open" => "Follow a tip",
+        "tips.toggle" => "Turn tips on or off",
         "layout.browser" => "Browser",
         "layout.files" => "Files",
         "layout.diff" => "Changes",
@@ -338,7 +341,9 @@ impl App {
             }
             theme::rule(&painter, left, left + width, y, theme::BORDER);
             let words =
-                "This stays on your laptop. It never holds what you typed, what a page showed or a full web address.";
+                "This stays on your laptop. It never holds what you typed, what a page showed or a full web address. \
+                 While tips are on, counts of the commands you use go to your own Claude or Codex account for tips, at \
+                 most once a day. Nothing else does.";
             let words = xs(MUTED).wrap(&painter, words, 448.0);
             painter.galley(pos2(left, y + 17.0), words, MUTED);
             let place = Rect::from_min_size(pos2(left + width - 95.0, y + 21.0), vec2(95.0, 24.0));

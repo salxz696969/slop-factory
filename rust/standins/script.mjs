@@ -87,5 +87,7 @@ export async function title(prompt) {
     return { subject: "Add what is new.", body: "- one thing", branch: "new things" };
   if (prompt.startsWith("You generate concise git branch names."))
     return { branch: `Work on ${said.split(/\s+/).slice(0, 4).join(" ")}!` };
+  if (prompt.startsWith("You help one person to use their desktop app"))
+    return { tips: [{ command: "terminal.toggle", reason: "You open it many times a day." }] };
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

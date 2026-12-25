@@ -1,5 +1,9 @@
 //! The owner's own log of what they use, on their own computer. It holds names and numbers only:
 //! never what was typed, a whole address or what a page shows.
+//!
+//! It stays on this computer, with one exception: at most once a day, counts of the commands of the app go to
+//! the owner's own Claude or Codex account, which suggests tips from them (`rust/src/tips.rs`). Nothing else does, and
+//! not that either while tips are off.
 
 use crate::app::{App, Page};
 use crate::client;
@@ -19,6 +23,8 @@ pub enum Answer {
     Saved(Result<Value, String>),
     Events(Result<Value, String>),
     Cleared(Result<Value, String>),
+    /// How often commands were used, for the tips.
+    Tips(Result<Value, String>),
     /// A new pairing link.
     Link(Result<Value, String>),
     /// Rights that were taken back.
@@ -140,7 +146,12 @@ impl App {
         self.log.add(self.now, event);
     }
 
+    /// `keys` only when a shortcut started it. Every other way, such as a click or the palette, is logged without
+    /// them, because the tips count what is done without its keys.
     pub fn log_command(&mut self, name: &str, keys: Option<&str>) {
+        if keys.is_some() {
+            self.count_for_tip(name);
+        }
         let mut event = json!({ "type": "command", "name": name });
         if let Some(keys) = keys {
             event["keys"] = keys.into();

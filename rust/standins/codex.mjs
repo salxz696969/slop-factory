@@ -474,7 +474,13 @@ class Turn {
     };
     notify(
       "thread/tokenUsage/updated",
-      this.scope({ tokenUsage: { total: last, last, modelContextWindow: 258400 } }),
+      this.scope({
+        tokenUsage: {
+          total: last,
+          last,
+          modelContextWindow: Math.floor((windows.get(this.threadId) ?? 272_000) * 0.95),
+        },
+      }),
     );
     if (process.env.STANDIN_PLAN)
       notify("account/rateLimits/updated", {
@@ -493,6 +499,14 @@ class Turn {
   }
 }
 const turns = new Map();
+/** The size of the context of each open conversation, which counts from its opening. */
+const windows = new Map();
+const closing = new Set();
+const open = (id, params) => {
+  if (closing.has(id))
+    throw new Refused(`thread ${id} is closing; retry thread/resume after the thread is closed`);
+  if (!windows.has(id)) windows.set(id, params.config?.model_context_window);
+};
 /** What was said in each conversation, by turn. */
 const histories = new Map();
 const terminals = new Map();
@@ -625,8 +639,19 @@ const methods = {
   "thread/start": (params) => {
     const value = thread(NodeCrypto.randomUUID(), params);
     threads.set(value.id, value);
+    open(value.id, params);
     setImmediate(() => notify("thread/started", { thread: value }));
     return threadAnswer(value, params);
+  },
+  "thread/unsubscribe": ({ threadId }) => {
+    if (!windows.has(threadId)) return { status: "notLoaded" };
+    closing.add(threadId);
+    setTimeout(() => {
+      closing.delete(threadId);
+      windows.delete(threadId);
+      notify("thread/closed", { threadId });
+    }, 300);
+    return { status: "unsubscribed" };
   },
   "thread/fork": (params) => {
     const history = histories.get(params.threadId);
@@ -639,11 +664,13 @@ const methods = {
       forkedFromId: params.threadId,
     };
     threads.set(value.id, value);
+    open(value.id, params);
     histories.set(value.id, params.lastTurnId ? history.slice(0, last + 1) : [...history]);
     setImmediate(() => notify("thread/started", { thread: value }));
     return threadAnswer(value, params);
   },
   "thread/resume": (params) => {
+    open(params.threadId, params);
     const value = threads.get(params.threadId) ?? thread(params.threadId, params);
     threads.set(value.id, value);
     return threadAnswer(value, params);

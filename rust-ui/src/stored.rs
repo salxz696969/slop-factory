@@ -289,7 +289,7 @@ fn move_away(file: &Path) -> std::io::Result<()> {
     }
 }
 
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+pub fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }

@@ -6,6 +6,7 @@
 use super::Core;
 use super::accounts::{self, Account};
 use super::commands::{carry_out, run_command};
+use super::context_size;
 use super::runs::text;
 use crate::App;
 use crate::db::Failure;
@@ -20,7 +21,7 @@ const WINDOW_MS: i64 = 10 * 60 * 1000;
 /// Without a known reset the account is tried again after this long.
 const UNKNOWN_RESET_MS: i64 = 30 * 60 * 1000;
 /// With a list an account counts as used up here, so that work moves before it is cut off.
-const NEARLY_USED: f64 = 95.0;
+pub const NEARLY_USED: f64 = 95.0;
 const PAUSE: Duration = Duration::from_secs(3);
 
 /// The run of a thread that ended last.
@@ -30,6 +31,8 @@ struct Ended {
     run: String,
     instance: String,
     model: String,
+    /// The whole choice of model and options.
+    selection: Value,
     at: i64,
     /// When the limit ends, for a run that it stopped.
     reset: Option<i64>,
@@ -136,10 +139,10 @@ pub fn for_new_thread(
         refused: &Refused::new(),
         now,
     };
-    if is_used(provider, model, 100.0, now) {
-        return choice.first(instance, project, false);
-    }
-    choice.first(instance, project, true)
+    let spare = !is_used(provider, model, 100.0, now);
+    let mut next = choice.first(instance, project, spare)?;
+    context_size::carry(wanted, &mut next);
+    Some(next)
 }
 
 impl Ended {
@@ -257,7 +260,9 @@ impl Choice<'_> {
         if spare && !self.list.iter().any(listed) {
             return None;
         }
-        self.first(&it.instance, &it.project, spare)
+        let mut next = self.first(&it.instance, &it.project, spare)?;
+        context_size::carry(&it.selection, &mut next);
+        Some(next)
     }
 
     fn first(&self, limited: &str, project: &str, spare: bool) -> Option<Value> {
@@ -283,7 +288,7 @@ impl Choice<'_> {
 }
 
 /// Whether so much of a limit that counts for this model is used.
-fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
+pub fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
     let windows = provider["usageLimits"]["windows"].as_array();
     let windows = windows.map(Vec::as_slice).unwrap_or_default();
     let has = |ids: [&str; 2]| windows.iter().any(|it| ids.contains(&text(it, "id")));
@@ -320,7 +325,7 @@ fn ended(of: &str, reset: &str) -> String {
     format!(
         "SELECT t.thread_id, t.project_id, r.run_id, r.provider_instance_id,
            json_extract(r.payload_json, '$.modelSelection.model'), r.completed_at, {reset},
-           json_extract(t.payload_json, '$.limitRecovery')
+           json_extract(t.payload_json, '$.limitRecovery'), json_extract(r.payload_json, '$.modelSelection')
          FROM orchestration_v2_projection_threads t
          JOIN orchestration_v2_projection_runs r ON r.run_id = (
            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -344,7 +349,12 @@ fn read(row: &Row) -> rusqlite::Result<Ended> {
             .get::<_, Option<String>>(place)?
             .and_then(|text| time::millis(&text)))
     };
-    let recovery: Option<String> = row.get(7)?;
+    let json = |place: usize| -> rusqlite::Result<Value> {
+        let text: Option<String> = row.get(place)?;
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    };
     Ok(Ended {
         thread: row.get(0)?,
         project: row.get(1)?,
@@ -353,9 +363,8 @@ fn read(row: &Row) -> rusqlite::Result<Ended> {
         model: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
         at: moment(5)?.unwrap_or(0),
         reset: moment(6)?,
-        recovery: recovery
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default(),
+        recovery: json(7)?,
+        selection: json(8)?,
     })
 }
 
@@ -413,6 +422,7 @@ mod tests {
             run: "r".into(),
             instance: instance.into(),
             model: "claude-sonnet-5-6".into(),
+            selection: Value::Null,
             at: 1000,
             reset: None,
             recovery: Value::Null,

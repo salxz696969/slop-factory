@@ -113,7 +113,11 @@ impl App {
 
     fn wanted_model(&self) -> ModelSelection {
         let latest = || self.shell.threads.values().max_by_key(|thread| thread.created_at);
-        let latest = || latest().map(|thread| thread.model_selection.clone()).filter(|choice| self.is_usable(choice));
+        let latest = || {
+            latest()
+                .map(|thread| crate::context::without_own_size(&thread.model_selection))
+                .filter(|choice| self.is_usable(choice))
+        };
         self.set_model().or_else(latest).unwrap_or_else(|| {
             let first = self.config.providers.iter().find(|provider| provider["enabled"] == true);
             let models = first.and_then(|provider| provider["models"].as_array());
@@ -138,6 +142,7 @@ impl App {
         self.search_field(ui, area, &project);
         self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
         if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
+            self.log_command("chat.new", None);
             self.show_draft();
         }
 

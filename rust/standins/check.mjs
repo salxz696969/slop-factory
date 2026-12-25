@@ -333,6 +333,98 @@ const checks = {
     NodeAssert.equal(thread.rows("provider_threads")[0].nativeConversationHeadRef, null);
     NodeAssert.equal(thread.items("handoff").length + thread.items("system_notice").length, 1);
   },
+  async tipsComeFromCountsOnly() {
+    const ask = async (body) => {
+      const answer = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify(body),
+      });
+      NodeAssert.equal(answer.status, 200);
+      return answer.json();
+    };
+    const at = new Date().toISOString();
+    const events = Array.from({ length: 60 }, () => ({
+      at,
+      type: "command",
+      name: "terminal.toggle",
+    }));
+    events.push({
+      at,
+      type: "message",
+      project: "Hidden",
+      threadId: "Hidden",
+      model: "m",
+      account: "a",
+    });
+    await ask({ op: "log", events });
+    const wanted = { op: "tips", ask: true, keys: { "terminal.toggle": "Ctrl+J" } };
+    const asks = () =>
+      heard(({ kind, value }) => kind === "text" && value.startsWith("You help one person"));
+    // It waits until no agent works, and the other checks run at the same time.
+    const found = await until(
+      "the tip of the model",
+      async () => {
+        const { counts, suggested } = await ask(wanted);
+        NodeAssert.equal(counts["terminal.toggle"].clicks, 60);
+        return suggested[0];
+      },
+      60_000,
+    );
+    NodeAssert.deepEqual(found, {
+      command: "terminal.toggle",
+      reason: "You open it many times a day",
+    });
+    await ask(wanted);
+    await sleep(500);
+    NodeAssert.equal(asks().length, 1);
+    NodeAssert.doesNotMatch(asks()[0].value, /Hidden/);
+  },
+  async theChosenContextReachesTheAgent() {
+    const sized = (model, size) => ({
+      ...model,
+      options: [{ id: "contextLimit", value: String(size) }],
+    });
+    const claude = new Thread("claudeAgent");
+    claude.model = sized(claude.model, 250_000);
+    await claude.launch("hello");
+    await claude.finished(1);
+    claude.model = sized(claude.model, 50_000);
+    await claude.say("again");
+    await claude.finished(2);
+    const id = claude.rows("provider_threads")[0].nativeThreadRef.nativeId;
+    const starts = heard(
+      ({ kind, value }) =>
+        kind === "start" && value.args.some((arg) => arg.endsWith(id) && arg.startsWith("--")),
+    ).map(({ value }) => JSON.parse(value.args[value.args.indexOf("--settings") + 1]));
+    NodeAssert.deepEqual(
+      starts.map((it) => [it.autoCompactWindow, it.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW]),
+      // Claude takes nothing below 100,000, so that counts as no choice.
+      [
+        [250_000, "250000"],
+        [undefined, undefined],
+      ],
+    );
+    const codex = new Thread("codex");
+    await codex.launch("remember the apple");
+    await codex.finished(1);
+    const plain = codex.model;
+    codex.model = sized(plain, 600_000);
+    await codex.say("recall");
+    await codex.finished(2);
+    codex.model = sized(plain, 900_000);
+    await codex.say("once more");
+    await codex.finished(3);
+    // The number of Codex is 95% of the size. Too much for the model counts as no choice.
+    NodeAssert.deepEqual(
+      codex.rows("provider_turns").map((turn) => turn.tokenUsage.maxTokens),
+      [258_400, 570_000, 258_400],
+    );
+    // It is the same conversation, also after it was opened again.
+    NodeAssert.match(codex.answers()[1], /apple/);
+    NodeAssert.equal(codex.rows("provider_threads").length, 1);
+    NodeAssert.deepEqual(injected(codex), []);
+  },
   async codexGoesOnAfterTheResetInItsMessage() {
     const thread = new Thread("codex");
     const minute = 60_000;

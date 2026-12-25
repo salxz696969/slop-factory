@@ -88,6 +88,7 @@ impl App {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
         if line(ui, icons::TEXT_SEARCH, "Find in thread", "", false) {
+            self.log_command("chat.find", None);
             self.open_find();
         }
         if let Some(branch) = self.branch_of(&thread)
@@ -97,11 +98,13 @@ impl App {
         }
         let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
         if line(ui, icons::PIN, pin, &self.shortcuts.label("thread.pin"), false) {
+            self.log_command("thread.pin", None);
             self.toggle_pin();
         }
         let settled = thread.settled_at.is_some();
         let settle = if settled { "Take out of Archive" } else { "Move to Archive" };
         if line(ui, icons::ARCHIVE, settle, &self.shortcuts.label("thread.settle"), false) {
+            self.log_command("thread.settle", None);
             self.settle_open();
         }
         divider(ui);
@@ -119,6 +122,7 @@ impl App {
         }
         divider(ui);
         if line(ui, icons::MESSAGE_SQUARE, "Copy link", "", false) {
+            self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
         }
         let more = line_of(ui, icons::COPY, "Copy other", "", false);
@@ -168,6 +172,7 @@ impl App {
         let front = self.stored.active.as_deref() == Some(project);
         let close = if front { self.shortcuts.label("project.close") } else { String::new() };
         if line(ui, icons::X, "Close tab", &close, false) {
+            self.log_command("project.close", None);
             self.close_tab(project);
         }
         if self.stored.tabs.len() > 1 && line(ui, icons::FOLDER, "Close other tabs", "", false) {

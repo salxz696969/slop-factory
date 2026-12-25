@@ -350,6 +350,7 @@ impl App {
             "composer.decreaseEffort" => return self.step_effort(false),
             "composer.increaseEffort" => return self.step_effort(true),
             "composer.mode" => self.composer.opens = Some("mode"),
+            "composer.context" => self.composer.opens = Some("context"),
             "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
             "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
             "thread.next" | "thread.previous" => return self.switch_threads(ui, command == "thread.previous"),
@@ -374,6 +375,7 @@ impl App {
                 self.command("The thread was not changed", command);
             }
             "window.new" => self.open_window(None),
+            "tips.toggle" => self.toggle_tips(),
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),
             "project.close" => match self.stored.active.clone() {

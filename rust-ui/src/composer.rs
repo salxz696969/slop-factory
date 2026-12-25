@@ -17,6 +17,8 @@ const MOST_TEXT: f32 = 230.0;
 const FAVORITES: &str = "favorites";
 /// The least room for the name and the effort of a model.
 const LEAST_MODEL: f32 = 70.0;
+/// How much of the page above the box is for a tip.
+pub const PLACE_FOR_TIP: f32 = 27.0;
 /// A question that is only one line.
 const SMALL_QUESTION: f32 = 43.5;
 
@@ -52,7 +54,9 @@ pub struct Composer {
     pub show_models: bool,
     /// The choice of the access lies over the list of models.
     picks_mode: bool,
-    /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
+    /// What is typed as an own size of the context.
+    pub own_size: String,
+    /// The menu of the box that a key asked for: "mode", "context", "workspace" or "branch".
     pub opens: Option<&'static str>,
     /// The menu that a key opened begins at the line that is chosen now.
     marks: bool,
@@ -184,7 +188,7 @@ impl App {
         self.composer.modes.get(&self.draft_key()).cloned().or_else(own).unwrap_or_else(usual)
     }
 
-    fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
+    pub fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
         let models = self.config.provider(&choice.instance_id)?["models"].as_array()?;
         models.iter().find(|model| model["slug"] == choice.model.as_str())
     }
@@ -262,6 +266,15 @@ impl App {
             self.composer.focus = true;
         }
         let mut taken = area.bottom() - frame.top();
+        let edits = question.is_none() && self.stored.editing.contains_key(&key);
+        let answers = question.is_none() && !edits;
+        let replies = answers && self.stored.replies.contains_key(&key);
+        let limited = answers && self.conversation.limit().is_some();
+        // The room of the tip is always there. What matters more takes it, and slides over the tip that fades.
+        let least = taken + self.tip_room(area);
+        if least > taken {
+            self.tip_line(ui, frame, edits || replies || limited);
+        }
         // What stands on the box comes out from behind it and goes back there.
         let clip = ui.clip_rect();
         ui.set_clip_rect(clip.with_max_y(clip.bottom().min(frame.bottom() - 8.0)));
@@ -276,8 +289,6 @@ impl App {
         if question.is_some() {
             text = self.stored.draft(&holds).to_owned();
         }
-        let edits = question.is_none() && self.stored.editing.contains_key(&key);
-        let answers = question.is_none() && !edits;
         let strip = crate::replies::STRIP;
         let mut stands =
             |app: &mut App, name: &str, there: bool, high: f32, draw: &mut dyn FnMut(&mut App, &mut Ui, Rect)| {
@@ -292,11 +303,10 @@ impl App {
                 taken += high * shown.0;
             };
         stands(self, "edit", edits, strip, &mut |app, ui, place| app.edit_strip(ui, place, &key));
-        let replies = answers && self.stored.replies.contains_key(&key);
         stands(self, "reply", replies, strip, &mut |app, ui, place| app.reply_strip(ui, place));
-        let limited = answers && self.conversation.limit().is_some();
         stands(self, "limit", limited, crate::limited::BAR, &mut |app, ui, place| app.limit_bar(ui, place));
         ui.set_clip_rect(clip);
+        let taken = taken.max(least);
         if edits {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();
@@ -346,6 +356,7 @@ impl App {
                 let motion = (crate::motion::COLORS, 0.0);
                 let stop = |ui: &mut Ui, _| stop_button(ui, place);
                 if crate::motion::passing(ui, id.with("small stop"), (true, settles), motion, stop).1 == Some(true) {
+                    self.log_command("thread.stop", None);
                     self.stop();
                 }
             }
@@ -380,7 +391,10 @@ impl App {
             });
             let clicked = clicked == Some(true);
             match what {
-                Round::Stop if clicked => self.stop(),
+                Round::Stop if clicked => {
+                    self.log_command("thread.stop", None);
+                    self.stop();
+                }
                 Round::GoOn => goes_on = clicked || sends.is_some_and(|held| !held.command),
                 Round::Send if clicked => {
                     self.send(false);
@@ -396,21 +410,22 @@ impl App {
         right = frame.right() - ahead(ui, "right", frame.right() - right, crate::motion::FOLD, settles);
         // In a narrow box the access is only its icon, then the name of the model gets short.
         let room = right - left - 45.0;
-        let ring = self.ring_width(ui);
+        let rings = self.context_widths(ui);
         if self.open.is_some() && self.chosen_mode() != "full-access" {
             let look = sm(TEXT).weight(500.0);
-            let whole = ring + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            let whole = rings[0] + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
             right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
         }
         let rest = right - left - 45.0;
-        let ring = if ring + LEAST_MODEL > rest { 0.0 } else { ring };
+        // The ring keeps all its words while the model does, and never goes away as a whole.
+        let model = self.model_width(ui);
+        let ring = rings.into_iter().find(|ring| ring + model <= rest);
+        let ring = ring.or_else(|| rings.into_iter().find(|ring| ring + LEAST_MODEL <= rest)).unwrap_or(rings[2]);
         right = self.model_button(ui, right, line, rest - ring);
-        if ring > 0.0 {
-            self.context_ring(ui, right, line);
-        }
+        self.context_button(ui, right, line, ring);
         if self.open.is_none() {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
-                self.draft_page(ui, area, frame);
+                self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
             });
         }
         if let Some(held) = sends.filter(|_| !empty || picked) {
@@ -1127,32 +1142,6 @@ impl App {
         height
     }
 
-    /// How much of what the agent can remember is used, and the same in words.
-    fn context_share(&self, ui: &Ui) -> Option<(f32, std::sync::Arc<egui::Galley>)> {
-        let (used, most) = self.conversation.usage.filter(|_| self.open.is_some())?;
-        let share = used as f32 / most.max(1) as f32;
-        let words = format!("{:.0}%", (share * 100.0).ceil().min(100.0));
-        Some((share, sm(TEXT).weight(500.0).lay(ui.painter(), &words, 60.0)))
-    }
-
-    fn ring_width(&self, ui: &Ui) -> f32 {
-        self.context_share(ui).map_or(0.0, |(_, words)| words.size().x + 34.0)
-    }
-
-    fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
-        let Some((share, words)) = self.context_share(ui) else { return };
-        let painter = ui.painter();
-        let left = right - 10.1 - words.size().x;
-        painter.galley(pos2(left, line + 4.0), words, TEXT);
-        let center = pos2(left - 14.0, line + 14.0);
-        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(MUTED, 0.35)));
-        let arc: Vec<_> = (0..=24)
-            .map(|step| step as f32 / 24.0 * share.min(1.0) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
-            .map(|angle| center + egui::Vec2::angled(angle) * 7.0)
-            .collect();
-        painter.line(arc, egui::Stroke::new(1.6, theme::SUCCESS));
-    }
-
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
@@ -1223,7 +1212,9 @@ impl App {
             .frame(theme::frame(theme::PANEL, 8))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.log_command("modelPicker.toggle", None);
+        }
         rect.left() - 10.0 + 9.9
     }
 
@@ -1250,7 +1241,9 @@ impl App {
 
     fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {
         let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-        options.retain(|one| one["id"] != option["id"]);
+        // One of the two sizes of a model takes the place of an own one.
+        let other = |one: &Value| option["id"] == "contextWindow" && one["id"] == "contextLimit";
+        options.retain(|one| one["id"] != option["id"] && !other(one));
         options.push(json!({ "id": option["id"], "value": value.into() }));
         self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
     }
@@ -1294,7 +1287,7 @@ impl App {
         response.ctx.request_repaint();
     }
 
-    fn choose(&mut self, choice: ModelSelection) {
+    pub fn choose(&mut self, choice: ModelSelection) {
         self.composer.models.insert(self.draft_key(), choice);
     }
 
@@ -1472,7 +1465,8 @@ impl App {
                 to_effort |= takes;
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
                     // The same amount of thinking stays chosen where the new model knows it.
-                    self.choose(ModelSelection { instance_id: instance, model: slug, options: choice.options.clone() });
+                    let options = self.options_for(choice, &instance, &slug);
+                    self.choose(ModelSelection { instance_id: instance, model: slug, options });
                 }
             }
             if has_old {
@@ -1657,6 +1651,9 @@ impl App {
     fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> f32 {
         let response = self.mode_face(ui, right, line, look, icon_size, named);
         self.open_menu(&response, "mode");
+        if response.clicked() {
+            self.log_command("composer.mode", None);
+        }
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
             ui.set_width(330.0);
             self.mode_rows(ui);
@@ -1836,6 +1833,9 @@ impl App {
                 if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
                     .clicked()
                 {
+                    if place + 1 == queued.len() {
+                        self.log_command("thread.editQueuedMessage", None);
+                    }
                     self.edit_waiting(run);
                 }
                 let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
@@ -1854,6 +1854,9 @@ impl App {
                     crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    if place == 0 {
+                        self.log_command("thread.steerQueuedMessage", None);
+                    }
                     self.send_waiting(run);
                 }
                 // Alone it has no place to go to, and else the arrows come with the mouse.
