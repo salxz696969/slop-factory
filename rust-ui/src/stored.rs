@@ -108,6 +108,8 @@ pub struct Stored {
     /// Archive is closed again at each start.
     #[serde(skip)]
     pub archive_open: bool,
+    /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
+    pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,

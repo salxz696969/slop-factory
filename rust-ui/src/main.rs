@@ -90,6 +90,7 @@ mod viewers;
 mod warnings;
 mod windows;
 mod writing;
+mod zoom;
 
 use eframe::egui;
 use slop_factory_webview as webview;
@@ -202,7 +203,7 @@ impl eframe::App for Problem {
 /// `scale` is how much larger everything is drawn: the window is made before it can be told.
 fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
     let size = size.map(|side| side * scale);
-    let least = [480.0, 320.0].map(|side| side * scale);
+    let least = zoom::SMALLEST * scale;
     let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
     let viewport = viewport.with_maximized(full).with_icon(icon());
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
@@ -254,15 +255,17 @@ fn main() -> std::process::ExitCode {
         Err(problem) => return show_problem(problem),
     };
     safe::note_problems(&options.state_dir);
-    let last = stored::Stored::read(&options.state_dir).window.unwrap_or(([1440.0, 900.0], false));
+    let stored = stored::Stored::read(&options.state_dir);
+    let last = stored.window.unwrap_or(([1440.0, 900.0], false));
+    let level = zoom::known(stored.zoom);
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
     let run = move || {
         eframe::run_native(
             "slop-factory",
-            window(size, full, scale),
+            window(size, full, scale * level),
             Box::new(move |context| {
-                context.egui_ctx.set_zoom_factor(scale);
+                zoom::begin(&context.egui_ctx, scale, level);
                 let status =
                     status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
                 Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))

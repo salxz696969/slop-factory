@@ -250,6 +250,12 @@ impl App {
         let name = if self.has_tips() { "Turn tips off" } else { "Turn tips on" };
         let words = "tip hint suggest shortcut recommend line above message box show hide";
         add(icons::LIGHTBULB, name, "tips.toggle", words, Run::Keys("tips.toggle"));
+        let words = "zoom larger smaller size scale text percent";
+        for (name, command) in
+            [("Zoom in", crate::zoom::IN), ("Zoom out", crate::zoom::OUT), ("Reset the zoom", crate::zoom::RESET)]
+        {
+            add(icons::SEARCH, name, command, words, Run::Keys(command));
+        }
         let words = "settings preferences configuration keybindings";
         add(icons::SETTINGS, "Open settings", "", words, Run::Sheet(Sheet::Settings));
         for command in &mut all {

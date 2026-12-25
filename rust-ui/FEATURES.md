@@ -16,9 +16,9 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 4, 12 | Size of the context window, tips                   | Done, merged (group Context)                |
 | 17,18 | Replies written out, nothing in a chat snaps       | Done, merged (group Motion)                 |
 | 13    | T3 Code updates                                    | Done, merged (group Updates)                |
-| 21    | Quieter grays                                      | Next                                        |
-| 19    | Zoom like a website                                | After 21                                    |
-| 20    | Copying by selecting, a card for links             | After 19                                    |
+| 21    | Quieter grays                                      | Done                                        |
+| 19    | Zoom like a website                                | Done                                        |
+| 20    | Copying by selecting, a card for links             | Next                                        |
 | 9     | Small windows                                      | Last                                        |
 | 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
@@ -33,6 +33,7 @@ All of them can be changed in `keybindings.json` and stand in the command palett
 | Ctrl+Shift+W | `project.close`       | Close the project tab in front                                               |
 | Alt+C        | `chat.focus`          | The keyboard goes to the message box of the main chat                        |
 | Alt+F        | `floatingChat.toggle` | The floating chat: open it, go into it, put it aside                         |
+| Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before. Also Ctrl with the wheel and two fingers on the touchpad |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
 Settings page, Alt+Up and Alt+Down move it.
@@ -56,10 +57,19 @@ Settings page, Alt+Up and Alt+Down move it.
 - **8:** "New window" and "New project" are not in the menu any more, but in the command palette. Ctrl+T and its page stay as they were.
   Without the dialog of Windows, or with a server on another computer, "Open folder" opens the list of folders in the window.
 
+- **21:** The buttons over a single terminal have the color of the terminal behind them and the same faint line around them, so that no words run
+  through. The strip of a running command above the message box, and the lines between parts of changes, keep their gray.
+- **19:** All windows share one size. A size that would leave less room than the smallest window (480 x 320) is refused, and a notice says so.
+  With the keys, what is at the mouse stays where it is, or the middle of the chat when the mouse is elsewhere. While a PDF is in front and
+  was clicked last, the keys zoom only the PDF, as in a web page. The size is `zoom` in `window.json`.
+
 ### To try on the laptop
 
 1. Close, move and scroll project tabs with the mouse, also with more tabs than fit.
 2. Ctrl+O: the dialog begins beside the folder of the project. Choose a folder that is a project, and a new one. This dialog was not seen here.
+3. Two fingers on the touchpad over the chat: the window zooms and does not scroll. Windows sends this as a wheel with Ctrl that nobody holds, and
+   `window_procedure` in `webview2.rs` catches it. It was only tried with such messages made by a test.
+4. The zoom with a web page open: Ctrl++ in the page changes only the page, and after a zoom of the window the page stands in its place.
 
 ## Group Motion: points 17 and 18
 

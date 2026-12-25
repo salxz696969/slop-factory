@@ -180,6 +180,12 @@ In the conversation and around the message box:
 
 `trial/look/stage.mjs` opens the web app and this window on one server, takes pictures of both and films the window.
 
+## Zoom
+
+`zoom.rs` has the size of all windows: the text size of Windows times one of Chrome's steps. egui's own keys for this are off, because they
+forget the text size. Whoever keeps a `Galley` for longer than one picture has to lay it out again when `pixels_per_point` changes, or its
+text gets blurred; the conversation and the file editor do.
+
 ## ClearType
 
 egui has no ClearType, so `patched/epaint` and `patched/egui_glow` are changed copies of 0.38.1, taken in with `[patch.crates-io]`:

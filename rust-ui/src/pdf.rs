@@ -34,6 +34,8 @@ pub struct Pdf {
     pages: HashMap<usize, Page>,
     problem: Option<String>,
     zoom: f32,
+    /// The mouse was over it in the last picture, so the wheel zooms it.
+    pub hovered: bool,
     orders: mpsc::Sender<(usize, u32)>,
     news: mpsc::Receiver<News>,
     /// The same file as it is now, which takes the place of this one once it is open.
@@ -101,7 +103,7 @@ impl Pdf {
         // Pages can be deeply nested.
         let started = std::thread::Builder::new().name("pdf".into()).stack_size(16 << 20).spawn(work);
         let problem = started.err().map(|error| error.to_string());
-        Pdf { sizes: Vec::new(), pages: HashMap::new(), problem, zoom: 1.0, orders, news, next: None }
+        Pdf { sizes: Vec::new(), pages: HashMap::new(), problem, zoom: 1.0, hovered: false, orders, news, next: None }
     }
 
     /// The file can be another one now.
@@ -118,6 +120,16 @@ impl Pdf {
         }
         self.hear(ui);
         self.draw(ui, area);
+    }
+
+    /// One step of Chrome larger or smaller, or as wide as its place with 0.
+    pub fn step(&mut self, step: i32) {
+        let steps = crate::browser::ZOOM.map(|step| step as f32);
+        self.zoom = match step {
+            0 => 1.0,
+            1.. => steps.into_iter().find(|it| *it > self.zoom + 0.001).unwrap_or(self.zoom),
+            _ => steps.into_iter().rev().find(|it| *it < self.zoom - 0.001).unwrap_or(self.zoom),
+        };
     }
 
     fn hear(&mut self, ui: &Ui) {
@@ -145,7 +157,8 @@ impl Pdf {
             return;
         }
         let widest = self.sizes.iter().fold(1.0, |most, size| f32::max(most, size.x));
-        if ui.rect_contains_pointer(area) {
+        self.hovered = ui.rect_contains_pointer(area);
+        if self.hovered {
             self.zoom = (self.zoom * ui.input(|input| input.zoom_delta())).clamp(0.25, 5.0);
         }
         let scale = ((area.width() - 32.0) / widest).clamp(0.05, 2.0) * self.zoom;

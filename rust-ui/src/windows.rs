@@ -53,7 +53,7 @@ impl Windows {
             .with_title("Slop Factory")
             .with_inner_size(size)
             .with_maximized(last.is_some_and(|(_, full)| full))
-            .with_min_inner_size([480.0, 320.0]);
+            .with_min_inner_size(crate::zoom::SMALLEST);
         if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }

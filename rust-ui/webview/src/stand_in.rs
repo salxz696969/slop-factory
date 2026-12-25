@@ -140,6 +140,11 @@ pub fn who_has_keyboard(_: Window) -> &'static str {
     host(|host| if host.focus.is_some() { "page" } else { "app" })
 }
 
+/// No touchpad here.
+pub fn pinched(_: Window) -> f32 {
+    0.0
+}
+
 pub fn window_being_drawn() -> Option<Window> {
     Some(Window(1))
 }

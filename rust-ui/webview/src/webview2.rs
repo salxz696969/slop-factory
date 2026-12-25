@@ -15,7 +15,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, RGN_DIFF, SetWindowRgn, WindowFromDC,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF, SetWindowRgn, WindowFromDC,
 };
 use windows::Win32::Graphics::OpenGL::wglGetCurrentDC;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
     PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN,
+    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN,
     WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
@@ -96,6 +96,8 @@ struct Host {
     gave: Option<Instant>,
     keys: HashMap<Chord, bool>,
     watched: HashSet<isize>,
+    /// How far two fingers on the touchpad went apart over each window, in notches of a wheel.
+    pinched: HashMap<isize, f32>,
 }
 
 thread_local! {
@@ -699,6 +701,16 @@ unsafe extern "system" fn window_procedure(
         // This click is none into a page.
         mouse_was_down();
     }
+    // Two fingers that go apart on the touchpad come as a wheel with Ctrl, but nobody holds that key. The window library
+    // only asks for keys that are held, so it would scroll.
+    // SAFETY: this only looks a key up.
+    if message == WM_MOUSEWHEEL && word.0 & CTRL_HELD != 0 && unsafe { GetKeyState(VK_CONTROL.0.into()) } >= 0 {
+        let turned = f32::from((word.0 >> 16) as u16 as i16) / 120.0;
+        host(|host| *host.pinched.entry(id.0).or_default() += turned);
+        // SAFETY: the window is there, because it got this message. It is drawn again and hears of it then.
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+        return LRESULT(0);
+    }
     // Alt alone opens the menu of the window, which would keep the next letters. Alt and Space still does.
     if message == WM_SYSCOMMAND && word.0 as u32 & 0xfff0 == SC_KEYMENU && long.0 != 0x20 {
         return LRESULT(0);
@@ -719,6 +731,15 @@ unsafe extern "system" fn window_procedure(
         _ => {}
     }
     answer
+}
+
+/// In the message of a wheel: Ctrl was held, or two fingers moved on the touchpad.
+const CTRL_HELD: usize = 0x8;
+
+/// How far two fingers went apart on the touchpad since the last question, in notches of a wheel.
+pub fn pinched(window: Window) -> f32 {
+    let _ = watch(window);
+    host(|host| host.pinched.remove(&window.0)).unwrap_or_default()
 }
 
 /// The app gets the keyboard, whatever has it in this window.
@@ -1325,6 +1346,21 @@ mod tests {
 
     fn click_beside(window: Window) {
         unsafe { SendMessageW(handle(window), WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0))) };
+    }
+
+    #[test]
+    fn two_fingers_on_the_touchpad_are_no_wheel() {
+        let (window, ..) = window_with_page();
+        let send = |held: usize, turned: i16| {
+            let word = WPARAM(held | usize::from(turned as u16) << 16);
+            unsafe { SendMessageW(handle(window), WM_MOUSEWHEEL, Some(word), Some(LPARAM(0))) };
+        };
+        send(CTRL_HELD, 30);
+        send(CTRL_HELD, 30);
+        send(0, 120);
+        assert_eq!((pinched(window), pinched(window)), (0.5, 0.0));
+        send(CTRL_HELD, -120);
+        assert_eq!(pinched(window), -1.0);
     }
 
     /// What happened on the laptop: Windows has the keyboard in the page, and the app does not know it.

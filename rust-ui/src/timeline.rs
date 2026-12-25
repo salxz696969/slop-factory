@@ -13,7 +13,7 @@ use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use crate::writing::{Writing, settled};
-use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -126,6 +126,10 @@ pub struct Timeline {
     holds: bool,
     /// The conversation was drawn, so its place is known.
     placed: bool,
+    /// The window is about to get another zoom: where the pointer will be, and by how much points grow.
+    pivot: Option<(Option<f32>, f32)>,
+    /// How many pixels a point had when the texts were laid out.
+    dots: f32,
     /// How the rows move.
     flow: Flow,
     /// The end stayed on the screen in the last picture.
@@ -160,9 +164,16 @@ struct Older {
 pub struct Place {
     row: (u8, String),
     down: f32,
+    /// After a zoom: this part of the row is this far below the upper edge instead, or below that of the window.
+    at: Option<(f32, f32)>,
 }
 
 impl Timeline {
+    /// What is at the pointer, or in the middle without one, stays there when points become `growth` times as many.
+    pub fn keep_at(&mut self, pointer: Option<Pos2>, growth: f32) {
+        self.pivot = Some((pointer.map(|at| at.y), growth));
+    }
+
     /// A conversation as the person left it.
     pub fn at(place: Option<Place>) -> Self {
         Timeline { place, ..Timeline::default() }
@@ -758,6 +769,14 @@ impl App {
             false => self.timeline.opened.remove(ALL_FOLDS),
         };
         self.stop_travel(ui, area);
+        let dots = ui.pixels_per_point();
+        if std::mem::replace(&mut self.timeline.dots, dots) != dots {
+            // Texts are sharp only at the size for which they were laid out.
+            self.timeline.documents.clear();
+        }
+        if let Some((_, below)) = self.timeline.place.as_mut().and_then(|place| place.at.as_mut()) {
+            *below -= area.top();
+        }
         let rows = rows(&self.conversation, &self.timeline.opened);
         self.timeline.end = if matches!(rows.last(), Some(Row::Text(_))) { LIVE_END } else { END };
         let (left, width) = column(area);
@@ -868,7 +887,7 @@ impl App {
         fade_below_heading(ui.painter(), area, ground);
         if self.conversation.loaded {
             self.timeline.placed = true;
-            self.keep_place(&rows, &sizes, area.height());
+            self.keep_place(&rows, &sizes, area);
         }
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
         let far = total + self.timeline.end - self.timeline.seen.1 > 40.0;
@@ -902,7 +921,7 @@ impl App {
         if turns && self.timeline.travels > now && ui.rect_contains_pointer(area) {
             self.timeline.offset -= self.timeline.flow.stop(now);
             // No row has this name, so the offset counts.
-            self.timeline.place = Some(Place { row: (u8::MAX, String::new()), down: 0.0 });
+            self.timeline.place = Some(Place { row: (u8::MAX, String::new()), down: 0.0, at: None });
             self.timeline.travels = 0.0;
         }
     }
@@ -944,7 +963,7 @@ impl App {
             if self.conversation.loaded && !timeline.placed {
                 timeline.since = Some((ui.input(|input| input.time), 0.0));
             }
-        } else if was.0 != width {
+        } else if was.0 != width || was.1 != window {
             // Something opened beside it. While the edge of the window is dragged the text just follows.
             let opened = was.1 == window && !ui.input(|input| input.pointer.any_down());
             timeline.flow.forget();
@@ -1009,7 +1028,7 @@ impl App {
         let kept = self.timeline.place.as_ref().and_then(|kept| {
             let named = (kept.row.0, kept.row.1.as_str());
             let row = rows.iter().position(|row| row.name(&self.conversation.items) == named)?;
-            Some((row, kept.down))
+            Some((row, kept.down, kept.at))
         });
         let known = self.timeline.total;
         loop {
@@ -1018,7 +1037,8 @@ impl App {
             let offset = match (target, kept, &self.timeline.place) {
                 (Some((row, Some(down))), ..) => top(row) - down,
                 (Some((row, None)), ..) => top(row) + sizes[row].1 / 2.0 - high / 2.0,
-                (None, Some((row, down)), _) => top(row) - down,
+                (None, Some((row, _, Some((part, below)))), _) => top(row) + sizes[row].1 * part - below,
+                (None, Some((row, down, None)), _) => top(row) - down,
                 (None, None, None) if !self.timeline.holds => f32::INFINITY,
                 (None, None, None) => self.timeline.offset,
                 (None, None, Some(_)) if grew => self.timeline.offset + total - known,
@@ -1092,8 +1112,9 @@ impl App {
     }
 
     /// Notes the first row on the screen, so that it stays there. At the end the end stays instead.
-    fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], high: f32) {
-        let offset = self.timeline.offset;
+    fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], area: Rect) {
+        let (offset, high) = (self.timeline.offset, area.height());
+        let pivot = self.timeline.pivot.take();
         let holds = std::mem::take(&mut self.timeline.holds);
         let at_end = !holds && offset >= self.timeline.total + self.timeline.end - high - 1.0;
         if at_end {
@@ -1101,11 +1122,22 @@ impl App {
             return;
         }
         let mut y = 0.0;
+        let pointer = pivot.map(|(pointer, growth)| {
+            let pointer = pointer.filter(|y| (area.top()..area.bottom()).contains(y));
+            (pointer.unwrap_or(area.center().y), growth)
+        });
+        // The row that stays where it is: the one at the pointer for a zoom, and else the first one that is seen.
+        let line = offset + pointer.map_or(0.0, |(pointer, _)| pointer - area.top());
         for (row, (gap, height)) in rows.iter().zip(sizes) {
             y += gap;
-            if y + height > offset {
+            if y + height > line {
                 let (kind, name) = row.name(&self.conversation.items);
-                self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset });
+                if let Some((pointer, growth)) = pointer {
+                    let at = Some((((line - y) / height.max(1.0)).max(0.0), pointer * growth));
+                    self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset, at });
+                    return;
+                }
+                self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset, at: None });
                 return;
             }
             y += height;
@@ -1997,6 +2029,45 @@ mod tests {
         let mut output = app.ctx.clone().run_ui(input, |ui| app.timeline(ui, area.with_max_y(700.0), 100.0));
         output.textures_delta.clear();
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay < std::time::Duration::from_millis(20)
+    }
+
+    #[test]
+    fn a_zoom_keeps_what_is_at_the_pointer_or_at_the_end() {
+        let (mut app, _) = window(60);
+        crate::zoom::begin(&app.ctx, 1.0, 1.0);
+        let draw = |app: &mut App, time: f64| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0) / app.ctx.zoom_factor());
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), ..Default::default() };
+            let list = Rect::from_min_max(pos2(250.0, 80.0), area.max - vec2(0.0, 40.0));
+            app.ctx.clone().run_ui(input, |ui| app.timeline(ui, list, 0.0)).textures_delta.clear();
+        };
+        (0..4).for_each(|step| draw(&mut app, 1.0 + f64::from(step)));
+        let at_end = |app: &App| app.timeline.place.is_none();
+        assert!(at_end(&app));
+        app.zoom_by(&app.ctx.clone(), 1, Some(pos2(700.0, 400.0)));
+        (0..4).for_each(|step| draw(&mut app, 6.0 + f64::from(step)));
+        assert!(at_end(&app), "the end is still on the screen");
+        app.timeline.goto = Some("assistant_message-38".into());
+        (0..4).for_each(|step| draw(&mut app, 11.0 + f64::from(step)));
+        let shows = |app: &App| {
+            let id = "assistant_message-38";
+            (seen(app, (0, id)).unwrap().0 + 80.0, app.timeline.heights[id])
+        };
+        for (step, part) in [(1, 0.6), (1, 0.7), (-1, 0.5), (0, 0.6)] {
+            let before = app.ctx.zoom_factor();
+            let (top, height) = shows(&app);
+            let y = top + part * height;
+            app.zoom_by(&app.ctx.clone(), step, Some(pos2(700.0, y)));
+            let time = app.ctx.input(|input| input.time) + 1.0;
+            (0..3).for_each(|step| draw(&mut app, time + f64::from(step)));
+            let (top, height) = shows(&app);
+            // The same words are at the same pixel.
+            let (is, was) = ((top + part * height) * app.ctx.zoom_factor(), y * before);
+            assert!((is - was).abs() < 3.0, "{is} {was}");
+            let sharp =
+                app.timeline.documents.values().all(|(.., document)| document.is_for(app.ctx.pixels_per_point()));
+            assert!(sharp);
+        }
     }
 
     /// A new reply, or the whole text of one, as the server sends it.

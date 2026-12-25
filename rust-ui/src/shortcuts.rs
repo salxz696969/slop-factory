@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 55] = [
+const USUAL: [(&str, &str, &str); 60] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -63,6 +63,11 @@ const USUAL: [(&str, &str, &str); 55] = [
     ("ctrl+shift+n", "window.new", ""),
     ("alt+c", crate::to_box::COMMAND, ""),
     ("alt+f", crate::floating::COMMAND, ""),
+    ("ctrl+=", crate::zoom::IN, "!previewFocus"),
+    ("ctrl++", crate::zoom::IN, "!previewFocus"),
+    ("ctrl+shift++", crate::zoom::IN, "!previewFocus"),
+    ("ctrl+-", crate::zoom::OUT, "!previewFocus"),
+    ("ctrl+0", crate::zoom::RESET, "!previewFocus"),
     // As VS Code opens what was open before, and a folder.
     ("ctrl+r", "project.existing", "!terminalFocus && !previewFocus"),
     ("ctrl+o", "project.folder", "!terminalFocus"),
@@ -248,6 +253,12 @@ impl App {
         }
     }
 
+    /// The command of a key as things are now, and its keys as a person reads them.
+    pub fn command_for(&self, ui: &Ui, key: Key, place: Option<Key>, modifiers: Modifiers) -> Option<(String, String)> {
+        let rule = self.shortcuts.find(&names(key, place), modifiers, &|name| self.holds_now(ui, name, false))?;
+        Some((rule.command.clone(), rule.label()))
+    }
+
     /// Runs the commands of the keys that were pressed since the last picture.
     pub fn run_shortcuts(&mut self, ui: &Ui) {
         let pressed: Vec<(Key, Option<Key>, Modifiers)> = ui.input(|input| {
@@ -375,6 +386,7 @@ impl App {
                 self.command("The thread was not changed", command);
             }
             "window.new" => self.open_window(None),
+            zoom if zoom.starts_with("zoom.") => self.zoom_by(ui.ctx(), crate::zoom::step_of(zoom), None),
             "tips.toggle" => self.toggle_tips(),
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),

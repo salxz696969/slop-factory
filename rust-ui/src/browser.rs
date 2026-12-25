@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 
 /// The steps of the zoom, as in Chromium.
-const ZOOM: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+pub const ZOOM: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 /// The profile of a page that leaves nothing behind.
 pub const INCOGNITO: &str = "incognito";
 pub const DEFAULT: &str = "default";
@@ -283,7 +283,7 @@ impl Browser {
     }
 
     /// Finds out which window of the system this one is. That is only known while it is drawn.
-    fn find_window(&self, ui: &Ui) {
+    pub fn find_window(&self, ui: &Ui) {
         if self.window().is_some() {
             return;
         }

@@ -1,0 +1,413 @@
+//! The whole window larger or smaller, as Chrome does it with a page: Ctrl with plus, minus and 0, Ctrl with the wheel,
+//! and two fingers on the touchpad. It comes on top of the text size of Windows, and all windows of the program share it.
+
+use crate::app::App;
+use crate::browser::ZOOM;
+use crate::composer::take_events;
+use crate::log::Area;
+use crate::theme::{self, MUTED, TEXT, xs};
+use crate::viewers::View;
+use eframe::egui::{self, Context, Event, Id, LayerId, Order, Rect, Sense, Ui, Vec2, ViewportCommand, pos2, vec2};
+
+pub const IN: &str = "zoom.in";
+pub const OUT: &str = "zoom.out";
+pub const RESET: &str = "zoom.reset";
+pub const LAYER: &str = "zoom notice";
+/// The smallest and the largest step for a window. A page can be a quarter or five times as large.
+const LEAST: f32 = 0.5;
+const MOST: f32 = 2.0;
+/// The window never has less room than this, in its own points, or the chat would not fit.
+pub const SMALLEST: Vec2 = vec2(480.0, 320.0);
+/// How long the notice stays, in seconds.
+const SHOWN: f64 = 1.8;
+/// Fingers and wheels that turn in small steps have to come this far, and without a long rest.
+const NOTCH: f32 = 1.0;
+const REST: f64 = 0.4;
+
+/// What all windows share.
+#[derive(Clone, Copy)]
+struct Now {
+    /// The text size of Windows.
+    base: f32,
+    level: f32,
+}
+
+/// The zoom in one window.
+#[derive(Default)]
+pub struct Zoom {
+    /// What the notice says, and until when.
+    said: Option<(String, f64)>,
+    /// How far the wheel turned since the last step, and when.
+    turned: (f32, f64),
+    /// The zoom for which the system knows how small the window may get.
+    told: f32,
+}
+
+fn id() -> Id {
+    Id::unique("zoom of the window")
+}
+
+fn now(ctx: &Context) -> Now {
+    ctx.data(|data| data.get_temp(id())).unwrap_or(Now { base: ctx.zoom_factor(), level: 1.0 })
+}
+
+/// What the last start left, or 1 when that is none of the steps.
+pub fn known(level: Option<f32>) -> f32 {
+    let is_step = |level: &f32| ZOOM.iter().any(|step| *step as f32 == *level);
+    level.filter(|level| (LEAST..=MOST).contains(level) && is_step(level)).unwrap_or(1.0)
+}
+
+pub fn begin(ctx: &Context, base: f32, level: f32) {
+    ctx.data_mut(|data| data.insert_temp(id(), Now { base, level }));
+    ctx.set_zoom_factor(base * level);
+}
+
+/// Windows has another text size now.
+pub fn follow_text_size(ctx: &Context, base: f32) {
+    begin(ctx, base, now(ctx).level);
+}
+
+pub fn level(ctx: &Context) -> f32 {
+    now(ctx).level
+}
+
+fn next(level: f32, step: i32) -> Option<f32> {
+    let mut steps = ZOOM.iter().map(|step| *step as f32).filter(|step| (LEAST..=MOST).contains(step));
+    match step {
+        0 => Some(1.0),
+        1.. => steps.find(|it| *it > level + 0.001),
+        _ => steps.rev().find(|it| *it < level - 0.001),
+    }
+}
+
+/// Whether every window still has room for the chat when everything is `growth` times as large.
+fn has_room(ctx: &Context, growth: f32) -> bool {
+    let sizes: Vec<Vec2> = ctx.input(|input| {
+        let others = input.raw.viewports.iter().filter(|(id, _)| **id != input.raw.viewport_id);
+        // A minimized window has no size worth asking.
+        let others = others.filter(|(_, window)| window.minimized != Some(true)).filter_map(|(_, it)| it.inner_rect);
+        others.map(|rect| rect.size()).chain([input.content_rect().size()]).collect()
+    });
+    sizes.iter().all(|size| size.x / growth >= SMALLEST.x - 1.0 && size.y / growth >= SMALLEST.y - 1.0)
+}
+
+impl App {
+    /// Takes the keys and the wheel for the zoom, before anything else hears them.
+    pub fn keep_zoom(&mut self, ui: &Ui) {
+        let ctx = ui.ctx().clone();
+        self.stored.zoom = Some(level(&ctx));
+        if self.zoom.told != level(&ctx) {
+            self.zoom.told = level(&ctx);
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
+        }
+        // Two fingers on the touchpad are only heard once the window of the system is known.
+        #[cfg(windows)]
+        self.browser.find_window(ui);
+        self.zoom_keys(ui);
+        self.zoom_wheel(ui);
+    }
+
+    fn zoom_keys(&mut self, ui: &Ui) {
+        let pressed: Vec<_> = ui.input(|input| {
+            let keys = input.events.iter().filter_map(|event| match event {
+                Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
+                    Some((*key, *physical_key, *modifiers))
+                }
+                _ => None,
+            });
+            keys.collect()
+        });
+        for (key, place, modifiers) in pressed {
+            let Some((command, label)) = self.command_for(ui, key, place, modifiers) else { continue };
+            if ![IN, OUT, RESET].contains(&&*command) {
+                continue;
+            }
+            ui.input_mut(|input| take_events(input, key));
+            self.zoom_by(ui.ctx(), step_of(&command), None);
+            self.log_command(&command, Some(&label));
+        }
+    }
+
+    fn zoom_wheel(&mut self, ui: &Ui) {
+        // What is under the mouse zooms by itself.
+        if self.front_pdf().is_some_and(|path| self.viewers.is_over_pdf(&path)) {
+            self.zoom.turned = (0.0, 0.0);
+            return;
+        }
+        let (turned, time) = ui.input(|input| {
+            let turned = |event: &Event| match event {
+                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command && !modifiers.alt => match unit {
+                    egui::MouseWheelUnit::Point => delta.y / 40.0,
+                    _ => delta.y,
+                },
+                Event::Zoom(factor) if *factor > 0.0 => factor.ln() / 1.1_f32.ln(),
+                _ => 0.0,
+            };
+            (input.events.iter().map(turned).sum::<f32>(), input.time)
+        });
+        let pinched = self.browser.window().map_or(0.0, crate::webview::pinched);
+        let turned = turned + pinched;
+        if turned == 0.0 {
+            return;
+        }
+        let (before, at) = self.zoom.turned;
+        let fresh = time - at > REST || before * turned < 0.0;
+        let way = if fresh { turned } else { before + turned };
+        self.zoom.turned = (way, time);
+        if way.abs() < NOTCH - 0.01 {
+            return;
+        }
+        self.zoom.turned.0 = 0.0;
+        let pointer = ui.input(|input| input.pointer.hover_pos());
+        self.zoom_by(ui.ctx(), if way > 0.0 { 1 } else { -1 }, pointer);
+    }
+
+    /// The PDF that the person works with, which has a zoom of its own.
+    fn front_pdf(&self) -> Option<String> {
+        match self.viewers.tabs.get(self.viewers.active) {
+            Some(View::File(path)) if self.viewers.shown() && self.viewers.has_pdf(path) => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn is_in_pdf(&self) -> bool {
+        self.area == Area::View && self.front_pdf().is_some()
+    }
+
+    /// One step larger or smaller, or back to 100% with 0.
+    pub fn zoom_by(&mut self, ctx: &Context, step: i32, pointer: Option<egui::Pos2>) {
+        if self.is_in_pdf() && pointer.is_none() {
+            if let Some(path) = self.front_pdf() {
+                self.viewers.zoom_pdf(&path, step);
+            }
+            return;
+        }
+        let Now { base, level } = now(ctx);
+        let goal = next(level, step).unwrap_or(level);
+        let until = ctx.input(|input| input.time) + SHOWN;
+        ctx.request_repaint();
+        if goal > level && !has_room(ctx, goal / level) {
+            self.zoom.said = Some((format!("No room for {}", percent(goal)), until));
+            return;
+        }
+        self.zoom.said = Some((percent(goal), until));
+        if goal == level {
+            return;
+        }
+        // What is at the pointer stays there. With the keys that is the middle of the chat, unless the end is seen.
+        let chat = pointer.or_else(|| ctx.input(|input| input.pointer.hover_pos()));
+        self.timeline.keep_at(chat, level / goal);
+        begin(ctx, base, goal);
+        let windows: Vec<_> = ctx.input(|input| input.raw.viewports.keys().copied().collect());
+        windows.into_iter().for_each(|window| ctx.request_repaint_of(window));
+    }
+
+    /// Says for a moment how large everything is, with a way back.
+    pub fn zoom_notice(&mut self, ui: &mut Ui, area: Rect) {
+        let time = ui.input(|input| input.time);
+        let Some((words, until)) = self.zoom.said.clone() else { return };
+        if time >= until {
+            self.zoom.said = None;
+            return;
+        }
+        let layer = LayerId::new(Order::Foreground, Id::unique(LAYER));
+        let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(area));
+        ui.set_clip_rect(ui.ctx().content_rect());
+        let ui = &mut ui;
+        let painter = ui.painter().clone();
+        let text = xs(TEXT).weight(500.0).lay(&painter, &words, 200.0);
+        let resets = level(ui.ctx()) != 1.0;
+        let reset = xs(TEXT).weight(500.0).lay(&painter, "Reset", 80.0);
+        let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
+        let place =
+            Rect::from_min_size(pos2((area.center().x - wide / 2.0).round(), area.top() + 8.0), vec2(wide, 32.0));
+        theme::float(&painter, place, 10.0);
+        painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
+        let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());
+        if resets {
+            let button = Rect::from_min_max(pos2(place.right() - reset.size().x - 22.0, place.top() + 4.0), place.max)
+                .with_max_x(place.right() - 4.0)
+                .with_max_y(place.bottom() - 4.0);
+            let response = ui.interact(button, Id::unique("zoom reset"), Sense::CLICK);
+            theme::fill(
+                &painter,
+                button,
+                7.0,
+                crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER),
+            );
+            painter.galley(button.center() - reset.size() / 2.0, reset, TEXT);
+            crate::keyboard::named(ui, &response, "Reset the zoom");
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.log_command(RESET, None);
+                // The button is for the window, also while a PDF is in front.
+                let area = std::mem::take(&mut self.area);
+                self.zoom_by(ui.ctx(), 0, None);
+                self.area = area;
+                self.composer.focus = true;
+            }
+        }
+        if over.contains_pointer() {
+            self.zoom.said = Some((words, time + SHOWN));
+        }
+        ui.ctx().request_repaint_after_secs((until - time) as f32);
+    }
+}
+
+pub fn step_of(command: &str) -> i32 {
+    match command {
+        IN => 1,
+        OUT => -1,
+        _ => 0,
+    }
+}
+
+fn percent(level: f32) -> String {
+    format!("{:.0}%", level * 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake::{Wire, window};
+    use eframe::egui::{Key, Modifiers, RawInput};
+
+    /// A window of so many pixels, drawn three times.
+    fn draw(app: &mut App, pixels: Vec2, time: f64, events: Vec<Event>) -> Vec<egui::epaint::ClippedShape> {
+        let mut events = Some(events);
+        let mut shapes = Vec::new();
+        for step in 0..3 {
+            let ctx = app.ctx.clone();
+            let input = RawInput {
+                // The size comes in pixels here, and egui makes points of it as eframe does.
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), pixels / ctx.zoom_factor())),
+                time: Some(time + f64::from(step) * 0.016),
+                events: events.take().unwrap_or_default(),
+                ..RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.window(ui));
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        shapes
+    }
+
+    fn start() -> (App, Wire) {
+        let (app, wire) = window();
+        crate::theme::install(&app.ctx);
+        begin(&app.ctx, 1.0, 1.0);
+        (app, wire)
+    }
+
+    fn key(key: Key, shift: bool) -> Vec<Event> {
+        let modifiers = Modifiers { ctrl: true, command: true, shift, ..Modifiers::NONE };
+        vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]
+    }
+
+    fn wheel(lines: f32) -> Vec<Event> {
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::COMMAND | Modifiers::CTRL,
+            source: egui::MouseWheelSource::Unknown,
+        }]
+    }
+
+    fn says(shapes: &[egui::epaint::ClippedShape], words: &str) -> bool {
+        shapes.iter().any(|it| matches!(&it.shape, egui::Shape::Text(text) if text.galley.text() == words))
+    }
+
+    const LARGE: Vec2 = vec2(1440.0, 900.0);
+
+    #[test]
+    fn the_keys_take_the_steps_of_chrome_once_each() {
+        let (mut app, _wire) = start();
+        draw(&mut app, LARGE, 0.0, vec![]);
+        for (press, goal) in [
+            (key(Key::Plus, false), 1.1),
+            (key(Key::Equals, false), 1.25),
+            (key(Key::Plus, true), 1.5),
+            (key(Key::Minus, false), 1.25),
+            (key(Key::Num0, false), 1.0),
+            (key(Key::Minus, false), 0.9),
+        ] {
+            let shapes = draw(&mut app, LARGE, 1.0, press);
+            assert_eq!((level(&app.ctx), app.ctx.zoom_factor()), (goal, goal));
+            assert!(says(&shapes, &percent(goal)));
+            assert_eq!(says(&shapes, "Reset"), goal != 1.0);
+        }
+        (0..12).for_each(|_| drop(draw(&mut app, LARGE, 2.0, key(Key::Minus, false))));
+        assert_eq!(level(&app.ctx), LEAST);
+        // The next start has it again, also when nothing else was changed.
+        assert_eq!(known(app.stored.zoom), LEAST);
+        assert_eq!([0.67, 1.1, 2.0].map(|level| known(Some(level))), [0.67, 1.1, 2.0]);
+        assert_eq!([Some(1.3), Some(5.0), Some(f32::NAN), None].map(known), [1.0; 4]);
+    }
+
+    #[test]
+    fn it_works_over_dialogs_and_comes_on_top_of_the_text_size() {
+        let (mut app, _wire) = start();
+        begin(&app.ctx, 1.2, 1.0);
+        app.open_sheet(crate::pages::Sheet::Settings);
+        draw(&mut app, LARGE, 0.0, vec![]);
+        draw(&mut app, LARGE, 1.0, key(Key::Plus, false));
+        assert!((app.ctx.zoom_factor() - 1.32).abs() < 0.001);
+        follow_text_size(&app.ctx, 1.0);
+        draw(&mut app, LARGE, 2.0, key(Key::Num0, false));
+        assert_eq!((app.ctx.zoom_factor(), app.sheet), (1.0, Some(crate::pages::Sheet::Settings)));
+    }
+
+    #[test]
+    fn a_wheel_takes_one_step_for_a_notch_and_fingers_need_some_way() {
+        let (mut app, _wire) = start();
+        draw(&mut app, LARGE, 0.0, vec![]);
+        draw(&mut app, LARGE, 1.0, wheel(1.0));
+        assert_eq!(level(&app.ctx), 1.1);
+        for step in 0..3 {
+            draw(&mut app, LARGE, 2.0 + f64::from(step) * 0.1, wheel(0.3));
+        }
+        assert_eq!(level(&app.ctx), 1.1);
+        draw(&mut app, LARGE, 2.3, wheel(0.3));
+        assert_eq!(level(&app.ctx), 1.25);
+        // The other way begins anew, and so does a turn after a rest.
+        draw(&mut app, LARGE, 2.4, wheel(0.6));
+        draw(&mut app, LARGE, 2.5, wheel(-0.6));
+        draw(&mut app, LARGE, 4.0, wheel(-0.6));
+        assert_eq!(level(&app.ctx), 1.25);
+    }
+
+    #[test]
+    fn a_size_without_room_for_the_chat_is_refused() {
+        let (mut app, _wire) = start();
+        let small = vec2(640.0, 480.0);
+        draw(&mut app, small, 0.0, vec![]);
+        draw(&mut app, small, 1.0, key(Key::Plus, false));
+        draw(&mut app, small, 2.0, key(Key::Plus, false));
+        let shapes = draw(&mut app, small, 3.0, key(Key::Plus, false));
+        assert_eq!(level(&app.ctx), 1.25);
+        assert!(says(&shapes, "No room for 150%"));
+    }
+
+    #[test]
+    fn the_notice_goes_and_its_button_goes_back() {
+        let (mut app, _wire) = start();
+        draw(&mut app, LARGE, 0.0, vec![]);
+        draw(&mut app, LARGE, 1.0, key(Key::Plus, false));
+        let shapes = draw(&mut app, LARGE, 1.5, vec![]);
+        let reset = shapes.iter().find_map(|it| match &it.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Reset" => Some(text.pos + vec2(4.0, 4.0)),
+            _ => None,
+        });
+        let pos = reset.unwrap();
+        draw(&mut app, LARGE, 1.6, vec![Event::PointerMoved(pos)]);
+        for (time, pressed) in [(1.7, true), (1.8, false)] {
+            let modifiers = Modifiers::NONE;
+            let press = Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+            draw(&mut app, LARGE, time, vec![press]);
+        }
+        assert_eq!(level(&app.ctx), 1.0);
+        draw(&mut app, LARGE, 2.0, vec![Event::PointerGone]);
+        draw(&mut app, LARGE, 6.0, vec![]);
+        assert!(!says(&draw(&mut app, LARGE, 7.0, vec![]), "100%"));
+    }
+}

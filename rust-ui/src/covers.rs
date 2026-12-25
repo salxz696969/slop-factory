@@ -6,10 +6,11 @@ use eframe::egui::{self, Color32, Id, LayerId, Order, Rect, Shape, emath::TSTran
 
 /// Layers that are painted on without egui knowing them as windows. Menus, dialogs and hints of egui are
 /// found by themselves, and so is the floating chat, which is an `Area` in `floating.rs`; a new `layer_painter` that can lie over the views belongs in here.
-const LOOSE: [(Order, &str); 7] = [
+const LOOSE: [(Order, &str); 8] = [
     (Order::Middle, "find"),
     (Order::Middle, "over the page"),
     (Order::Foreground, "notice"),
+    (Order::Foreground, crate::zoom::LAYER),
     (Order::Foreground, "clones"),
     (Order::Foreground, "menu"),
     (Order::Tooltip, "drop"),

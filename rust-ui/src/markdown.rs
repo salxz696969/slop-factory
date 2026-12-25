@@ -233,6 +233,15 @@ pub struct Document {
 }
 
 impl Document {
+    /// Whether it was laid out for a screen with so many pixels in a point.
+    #[cfg(test)]
+    pub fn is_for(&self, dots: f32) -> bool {
+        self.blocks.iter().flat_map(|block| &block.parts).all(|part| match part {
+            Part::Text { galley, .. } | Part::Wide { galley, .. } => galley.pixels_per_point == dots,
+            _ => true,
+        })
+    }
+
     /// Says which pictures are here, for the next `update`.
     pub fn know_pictures(&mut self, sizes: HashMap<String, Vec2>) {
         if self.sizes != sizes {

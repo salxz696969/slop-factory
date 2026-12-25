@@ -121,6 +121,20 @@ pub struct Viewers {
 }
 
 impl Viewers {
+    pub fn has_pdf(&self, path: &str) -> bool {
+        self.pdfs.contains_key(path)
+    }
+
+    pub fn is_over_pdf(&self, path: &str) -> bool {
+        self.pdfs.get(path).is_some_and(|pdf| pdf.hovered)
+    }
+
+    pub fn zoom_pdf(&mut self, path: &str, step: i32) {
+        if let Some(pdf) = self.pdfs.get_mut(path) {
+            pdf.step(step);
+        }
+    }
+
     /// The text of a file as it is shown.
     pub fn text_of(&self, path: &str) -> Option<&str> {
         match self.files.get(path)? {

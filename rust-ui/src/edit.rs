@@ -120,7 +120,11 @@ impl Edit {
     }
 
     fn lay_out(&mut self, ui: &Ui, text: &str, name: &str, look: Type, most: f32) -> Arc<Galley> {
-        if let Some((.., galley)) = self.drawn.as_ref().filter(|(drawn, wide, _)| drawn == text && *wide == most) {
+        if let Some((.., galley)) = self
+            .drawn
+            .as_ref()
+            .filter(|(drawn, wide, it)| drawn == text && *wide == most && it.pixels_per_point == ui.pixels_per_point())
+        {
             return galley.clone();
         }
         let galley = ui.painter().layout_job(job(text, name, look, most));

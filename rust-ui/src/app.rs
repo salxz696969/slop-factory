@@ -498,6 +498,7 @@ pub struct App {
     /// The text size that the window has now, unless a fixed one was given.
     text_scale: Option<f32>,
     scale_asked: i64,
+    pub zoom: crate::zoom::Zoom,
     pub now: i64,
 }
 
@@ -623,6 +624,7 @@ impl App {
             failed: (0, 0),
             status: Status::default(),
             text_scale: None,
+            zoom: Default::default(),
             scale_asked: 0,
             now: clock::now(),
         };
@@ -1299,7 +1301,7 @@ impl App {
         if let Some(old) = self.text_scale {
             let new = text_size::scale();
             if new != old {
-                self.ctx.set_zoom_factor(self.ctx.zoom_factor() * new / old);
+                crate::zoom::follow_text_size(&self.ctx, new);
                 self.text_scale = Some(new);
             }
         }
@@ -1545,6 +1547,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.keep_zoom(ui);
         self.box_key_pressed(ui);
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
@@ -1638,6 +1641,7 @@ impl App {
         self.floating_chat(ui, rest.with_max_y(bottom.top()));
         self.clone_cards(ui, content);
         self.show_notice(ui, content);
+        self.zoom_notice(ui, content);
         self.find_bar(ui, content);
         self.sheet_window(ui);
         self.palette_window(ui);

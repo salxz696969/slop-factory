@@ -143,6 +143,8 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     crate::emoji::install(ctx);
 
+    // `zoom.rs` has these keys, with the steps of Chrome.
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         let visuals = &mut style.visuals;
