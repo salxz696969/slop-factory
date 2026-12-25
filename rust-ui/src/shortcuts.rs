@@ -359,7 +359,7 @@ impl App {
     pub fn follow_thread_links(&mut self, ctx: &egui::Context) {
         let mut wanted = None;
         let mut elsewhere = false;
-        let mut file = None;
+        let (mut file, mut page) = (None, None);
         ctx.output_mut(|output| {
             output.commands.retain(|command| {
                 let egui::OutputCommand::OpenUrl(link) = command else { return true };
@@ -376,13 +376,21 @@ impl App {
                 let thread = named.filter(|(computer, _)| here(computer)).map(|(_, thread)| thread);
                 let thread = thread.filter(|thread| self.shell.threads.contains_key(thread));
                 // The browser knows nothing of links that only this app has.
-                let stays = thread.is_none() && !link.url.starts_with("t3-");
+                let mut stays = thread.is_none() && !link.url.starts_with("t3-");
+                if stays && !link.new_tab {
+                    (page, stays) = (Some(link.url.clone()), false);
+                }
                 wanted = thread.or(wanted.take());
                 stays
             });
         });
         if let Some(file) = file {
             self.open_file_link(&file);
+        }
+        if let Some(page) = page {
+            // Also from a page over the window, which makes room for it.
+            self.sheet = None;
+            self.open_page_tab(&page, crate::browser::DEFAULT);
         }
         match wanted {
             Some(thread) => self.go_to_thread(&thread),
@@ -430,6 +438,26 @@ mod tests {
 
     fn command<'a>(all: &'a Shortcuts, key: Key, modifiers: Modifiers, now: &[&str]) -> Option<&'a str> {
         all.find(&names(key, Some(key)), modifiers, &|name| now.contains(&name)).map(|rule| &*rule.command)
+    }
+
+    #[test]
+    fn a_web_link_opens_beside_the_chat_and_with_a_key_held_outside() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.sheet = Some(Sheet::Usage);
+        let click = |app: &mut App, new_tab: bool| {
+            let ctx = app.ctx.clone();
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.ctx().open_url(egui::OpenUrl { url: "https://example.com/a".into(), new_tab });
+                app.follow_thread_links(ui.ctx());
+            });
+            let mut out = out;
+            out.textures_delta.clear();
+            out.platform_output.commands.len()
+        };
+        assert_eq!((click(&mut app, true), app.viewers.tabs.len()), (1, 0));
+        assert_eq!((click(&mut app, false), app.viewers.tabs.len(), app.sheet), (0, 1, None));
+        let [View::Page(tab)] = app.viewers.tabs.as_slice() else { panic!("no page") };
+        assert_eq!(app.browser.tabs[tab].url, "https://example.com/a");
     }
 
     #[test]

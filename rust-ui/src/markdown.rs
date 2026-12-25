@@ -219,7 +219,9 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
             response = response.on_hover_text(address);
             if response.clicked() {
                 if is_web(address) || crate::shortcuts::thread_of(address).is_some() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(address));
+                    // A plain click stays in the app, one with a key held goes to the browser of the computer.
+                    let outside = ui.input(|input| input.modifiers.any());
+                    ui.ctx().open_url(egui::OpenUrl { url: address.clone(), new_tab: outside });
                 } else if crate::links::file_of(address).is_some() {
                     // The window takes this out again and shows the file beside the chat.
                     ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}{address}", crate::links::FILE)));

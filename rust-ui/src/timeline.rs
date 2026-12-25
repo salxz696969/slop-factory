@@ -67,7 +67,8 @@ pub enum Row {
         inset: bool,
     },
     /// What a tool call did, below its line.
-    Detail(usize),
+    /// What an opened entry holds, and whether that entry stands further in.
+    Detail(usize, bool),
     Text(usize),
     /// Copy, fork and reply, with the time. Shows when the pointer is near.
     Foot {
@@ -147,7 +148,7 @@ impl Row {
     fn name<'a>(&'a self, items: &'a [Item]) -> (u8, &'a str) {
         match self {
             Row::Person(item) | Row::Text(item) => (0, &items[*item].id),
-            Row::Detail(item) => (1, &items[*item].id),
+            Row::Detail(item, _) => (1, &items[*item].id),
             Row::Failure(item) | Row::Entry { item, .. } => (2, &items[*item].id),
             Row::Foot { item, .. } => (3, &items[*item].id),
             Row::Fold { run, .. } => (4, run),
@@ -162,7 +163,7 @@ impl Row {
     /// The entry whose text gives this row its height.
     fn varies(&self) -> Option<usize> {
         match self {
-            Row::Person(item) | Row::Text(item) | Row::Detail(item) | Row::Failure(item) => Some(*item),
+            Row::Person(item) | Row::Text(item) | Row::Detail(item, _) | Row::Failure(item) => Some(*item),
             _ => None,
         }
     }
@@ -400,7 +401,7 @@ fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset:
 fn entry(open: &Conversation, item: usize, opened: &HashSet<String>, inset: bool, rows: &mut Vec<Row>) {
     rows.push(Row::Entry { item, inset });
     if opened.contains(&open.items[item].id) {
-        rows.push(Row::Detail(item));
+        rows.push(Row::Detail(item, inset));
     }
 }
 
@@ -590,7 +591,7 @@ const DELIVERY: f32 = 16.0;
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
-    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(_) | Row::Thinking);
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..) | Row::Thinking);
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
@@ -1027,7 +1028,11 @@ impl App {
             Row::Fold { .. } => 35.75,
             Row::Live { .. } => 37.0,
             Row::Group { .. } | Row::Entry { .. } | Row::Thinking => 28.0,
-            Row::Detail(item) => self.detail_text(ui, *item, width).size().y + 24.0,
+            Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
+                let done = if self.conversation.items[*item].is_running() { 0.0 } else { 24.0 };
+                self.thought_text(ui, *item, *inset, width).size().y + 12.0 + done
+            }
+            Row::Detail(item, _) => self.detail_text(ui, *item, width).size().y + 24.0,
             Row::Text(item) => self.document(ui, *item, width - 8.0),
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
@@ -1118,12 +1123,31 @@ impl App {
         body(TEXT).wrap(ui.painter(), text, width - 48.0)
     }
 
+    /// A thought with its bold words, in the quiet color of the work around it.
+    fn thought_text(&self, ui: &Ui, item: usize, inset: bool, width: f32) -> std::sync::Arc<egui::Galley> {
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width - if inset { 53.0 } else { 37.0 };
+        let text = &self.conversation.items[item].text;
+        let paragraphs = text.split("\n\n").map(str::trim).filter(|part| !part.is_empty());
+        for (place, paragraph) in paragraphs.enumerate() {
+            if place > 0 {
+                job.append("\n", 0.0, sm(MUTED).format());
+                job.append("\n", 0.0, sm(MUTED).size(8.0, 10.4).format());
+            }
+            let title = paragraph.starts_with('#');
+            for (place, words) in paragraph.trim_start_matches(['#', ' ']).split("**").enumerate() {
+                let weight = if title || place % 2 == 1 { 600.0 } else { 400.0 };
+                job.append(words, 0.0, sm(MUTED).weight(weight).format());
+            }
+        }
+        ui.painter().layout_job(job)
+    }
+
     /// What is known about a tool call: its command or input, and what came out.
     fn detail_text(&mut self, ui: &Ui, item: usize, width: f32) -> std::sync::Arc<egui::Galley> {
         let entry = &self.conversation.items[item];
         let mut text = match entry.kind.as_str() {
             "command_execution" => format!("$ {}", entry.field("input")),
-            "reasoning" => entry.text.clone(),
             "todo_list" => {
                 let steps = entry.more.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
                 let lines = steps.iter().map(|step| {
@@ -1199,7 +1223,10 @@ impl App {
             }
             Row::Entry { item, inset } => {
                 let entry = &self.conversation.items[*item];
-                let (icon, text) = describe(entry, &self.root());
+                let (icon, mut text) = describe(entry, &self.root());
+                if entry.kind == "reasoning" && self.timeline.opened.contains(&entry.id) {
+                    text = if entry.is_running() { "Thinking" } else { "Thought" }.to_owned();
+                }
                 let answer = match entry.kind.as_str() {
                     "user_input_request" => answer_of(entry),
                     "run_interrupt_result" => Some(entry.field("message").to_owned()),
@@ -1214,7 +1241,21 @@ impl App {
             Row::Thinking => {
                 self.work_line(ui, rect, "thinking", icons::CLOCK, "Thinking", None, None, false, true);
             }
-            Row::Detail(item) => {
+            Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
+                // It hangs from the icon of its line on a thin line.
+                let left = rect.left() + if *inset { 30.0 } else { 14.0 };
+                let galley = self.thought_text(ui, *item, *inset, rect.width());
+                let bottom = rect.top() + 12.0 + galley.size().y;
+                let line = Rect::from_min_max(pos2(left, rect.top() + 2.0), pos2(left + 1.0, bottom));
+                theme::fill(&painter, line, 0.0, theme::INPUT);
+                let id = ui.scope_id().with(("detail", *item));
+                markdown::text(ui, pos2(left + 17.0, rect.top() + 4.0), &galley, &[], id);
+                if !self.conversation.items[*item].is_running() {
+                    icons::CIRCLE_CHECK.at(&painter, pos2(left - 8.0, bottom + 2.0), 16.0, MUTED);
+                    sm(MUTED).at(&painter, pos2(left + 18.0, bottom), "Done");
+                }
+            }
+            Row::Detail(item, _) => {
                 let galley = self.detail_text(ui, *item, rect.width());
                 let place = Rect::from_min_max(rect.min + vec2(28.0, 0.0), rect.max - vec2(6.0, 6.0));
                 theme::fill(&painter, place, 8.0, theme::SURFACE);
@@ -1301,7 +1342,9 @@ impl App {
         painter.galley(line, words.clone(), color);
         // A thought can be opened, which its words alone do not tell.
         if arrow && icon == icons::CLOCK {
-            icons::CHEVRON_RIGHT.draw(painter, line + vec2(end + 14.0, 12.0), 14.0, color);
+            let open = self.timeline.opened.contains(key);
+            let arrow = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+            arrow.draw(painter, line + vec2(end + 14.0, 12.0), 14.0, color);
         }
         if live && ui.is_rect_visible(rect) {
             crate::light::over(ui, line, &words, TEXT);
