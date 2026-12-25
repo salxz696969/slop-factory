@@ -165,6 +165,8 @@ impl Topic {
                 | Topic::Answered { .. }
                 | Topic::Rewound { .. }
                 | Topic::Saved(_)
+                // Messages can wait for it.
+                | Topic::Access { .. }
         )
     }
 
@@ -1581,10 +1583,32 @@ mod tests {
         let (id, _) = wire.command();
         app.stored.set_draft("a", "careful".into());
         app.send(false);
-        assert!(!app.waits());
+        assert_eq!(app.stored.draft("a"), "");
+        // What is typed after Enter is not sent, and the message goes also when another thread is open.
+        app.stored.set_draft("a", "never sent".into());
+        app.show_thread("b");
         app.finish(id, Ok(Value::Null));
-        assert_eq!(wire.command().1["text"], "careful");
+        let sent = wire.command().1;
+        assert_eq!((sent["threadId"].as_str(), sent["text"].as_str()), (Some("a"), Some("careful")));
+        app.show_thread("a");
+        assert_eq!(app.stored.draft("a"), "never sent");
+        app.stored.set_draft("a", String::new());
         assert_eq!(app.open_thread().unwrap().runtime_mode, "approval-required");
+        // The output of a command and a side chat wait for it as well.
+        app.change_mode("auto");
+        let (id, _) = wire.command();
+        app.send_text_to("a", "output".into());
+        app.stored.set_draft("a", "/side why".into());
+        app.send(false);
+        app.stored.set_draft("a", "more".into());
+        app.finish(id, Ok(Value::Null));
+        assert_eq!(wire.command().1["text"], "output");
+        let (fork, sent) = wire.command();
+        assert_eq!((sent["type"].as_str(), sent["sourceThreadId"].as_str()), (Some("thread.fork"), Some("a")));
+        app.finish(fork, Ok(Value::Null));
+        assert_eq!(wire.command().1["text"], "why");
+        assert_eq!(app.stored.draft("a"), "more");
+        app.stored.set_draft("a", String::new());
         // A refused change leaves the old access on the screen and the message in the box.
         app.change_mode("full-access");
         let (id, _) = wire.command();
@@ -1592,7 +1616,7 @@ mod tests {
         app.send(false);
         app.finish(id, failed());
         assert_eq!(app.stored.draft("a"), "again");
-        assert_eq!(app.chosen_mode(), "approval-required");
+        assert_eq!(app.chosen_mode(), "auto");
     }
 
     #[test]

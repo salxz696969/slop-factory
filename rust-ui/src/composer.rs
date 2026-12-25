@@ -32,9 +32,8 @@ pub struct Composer {
     /// Choices for the next message, by thread or by project for a new thread.
     models: BTreeMap<String, ModelSelection>,
     modes: BTreeMap<String, String>,
-    /// Threads whose access is being changed: how many answers are missing, and the `other` of a message
-    /// that waits for them.
-    changing: BTreeMap<String, (u32, Option<bool>)>,
+    /// Threads whose access is being changed: how many answers are missing, and what was sent meanwhile.
+    changing: BTreeMap<String, (u32, Vec<Held>)>,
     /// The branch a new thread starts a worktree from, by project.
     pub worktrees: BTreeMap<String, String>,
     shown_provider: Option<String>,
@@ -56,7 +55,27 @@ pub struct Composer {
     pub height: f32,
 }
 
+/// A message as it was when the person sent it, which waits until the access of its thread is changed.
+pub struct Held {
+    pub unsent: Unsent,
+    /// What it says about its files.
+    pub files: Vec<Value>,
+    pub model: ModelSelection,
+    pub queued: bool,
+    /// It starts a side chat.
+    pub side: bool,
+}
+
 impl Composer {
+    /// Keeps a message until the access of its thread is changed. Gives it back when nothing is changing.
+    pub fn hold(&mut self, thread: &str, held: Held) -> Option<Held> {
+        match self.changing.get_mut(thread) {
+            Some((_, waiting)) => waiting.push(held),
+            None => return Some(held),
+        }
+        None
+    }
+
     /// The choices for a new thread that did not start.
     pub fn put_choices(
         &mut self,
@@ -572,11 +591,6 @@ impl App {
             self.start_command(command.trim());
             return;
         }
-        // The message must not run with the access that is being taken away.
-        if let Some((_, waits)) = self.composer.changing.get_mut(&key) {
-            *waits = Some(other);
-            return;
-        }
         if self.run_own_command(&text) {
             return;
         }
@@ -614,6 +628,9 @@ impl App {
         model: &ModelSelection,
         queued: bool,
     ) {
+        // The message must not run with the access that is being taken away.
+        let held = Held { unsent, files, model: model.clone(), queued, side: false };
+        let Some(Held { unsent, files, .. }) = self.composer.hold(&thread, held) else { return };
         let text = match &unsent.reply {
             Some(record) => crate::replies::with_reference(record, &unsent.text),
             None => unsent.text.clone(),
@@ -1477,19 +1494,25 @@ impl App {
             *left -= 1;
             return;
         }
-        let waits = self.composer.changing.remove(thread).and_then(|(_, waits)| waits);
+        let waits = self.composer.changing.remove(thread).map(|(_, waits)| waits).unwrap_or_default();
         self.composer.modes.remove(thread);
         match outcome {
             Ok(_) => {
                 if let Some(known) = self.shell.threads.get_mut(thread) {
                     mode.clone_into(&mut known.runtime_mode);
                 }
-                if let Some(other) = waits.filter(|_| self.open.as_deref() == Some(thread)) {
-                    self.send(other);
+                for Held { unsent, files, model, queued, side } in waits {
+                    match side {
+                        true => self.ask_for_side(thread, unsent, files, model),
+                        false => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
+                    }
                 }
             }
             Err(problem) => {
-                let more = if waits.is_some() { " Your message was not sent and is still in the box." } else { "" };
+                let more = if waits.is_empty() { "" } else { " Your message was not sent and is in the box again." };
+                for held in waits {
+                    self.put_back(thread, held.unsent);
+                }
                 self.say(format!("The access was not changed. {problem}{more}"));
             }
         }
