@@ -13,7 +13,10 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
   `cloud/rust-compare`, so measure again.
 - The builds after that one start faster the first time, see "Start time". They were not tried on real Windows yet.
 - `trial/REVIEW.md` was worked through on 25 December, both rounds. What is fixed, wrong or left as it is stands under
-  each finding. The build of `1c986af3` has all of it.
+  each finding. Builds since `1c986af3` have all of it.
+- Last round, 25 December: the 34 comparison steps of `cloud/rust-compare` ran against `1c986af3` on Linux, and nothing
+  new differs from today's app. One thing was fixed after that (`3b8a9cf8`): after the splash the list said "No projects yet" or "No threads in My laptop yet" for up to
+  1.5 seconds, before the threads came. It now stays empty until the server has answered. The build has this.
 
 ## How it differs from the original desktop app
 
@@ -80,14 +83,25 @@ Server only, under Wine, from its start until it accepts work. These are for com
   native parts are Windows x64, and they load except the passkey part, which needs a Windows file that Wine
   lacks. Wine's graphics crash the window, so nothing was seen on screen there. In the sandbox of 25 December
   the whole app ended after 4 seconds under Wine, also the build from before, so only its server was tried again.
+- Later that day it became clear that this is Wine and not the app: with the app's files taken out and a page with one
+  word in their place, the same program ends in the same way. Before that, the app itself opens its data, creates its
+  window and finds its server ready (`--disable-gpu --in-process-gpu --disable-direct-composition`). So **nobody has
+  seen the window of a Windows build since 7048af46**. Do not spend more time on Wine for this.
+- An agent that uses the browser panel, on Linux with the tools a stand-in was given: open, type, click, wait, read,
+  screenshot, size, light mode and going to another page work, and the page shows in the small preview. Recording asks for a
+  download of a browser, as in today's app.
+- Voice input, on Linux with a made-up microphone: the microphone opens, and the button offers the download of the speech
+  model. The download and speaking were not tried.
+- Starting it twice with the same data shows the window that is there. Closing takes about 0.3 seconds, also with Alt+F4.
 - `verify-windows-desktop-artifact.ts` was not useful here: it skips its real check outside Windows.
 - `join-electron.ps1` was run with PowerShell 7 on Linux, not with Windows PowerShell 5.1.
-- Not tested: an agent that drives the browser panel, voice input, real agents.
+- Not tested: speaking into the voice input, real agents, and Windows notifications. They are off until you choose them in
+  Settings, and because this program is not installed, Windows may not show them.
 
 - The uploaded parts were downloaded again, joined and checked, and that copy started its server under Wine.
 
 Failures of `vp run check:changed` that were there before: translations, unused pull request files,
-`AgentContextBudget.test.ts`, and the copy rule in two files of `apps/mobile` and `apps/web`. `DesktopCliShim.test.ts` (mounter session) and the
+`AgentContextBudget.test.ts`, eight tests of `Sidebar.browser.test.tsx`, and the copy rule in two files of `apps/mobile` and `apps/web`. `DesktopCliShim.test.ts` (mounter session) and the
 libsecret test fail in the sandbox only.
 
 ## Build again
