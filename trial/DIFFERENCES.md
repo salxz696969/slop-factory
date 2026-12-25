@@ -4,7 +4,7 @@ The first part is about the Rust server, the second about [the Electron version]
 
 ## The Rust server
 
-Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `cecc092f` of `cloud/rust-app`, compared in full on 25 December, and after that `5875690d` of this branch for switching agents, forks, a lost conversation, errors and the Archive. The newest state of this list is on `cloud/rust-compare`. Numbers that are missing were fixed.
+Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `5875690d` of `cloud/rust-compare`, compared in full on 25 December. That is `cecc092f` of `cloud/rust-app` with some differences fixed: switching agents, a lost conversation, errors and the Archive. The newest state of this list is on `cloud/rust-compare`. Numbers that are missing were fixed.
 
 A difference counts as a bug in the Rust server. **Serious**: something the owner uses does not work, or data is lost. **Medium**: something is missing or visibly different. **Small**: a word, a number, or a record nobody sees at once. "Where" is the likely place, found by reading and not by fixing. "Check" names the file in `trial/compare/steps/` that shows it: `trial/compare/sandbox.sh node trial/compare/run.mjs 19-` runs one.
 

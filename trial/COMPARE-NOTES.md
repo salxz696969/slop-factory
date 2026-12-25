@@ -1,6 +1,6 @@
 # Compare notes
 
-Job in `trial/COMPARE-JOB.md`, on branch `cloud/rust-compare`. Item 3 (measuring) was written by another agent in `trial/measure*` and extended here. Item 4 (fixing the Rust server) is for the session on `cloud/rust-app`, and for this one when that is quiet. `cloud/rust-app` was merged here at `cecc092f`; what is fixed here since then (`core/handoff.rs`) is not on that branch yet, so merge this branch there.
+Job in `trial/COMPARE-JOB.md`, on branch `cloud/rust-compare`. Item 3 (measuring) was written by another agent in `trial/measure*` and extended here. Item 4 (fixing the Rust server) is for the session on `cloud/rust-app`, and for this one when that is quiet. `cloud/rust-app` was merged here at `cecc092f`; what is fixed here since then (`core/handoff.rs`, the older threads of the Archive in `shell.rs`, and errors in `core/runs.rs`) is not on that branch yet, so merge this branch there.
 
 ## How to compare
 
@@ -21,7 +21,7 @@ What is left out: ids, times, ports, folder names, the clock, memory and CPU in 
 
 ## State
 
-Everything in `steps/` was compared for both versions on 25 December: the Rust server of `cecc092f` (and `741dfe4b` for the steps 08-fork, 13-lost and 18), and the Electron app of `1e2ed0cd`. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
+Everything in `steps/` was compared for both versions on 25 December: the Rust server of `5875690d` on this branch, and the Electron app of `1e2ed0cd`. All 36 files ran. Only `30-browser` stops, because today's app cannot download its browser there. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
 
 ## What to know
 
