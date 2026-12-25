@@ -34,6 +34,7 @@ pub enum Question {
 /// A line of a context menu, with words only.
 fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let response = crate::keyboard::line(ui, response);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
@@ -215,9 +216,6 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
-        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter)) {
-            answer = Some(true);
-        }
         let shape =
             egui::Frame::NONE.fill(theme::SURFACE).stroke(egui::Stroke::new(1.0, theme::INPUT)).corner_radius(16);
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(shape);
@@ -233,12 +231,15 @@ impl App {
             let line = rect.bottom() - 52.0;
             let delete = Rect::from_min_size(pos2(rect.right() - 24.0 - 76.0, line), vec2(76.0, 32.0));
             let cancel = Rect::from_min_size(pos2(delete.left() - 84.0, line), vec2(76.0, 32.0));
-            if button(ui, cancel, "Cancel", "Cancel", false).clicked() {
+            let cancel = button(ui, cancel, "Cancel", "Cancel", false);
+            crate::keyboard::begin_at(ui, &cancel);
+            if cancel.clicked() {
                 answer = Some(false);
             }
             let response = ui.interact(delete, ui.scope_id().with("yes"), Sense::click());
             let fill = if response.hovered() { theme::mix(theme::ERROR, 0.85, Color32::WHITE) } else { theme::ERROR };
             theme::fill(&painter, delete, 8.0, fill);
+            crate::keyboard::ring(&painter, &response, 8.0);
             let words = sm(TEXT).weight(500.0).lay(&painter, yes, 70.0);
             painter.galley(delete.center() - words.size() / 2.0, words, TEXT);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

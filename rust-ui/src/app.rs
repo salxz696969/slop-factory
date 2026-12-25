@@ -1470,6 +1470,7 @@ impl App {
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
         self.place_pages(ui);
+        self.note_keyboard(ui);
         self.remember(ui);
         self.status.end(&self.ctx);
     }

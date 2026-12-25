@@ -393,10 +393,13 @@ impl App {
         let before = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
         let mut layouter =
             |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| crate::chips::lay_out(ui, text.as_str(), width);
+        // Escape stops a reply or closes a list, and the writing goes on.
+        let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let output = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).show(&mut inside, |ui| {
             egui::TextEdit::multiline(text)
                 .id(id)
+                .event_filter(keys)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .desired_width(f32::INFINITY)
@@ -1844,6 +1847,7 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     }
     let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
     painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
+    crate::keyboard::ring(painter, &response, 8.0);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

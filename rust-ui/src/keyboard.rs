@@ -2,11 +2,12 @@
 //! that nobody takes go to the message box, where the next Enter would send them to the agent.
 
 use crate::app::App;
+use crate::theme;
 use eframe::egui::containers::menu::MenuConfig;
 use eframe::egui::response::Flags;
 use eframe::egui::{
-    Context, Event, FocusDirection, Id, Key, Modifiers, PointerButton, Popup, PopupCloseBehavior, Rect, Response,
-    TextEdit, Ui,
+    Context, Event, FocusDirection, Id, Key, Modifiers, Order, Painter, PointerButton, Popup, PopupCloseBehavior, Rect,
+    Response, TextEdit, Ui,
 };
 
 /// Words that come so soon after a field was open may have been meant for it.
@@ -24,6 +25,8 @@ const SEARCHING: i64 = 1_500;
 pub struct Keyboard {
     /// The field that has the keyboard, or lost it although the person did nothing for that. Never the message box.
     field: Option<Id>,
+    /// The keys of this picture end the writing in such a field.
+    pub leaves_field: bool,
     /// When a field had the keyboard last.
     field_at: i64,
     /// When something was typed last, and how long nothing was before the Enter of this picture.
@@ -37,8 +40,6 @@ pub struct Keyboard {
     stray: bool,
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
-    /// What had it over the window last.
-    above: Option<Id>,
     is_covered: bool,
 }
 
@@ -94,6 +95,26 @@ pub fn line(ui: &Ui, mut response: Response) -> Response {
     response
 }
 
+/// The button that Enter presses when a question opens, which is the one that changes nothing. Tab goes to the others.
+pub fn begin_at(ui: &Ui, button: &Response) {
+    let arrows = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
+    if ui.input(|input| arrows.iter().any(|key| input.key_pressed(*key))) {
+        // egui would go to something behind the question.
+        ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+    }
+    // With Tab the next button is about to get it.
+    if ui.memory(|memory| memory.focused().is_none()) && !ui.input(|input| input.key_pressed(Key::Tab)) {
+        button.request_focus();
+    }
+}
+
+/// A line around the button that Enter presses.
+pub fn ring(painter: &Painter, button: &Response, round: f32) {
+    if button.has_focus() {
+        theme::outline(painter, button.rect.expand(2.0), round + 2.0, theme::FOCUS);
+    }
+}
+
 /// The person leaves a field with this: a click, a shortcut, or a key that ends the writing.
 fn leaves(event: &Event) -> bool {
     match event {
@@ -124,19 +145,26 @@ impl App {
     pub fn cover_keyboard(&mut self, ui: &Ui) {
         let covered = self.is_covered(ui.ctx());
         let focused = ui.memory(|memory| memory.focused());
+        // It was part of the menu or the dialog that just closed.
+        let is_over = |field: Response| field.layer_id.order >= Order::Foreground;
         let was_covered = std::mem::replace(&mut self.keyboard.is_covered, covered);
         if covered {
-            self.keyboard.above = focused;
             if focused.is_some() && focused == self.keyboard.below {
                 ui.memory_mut(|memory| memory.stop_text_input());
             }
-        } else if was_covered && (focused.is_none() || focused == self.keyboard.above) {
-            if let Some(below) = self.keyboard.below {
-                self.box_takes_keyboard();
-                ui.memory_mut(|memory| memory.request_focus(below));
-            }
-        } else {
-            self.keyboard.below = focused;
+        } else if was_covered
+            && focused.is_none_or(|id| ui.ctx().read_response(id).is_some_and(is_over))
+            && let Some(below) = self.keyboard.below
+        {
+            self.box_takes_keyboard();
+            ui.memory_mut(|memory| memory.request_focus(below));
+        }
+    }
+
+    /// At the end of a picture: what has the keyboard while nothing lies over it.
+    pub fn note_keyboard(&mut self, ui: &Ui) {
+        if !self.keyboard.is_covered && !self.is_covered(ui.ctx()) {
+            self.keyboard.below = ui.memory(|memory| memory.focused());
         }
     }
 
@@ -161,6 +189,7 @@ impl App {
         if clicked {
             self.keyboard.stray = false;
         }
+        self.keyboard.leaves_field = false;
         let focused = ui.memory(|memory| memory.focused());
         let is_field = |id: &Id| *id != self.message_box() && TextEdit::load_state(ui.ctx(), *id).is_some();
         if let Some(field) = focused.filter(is_field) {
@@ -170,6 +199,7 @@ impl App {
             self.keyboard.field = (!is_done).then_some(field);
             return;
         }
+        self.keyboard.leaves_field = left && self.keyboard.field.is_some();
         if left || focused.is_some() || self.browser.has_keyboard() {
             self.keyboard.field = None;
             return;
@@ -435,17 +465,69 @@ mod tests {
     }
 
     #[test]
-    fn enter_answers_the_question_over_the_window_and_does_not_send() {
+    fn escape_in_a_field_stops_no_reply() {
+        let (mut app, mut wire) = window();
+        let run = json!({ "id": "r", "status": "running", "ordinal": 1 });
+        let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} }, "runs": [run] });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        app.open_find();
+        draw(&mut app, Vec::new());
+        write(&mut app, "ca");
+        press(&mut app, Key::Escape);
+        assert!(app.find.is_none());
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        // The next one is for the reply.
+        press(&mut app, Key::Escape);
+        assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+    }
+
+    #[test]
+    fn enter_at_a_question_neither_deletes_nor_sends() {
         let (mut app, mut wire) = window();
         write(&mut app, "words");
         app.question = Some(crate::actions::Question::DeleteThread { id: "b".into(), title: "b".into() });
         draw(&mut app, Vec::new());
         draw(&mut app, vec![enter()]);
         assert!(app.question.is_none());
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
         assert_eq!(app.stored.draft("a"), "words");
         assert!(!sent(&mut wire));
         draw(&mut app, Vec::new());
         write(&mut app, "!");
         assert_eq!(app.stored.draft("a"), "words!");
+        // With Tab the other button.
+        app.question = Some(crate::actions::Question::DeleteThread { id: "b".into(), title: "b".into() });
+        draw(&mut app, Vec::new());
+        press(&mut app, Key::Tab);
+        draw(&mut app, vec![enter()]);
+        assert!(wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
+        assert!(!sent(&mut wire));
+    }
+
+    #[test]
+    fn escape_in_the_message_box_does_not_end_the_writing() {
+        let (mut app, _wire) = window();
+        write(&mut app, "word");
+        press(&mut app, Key::Escape);
+        press(&mut app, Key::Backspace);
+        write(&mut app, "k");
+        assert_eq!(app.stored.draft("a"), "work");
+    }
+
+    #[test]
+    fn undoing_brings_no_words_of_another_thread() {
+        let (mut app, mut wire) = window();
+        write(&mut app, "hello there");
+        // Steps to undo are kept once the words rest for a moment.
+        app.stored.set_draft("a", String::new());
+        draw(&mut app, Vec::new());
+        app.show_thread("b");
+        draw(&mut app, Vec::new());
+        app.settle_open();
+        draw(&mut app, vec![key(Key::Z, Modifiers::COMMAND | Modifiers::CTRL)]);
+        assert_eq!((app.stored.draft("a"), app.stored.draft("b")), ("", ""));
+        assert!(wire.has_asked("orchestration.dispatchCommand", "thread.unsettle"));
+        draw(&mut app, vec![key(Key::Z, Modifiers::COMMAND | Modifiers::CTRL)]);
+        assert_eq!(app.stored.draft("b"), "");
     }
 }

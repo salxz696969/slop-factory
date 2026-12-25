@@ -52,6 +52,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the cursor stays in the box.
 - **Rust:** the box loses the focus. Backspace and arrows do nothing until the box is clicked.
 - **Where:** `composer.rs:275`, the text field: egui gives up the focus at Escape, unless the event filter of the field keeps it.
+- **State:** repaired, by a test. Escape in the search field of a thread also stopped the reply at once; it only closes the field now.
 
 ### S4. Ctrl+Z puts words of another thread into the message box
 
@@ -59,6 +60,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the thread comes back out of the Archive.
 - **Rust:** the thread stays in the Archive, and `hello there` stands in the message box of the thread that is open now, ready to be sent.
 - **Where:** `composer.rs:277`: all threads share one text field and so its list of steps to undo. It must be emptied, or have an own id, for each thread. `thread.undo` is missing in `shortcuts.rs`.
+- **State:** was repaired by another session: the steps to undo are forgotten with each change of the text from outside, and
+  Ctrl+Z brings the thread back. A test keeps both.
 
 ### S5. Waiting messages do not go on after a stop
 
@@ -117,7 +120,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
 - **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at the end
   (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line. The same
-  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Escape at an open menu
+  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there presses Cancel
+  now, as in today's app, and Tab goes to the other button. Escape at an open menu
   stopped the reply behind it. Typing the first letter of a line does not go there yet, as it does in today's app.
 
 ## Medium

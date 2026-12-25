@@ -214,12 +214,15 @@ impl App {
             let words = sm(color).weight(500.0).lay(&painter, "Revert files too", 124.0);
             painter.galley(files.center() - words.size() / 2.0, words, color);
             let response = ui.interact(files, ui.scope_id().with("files too"), Sense::click());
+            crate::keyboard::ring(&painter, &response, 8.0);
             if !with_files {
                 response.on_hover_text("Only a thread with a worktree of its own can take its files back.");
             } else if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 answer = Some(Some(true));
             }
-            if button(ui, line(357.8, 70.5), "Cancel", "cancel", false).clicked() {
+            let cancel = button(ui, line(357.8, 70.5), "Cancel", "cancel", false);
+            crate::keyboard::begin_at(ui, &cancel);
+            if cancel.clicked() {
                 answer = Some(None);
             }
         });
