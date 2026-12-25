@@ -10,7 +10,7 @@ Since 25 December 2026, 20:00, several sessions work at the same time, so that a
 
 | Group    | Points             | Branch                  |
 | -------- | ------------------ | ----------------------- |
-| Main     | 14, 2, 3, 10, 7, 8, then 19, 20, and at the end 9 | `cloud/rust-features`   |
+| Main     | 14, 2, 3, 10, 7, 8, then 21, 19, 20, and at the end 9 | `cloud/rust-features`   |
 | Motion   | 17, 18             | `cloud/rust-feat-motion` |
 | Accounts | 1, 16              | `cloud/rust-feat-accounts` |
 | Chats    | 11, 6              | `cloud/rust-feat-chats` |
@@ -108,7 +108,15 @@ Since 25 December 2026, 20:00, several sessions work at the same time, so that a
    - The mouse has to rest on the link for about half a second, so that passing over it, scrolling, selecting or a page that moves under a still mouse copies nothing. It copies once for each visit, and the card then says "Copied". The mouse can move from the link into the card without closing it. What is copied is the address itself, for a file its path.
    - A click on the link opens it as today. The address is still shown before anything opens, because the words of a link can say anything.
    - Test with stand-ins: passing over copies nothing, resting copies once, the way into the card, a link that breaks over two lines, a selection that starts on a link, and the zoom of point 19.
+21. **Quieter grays.** The owner went through all grays of the visual overhaul, compared them with VS Code and the ChatGPT app, and chose the colors below on 25 December 2026. Do it right after the merge of all groups, because they change the same files. Every gray that is not named here stays as it is.
+   - The rule behind it: what floats over the window is gray with a thin light line around it; what one reads stays close to the color of the page.
+   - **Code blocks, commands and their output, and the box for a comment on a changed line:** `#151518` without a border. The field inside the comment box is `#232327`, and the blue line at its left stays. Give this gray a name of its own in `theme.rs`, and use it for what the groups added too, where that shows code or output.
+   - **Find bar and "Scroll to end":** `#1c1c1f` with a line of 1 in white at 10%, and the shadow they have.
+   - **Menus, lists that drop down, dialogs, the command palette, notices and hover cards:** the gray they have (`PANEL`), and around it a line of 1 in white at 10%. The floating chat, the card of point 20 and other new things that float follow this too.
+   - **The list of terminals:** no background of its own, only a line of 1 in white at 13% between it and the terminal. The small buttons over a single terminal follow it.
+   - **The approval card stays as it is**, with its box for the command in `CONTROL`. The side chat stays `SIDE`.
+   - Text on the new grays belongs in the test `text_can_be_read_on_every_gray`. Change "Gray, not black with a border" in NOTES.md so that it says this. Look at each of these in the running window with pictures.
 
-Where something is not clear, take the simplest reading that fits these words, and note it under "Choices" in the file of your group. Order in Main: 14, 2, 3, 10, 7, 8, then 19 and 20 when the other groups are merged, and 9 last; the other groups take their points in the order of the table. Points 5 and 15 are left out. Keep the small ones small: change what the point says and build nothing around it. Point 6 adds a new place, so test point 11 again after it. Point 12 comes after it, because it recommends the new shortcuts too. Main publishes a Windows program after 8, so that the small ones can be used early, another one whenever groups were merged, and the last one at the end. Look at each feature in the running window with pictures, and not only in tests.
+Where something is not clear, take the simplest reading that fits these words, and note it under "Choices" in the file of your group. Order in Main: 14, 2, 3, 10, 7, 8, then 21, 19 and 20 when the other groups are merged, and 9 last; the other groups take their points in the order of the table. Points 5 and 15 are left out. Keep the small ones small: change what the point says and build nothing around it. Point 6 adds a new place, so test point 11 again after it. Point 12 comes after it, because it recommends the new shortcuts too. Main publishes a Windows program after 8, so that the small ones can be used early, another one whenever groups were merged, and the last one at the end. Look at each feature in the running window with pictures, and not only in tests.
 
 When everything passes and the last program is published, Main pushes a last commit whose subject starts with "Features ready:". If something could not be done, do not leave it out silently: say it in FEATURES.md and in the report. End with a short report in plain language: what works now, the new shortcuts, your choices, what is missing, and what to try on the laptop.
