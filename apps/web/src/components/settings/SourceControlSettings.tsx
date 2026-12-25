@@ -41,7 +41,6 @@ import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
 import { SourceControlTokenSettings } from "./SourceControlTokenSettings";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
 import {
   SettingsPageContainer,
@@ -96,18 +95,6 @@ function authPresentation(
     return { label: resolve(msg("Not authenticated")), badge: "secondary" };
   }
   return { label: resolve(msg("Status unknown")), badge: null };
-}
-
-function RedactedAccount(props: { readonly account: string | null }) {
-  const gt = useGT();
-  return (
-    <RedactedSensitiveText
-      value={props.account}
-      ariaLabel={gt`Toggle source control account visibility`}
-      revealTooltip={gt`Click to reveal account`}
-      hideTooltip={gt`Click to hide account`}
-    />
-  );
 }
 
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
@@ -199,7 +186,7 @@ function itemSummary({
               <T>
                 Authenticated as{" "}
                 <Var>
-                  <RedactedAccount account={authAccount} />
+                  <span>{authAccount}</span>
                 </Var>
               </T>
             </span>

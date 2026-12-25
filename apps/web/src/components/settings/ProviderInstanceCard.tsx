@@ -66,7 +66,6 @@ import {
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -230,22 +229,6 @@ function deriveProviderModelsForDisplay(input: {
         ],
   );
   return [...serverModels, ...customModels];
-}
-
-function ProviderAuthEmail(props: { readonly email: string | undefined }) {
-  const gt = useGT();
-  const email = props.email?.trim();
-  if (!email) return null;
-
-  return (
-    <RedactedSensitiveText
-      value={email}
-      ariaLabel={gt`Toggle account email visibility`}
-      revealTooltip={gt`Click to reveal email`}
-      hideTooltip={gt`Click to hide email`}
-      className="max-w-full truncate"
-    />
-  );
 }
 
 type ProviderVersionAdvisory = NonNullable<
@@ -1114,10 +1097,7 @@ export function ProviderInstanceCard({
         {needsAttention ? statusDotNode : null}
         <span className="min-w-0 max-w-full">
           <T>
-            Authenticated as{" "}
-            <Var>
-              <ProviderAuthEmail email={authEmail} />
-            </Var>
+            Authenticated as <Var>{authEmail}</Var>
           </T>
         </span>
         {authLabel ? <span>· {authLabel}</span> : null}

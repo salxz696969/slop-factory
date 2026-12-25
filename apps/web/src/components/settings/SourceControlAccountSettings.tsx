@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId, SourceControlProviderAuth } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { BookMarkedIcon, EyeIcon, EyeOffIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
+import { BookMarkedIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
@@ -34,45 +34,12 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { redactedPlaceholder } from "./RedactedSensitiveText";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
 
-function RedactedLogin(props: {
-  readonly account: string;
-  readonly revealed: boolean;
-  readonly label?: string;
-  readonly onToggle?: () => void;
-}) {
-  const gt = useGT();
-  const content = props.revealed ? (
-    <span className="min-w-0 truncate font-mono text-2xs">{props.account}</span>
-  ) : (
-    <span className="min-w-0 truncate font-mono text-2xs">
-      <span className="select-none blur-xs" aria-hidden>
-        {redactedPlaceholder(props.account)}
-      </span>
-      <span className="sr-only">{props.label ?? gt`Hidden account`}</span>
-    </span>
-  );
-  return props.onToggle ? (
-    <button
-      type="button"
-      className="min-w-0 cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      aria-label={
-        props.revealed
-          ? gt`Toggle source control account visibility: ${{ account: props.account }}`
-          : gt`Toggle source control account visibility`
-      }
-      aria-pressed={props.revealed}
-      onClick={props.onToggle}
-    >
-      {content}
-    </button>
-  ) : (
-    content
-  );
+function AccountLogin({ account }: { readonly account: string }) {
+  return <span className="min-w-0 truncate font-mono text-2xs">{account}</span>;
 }
 
 /** A login picker; with a `defaultLabel`, its first entry follows whatever the next rule picks. */
@@ -80,12 +47,10 @@ function HostAccountSelect(props: {
   readonly value: string | undefined;
   readonly accounts: ReadonlyArray<string>;
   readonly defaultLabel?: ReactNode;
-  readonly revealed: boolean;
   readonly disabled: boolean;
   readonly ariaLabel: string;
   readonly onChange: (account: string | null) => void;
 }) {
-  const gt = useGT();
   return (
     <div className="w-56 max-w-full">
       <Select
@@ -99,11 +64,7 @@ function HostAccountSelect(props: {
         <SelectTrigger size="sm" aria-label={props.ariaLabel}>
           <SelectValue>
             {(value: string) =>
-              value === ACTIVE_ACCOUNT ? (
-                props.defaultLabel
-              ) : (
-                <RedactedLogin revealed={props.revealed} account={value} />
-              )
+              value === ACTIVE_ACCOUNT ? props.defaultLabel : <AccountLogin account={value} />
             }
           </SelectValue>
         </SelectTrigger>
@@ -111,13 +72,9 @@ function HostAccountSelect(props: {
           {props.defaultLabel === undefined ? null : (
             <SelectItem value={ACTIVE_ACCOUNT}>{props.defaultLabel}</SelectItem>
           )}
-          {props.accounts.map((account, index) => (
+          {props.accounts.map((account) => (
             <SelectItem key={account} value={account}>
-              <RedactedLogin
-                revealed={props.revealed}
-                account={account}
-                label={gt`Account ${{ number: index + 1 }}`}
-              />
+              <AccountLogin account={account} />
             </SelectItem>
           ))}
         </SelectPopup>
@@ -126,15 +83,12 @@ function HostAccountSelect(props: {
   );
 }
 
-function DefaultAccountLabel(props: {
-  readonly account: string | null;
-  readonly revealed: boolean;
-}) {
+function DefaultAccountLabel(props: { readonly account: string | null }) {
   return (
     <span className="min-w-0 truncate">
       {props.account ? (
         <T>
-          Default (<RedactedLogin revealed={props.revealed} account={props.account} />)
+          Default (<AccountLogin account={props.account} />)
         </T>
       ) : (
         <T>Default</T>
@@ -148,7 +102,6 @@ function AccountOverrideRow(props: {
   readonly name: string;
   readonly account: string;
   readonly accounts: ReadonlyArray<string>;
-  readonly revealed: boolean;
   readonly disabled: boolean;
   readonly ariaLabel: string;
   readonly onChange: (account: string | null) => void;
@@ -177,7 +130,6 @@ function AccountOverrideRow(props: {
       <HostAccountSelect
         value={props.account}
         accounts={props.accounts}
-        revealed={props.revealed}
         disabled={props.disabled}
         ariaLabel={props.ariaLabel}
         onChange={props.onChange}
@@ -267,7 +219,6 @@ export function SourceControlAccountSettings({
     label: `save ${label} account settings`,
   });
   const [saving, setSaving] = useState(false);
-  const [revealed, setRevealed] = useState(false);
   const groups = withSavedRuleHosts(groupHostAccounts(auth.accounts ?? []), hosts);
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -319,15 +270,6 @@ export function SourceControlAccountSettings({
             login each <Var>{label}</Var> host uses, or turn a host off.
           </T>
         </p>
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
-        >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
-        </Button>
       </div>
       {groups.map((group) => {
         const choice = hosts[group.host];
@@ -352,11 +294,7 @@ export function SourceControlAccountSettings({
                     <span>
                       <T>Signed in as</T>
                     </span>
-                    <RedactedLogin
-                      revealed={revealed}
-                      account={group.selectable[0]}
-                      onToggle={() => setRevealed((current) => !current)}
-                    />
+                    <AccountLogin account={group.selectable[0]} />
                   </p>
                 ) : null}
               </div>
@@ -394,11 +332,7 @@ export function SourceControlAccountSettings({
                               {group.activeAccount ? (
                                 <T>
                                   Active <Var>{cliName}</Var> account (
-                                  <RedactedLogin
-                                    revealed={revealed}
-                                    account={group.activeAccount}
-                                  />
-                                  )
+                                  <AccountLogin account={group.activeAccount} />)
                                 </T>
                               ) : (
                                 <T>
@@ -407,7 +341,7 @@ export function SourceControlAccountSettings({
                               )}
                             </span>
                           ) : (
-                            <RedactedLogin revealed={revealed} account={value} />
+                            <AccountLogin account={value} />
                           )
                         }
                       </SelectValue>
@@ -418,7 +352,7 @@ export function SourceControlAccountSettings({
                           {group.activeAccount ? (
                             <T>
                               Active <Var>{cliName}</Var> account (
-                              <RedactedLogin revealed={revealed} account={group.activeAccount} />)
+                              <AccountLogin account={group.activeAccount} />)
                             </T>
                           ) : (
                             <T>
@@ -427,13 +361,9 @@ export function SourceControlAccountSettings({
                           )}
                         </span>
                       </SelectItem>
-                      {group.selectable.map((account, index) => (
+                      {group.selectable.map((account) => (
                         <SelectItem key={account} value={account}>
-                          <RedactedLogin
-                            revealed={revealed}
-                            account={account}
-                            label={gt`Account ${{ number: index + 1 }}`}
-                          />
+                          <AccountLogin account={account} />
                         </SelectItem>
                       ))}
                     </SelectPopup>
@@ -466,22 +396,14 @@ export function SourceControlAccountSettings({
               >
                 {entry.error ? (
                   <T>
-                    <RedactedLogin
-                      revealed={revealed}
-                      account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
-                    />{" "}
+                    <AccountLogin account={entry.account} />{" "}
                     <span>
                       can&apos;t be used: <Var>{entry.error}</Var>
                     </span>
                   </T>
                 ) : (
                   <T>
-                    <RedactedLogin
-                      revealed={revealed}
-                      account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
-                    />{" "}
+                    <AccountLogin account={entry.account} />{" "}
                     <span>
                       can&apos;t be used: <Var>{cliName}</Var> reports this login as invalid.
                     </span>
@@ -522,7 +444,6 @@ export function SourceControlAccountSettings({
                         name={override.name}
                         account={override.account}
                         accounts={group.selectable}
-                        revealed={revealed}
                         disabled={disabled}
                         ariaLabel={
                           override.kind === "owner"
@@ -600,7 +521,6 @@ export function ProjectSourceControlAccountRow({
     label: "save repository account",
   });
   const [saving, setSaving] = useState(false);
-  const [revealed, setRevealed] = useState(false);
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const target =
     ruled === undefined ? null : projectRepositoryOn(ruled.kind, project?.repositoryIdentity);
@@ -643,15 +563,6 @@ export function ProjectSourceControlAccountRow({
   const label = ruled.label;
   const picker = (
     <div className="flex items-center gap-1">
-      <Button
-        size="icon-xs"
-        variant="ghost-muted"
-        onClick={() => setRevealed((current) => !current)}
-        aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-        aria-pressed={revealed}
-      >
-        {revealed ? <EyeOffIcon /> : <EyeIcon />}
-      </Button>
       {stale ? (
         <Button
           size="xs"
@@ -665,13 +576,7 @@ export function ProjectSourceControlAccountRow({
       <HostAccountSelect
         value={stale ? undefined : rule}
         accounts={group.selectable}
-        defaultLabel={
-          <DefaultAccountLabel
-            account={effectiveHostAccount(group, choice, owner)}
-            revealed={revealed}
-          />
-        }
-        revealed={revealed}
+        defaultLabel={<DefaultAccountLabel account={effectiveHostAccount(group, choice, owner)} />}
         disabled={saving || !writable || choice?.enabled === false}
         ariaLabel={gt`${{ label }} account for ${{ repository: target.repository }}`}
         onChange={(account) => void save(account)}

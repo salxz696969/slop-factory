@@ -495,8 +495,7 @@ function resolveDraggedSettledOrder(
 
 const COLLAPSED_STATUS_GROUPS_KEY = "slop-factory:collapsed-status-groups:v2";
 const CollapsedStatusGroupIds = Schema.Array(Schema.String);
-// Archive stays closed until it is opened.
-const DEFAULT_COLLAPSED_STATUS_GROUPS: readonly string[] = ["archive"];
+const NO_COLLAPSED_STATUS_GROUPS: readonly string[] = [];
 const NO_OUTLINE_SECTIONS: Parameters<typeof useSidebarOutlines>[0]["sections"] = [];
 // A thread's status decides its place, so rows only drag out to the composer.
 const SECTION_DRAG_ENABLED: boolean = false;
@@ -533,12 +532,17 @@ function useSidebarThreads(input: {
   );
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
   const snoozeWakeClock = useSnoozeWakeClock(threads);
-  const [collapsedStatusGroupIds, setCollapsedStatusGroupIds] = useLocalStorage(
+  const [savedCollapsedGroupIds, setSavedCollapsedGroupIds] = useLocalStorage(
     COLLAPSED_STATUS_GROUPS_KEY,
-    DEFAULT_COLLAPSED_STATUS_GROUPS,
+    NO_COLLAPSED_STATUS_GROUPS,
     CollapsedStatusGroupIds,
   );
-  const settledShelfExpanded = !collapsedStatusGroupIds.includes("archive");
+  // Not saved: Archive is closed again at each start.
+  const [settledShelfExpanded, setSettledShelfExpanded] = useState(false);
+  const collapsedStatusGroupIds = [
+    ...savedCollapsedGroupIds.filter((id) => id !== "archive"),
+    ...(settledShelfExpanded ? [] : ["archive"]),
+  ];
   const [showAllDone, setShowAllDone] = useState(false);
   const localLastVisitedAtByKey = useUiStateStore((store) => store.threadLastVisitedAtById);
   const [settledTail, setSettledTail] = useState({
@@ -653,11 +657,13 @@ function useSidebarThreads(input: {
     showAllDone,
     toggleShowAllDone: () => setShowAllDone((shown) => !shown),
     statusGroups,
-    setStatusGroupCollapsed: (id: SidebarStatusGroupId, collapsed: boolean) =>
-      setCollapsedStatusGroupIds((ids) => [
+    setStatusGroupCollapsed: (id: SidebarStatusGroupId, collapsed: boolean) => {
+      if (id === "archive") return setSettledShelfExpanded(!collapsed);
+      setSavedCollapsedGroupIds((ids) => [
         ...ids.filter((candidate) => candidate !== id),
         ...(collapsed ? [id] : []),
-      ]),
+      ]);
+    },
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
