@@ -25,7 +25,6 @@ import {
   resolveRemoteOperateAccess,
 } from "./ProviderSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   SettingsLoadingNotice,
@@ -160,13 +159,7 @@ function EnvironmentSecretProviders({
                   classified.kind === "one_password" && kind ? (
                     <span className="flex min-w-0 items-center gap-1">
                       <span className="shrink-0">{kind.name} ·</span>
-                      <RedactedSensitiveText
-                        value={classified.account}
-                        ariaLabel={gt`Toggle account visibility`}
-                        revealTooltip={gt`Click to reveal account`}
-                        hideTooltip={gt`Click to hide account`}
-                        className="max-w-full truncate"
-                      />
+                      <span className="min-w-0 truncate">{classified.account}</span>
                     </span>
                   ) : (
                     gt`Unsupported provider (${{ kind: config.kind }})`

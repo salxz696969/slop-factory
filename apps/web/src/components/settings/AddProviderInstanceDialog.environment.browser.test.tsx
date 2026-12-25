@@ -156,6 +156,29 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("gives an added Claude account its own folder so it keeps its own sign-in", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+        .find((element) => element.textContent?.includes("Claude"))!
+        .click(),
+    );
+    await click("Next");
+    await click("Next");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "claudeAgent_2",
+      instance: {
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude",
+        config: { homePath: "~/.claude-claudeAgent_2" },
+      },
+    });
+  });
+
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
     setup();
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();

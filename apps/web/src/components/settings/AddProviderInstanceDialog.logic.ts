@@ -52,6 +52,19 @@ export function updateProviderIdentityDraft(
   };
 }
 
+/**
+ * Claude keeps one sign-in per config folder. The first account owns ~/.claude, so an added one
+ * without its own folder would replace that sign-in.
+ */
+export function withOwnClaudeHome(
+  config: Readonly<Record<string, unknown>>,
+  instanceId: string,
+): Record<string, unknown> {
+  return typeof config.homePath === "string" && config.homePath.trim().length > 0
+    ? { ...config }
+    : { ...config, homePath: `~/.claude-${instanceId}` };
+}
+
 export function isConfiguredAcpRegistryAgent(
   instances: Readonly<Record<string, { readonly driver: string; readonly config?: unknown }>>,
   agentId: string,
