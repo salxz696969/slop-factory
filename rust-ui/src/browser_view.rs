@@ -598,6 +598,10 @@ impl App {
     pub fn view_name(&self, view: &View) -> Option<String> {
         match view {
             View::Page(id) => Some(self.page_name(id)),
+            View::Side(id) => {
+                let title = self.sides.get(id).map(|side| side.conversation.thread.title.clone());
+                title.filter(|title| !title.is_empty())
+            }
             _ => None,
         }
     }

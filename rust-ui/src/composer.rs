@@ -704,6 +704,11 @@ impl App {
         if let Some(context) = unsent.context() {
             command["context"] = context;
         }
+        // The first message of a copy names it. The server knows whether it is the first.
+        let title = title_from(&unsent.text);
+        if !title.is_empty() {
+            command["titleSeed"] = title.into();
+        }
         self.log_message(model);
         let topic = Topic::Sent { draft: thread, unsent, launch: false, stays: true };
         self.ask("orchestration.dispatchCommand", command, topic);
@@ -739,7 +744,7 @@ impl App {
         let draft = self.draft_key();
         let Some(project) = self.project_id() else { return self.put_back(&draft, unsent) };
         let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
-        let title: String = unsent.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+        let title = title_from(&unsent.text);
         unsent.worktree = self.composer.worktrees.get(&draft).cloned();
         let mut payload = json!({
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
@@ -1767,6 +1772,12 @@ impl App {
         }
         height
     }
+}
+
+/// The first words of a message, until the thread gets a better title.
+fn title_from(text: &str) -> String {
+    let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    words.trim_end().to_owned()
 }
 
 fn respond(thread: &str, request: &str) -> Value {

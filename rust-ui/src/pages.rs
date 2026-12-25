@@ -249,12 +249,12 @@ impl App {
                     xs(MUTED).weight(500.0).at(ui.painter(), pos2(left, y + 12.0), "Done");
                     y += 36.0;
                 } else if place > 0 {
-                    theme::rule(ui.painter(), left, left + width, y - 13.0, tint(theme::BORDER, 0.6));
+                    theme::rule(ui.painter(), left, left + width, y - 13.0, theme::BORDER);
                 }
                 let finished = idea["done"] == true;
                 let color = if finished { MUTED } else { TEXT };
                 let words = sm(color).wrap(ui.painter(), idea["text"].as_str().unwrap_or_default(), width - 70.0);
-                let height = words.size().y.max(20.0) + 28.0;
+                let height = words.size().y.max(20.0) + 44.0;
                 let tick = Rect::from_min_size(pos2(left, y + 1.0), vec2(18.0, 18.0));
                 let response = ui.interact(tick.expand(3.0), ui.scope_id().with(("tick", place)), Sense::click());
                 theme::outline(ui.painter(), tick, 4.0, if finished { PRIMARY } else { tint(TEXT, 0.5) });
@@ -267,7 +267,7 @@ impl App {
                 }
                 ui.painter().galley(pos2(left + 30.0, y), words, color);
                 let written = idea["written"].as_str().unwrap_or_default();
-                xs(MUTED).at(ui.painter(), pos2(left + 30.0, y + height - 26.0), written);
+                xs(MUTED).at(ui.painter(), pos2(left + 30.0, y + height - 40.0), written);
                 let bin = Rect::from_min_size(pos2(left + width - 24.0, y - 2.0), vec2(24.0, 24.0));
                 if icon_button(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED).clicked() {
                     change = Some(json!({ "op": "idea.delete", "source": idea["source"] }));

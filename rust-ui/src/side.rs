@@ -155,8 +155,21 @@ impl App {
             self.refer_to_thread(id, &title);
         }
 
-        let mut inside =
-            ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(head.bottom())).id_salt(("side", id)));
+        // Where it comes from, in the middle of a line.
+        let mut top = head.bottom();
+        let parent = side.conversation.thread.lineage.parent_thread_id.as_ref();
+        if let Some(parent) = parent.and_then(|parent| self.shell.threads.get(parent)) {
+            let words = xs(MUTED).lay(&painter, &format!("Context from {}", parent.title), head.width() - 100.0);
+            let left = head.center().x - words.size().x / 2.0 + 10.0;
+            let middle = top + 16.0;
+            icons::MESSAGES_SQUARE.at(&painter, pos2(left - 20.0, middle - 7.0), 14.0, MUTED);
+            theme::rule(&painter, head.left() + 12.0, left - 28.0, middle, theme::BORDER);
+            theme::rule(&painter, left + words.size().x + 8.0, head.right() - 12.0, middle, theme::BORDER);
+            painter.galley(pos2(left, middle - words.size().y / 2.0), words, MUTED);
+            top += 32.0;
+        }
+
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(top)).id_salt(("side", id)));
         side.chat_only(&mut inside);
         // A side chat in which nothing was asked or typed leaves nothing behind.
         let unused = done

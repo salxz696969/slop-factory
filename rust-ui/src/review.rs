@@ -275,10 +275,14 @@ impl Draft {
         let send = Rect::from_min_size(pos2(field.right() - 78.0, line), vec2(78.0, 24.0));
         done |= button(ui, send, "Comment", "Comment", ready).clicked();
         let back = Rect::from_min_size(pos2(send.left() - 68.0, line), vec2(60.0, 24.0));
+        // The line alone, without words about it.
+        let quote = Rect::from_min_size(pos2(back.left() - 64.0, line), vec2(56.0, 24.0));
+        let quotes = button(ui, quote, "Quote", "Quote this line", false).clicked();
         cancelled |= button(ui, back, "Cancel", "Cancel comment", false).clicked();
         match (cancelled, done && ready) {
             (true, _) => Written::Cancelled,
             (_, true) => Written::Done(self.text.trim().to_owned()),
+            _ if quotes => Written::Done(self.text.trim().to_owned()),
             _ => Written::Nothing,
         }
     }

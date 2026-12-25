@@ -260,6 +260,22 @@ impl App {
         let name = self.project_name(&project);
         x += sm(MUTED).weight(500.0).within(ui.painter(), pos2(x, line), &name, 240.0) + 12.0;
         x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
+        // A copy names the thread it came from, and a click goes there.
+        let source = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
+        let source = source.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.as_ref());
+        if let Some((id, title)) = source.and_then(|id| Some((id.clone(), self.shell.threads.get(id)?.title.clone()))) {
+            let words = sm(MUTED).weight(500.0).lay(ui.painter(), &title, ((area.right() - x) * 0.4).min(240.0));
+            let place = Rect::from_min_size(pos2(x, line), words.size());
+            let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
+            let color = if response.hovered() { TEXT } else { MUTED };
+            ui.painter().galley_with_override_text_color(place.min, words, color);
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.on_hover_text(format!("Forked from {title}")).clicked() {
+                self.go_to_thread(&id);
+            }
+            x = place.right() + 12.0;
+            x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
+        }
         self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
     }
 
