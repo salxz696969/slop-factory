@@ -1,0 +1,485 @@
+# Notes of the Rust only version
+
+These notes are for the next session that goes on from here.
+
+## The toolkit: egui 0.38 with OpenGL
+
+Chosen on 24 December 2026 after a small test program with 100,000 lines in six scripts:
+
+- Khmer, Devanagari and Thai are joined and stacked correctly, Arabic is joined and in order inside a
+  phrase, Chinese, Japanese, Korean and emoji show. egui shapes with HarfRust since version 0.38 and
+  takes missing letters from the fonts of the system. **It has no full right-to-left layout.**
+- Long lists draw only what is visible. Text can be selected across several labels. Input methods work
+  through winit.
+- 49 MB of private memory on Linux with a software renderer, one program of 8 MB (13 MB for Windows).
+- It builds for Windows from here with mingw-w64.
+- Everything is drawn at places we choose, so the measured positions of the web app can be used as they are.
+
+Looked at and not taken: iced (no selection across texts), GPUI and Slint (heavier, GPUI needs the
+Microsoft shader compiler, Slint has its own license), own drawing with winit and Parley (lightest, but
+selection, input fields, menus and scrolling would all have to be written first).
+
+## Where things are
+
+| File               | What                                                                          |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `client.rs`        | The WebSocket protocol on a thread of its own, signing in, connecting again   |
+| `model.rs`         | Projects, threads and the open conversation; which group a thread is in       |
+| `app.rs`           | State of the window, what is asked for and what happens with the answers      |
+| `bar.rs`           | Project tabs, heading, bottom strip, menu lines                               |
+| `sidebar.rs`       | The four groups                                                               |
+| `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them      |
+| `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection      |
+| `highlight.rs`     | Colors for code, without grammars                                             |
+| `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
+| `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page     |
+| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with       |
+| `links.rs`         | Links in replies to files of the project                                      |
+| `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                       |
+| `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window   |
+| `pictures.rs`      | Pictures from the server                                                      |
+| `viewers.rs`       | Views beside the chat: files, code, Markdown, changes                         |
+| `diff.rs`          | Reads patches                                                                 |
+| `review.rs`        | Changes side by side, comments on their lines                                 |
+| `edit.rs`          | Changing a text file                                                          |
+| `pdf.rs`           | PDF files, drawn by `hayro` on a thread of their own                          |
+| `mouse.rs`         | The mouse for programs in a terminal                                          |
+| `panes.rs`         | Which terminals stand together, their list, buttons and keys                  |
+| `terminal.rs`      | Terminals                                                                     |
+| `actions.rs`       | Thread menu, rename, questions, all keys                                      |
+| `palette.rs`       | Ctrl+Shift+P and the idea box                                                 |
+| `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                           |
+| `dialogs.rs`       | Add a project                                                                 |
+| `pages.rs`         | The pages over the window; ideas                                              |
+| `accounts.rs`      | The settings: accounts                                                        |
+| `signin.rs`        | The settings: signing in to an account and out of it                          |
+| `new_account.rs`   | The settings: the window that adds an account                                 |
+| `priority.rs`      | The settings: "Account priority", the order of the accounts                   |
+| `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent     |
+| `machine.rs`       | The settings: version, clients, pairing links; the choice of a color          |
+| `activity.rs`      | The activity page                                                             |
+| `light.rs`         | The light over the words of what runs now                                     |
+| `limits.rs`        | Rings and the usage page                                                      |
+| `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`    |
+| `log.rs`           | What goes into the activity log                                               |
+| `inside.rs`        | The server in the same program                                                |
+| `theme.rs`         | Colors, fonts, icons, text styles                                             |
+| `safe.rs`          | What keeps a text that cannot be drawn from ending the program                |
+| `status.rs`        | What a measuring program may ask                                              |
+| `text_size.rs`     | The text size of Windows                                                      |
+| `minimap.rs`       | The map of the turns at the left edge                                         |
+| `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them           |
+| `emoji.rs`         | Emoji from the font of the computer that has them in color                    |
+| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table              |
+| `file_picker.rs`   | The box that opens a file by its name (Ctrl+P)                                |
+| `file_tree.rs`     | The tree of files, also beside an open file, and the line above that file     |
+| `find.rs`          | Finding words in the open thread, and the marks behind them                   |
+| `folds.rs`         | What stays of a finished turn when its work is folded                         |
+| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads            |
+| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                        |
+| `switcher.rs`      | The list of threads while Ctrl+Tab is held                                    |
+| `replies.rs`       | Answering one reply, going back to an earlier message                         |
+| `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed  |
+| `chips.rs`         | Files and threads in the message box as chips                                 |
+| `search.rs`        | Search in the thread list, and messages in the command palette                |
+| `title_menu.rs`    | Menus of the title and of a project tab                                       |
+| `windows.rs`       | Several windows                                                               |
+| `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
+| `stored.rs`        | What the window remembers: tabs, drafts, sign-in                              |
+| `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them  |
+| `launcher.rs`      | What the panel beside the chat shows while nothing is open in it              |
+| `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong   |
+| `browser_view.rs`  | What is around a page: address field, menu, start page, finding words         |
+| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages        |
+| `covers.rs`        | Finds what is drawn over a page, for the holes in it                          |
+| `addresses.rs`     | What is typed in the address field: an address or words to search for         |
+| `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`  |
+
+Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
+
+## Requests, places and unsent text
+
+These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had the same two causes.
+
+- **`ask` remembers where the person was** (`Place`: thread, project, folder), and `Topic::fits` says which answers
+  count only there. A new kind of request about files, changes or turns belongs in that list. An answer that names its
+  owner itself, such as `Topic::Saved` or `Topic::Sent`, always counts, and must be put where that owner is.
+- **Every request ends in `conclude`**, also without a connection. So whatever is taken out of a box goes into the topic
+  and comes back from there. A topic with text in it belongs in `Topic::holds_text`: a window or side chat that closes
+  waits a moment for those (`settle`) and puts the rest back.
+- **Unsent things travel as one piece** (`Unsent`, `take_draft`, `put_back`): text, files, the answered reply, comments,
+  model and worktree. Use `Stored::put_text` to bring words back, never `insert`, which would write over newer ones.
+- **Two states can hold the same thread**, because a side chat and a second window are an `App` too. A side chat gives its
+  unsent things to its window each second and when it leaves the screen; a window gives them to the first one when it
+  closes (`adopt`).
+- **The box holds `box_key`, not always the draft:** the words for an open question are kept under `answer_key`. Fields that
+  show different texts need different ids or `clear_undoer`, because egui keeps what can be undone by the id.
+- **What is sent goes as it was when Enter was pressed.** If it has to wait, as for a change of the access, it waits whole
+  (`Composer::hold`), and never as "send again later". An answer empties only the field it came from, and only when that
+  still holds the same words (`save_idea`).
+- **What is on its way is written down too** (`UnderWay`), so a crash loses nothing. A new topic with text in it belongs there.
+- A file is named by its folder and path with a NUL in between (`place_of`), because both can hold any other letter.
+- When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
+  it can be there twice, but never not at all.
+- Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.
+
+`app::fake::window()` gives a window whose server is the test: `wire.asked(tag)` is what it asked for, `app.finish(id, …)`
+answers it, early, late or never. Everything above has such a test.
+
+## Nothing from outside ends the program
+
+- What takes apart a text, a file or an answer runs in `safe::tried`: each block of Markdown, each row of a conversation, each
+  piece of news, the reader of a terminal, and the whole picture of a window. `safe::tried` cannot catch a full stack, so
+  whatever calls itself needs a limit, as `DEEPEST` in `markdown.rs`.
+- `problems.txt` beside `window.json` names the place in the source of each failure, without any text.
+- `opening` in the same folder names the threads that came to the screen in the last 2 seconds. When it is there at a start, the
+  program ended there, and those threads stay closed.
+
+## How the look was made
+
+Positions, sizes and colors were read out of the running web app at 1440 x 900 with
+`getBoundingClientRect` and `getComputedStyle`, not guessed from the class names. Do the same for each
+new screen, then put both screenshots side by side.
+
+## Trying agents in the cloud: only through `tools/clean-room.sh`
+
+Start every server for a test with `rust-ui/tools/clean-room.sh <work folder> <command>`. A changed
+PATH is not enough, because the servers ask a login shell for it.
+
+**This went wrong once:** on 24 December, 17:26 UTC, the TypeScript server was started with only a changed
+PATH, and two test messages ("approve this") were answered by the real Claude with the access of the
+sandbox. The other tries ended at the start of the program. The server was stopped and its test data
+deleted. The tool above was written after that; it refuses to start when it finds a real agent.
+
+## Done
+
+- 24 December: the window with tabs, groups, heading and bottom strip, live from the TypeScript server.
+
+- 24 December: conversation with live replies, folding, tool output, Markdown, code, tables, selection;
+  message box with model, effort and access, sending, steering, queueing, stopping; approvals and
+  questions; new threads. Tried with keyboard and mouse against the TypeScript server and the stand-ins.
+
+- 24 December: without `--server` the Rust server of `../rust` runs inside. It is used as a library through
+  `run_inside` and `import` in `rust/src/main.rs`; that file is both the program and the library.
+
+- 24 December: thread menu, rename, archive, pin, mark unread, delete, new title; keys Ctrl+B, Ctrl+N,
+  Ctrl+Alt+N, Ctrl+Shift+S, Ctrl+Tab, Alt+Shift+1 to 4, Ctrl+arrows, Escape, Ctrl+Alt+P.
+- 24 December: the Windows program was started in Wine with its server inside: it signs in and takes typing.
+
+- 24 December: terminals (Ctrl+J), files, code, Markdown pages, pictures and changes beside the chat, with
+  Alt+0 to Alt+4 and Ctrl+Alt+arrows.
+
+- 24 December: Ctrl+K, Alt+N, settings of the accounts, activity page and log, usage page with the limits,
+  Ctrl+F, adding and removing projects; pictures and files with a message (button on Windows, drop, paste);
+  PDF; lists after `@`, `$` and `/`; commands with `!`; fork from a reply; older messages load while
+  scrolling up; views and window size come back at the next start.
+
+## Known differences in what is done
+
+- 25 December: "Move to project..." in the menu of a thread and in the command palette. `rust/src/core/moves.rs` changes only
+  the record of the thread: no file is moved or deleted, and a worktree stays where it is. Codex goes on in its conversation.
+  Claude keeps conversations by folder, so in the new one it reads what was said, as after a change of agent.
+
+[WISHES.md](WISHES.md) goes through all that the owner asked for, one by one.
+
+- No microphone. The web app shows one only with a server that can turn speech into text.
+- Settings: no installing or updating of an agent, no "Connect a ChatGPT account instead", no order of models and none of the
+  person's own, no "Auto-compact after" and "Compact idle threads" of Claude, no licenses. Only Codex and Claude can be added.
+- "Account priority" works since `17ca37e8`: `rust/src/core/limited.rs` moves chats, and `for_new_thread` there chooses the account of a
+  new one. The sentence below the list in the settings still says otherwise. The models of the list come from a plain list
+  instead of the large one of the message box.
+- The triangle for a full disk or a busy computer: on Windows the Rust server sees only the disk, as the TypeScript one does. The
+  heaviest agents stand in it only with the TypeScript server, without "Move", and rows of threads have no triangle.
+- "Dismiss notice" counts for its window and for those that are opened from it later, not for the others that are open.
+- Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
+  shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
+- Files with two kinds of line ends, or with a line over 300 KB, are only shown. So are files over 1 MB, as in the web app, up to
+  64 MB; the web app shows the lines of a file up to 256 MB. A line shows its first 20,000 bytes there.
+- Each letter typed in a file of 1 MB took 80 ms in the cloud, optimized and beside other builds, because the whole file is colored and laid
+  out again. One of 300 KB takes about a third of that.
+- The browser: see "The browser" below for what it lacks.
+
+## Speed and memory
+
+Measured on 25 December in the cloud, optimized, on Linux with a renderer that runs on the processor (so its memory and
+work count here too). **Windows has other numbers**; `trial/measure.mjs` is for those.
+
+A thread with 2,000 messages that are all loaded, drawn 1000 x 800 without the rest of the window:
+
+|                              | Before | Now    |
+| ---------------------------- | ------ | ------ |
+| Until the first picture      | 433 ms | 7 ms   |
+| Each picture after that      | 0.4 ms | 0.2 ms |
+| Memory of the test program   | 194 MB | 29 MB  |
+| Texts that are kept laid out | 2,000  | 52     |
+
+The whole program with its server inside, 303 threads, one of them with 1,000 turns:
+
+| What                                       | Private memory | Open files | Processor          |
+| ------------------------------------------ | -------------- | ---------- | ------------------ |
+| Started, at rest                           | 63 MB          | 34         | 1.2% of one core   |
+| Long thread open                           | 108 MB         | 34         |                    |
+| 300 other threads opened, then 200 again   | 165 MB, steady | 34         |                    |
+| Four replies of 3,000 words at once        | 73 to 83 MB    | 58         | 7% of one core     |
+| Six side chats, one after another          | 103 MB         | 82         |                    |
+| 60 MB of terminal output while minimized   | 116 MB         | 85         | 0.3%, then nothing |
+| Seven files and pictures opened and closed | 221 MB, steady | 40         |                    |
+| Ten more windows                           | 198 MB         | 98         | 11%                |
+| Those closed                               | 163 MB         | 38         |                    |
+| Minimized                                  |                |            | 0%                 |
+| Closing, until the program is gone         |                |            | about 50 ms        |
+
+The rows are from several starts. What is really in use was followed with `heaptrack`: 55 MB during 300 thread changes,
+60 MB after the files were closed, 58 MB after each round of six windows. So nothing leaks; the rest
+of the private memory is what the allocator of Linux keeps for later. The open files besides are agents: each has a few until it was
+idle for two minutes.
+
+What keeps it that way:
+
+- **Only rows within one screen of the visible part are laid out** (`App::measure`). The others have the height they had, or
+  a guess from the length of their text. `Timeline::place` is the row that stays where it is when a guess was wrong, when older
+  messages come, when the window gets another width, and when the person comes back to the thread. No other place may set the scroll
+  position of a conversation.
+- **A chunk is confirmed after it was used** (`Client::heard`), so the server waits for a slow window. egui does not draw a
+  minimized window: `Windows::logic` listens for it.
+- **Only the window with news is drawn** (`App::draws_in`, and `windows::waker` for work on other threads). A plain
+  `ctx.request_repaint()` from another thread wakes only the first window. Web pages have one waker for all windows, so
+  `Windows::logic` passes it on to those with pages.
+- Pictures of messages are kept only near the screen once there are more than twelve, and only the file in front is laid out.
+- The end of the program waits at most a second for the log, and a plain request ends after a minute without an answer.
+
+## Trying the window here
+
+Without `--server` the program starts agents itself, so start it only through `tools/clean-room.sh`.
+
+`Xvfb` with `xdotool` and `import` works. Without a window manager the window gets no focus, so call
+`xdotool search --name "Slop Factory" windowfocus` before typing.
+
+## The Windows program in Wine
+
+Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of
+the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read the CPU, and real Windows
+has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
+returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
+
+**The processor time in Wine says nothing.** The program uses half a core there, also the first one of 24 December. It asks to
+sleep for seconds (`MsgWaitForMultipleObjectsEx`), and Wine wakes it at once for a message that is not there.
+
+- 25 December: everything is drawn as much larger as the text size of Windows says (`text_size.rs`,
+  tried in Wine with the registry value 120), and messages of other days are dated as in the web app.
+- 25 December: turn map; answer a reply; edit from an earlier message; search in the list and over all
+  messages; menus of title and tab with the color of a project; several windows (Ctrl+Shift+N); side chats.
+- 25 December: comments on changed lines, side by side view, saving files, variables and models in the settings; keys
+  Ctrl+W, Ctrl+Shift+T, Ctrl+D, Ctrl+P, Ctrl+U, Ctrl+Shift+M, Ctrl+Alt+E, Ctrl+[ and Ctrl+]. Later:
+  the person's own keys from `keybindings.json` count (`shortcuts.rs`). Keys in terminals and those with
+  Enter stay as they are, and commands without a part in this window do nothing.
+- 25 December: "Edit from here" goes on in the same conversation of Claude (`core/rewind.rs`), and a limit of Codex knows its
+  reset (`limits::Heard::reset`, `limits::reset_in_words`). Both only with stand-ins; try them with the real ones.
+- 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
+  `dbf78fb4` on.
+
+## Signing in, and notes about agents
+
+Compared with the web app side by side on 25 December, with the stand-ins and never with a real sign-in: ChatGPT in the browser, an
+API key that is wrong and one that is right, the code of Claude, cancelling, signing out, an account that is added in three steps
+or with "Sign in to Codex", one that is removed, and one whose Codex is too old.
+
+- The server does it (`rust/src/core/signin.rs`) and the window only shows what `provider.auth.subscribe` tells. It is followed
+  for one account at a time, while the settings are open (`follow_sign_in`).
+- A key or code is only in its field and in the request. The field empties when the server took it, when another question
+  comes, and when the settings close. Never put it into a topic, a notice or `Stored`;
+  `a_key_is_kept_until_it_is_taken_and_never_written_down` watches that.
+- Only http and https pages open, and only after a click.
+- **An added account gets a folder of its own**, as in the web app since `d58d2fda`: `~/.claude-<id>`, or for Codex the
+  `Shadow home path` `~/.codex-<id>`, which holds only the sign-in and links to the rest of `~/.codex`
+  (`rust/src/core/shadow_home.rs`). One that was added before without such a folder still shares the sign-in of the first one:
+  signing in there changes both.
+- On Windows the page of Claude gives a code to paste, as the server cannot catch the page there. Tried here with a stand-in that
+  prints the same address.
+
+## No console windows
+
+The program has no console, so Windows opens one for each command that is started without `CREATE_NO_WINDOW`, also for a
+`.cmd` file. On the laptop a black window stayed in front as long as an agent ran. The flag was asked for, but `process-wrap`
+8.2.2 emptied its list of wrappers before it asked them, so the job set its own flags and lost ours, and also did not end with the
+program: agents went on after the program was ended by force. Version 10 repaired both.
+
+- **Start a command only through `extra/process.rs`**: `command`, `without_console`, `together` (with a job), `run`, `run_whole`.
+  `program::command` and `files::git` use them.
+- `no_console_opens_for_an_agent` and `an_agent_ends_with_the_server` in `rust/src/core/program.rs` show both. They need Windows
+  or Wine with a screen (`Xvfb`): build with `cargo test --target x86_64-pc-windows-gnu --lib --no-run` in `rust/`, then start the
+  test program with `windows_tests` as its argument. The first one opens one console on purpose.
+- Only the laptop can show it with Windows Terminal, which takes the place of the console there, and with the real agents.
+
+## The status port
+
+Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` on `cloud/rust-compare` uses it.
+
+| Question            | Answer                                                                                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                                                                                                                           |
+| `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later                                                                                                                       |
+| `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen                                                                                                                   |
+| `GET /keyboard`     | `{"keyboard":"app"}`, with web pages also `page`, `hidden page`, `page that did not say so` or `elsewhere`; `null` without pages. Ask twice, the first question draws a new picture |
+| `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in                                                                                                          |
+
+The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
+gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on
+without its own connection to the server. **To give it one, every run needs a new key,** because each
+program on the computer could ask with a known one; the program refuses keys of less than 16 letters. So in `measure.mjs`
+on `cloud/rust-compare` add `key: NodeCrypto.randomUUID()` to the variables of a run, and in `trial/measure-versions.json`
+add `"--status-key", "{key}"` to `args` of `rust-only` and let `session` be
+`http://127.0.0.1:{debug}/session?key={key}`. Programs before `cb959637` do not know `--status-key` and show their usage
+instead of a window, so change it together with the program.
+
+"On the screen" is said when the picture after the one with the rows begins, so it is never too early.
+The list counts as visible with at least one row, and a first start shows "My laptop". The data of `measure.mjs`
+has its threads there. Tried in Wine on 25 December with 307 threads, made ready as `measure.mjs` does it: list,
+long thread and session answer. So the note `pending` of `rust-only` in `measure-versions.json` can go.
+
+A question with another host name than `127.0.0.1:<number>` is refused, so that no web page can ask.
+
+## Several windows and side chats
+
+An `App` is the whole state of one window, with a connection of its own. `Windows` holds the first one and
+the others, which are deferred viewports of egui. egui ends the program with the first window, so when that
+one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
+draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
+
+## The night of 25 December
+
+Two sessions worked side by side; all of `cloud/rust-full-more` is on `cloud/rust-full` since 23:30 UTC. New since
+the program from `99ea09cb`:
+
+- Costs and tokens on the usage page (`spend.rs`, the window's part), terminals side by side (`panes.rs`), the mouse
+  in terminals (`mouse.rs`), windows that come back at the next start, "Thinking" and the moving light (`light.rs`).
+- Icons of projects with their chooser (`project_icons.rs`), colored icons of files (`file_icons.rs`), emoji in color
+  (`emoji.rs`), the logo on the window and the program (`build.rs`).
+- Keys from one table with the person's own on top, "Copy link" and links to threads (`shortcuts.rs`); Ctrl+Enter on
+  the page of a new thread starts it in the background, and in a thread sends and goes to the next one; Alt+Up edits
+  the last waiting message, Ctrl+Shift+Enter sends the first one now.
+- The branch below the box of a new thread, to see and to change; "main → Automatic", wrapped lines and white space
+  in the changes; tabs that scroll when they do not fit.
+- Repaired: Shift+Enter could send on a slow computer; a thread that waits for an answer could not be archived; words
+  typed while nothing had the focus were lost; the color of a project was not saved by the TypeScript server; older
+  messages were loaded each time a thread was opened.
+
+Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
+(next area), Ctrl+Shift+L (last worktree), Ctrl+O (open the editor).
+
+## The browser
+
+Each tab is a real page of WebView2 in a child window above the picture that egui draws, as in `tauri/` on
+`cloud/tauri-app`, but without Tauri. **It is part of the program** on `cloud/rust-full` since 25 December. The cloud has no
+WebView2, so real pages are only seen on the laptop.
+
+Seen on the laptop with the program from `b1b26084`, at 120 percent, with real keys and clicks: a page opens after Alt+2 and
+an address, sharp, with 60 pictures a second, and a click shows after 7 ms; the menu and the idea box lie over the page;
+typing in the message box after a click there; Ctrl+Alt+B hides the panel and brings the same page back; the port of the
+app is refused; after the last tab closes no process of WebView2 is left; the app closes in 0.2 s. Wrong was only the
+field for finding words, see below.
+
+- `webview/src/webview2.rs` is the only part that talks to WebView2. It follows `tauri/src/pages.rs`, which works on
+  the laptop. New in it, and so the first places to look when something is wrong: the loader inside the program
+  (`loader.rs`), the window found through OpenGL (`window_being_drawn`), the keyboard going back to the app after a
+  click beside the page (`window_procedure`), pages that keep their opener, finding words, icons, the question before
+  a download, and requests to the servers of the app being refused.
+- `webview/src/stand_in.rs` takes its place on other systems and in all tests. With `SLOP_FACTORY_STAND_IN_PAGES=1`
+  the window on Linux shows a gray sheet where the page would be, and red lines around its holes.
+- Nothing of WebView2 is loaded before the first page. The last page that closes ends its processes; its library
+  stays in the program until that ends.
+- Every picture ends with `place_pages`: it looks at what egui painted above the page and gives the page a hole for
+  each part. **A new `layer_painter` over the views must be named in `covers.rs`.** Behind a dialog, a picture of the
+  page takes its place, so that it is dimmed like the rest.
+- **A page can take the keyboard by itself.** On the laptop the field for finding words kept two letters, and the rest went to
+  the message box, where Enter sent it. A stand-in page that reports the keyboard (`GotFocus`) when the second search takes
+  the place of the first does exactly that: the app took every such report for a click into the page and dropped the focus of
+  its field. (The id of the field was not the cause; it stayed the same.) Now a report without a click is
+  `Event::FocusAlone`, and while somebody writes or searches the app takes the keyboard back. That WebView2 really reports
+  it then is concluded and not seen, so the app also gives the keyboard back to a field that lost it in any other way.
+- **Windows is asked who has the keyboard, not a note of ours.** On the laptop, after Ctrl+F, Enter and Escape in a page no key
+  reached the app any more, and no click helped. The app gave the keyboard to its window only when it had noted that a page has
+  it, and that note can be empty while Windows has the keyboard in the page: then Ctrl+Tab opened its list and closed it at once,
+  because the window was not the one that writes, and a click did nothing. `webview/src/keyboard.rs` decides now, with
+  `GetFocus`: each click beside a page, each key of the app in a page, a page that is hidden, covered or closed, and another
+  thread or tab (`keyboard_follows_front`) call `SetFocus` when the window does not have it. `check_keyboard` compares with every picture.
+  The field for finding words gives the keyboard back to where it was before.
+  Tests with real windows (`webview2.rs`, in Wine with `Xvfb`) failed before and pass now, but a plain window takes the place of
+  the page there. Why WebView2 did not report the keyboard is not known, and only the laptop shows whether Escape after
+  a search is enough for its next key. `GET /keyboard` on the status port says where the keys go.
+- Menus and dialogs: what lies over the message box belongs in `App::is_covered`, or Enter sends the message behind it. Each line
+  of a menu goes through `keyboard::line`; a list below a search field uses `keyboard::list_keys`.
+- Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
+  `every_field_keeps_what_is_written_in_it`. A field that loses the keyboard without a click or key gets it back. When it is
+  gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
+- Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
+  http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
+  only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
+- Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
+
+- **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
+  `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
+  the window that has the page (`page_host.rs`), which passes each step to WebView2 as a command of the protocol for
+  developers. No port is open for it. An agent waits while the person has the keyboard in that page. It is offered these
+  tools when a window is open as it starts and "Agent browser access" is on, which is the usual setting.
+- With `--server` and the TypeScript server, agents have the browser of that server, and its pages do not show here.
+
+Tried: tests with stand-in pages; the window on Linux with them, at 100 and 120 percent; an agent's key through a real
+server and window to such a page; `page.js` in Chromium (`rust/bench/check-page-script.mjs`); and in Wine the program
+finds its window, starts Microsoft's loader and says that WebView2 is missing. Not tried with a real WebView2 yet: agents,
+and what "The browser on the laptop" names beyond the list above.
+
+Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
+elements. Agents cannot upload files, answer dialogs of a page, resize or record. While the window is minimized, pictures
+of a page can fail. The tabs of a new thread that was never sent are gone when another thread is opened.
+
+Memory on the laptop: 61 MB before the first page, about 242 MB with one page together with the processes
+`msedgewebview2.exe`, which are the large part, as in the Tauri version.
+
+### The browser on the laptop
+
+1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
+   in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
+2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
+   Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
+3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
+   goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
+   arrows of the field, and with a new word after them. This is what went wrong before.
+   Then, without a click: Ctrl+Tab held shows the list of threads and letting go opens one; type a letter, which must be in the
+   message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
+4. Menu with three dots, right click on the tab, Ctrl+Shift+P, Alt+N, settings, Ctrl+F: all on top of the page, at once.
+5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
+   place. Then Alt+Tab away and back.
+6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+7. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
+   with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
+8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
+9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
+10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
+    what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
+11. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
+
+## The review, 25 December
+
+All 42 findings of `trial/REVIEW-rust-only.md` are done; what came out stands under each one there. Two sessions did
+it, and `cloud/rust-full-rest` is merged. Tried in the window on Linux with the stand-ins: a waiting message changed with a
+draft in the box and another project in between; files left with changes; a side chat with a draft; a pasted picture after the
+program was ended by force; the program closed right after Enter; two windows with different drafts; Supervised and a message
+at once; terminals of two threads; a link to a line of a file. The tests also ran as a Windows program in Wine.
+
+The sign-in in `window.json` is sealed by Windows (`stored.rs`), so that file is of no use on another computer.
+
+## The trial with real threads
+
+`trial/prepare-trial.mjs` makes a copy in which nothing goes on by itself, and `trial/REAL-DATA.md` says what the server does at a
+start, which keys are left out and how to go back. `trial/prepare-trial.check.mjs` shows it with stand-ins. **What the server newly does by
+itself at a start must be added to all three.**
+
+## Next
+
+- Links to files are words, and the web app shows chips with an icon. It also looks for such a file in other projects.
+- On a real Windows: a second Codex account with a `Shadow home path`, because Wine makes no links (`shadow_home.rs`); the sealed
+  sign-in after a restart, files copied in Explorer and pasted, a very long paste into
+  PowerShell, a minimized window while an agent writes much.
+- A comment that is being typed on a changed line is lost with the program.
+- Costs and tokens on the usage page with the history of the real agents, next to the web app.

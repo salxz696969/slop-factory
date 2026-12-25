@@ -1,0 +1,435 @@
+//! Colors, fonts and icons, the same as in `apps/web/src/slopDarkTheme.ts` and `index.css`.
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
+    Stroke, Vec2,
+    epaint::text::VariationCoords,
+    pos2,
+    text::{LayoutJob, TextFormat, TextWrapping},
+};
+use std::sync::Arc;
+
+pub const CANVAS: Color32 = rgb(0x0a0a0d);
+pub const SURFACE: Color32 = rgb(0x08080b);
+pub const SIDEBAR: Color32 = rgb(0x08080b);
+pub const TEXT: Color32 = rgb(0xffffff);
+pub const MUTED: Color32 = rgb(0xa3a9c6);
+pub const ICON: Color32 = rgb(0x8c91aa);
+pub const BORDER: Color32 = rgb(0x1c1d29);
+pub const INPUT: Color32 = rgb(0x2b2b3b);
+pub const HOVER: Color32 = rgb(0x1c1d29);
+pub const CONTROL: Color32 = rgb(0x13131a);
+pub const FOCUS: Color32 = rgb(0x3d59a1);
+pub const PRIMARY: Color32 = rgb(0x0285ff);
+pub const PRIMARY_HOVER: Color32 = rgb(0x0169cc);
+pub const MESSAGE: Color32 = rgb(0x004f99);
+pub const COMPOSER: Color32 = rgb(0x282828);
+pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
+pub const SUCCESS: Color32 = rgb(0x00bc7d);
+pub const WARNING: Color32 = rgb(0xe0af68);
+pub const WARNING_TEXT: Color32 = rgb(0xffb900);
+pub const INFO: Color32 = rgb(0x2b7fff);
+pub const INFO_TEXT: Color32 = rgb(0x51a2ff);
+/// Only Archive is gray.
+pub const GRAY: Color32 = rgb(0xa1a1a1);
+pub const ERROR: Color32 = rgb(0xdb4b4b);
+pub const ERROR_TEXT: Color32 = rgb(0xff6467);
+pub const LINK: Color32 = rgb(0x7aa2f7);
+
+pub const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// The color, see-through as far as `alpha` says.
+pub fn tint(color: Color32, alpha: f32) -> Color32 {
+    let [red, green, blue, _] = color.to_array();
+    Color32::from_rgba_unmultiplied(red, green, blue, (alpha * 255.0).round() as u8)
+}
+
+/// `part` of one color with the rest of another, as `color-mix` in CSS.
+pub fn mix(color: Color32, part: f32, rest: Color32) -> Color32 {
+    let channel = |a: u8, b: u8| (f32::from(a) * part + f32::from(b) * (1.0 - part)).round() as u8;
+    Color32::from_rgb(channel(color.r(), rest.r()), channel(color.g(), rest.g()), channel(color.b(), rest.b()))
+}
+
+/// The colors a project can have, in the order that picks one from its name.
+pub const PROJECT_COLORS: [(&str, Color32, Color32); 18] = [
+    ("gray", rgb(0x99a1af), rgb(0x6a7282)),
+    ("red", rgb(0xff6467), rgb(0xfb2c36)),
+    ("orange", rgb(0xff8904), rgb(0xff6900)),
+    ("amber", rgb(0xffb900), rgb(0xfe9a00)),
+    ("yellow", rgb(0xfdc700), rgb(0xf0b100)),
+    ("lime", rgb(0x9ae600), rgb(0x7ccf00)),
+    ("green", rgb(0x05df72), rgb(0x00c950)),
+    ("emerald", rgb(0x00d492), rgb(0x00bc7d)),
+    ("teal", rgb(0x00d5be), rgb(0x00bba7)),
+    ("cyan", rgb(0x00d3f2), rgb(0x00b8db)),
+    ("sky", rgb(0x00bcff), rgb(0x00a6f4)),
+    ("blue", rgb(0x51a2ff), rgb(0x2b7fff)),
+    ("indigo", rgb(0x7c86ff), rgb(0x615fff)),
+    ("violet", rgb(0xa684ff), rgb(0x8e51ff)),
+    ("purple", rgb(0xc27aff), rgb(0xad46ff)),
+    ("fuchsia", rgb(0xed6aff), rgb(0xe12afb)),
+    ("pink", rgb(0xfb64b6), rgb(0xf6339a)),
+    ("rose", rgb(0xff637e), rgb(0xff2056)),
+];
+
+pub fn install(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::empty();
+    let mut add = |name: &str, data: FontData| {
+        fonts.font_data.insert(name.into(), Arc::new(data));
+    };
+    add("inter", FontData::from_static(include_bytes!("../assets/inter-latin.ttf")));
+    add("inter-ext", FontData::from_static(include_bytes!("../assets/inter-latin-ext.ttf")));
+    add("inter-vietnamese", FontData::from_static(include_bytes!("../assets/inter-vietnamese.ttf")));
+    add("inter-greek", FontData::from_static(include_bytes!("../assets/inter-greek.ttf")));
+    add("inter-cyrillic", FontData::from_static(include_bytes!("../assets/inter-cyrillic.ttf")));
+    add("inter-italic", FontData::from_static(include_bytes!("../assets/inter-italic.ttf")));
+    add("brands", FontData::from_static(include_bytes!("../assets/brands.ttf")));
+    add("lucide", FontData::from_static(include_bytes!("../assets/lucide.ttf")));
+    let mut mono = Vec::new();
+    if let Some(data) = system_mono(false) {
+        add("mono", FontData::from_owned(data));
+        mono.push("mono".to_owned());
+    }
+    let mut mono_bold = Vec::new();
+    if let Some(data) = system_mono(true) {
+        add("mono-bold", FontData::from_owned(data));
+        mono_bold.push("mono-bold".to_owned());
+    }
+    let sans = ["inter", "inter-ext", "inter-vietnamese", "inter-greek", "inter-cyrillic"].map(str::to_owned);
+    mono.extend(sans.iter().cloned());
+    mono_bold.extend(mono.iter().cloned());
+    fonts.families.insert(FontFamily::Name("mono-bold".into()), mono_bold);
+    fonts.families.insert(FontFamily::Proportional, sans.to_vec());
+    fonts.families.insert(FontFamily::Monospace, mono);
+    fonts.families.insert(FontFamily::Name("icons".into()), vec!["lucide".into()]);
+    fonts.families.insert(FontFamily::Name("brands".into()), vec!["brands".into()]);
+    let italic = std::iter::once("inter-italic".to_owned()).chain(sans);
+    fonts.families.insert(FontFamily::Name("italic".into()), italic.collect());
+    ctx.set_fonts(fonts);
+    crate::emoji::install(ctx);
+
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|style| {
+        let visuals = &mut style.visuals;
+        *visuals = egui::Visuals::dark();
+        visuals.panel_fill = CANVAS;
+        visuals.window_fill = rgb(0x0c0a0e);
+        visuals.window_stroke = Stroke::new(1.0, tint(TEXT, 0.1));
+        visuals.window_corner_radius = CornerRadius::same(12);
+        visuals.menu_corner_radius = CornerRadius::same(8);
+        style.spacing.menu_margin = egui::Margin::same(4);
+        visuals.extreme_bg_color = CANVAS;
+        visuals.override_text_color = Some(TEXT);
+        visuals.hyperlink_color = LINK;
+        visuals.selection.bg_fill = tint(PRIMARY, 0.45);
+        visuals.selection.stroke = Stroke::new(1.0, TEXT);
+        visuals.text_cursor.stroke = Stroke::new(1.0, TEXT);
+        // Close to how the browser draws light letters on dark.
+        visuals.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.8);
+        style.spacing.item_spacing = Vec2::ZERO;
+        style.interaction.selectable_labels = true;
+        style.spacing.scroll = egui::style::ScrollStyle::thin();
+        // Lists end where they end. The bounce would also pull the text away when older messages are added.
+        style.spacing.scroll.kinetic.rubber_band = false;
+        style.animation_time = 0.1;
+    });
+}
+
+/// The fixed-width font of the computer: Consolas on Windows, as the web app takes there.
+fn system_mono(bold: bool) -> Option<Vec<u8>> {
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let (consolas, liberation, dejavu) = match bold {
+        false => ("consola", "Regular", ""),
+        true => ("consolab", "Bold", "-Bold"),
+    };
+    [
+        format!("{windows}\\Fonts\\{consolas}.ttf"),
+        "/System/Library/Fonts/Menlo.ttc".into(),
+        format!("/usr/share/fonts/truetype/liberation/LiberationMono-{liberation}.ttf"),
+        format!("/usr/share/fonts/truetype/dejavu/DejaVuSansMono{dejavu}.ttf"),
+    ]
+    .iter()
+    .find_map(|path| std::fs::read(path).ok())
+}
+
+/// How a piece of text looks: size, height of its line, weight and color.
+#[derive(Clone, Copy)]
+pub struct Type {
+    pub size: f32,
+    pub line: f32,
+    pub weight: f32,
+    pub color: Color32,
+    pub mono: bool,
+}
+
+/// The sizes the web app uses: `sm` for most text and `xs` for details.
+pub const fn sm(color: Color32) -> Type {
+    Type { size: 14.0, line: 20.0, weight: 400.0, color, mono: false }
+}
+
+pub const fn xs(color: Color32) -> Type {
+    Type { size: 12.0, line: 16.0, weight: 400.0, color, mono: false }
+}
+
+/// The text of a conversation.
+pub const fn body(color: Color32) -> Type {
+    Type { size: 14.0, line: 22.75, weight: 400.0, color, mono: false }
+}
+
+impl Type {
+    pub const fn weight(mut self, weight: f32) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    pub const fn mono(mut self) -> Self {
+        self.mono = true;
+        self
+    }
+
+    pub const fn size(mut self, size: f32, line: f32) -> Self {
+        self.size = size;
+        self.line = line;
+        self
+    }
+
+    pub fn format(self) -> TextFormat {
+        let family = match (self.mono, self.weight > 600.0) {
+            (false, _) => FontFamily::Proportional,
+            (true, false) => FontFamily::Monospace,
+            (true, true) => FontFamily::Name("mono-bold".into()),
+        };
+        TextFormat {
+            font_id: FontId::new(self.size, family),
+            line_height: Some(self.line),
+            color: self.color,
+            coords: VariationCoords::new([(b"wght", self.weight)]),
+            ..TextFormat::default()
+        }
+    }
+
+    /// One line, cut off with dots where it gets wider than `width`.
+    pub fn lay(self, painter: &Painter, text: &str, width: f32) -> Arc<Galley> {
+        let line = text.lines().next().unwrap_or_default();
+        let mut job = LayoutJob::single_section(line.to_owned(), self.format());
+        job.wrap =
+            TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+        painter.layout_job(job)
+    }
+
+    /// Several lines that wrap at `width`.
+    pub fn wrap(self, painter: &Painter, text: &str, width: f32) -> Arc<Galley> {
+        let mut job = LayoutJob::single_section(text.to_owned(), self.format());
+        job.wrap.max_width = width;
+        painter.layout_job(job)
+    }
+
+    /// Writes one line with its top left corner at `at`, and gives the width it took.
+    pub fn at(self, painter: &Painter, at: Pos2, text: &str) -> f32 {
+        self.within(painter, at, text, f32::INFINITY)
+    }
+
+    pub fn within(self, painter: &Painter, at: Pos2, text: &str, width: f32) -> f32 {
+        let galley = self.lay(painter, text, width);
+        let width = galley.size().x;
+        painter.galley(at, galley, self.color);
+        width
+    }
+}
+
+/// The icons of Lucide that the screens use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Icon(pub char);
+
+macro_rules! icons {
+    ($($name:ident $code:literal)*) => { $(pub const $name: Icon = Icon($code);)* };
+}
+
+pub mod icons {
+    use super::Icon;
+    icons! {
+        CIRCLE_STOP '\u{e083}'
+        TRIANGLE_ALERT '\u{e193}'
+        CIRCLE_CHECK '\u{e226}'
+        CALENDAR_CLOCK '\u{e304}'
+        INFO '\u{e0f9}'
+        ARROW_DOWN '\u{e042}'
+        UNDO_2 '\u{e2a1}'
+        MESSAGE_SQUARE '\u{e117}'
+        MAXIMIZE_2 '\u{e113}'
+        CHEVRONS_UP_DOWN '\u{e211}'
+        PLAY '\u{e13c}'
+        CHEVRONS_DOWN_UP '\u{e228}'
+        FILES '\u{e0cf}'
+        LINK '\u{e102}'
+        TEXT_SEARCH '\u{e5ad}'
+        MESSAGE_SQUARE_DASHED '\u{e40b}'
+        CHECK '\u{e06c}'
+        ARCHIVE '\u{e041}'
+        LAPTOP '\u{e1cd}'
+        LOADER '\u{e109}'
+        SQUARE_PEN '\u{e172}'
+        SEARCH '\u{e151}'
+        CHEVRON_DOWN '\u{e06d}'
+        CHEVRON_RIGHT '\u{e06f}'
+        CHEVRON_UP '\u{e070}'
+        PLUS '\u{e13d}'
+        X '\u{e1b2}'
+        SETTINGS '\u{e154}'
+        CHART_NO_AXES_COLUMN '\u{e068}'
+        ACTIVITY '\u{e038}'
+        PANEL_LEFT_CLOSE '\u{e21c}'
+        PANEL_LEFT_OPEN '\u{e21d}'
+        MESSAGE_CIRCLE_QUESTION_MARK '\u{e568}'
+        CIRCLE_ALERT '\u{e077}'
+        SHIELD '\u{e158}'
+        SHIELD_ALERT '\u{e1fe}'
+        LOCK '\u{e10b}'
+        TERMINAL '\u{e181}'
+        SQUARE '\u{e167}'
+        SQUARE_SPLIT_HORIZONTAL '\u{e3b6}'
+        SQUARE_SPLIT_VERTICAL '\u{e3b7}'
+        SQUARE_TERMINAL '\u{e20a}'
+        PUZZLE '\u{e29c}'
+        HAMMER '\u{e0ec}'
+        WRENCH '\u{e1b1}'
+        CLOCK '\u{e087}'
+        LIST_TODO '\u{e4c3}'
+        PENCIL '\u{e1f9}'
+        COPY '\u{e09e}'
+        GIT_FORK '\u{e28d}'
+        PAPERCLIP '\u{e12d}'
+        FOLDER_TREE '\u{e33c}'
+        TEXT_WRAP '\u{e248}'
+        PILCROW '\u{e3a3}'
+        CHEVRONS_RIGHT '\u{e073}'
+        ARROW_RIGHT '\u{e049}'
+        ARROW_UP '\u{e04a}'
+        ELLIPSIS '\u{e0b6}'
+        MEMORY_STICK '\u{e445}'
+        FOLD_VERTICAL '\u{e43c}'
+        COG '\u{e30b}'
+        FOLDER '\u{e0d7}'
+        FOLDER_CODE '\u{e5fb}'
+        FOLDER_PLUS '\u{e0d9}'
+        SERVER '\u{e153}'
+        WORKFLOW '\u{e425}'
+        GAUGE '\u{e1bf}'
+        MESSAGE_SQUARE_PLUS '\u{e40c}'
+        GIT_BRANCH '\u{e0e2}'
+        FILE '\u{e0c0}'
+        FILE_TEXT '\u{e0cc}'
+        FILE_DIFF '\u{e317}'
+        IMAGE '\u{e0f6}'
+        TRASH_2 '\u{e18e}'
+        PIN '\u{e259}'
+        MESSAGE_CIRCLE '\u{e116}'
+        GLOBE '\u{e0e8}'
+        BOT '\u{e1bb}'
+        EYE '\u{e0ba}'
+        REFRESH_CW '\u{e145}'
+        LIGHTBULB '\u{e1c2}'
+        SHIELD_CHECK '\u{e1ff}'
+        SHIELD_OFF '\u{e15a}'
+        PANEL_RIGHT '\u{e431}'
+        REDO_2 '\u{e2a0}'
+        ZAP '\u{e1b4}'
+        CIRCLE_DASHED '\u{e4b0}'
+        REPLY '\u{e22a}'
+        STAR '\u{e176}'
+        FACTORY '\u{e29f}'
+        SAVE '\u{e14d}'
+        ROWS_2 '\u{e439}'
+        COLUMNS_2 '\u{e098}'
+        MESSAGES_SQUARE '\u{e40d}'
+        APP_WINDOW '\u{e426}'
+        MAIL_OPEN '\u{e363}'
+        ARROW_LEFT '\u{e048}'
+        ELLIPSIS_VERTICAL '\u{e0b7}'
+        EXTERNAL_LINK '\u{e0b9}'
+        MINUS '\u{e11c}'
+        ROTATE_CCW '\u{e148}'
+        HISTORY '\u{e1f5}'
+        CORNER_LEFT_UP '\u{e0a4}'
+        CODE_XML '\u{e206}'
+        FILE_SEARCH '\u{e0cb}'
+        HASH '\u{e0ef}'
+        FOLDER_GIT_2 '\u{e40a}'
+        DOWNLOAD '\u{e0b2}'
+        VOLUME_2 '\u{e1ab}'
+        VOLUME_X '\u{e1ac}'
+    }
+}
+
+impl Icon {
+    pub fn draw(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        let font = FontId::new(size, FontFamily::Name("icons".into()));
+        let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
+        let at = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
+        painter.galley(at, galley, color);
+    }
+
+    /// The marks of companies are in a font of their own.
+    pub fn brand_or_icon(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == MUTED {
+            return self.draw(painter, center, size, color);
+        }
+        let font = FontId::new(size, FontFamily::Name("brands".into()));
+        let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
+        painter.galley(center - galley.size() / 2.0, galley, color);
+    }
+
+    /// With the corner of its box at `at`, as the web app places it.
+    pub fn at(self, painter: &Painter, at: Pos2, size: f32, color: Color32) {
+        self.draw(painter, at + Vec2::splat(size / 2.0), size, color);
+    }
+}
+
+pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    painter.rect_filled(rect, CornerRadius::same(radius as u8), color);
+}
+
+/// A border inside the edge, as in CSS.
+pub fn outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0, color), egui::StrokeKind::Inside);
+}
+
+/// The same with a line in short pieces, for what is not sent yet.
+pub fn dashed(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    let rect = rect.shrink(0.5);
+    let mut points = Vec::new();
+    let corners = [
+        (rect.right_top() + egui::vec2(-radius, radius), -0.25),
+        (rect.right_bottom() + egui::vec2(-radius, -radius), 0.0),
+        (rect.left_bottom() + egui::vec2(radius, -radius), 0.25),
+        (rect.left_top() + egui::vec2(radius, radius), 0.5),
+    ];
+    for (middle, from) in corners {
+        points.extend((0..=8).map(|step| {
+            let angle = (from + step as f32 / 32.0) * std::f32::consts::TAU;
+            middle + radius * egui::Vec2::angled(angle)
+        }));
+    }
+    points.extend(points.first().copied());
+    painter.extend(egui::Shape::dashed_line(&points, egui::Stroke::new(1.0, color), 3.0, 3.0));
+}
+
+/// The part of a line across, one pixel high.
+pub fn rule(painter: &Painter, left: f32, right: f32, top: f32, color: Color32) {
+    painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(right, top + 1.0)), 0.0, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_mix_as_in_css() {
+        // The bar of a violet project, measured in the web app.
+        assert_eq!(mix(rgb(0xa684ff), 0.24, CANVAS), rgb(0x2f2747));
+        assert_eq!(mix(rgb(0xa684ff), 0.45, CANVAS), rgb(0x50417a));
+        assert_eq!(tint(TEXT, 0.5).a(), 128);
+    }
+}

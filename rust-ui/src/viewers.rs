@@ -1,0 +1,1308 @@
+//! What opens beside a conversation: the files of the project and its changes.
+
+use crate::app::{App, Topic};
+use crate::bar::{icon_button, square, tab_cross};
+use crate::branches::Compare;
+use crate::diff::{self, Change, Kind, Line};
+use crate::file_icons;
+use crate::highlight;
+use crate::log::Area;
+use crate::markdown::Document;
+use crate::pdf::Pdf;
+use crate::pictures::Picture;
+use crate::review::{self, Written};
+use crate::strip::Strip;
+use crate::theme::{self, BORDER, ERROR_TEXT, Icon, MUTED, SUCCESS, TEXT, Type, icons, rgb, sm, tint, xs};
+use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::mpsc;
+
+const CODE_LINE: f32 = 20.0;
+const ADDED: Color32 = rgb(0x00d492);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum View {
+    Files,
+    Changes,
+    File(String),
+    /// Asks for the browser. What is open are its pages.
+    Browser,
+    /// A tab of the browser, by its id.
+    Page(String),
+    /// A side chat, by its thread.
+    Side(String),
+}
+
+impl View {
+    fn look(&self) -> (Icon, String) {
+        match self {
+            View::Files => (icons::FILES, "Files".into()),
+            View::Changes => (icons::FILE_DIFF, "Diff".into()),
+            View::Browser | View::Page(_) => (icons::GLOBE, "Browser".into()),
+            View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),
+            View::File(path) => (icons::FILE_TEXT, path.rsplit('/').next().unwrap_or(path).to_owned()),
+        }
+    }
+}
+
+pub struct Entry {
+    pub path: String,
+    pub folder: bool,
+    /// Git leaves it out, so opening all folders does too.
+    pub ignored: bool,
+}
+
+enum Content {
+    Loading,
+    /// The text, the place of each of its lines, and the colors of each line.
+    Code {
+        text: String,
+        lines: Vec<std::ops::Range<usize>>,
+        colors: Vec<highlight::Piece>,
+        cut: bool,
+    },
+    Problem(String),
+}
+
+/// The views of the open thread.
+#[derive(Default)]
+pub struct Viewers {
+    pub tabs: Vec<View>,
+    pub active: usize,
+    /// The file that was only looked at from the tree. The next one takes its tab, unless this one was changed.
+    pub glance: Option<String>,
+    /// The views that were closed, the last one at the end.
+    pub closed: Vec<View>,
+    /// The field for looking for files gets the keyboard in the next picture.
+    pub find_file: bool,
+    /// The line of a file to bring to the screen, counted from 1.
+    pub goto: Option<(String, usize)>,
+    /// The chat is hidden, so the view has the whole width.
+    pub full: bool,
+    /// The panel is there without a view, and shows what can be opened.
+    empty: bool,
+    /// The line there that Enter takes.
+    pub marked: Option<usize>,
+    /// The person closed the views as a whole. Their tabs are still there.
+    away: bool,
+    pub folders: BTreeMap<String, Option<Vec<Entry>>>,
+    pub open_folders: BTreeSet<String>,
+    /// Folders open as soon as they are known.
+    pub expand_all: bool,
+    pub search: String,
+    pub searched: String,
+    pub found: Vec<Entry>,
+    files: HashMap<String, Content>,
+    /// The folder that all of this was read from.
+    pub folder: String,
+    documents: HashMap<String, Document>,
+    pdfs: HashMap<String, Pdf>,
+    /// Files over a megabyte that are being read as a whole.
+    whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
+    /// Markdown files that are shown at one of their lines, and so not as a page.
+    pub as_source: BTreeSet<String>,
+    pub changes: Option<Result<Vec<diff::File>, String>>,
+    open_changes: BTreeSet<String>,
+    /// The comment being written on a changed line.
+    pub comment: Option<review::Draft>,
+    pub compare: Compare,
+    /// The branch to compare with, if it is not the usual one.
+    pub base: Option<String>,
+    /// The branch the server compared with.
+    pub compared_with: Option<String>,
+    /// Lines count as changed where only the space in them is different.
+    pub whitespace: bool,
+    pub commits: Vec<(String, String)>,
+    /// The number of the last question about changes.
+    pub asked_changes: u64,
+}
+
+impl Viewers {
+    /// The text of a file as it is shown.
+    pub fn text_of(&self, path: &str) -> Option<&str> {
+        match self.files.get(path)? {
+            Content::Code { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The views of an earlier start. What they show is read when their thread opens.
+    pub fn with(tabs: Vec<View>, active: usize) -> Self {
+        // An earlier version kept a tab for a browser that was not there.
+        let tabs: Vec<View> = tabs.into_iter().filter(|view| *view != View::Browser).collect();
+        Viewers { active: active.min(tabs.len().saturating_sub(1)), tabs, ..Viewers::default() }
+    }
+
+    pub fn shown(&self) -> bool {
+        (!self.tabs.is_empty() || self.empty) && !self.away
+    }
+
+    pub fn is_launcher(&self) -> bool {
+        self.tabs.is_empty() && self.shown()
+    }
+
+    /// Opens the panel, with what was in it before if there was something.
+    pub fn show_empty_or_again(&mut self) {
+        (self.away, self.empty, self.marked) = (false, self.tabs.is_empty(), None);
+    }
+
+    /// Brings the views back that were closed as a whole. Gives whether there were some.
+    pub fn show_again(&mut self) -> bool {
+        std::mem::take(&mut self.away) && !self.tabs.is_empty()
+    }
+
+    /// There are tabs, or a comment that is being written.
+    pub fn is_worth_keeping(&self) -> bool {
+        !self.tabs.is_empty() || self.comment.is_some()
+    }
+
+    /// Keeps the tabs and what was chosen in them, and gives the memory of all that was read back.
+    pub fn forget_contents(&mut self) {
+        *self = Viewers {
+            tabs: std::mem::take(&mut self.tabs),
+            active: self.active,
+            glance: self.glance.take(),
+            closed: std::mem::take(&mut self.closed),
+            full: self.full,
+            away: self.away,
+            empty: self.empty,
+            open_folders: std::mem::take(&mut self.open_folders),
+            as_source: std::mem::take(&mut self.as_source),
+            open_changes: std::mem::take(&mut self.open_changes),
+            comment: self.comment.take(),
+            compare: std::mem::take(&mut self.compare),
+            base: self.base.take(),
+            whitespace: self.whitespace,
+            ..Viewers::default()
+        };
+    }
+}
+
+fn is_pdf(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".pdf")
+}
+
+/// Whether a file is shown as a picture.
+pub fn is_picture(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    matches!(end.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
+}
+
+pub fn is_markdown(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".md")
+}
+
+/// The server gives at most a megabyte of a file as text. The whole of a larger one comes like a picture.
+const MOST_TEXT: u64 = 64 * 1024 * 1024;
+const LONGEST_LINE: usize = 20_000;
+
+fn read_whole(address: &str, path: &str) -> Option<Content> {
+    let mut answer = crate::client::PLAIN.get(address).call().ok()?;
+    let bytes = answer.body_mut().with_config().limit(MOST_TEXT).read_to_vec().ok()?;
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    Some(code(text, path, false))
+}
+
+fn code(text: String, path: &str, cut: bool) -> Content {
+    // Tabs have no width of their own in a galley, so they become spaces.
+    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
+    // Coloring a very large file would take longer than anybody reads it.
+    let colors =
+        if text.len() < 2_000_000 { highlight::colors(&text, &name) } else { vec![(0..text.len(), TEXT, false)] };
+    let mut start = 0;
+    let lines = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let range = start..start + line.trim_end_matches('\n').len();
+            start += line.len();
+            range
+        })
+        .collect();
+    Content::Code { text, lines, colors, cut }
+}
+
+/// One line of code out of a longer text, in its colors.
+fn code_line(text: &str, range: &std::ops::Range<usize>, colors: &[highlight::Piece], base: Type) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    // A file without line ends can be one line of many megabytes.
+    let range = range.start..range.end.min(text.floor_char_boundary(range.start + LONGEST_LINE));
+    job.wrap.max_width = f32::INFINITY;
+    let first = colors.partition_point(|(piece, ..)| piece.end <= range.start);
+    for (piece, color, slanted) in &colors[first..] {
+        if piece.start >= range.end {
+            break;
+        }
+        let mut format = Type { color: *color, ..base }.format();
+        format.italics = *slanted;
+        job.append(&text[piece.start.max(range.start)..piece.end.min(range.end)], 0.0, format);
+    }
+    job
+}
+
+impl App {
+    /// The folder that the files and changes on screen are from.
+    pub fn view_folder(&self) -> String {
+        let root = self.root();
+        if !root.is_empty() {
+            return root;
+        }
+        // Before the conversation is there, the list knows where its thread works.
+        let own = match &self.open {
+            Some(_) => self.open_thread().and_then(|it| it.worktree_path.clone().or(self.root_of(&it.project_id))),
+            None => self.project_id().and_then(|id| self.root_of(&id)),
+        };
+        own.unwrap_or_default()
+    }
+
+    pub fn root_of(&self, project: &str) -> Option<String> {
+        self.shell.project(project).map(|project| project.workspace_root.clone())
+    }
+
+    /// Reads everything that has a tab again when it is from another folder: another thread came to the
+    /// screen, or this one got a worktree.
+    fn settle_folder(&mut self) {
+        let folder = self.view_folder();
+        if folder.is_empty() || folder == self.viewers.folder || !self.connected {
+            return;
+        }
+        self.viewers.forget_contents();
+        self.forget_file_pictures();
+        self.viewers.folder = folder;
+        self.refresh_views();
+        self.branches();
+    }
+
+    /// Opens a view, or closes it when it is the one on screen.
+    pub fn toggle_view(&mut self, view: View) {
+        if view == View::Browser {
+            return self.toggle_browser();
+        }
+        let place = self.viewers.tabs.iter().position(|tab| *tab == view).filter(|_| self.viewers.shown());
+        match place {
+            Some(place) if place == self.viewers.active => self.close_view(place),
+            _ => self.open_view(view),
+        }
+    }
+
+    pub fn open_view(&mut self, view: View) {
+        self.settle_folder();
+        self.area = Area::View;
+        self.viewers.show_again();
+        if view == View::Browser {
+            self.open_page_tab("", crate::browser::DEFAULT);
+            return;
+        }
+        if matches!(view, View::File(_)) {
+            // The tree stands beside the file now.
+            self.viewers.tabs.retain(|tab| *tab != View::Files);
+        }
+        let place = self.viewers.tabs.iter().position(|tab| *tab == view);
+        self.viewers.active = place.unwrap_or_else(|| {
+            self.viewers.tabs.push(view.clone());
+            self.viewers.tabs.len() - 1
+        });
+        match view {
+            View::Files => {
+                self.list_folder("");
+                self.viewers.find_file = true;
+            }
+            View::Changes => self.load_changes(),
+            View::File(path) => {
+                if path.len() <= 400 {
+                    self.log(json!({ "type": "file", "path": path }));
+                }
+                self.load_file(&path);
+                self.reveal_in_tree(&path);
+            }
+            View::Browser | View::Page(_) | View::Side(_) => {}
+        }
+        self.bring_page_tabs();
+    }
+
+    pub fn close_view(&mut self, place: usize) {
+        self.viewers.empty = false;
+        if place >= self.viewers.tabs.len() {
+            return;
+        }
+        let view = self.viewers.tabs.remove(place);
+        if !matches!(view, View::Side(_)) {
+            self.viewers.closed.push(view.clone());
+        }
+        if let View::File(path) = view {
+            self.viewers.pdfs.remove(&path);
+            self.viewers.files.remove(&path);
+            self.viewers.whole.remove(&path);
+            self.viewers.documents.remove(&path);
+            let picture = self.picture_key(&path);
+            self.pictures.forget(&picture);
+            self.save_edits();
+        }
+        if self.viewers.active >= place {
+            self.viewers.active = self.viewers.active.saturating_sub(1);
+        }
+        if self.viewers.tabs.is_empty() {
+            self.viewers.full = false;
+            self.composer.focus = true;
+            self.area = Area::Chat;
+        }
+    }
+
+    /// Closes all views at once. They come back with the same key, or when one of them is opened.
+    pub fn close_views(&mut self) {
+        self.save_edits();
+        self.area = Area::Chat;
+        self.viewers.full = false;
+        (self.viewers.away, self.viewers.empty) = (true, false);
+        self.viewers.forget_contents();
+        self.forget_file_pictures();
+    }
+
+    /// Gives the memory of the pictures among the files back. Those of the conversation stay.
+    fn forget_file_pictures(&mut self) {
+        self.pictures.keep(|key| !crate::edit::is_place(key));
+    }
+
+    /// The name of a picture among the files, with its folder.
+    fn picture_key(&self, path: &str) -> String {
+        crate::edit::place_of(&self.view_folder(), path)
+    }
+
+    pub fn list_folder(&mut self, path: &str) {
+        self.viewers.folders.entry(path.to_owned()).or_insert(None);
+        let payload = json!({ "cwd": self.view_folder(), "directoryPath": path });
+        self.ask("projects.listEntries", payload, Topic::Folder(path.to_owned()));
+    }
+
+    pub fn reload_file(&mut self, path: &str) {
+        self.load_file(path);
+    }
+
+    fn load_file(&mut self, path: &str) {
+        if is_picture(path) || is_pdf(path) {
+            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
+            let topic = if is_pdf(path) {
+                Topic::Pdf(path.to_owned())
+            } else {
+                // The old one stays until the new one is there.
+                let key = self.picture_key(path);
+                self.stop_topics(|topic| matches!(topic, Topic::Picture(asked) if *asked == key));
+                if self.pictures.get(&key).is_none() {
+                    self.pictures.expect(&key);
+                }
+                Topic::Picture(key)
+            };
+            self.ask("assets.createUrl", json!({ "resource": resource }), topic);
+            return;
+        }
+        self.viewers.files.entry(path.to_owned()).or_insert(Content::Loading);
+        let payload = json!({ "cwd": self.view_folder(), "relativePath": path });
+        self.ask("projects.readFile", payload, Topic::File(path.to_owned()));
+    }
+
+    /// Asks for the address of a picture once. The key names it for `pictures.get`.
+    pub fn load_picture(&mut self, key: String, resource: Value) {
+        if self.pictures.get(&key).is_none() {
+            self.pictures.expect(&key);
+            self.ask("assets.createUrl", json!({ "resource": resource }), Topic::Picture(key));
+        }
+    }
+
+    /// Files may be different after a turn, so what is on screen is read again.
+    pub fn refresh_views(&mut self) {
+        if self.viewers.tabs.contains(&View::Changes) {
+            self.load_changes();
+        }
+        let has_tree = |tab: &View| matches!(tab, View::Files | View::File(_));
+        if self.viewers.tabs.iter().any(has_tree) && self.viewers.folders.is_empty() {
+            self.list_folder("");
+        }
+        for folder in self.viewers.folders.keys().cloned().collect::<Vec<_>>() {
+            self.list_folder(&folder);
+        }
+        for view in self.viewers.tabs.clone() {
+            if let View::File(path) = view {
+                self.load_file(&path);
+            }
+        }
+    }
+
+    pub fn hear_folder(&mut self, path: String, outcome: Result<Value, String>) {
+        let entries = |answer: &Value| {
+            let mut entries: Vec<Entry> = answer["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| Entry {
+                    path: entry["path"].as_str().unwrap_or_default().to_owned(),
+                    folder: entry["kind"] == "directory",
+                    ignored: entry["ignored"] == true,
+                })
+                .collect();
+            entries.sort_by_key(|entry| (!entry.folder, entry.path.to_lowercase()));
+            entries
+        };
+        match outcome {
+            Ok(answer) => {
+                self.viewers.folders.insert(path.clone(), Some(entries(&answer)));
+                if self.viewers.expand_all {
+                    self.open_folders_in(&path);
+                }
+            }
+            Err(problem) => {
+                self.viewers.folders.insert(path, Some(Vec::new()));
+                self.say(problem);
+            }
+        }
+    }
+
+    pub fn hear_found(&mut self, query: &str, outcome: Result<Value, String>) {
+        if query != self.viewers.searched {
+            return;
+        }
+        let answer = outcome.unwrap_or_default();
+        let found = answer["entries"].as_array().into_iter().flatten().filter(|entry| entry["kind"] != "directory");
+        let path = |entry: &Value| entry["path"].as_str().unwrap_or_default().to_owned();
+        self.viewers.found = found.map(|entry| Entry { path: path(entry), folder: false, ignored: false }).collect();
+    }
+
+    pub fn hear_file(&mut self, path: String, outcome: Result<Value, String>) {
+        if !self.has_file(&path) {
+            return;
+        }
+        let whole = outcome.as_ref().ok().filter(|answer| answer["truncated"] != true && answer["readOnly"] != true);
+        let whole = whole.and_then(|answer| answer["contents"].as_str()).filter(|text| !text.contains('\0'));
+        self.refresh_edit(&path, whole);
+        let content = match outcome {
+            Ok(answer) => match answer["contents"].as_str() {
+                Some(text) if text.contains('\0') => Content::Problem("This file is not text.".into()),
+                Some(text) => code(text.to_owned(), &path, answer["truncated"] == true),
+                None => Content::Problem("This file is unavailable.".into()),
+            },
+            Err(problem) => Content::Problem(problem),
+        };
+        self.viewers.whole.remove(&path);
+        if matches!(content, Content::Code { cut: true, .. }) {
+            let folder = self.view_folder();
+            // As a download, because only then the server gives a file of any type.
+            let resource =
+                json!({ "_tag": "draft-workspace-file", "cwd": folder, "path": path, "disposition": "attachment" });
+            self.ask("assets.createUrl", json!({ "resource": resource }), Topic::Whole(path.clone()));
+            // What is on the screen stays until all of the new one is there.
+            if matches!(self.viewers.files.get(&path), Some(Content::Code { cut: false, .. })) {
+                return;
+            }
+        }
+        self.viewers.documents.remove(&path);
+        self.viewers.files.insert(path, content);
+    }
+
+    pub fn hear_whole(&mut self, path: String, outcome: Result<Value, String>) {
+        let answer = outcome.unwrap_or_default();
+        let Some(relative) = answer["relativeUrl"].as_str().filter(|_| self.has_file(&path)) else { return };
+        let (address, name) = (format!("{}{relative}", self.address), path.clone());
+        let (send, news) = mpsc::channel();
+        let wake = crate::windows::waker(&self.ctx);
+        let read = move || {
+            let _ = send.send(read_whole(&address, &name));
+            wake();
+        };
+        if std::thread::Builder::new().name("file".into()).spawn(read).is_ok() {
+            self.viewers.whole.insert(path, news);
+        }
+    }
+
+    /// Takes the whole of a large file when it is there.
+    fn take_whole(&mut self, path: &str) {
+        let Some(news) = self.viewers.whole.get(path) else { return };
+        let read = match news.try_recv() {
+            Ok(read) => read,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.viewers.whole.remove(path);
+        if let Some(content) = read {
+            self.viewers.documents.remove(path);
+            self.viewers.files.insert(path.to_owned(), content);
+        }
+    }
+
+    pub fn hear_picture(&mut self, key: String, outcome: Result<Value, String>) {
+        // Its view was closed meanwhile.
+        if self.pictures.get(&key).is_none() {
+            return;
+        }
+        match outcome.as_ref().map(|answer| answer["relativeUrl"].as_str()) {
+            Ok(Some(relative)) => {
+                let address = format!("{}{relative}", self.address);
+                self.pictures.load(&self.ctx, key, address);
+            }
+            Ok(None) => self.pictures.fail(&key, "The picture is unavailable.".into()),
+            Err(problem) => self.pictures.fail(&key, problem.clone()),
+        }
+    }
+
+    /// Whether the file still has a tab. What comes after its tab was closed would stay for ever.
+    fn has_file(&self, path: &str) -> bool {
+        self.viewers.tabs.iter().any(|tab| matches!(tab, View::File(file) if file == path))
+    }
+
+    pub fn hear_pdf(&mut self, path: String, outcome: Result<Value, String>) {
+        if !self.has_file(&path) {
+            return;
+        }
+        let relative = outcome.map(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
+        match relative {
+            Ok(Some(relative)) => {
+                let address = format!("{}{relative}", self.address);
+                match self.viewers.pdfs.get_mut(&path) {
+                    Some(pdf) => pdf.load_again(&self.ctx, address),
+                    None => drop(self.viewers.pdfs.insert(path, Pdf::load(&self.ctx, address))),
+                }
+            }
+            Ok(None) => {
+                self.viewers.files.insert(path, Content::Problem("This file is unavailable.".into()));
+            }
+            Err(problem) => {
+                self.viewers.files.insert(path, Content::Problem(problem));
+            }
+        }
+    }
+
+    /// The views in `area`, with their tabs on top.
+    pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
+        self.settle_folder();
+        let painter = ui.painter().clone();
+        theme::fill(&painter, area, 0.0, theme::CANVAS);
+        let top = area.top() + 14.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let strip = Strip::begin(ui, "views", room);
+        let painter = ui.painter().clone();
+        let mut left = strip.left();
+        let (mut front, mut closes, mut opens) = (None, None, None);
+        for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
+            let (icon, name) = view.look();
+            let name = self.view_name(&view).unwrap_or(name);
+            let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
+            let sounds = matches!(&view, View::Page(id) if self.browser.tabs.get(id).is_some_and(|tab| tab.audible));
+            // The icon, perhaps the loudspeaker, the name and the cross share 144 points.
+            let start = if sounds { 40.0 } else { 22.0 };
+            let most = 144.0 - start - 22.0;
+            let words = if glance { slanted(&painter, &name, most) } else { xs(TEXT).lay(&painter, &name, most) };
+            let on = place == self.viewers.active;
+            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
+            let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
+            let near = ui.rect_contains_pointer(tab);
+            if on || near {
+                theme::fill(&painter, tab, 6.0, if on { rgb(0x202330) } else { theme::HOVER });
+            }
+            if on {
+                front = Some((place, tab));
+            }
+            let color = if on || near { TEXT } else { MUTED };
+            if let View::File(path) = &view {
+                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
+            } else if let View::Page(id) = &view {
+                self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
+            } else {
+                icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
+            }
+            painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
+            let cross = tab_cross(ui, tab, ("view", place), &format!("Close {name}"), color);
+            let response = response.on_hover_text(&name);
+            if response.double_clicked() && glance {
+                self.viewers.glance = None;
+            }
+            if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
+                closes = Some(place);
+            } else if response.clicked() {
+                opens = Some(view.clone());
+            }
+            left = tab.right() + 4.0;
+            if let View::Page(id) = &view {
+                if sounds {
+                    self.sound_button(ui, square(tab.left() + 22.0, top + 4.0, 16.0), id);
+                }
+                let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
+                menu.show(|ui| self.page_tab_menu(ui, place, id));
+            }
+        }
+        let left = strip.end(ui, left, front);
+        let painter = ui.painter().clone();
+        if let Some(view) = opens {
+            self.open_view(view);
+        }
+        if let Some(place) = closes {
+            self.close_view(place);
+            return;
+        }
+        if !self.viewers.shown() {
+            return;
+        }
+        let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
+        egui::Popup::menu(&plus).show(|ui| {
+            ui.set_width(200.0);
+            ui.menu_button("Browser in a profile", |ui| self.profile_lines(ui));
+            for (view, icon, name) in [
+                (View::Files, icons::FOLDER, "Files"),
+                (View::Changes, icons::FILE_DIFF, "Diff"),
+                (View::Browser, icons::GLOBE, "Browser"),
+            ] {
+                if view == View::Changes && !self.has_git() {
+                    continue;
+                }
+                if crate::bar::menu_item(ui, Some(icon), name).clicked() {
+                    self.open_view(view);
+                }
+            }
+        });
+        let right = area.right();
+        let full = self.viewers.full;
+        for (from_right, name, icon, on) in [
+            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full),
+            (73.0, "Full width", icons::MAXIMIZE_2, full),
+            (41.0, "Close the views", icons::PANEL_RIGHT, true),
+        ] {
+            let place = square(right - from_right, area.top() + 12.0, 28.0);
+            if on {
+                theme::fill(&painter, place, 8.0, rgb(0x202330));
+            }
+            if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
+                if icon == icons::PANEL_RIGHT {
+                    self.close_views();
+                    return;
+                }
+                self.viewers.full = !full;
+            }
+        }
+        let body = area.with_min_y(area.top() + 52.0);
+        match self.viewers.tabs.get(self.viewers.active).cloned() {
+            Some(View::Files) => self.file_tree(ui, body, None),
+            Some(View::Changes) => self.change_list(ui, body),
+            Some(View::File(path)) => {
+                let body = self.tree_beside(ui, body, &path);
+                self.file_view(ui, body, &path);
+            }
+            Some(View::Side(thread)) => self.side_view(ui, body, &thread),
+            Some(View::Page(id)) => self.page_view(ui, body, &id),
+            Some(View::Browser) => {}
+            None => self.launcher(ui, body),
+        }
+    }
+
+    fn file_view(&mut self, ui: &mut Ui, area: Rect, path: &str) {
+        self.take_whole(path);
+        let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
+        let markdown = is_markdown(path);
+        let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
+        let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
+        let body = area.with_min_y(area.top() + 32.0);
+        if is_picture(path) {
+            draw_picture(ui, body.shrink(16.0), self.pictures.get(&self.picture_key(path)));
+            return;
+        }
+        if let Some(pdf) = self.viewers.pdfs.get_mut(path) {
+            pdf.show(ui, body);
+            return;
+        }
+        if markdown {
+            let (icon, name) = if as_source {
+                (icons::EYE, "Show rendered markdown")
+            } else {
+                (icons::CODE_XML, "Show markdown source")
+            };
+            if icon_button(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+                self.viewers.as_source.remove(path);
+                self.stored.markdown_pages = as_source;
+            }
+        }
+        if markdown && !as_source {
+            return self.markdown_page(ui, body, path);
+        }
+        if self.edit_view(ui, area, right - if markdown { 28.0 } else { 0.0 }, path) {
+            return;
+        }
+        let asked = |topic: &Topic| matches!(topic, Topic::Whole(asked) if asked == path);
+        let loads = self.viewers.whole.contains_key(path) || self.topics.values().any(|it| asked(&it.topic));
+        match self.viewers.files.get(path) {
+            Some(Content::Code { text, lines, colors, cut }) => {
+                let base = sm(TEXT).size(13.0, CODE_LINE).mono();
+                let digits = lines.len().to_string().len().max(2) as f32 * 7.8;
+                let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                let mut scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
+                if let Some((_, line)) = self.viewers.goto.take_if(|(file, _)| file == path) {
+                    scroll = scroll.vertical_scroll_offset(offset_of(line, CODE_LINE, body.height()));
+                }
+                scroll.show_rows(&mut inside, CODE_LINE, lines.len() + 1, |ui, range| {
+                    for number in range {
+                        let Some(line) = lines.get(number) else {
+                            let words = match (*cut, loads) {
+                                (false, _) => "",
+                                (true, true) => "Loading the rest of this large file…",
+                                (true, false) => "The rest of this large file is not shown.",
+                            };
+                            let (row, _) = ui.allocate_exact_size(vec2(320.0, CODE_LINE), Sense::hover());
+                            xs(MUTED).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
+                            continue;
+                        };
+                        let galley = ui.painter().layout_job(code_line(text, line, colors, base));
+                        let width = digits + 40.0 + galley.size().x;
+                        let (row, _) = ui.allocate_exact_size(vec2(width, CODE_LINE), Sense::hover());
+                        let label =
+                            Type { color: tint(MUTED, 0.6), ..base }.lay(ui.painter(), &(number + 1).to_string(), 90.0);
+                        ui.painter().galley(pos2(row.left() + 12.0 + digits - label.size().x, row.top()), label, MUTED);
+                        let at = pos2(row.left() + digits + 28.0, row.top());
+                        crate::markdown::text(ui, at, &galley, &[], ui.scope_id().with(("line", number)));
+                    }
+                });
+            }
+            Some(Content::Problem(problem)) => middle_words(ui, body, problem),
+            Some(Content::Loading) | None => middle_words(ui, body, "Loading…"),
+        }
+    }
+
+    /// A Markdown file as it is meant to look, with its pictures out of the project.
+    fn markdown_page(&mut self, ui: &mut Ui, body: Rect, path: &str) {
+        // Also what was typed and is not saved yet.
+        let typed = self.edits.get(&crate::edit::place_of(&self.view_folder(), path)).map(|edit| edit.text.clone());
+        let text = match (typed, self.viewers.files.get(path)) {
+            (Some(typed), _) => typed,
+            (None, Some(Content::Code { text, .. })) => text.clone(),
+            (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
+            _ => return middle_words(ui, body, "Loading…"),
+        };
+        let folder = path.rsplit_once('/').map(|(folder, _)| format!("{folder}/")).unwrap_or_default();
+        // Pictures from the web would tell their server that this was read.
+        let keys: HashMap<String, String> = Document::pictures_in(&text)
+            .into_iter()
+            .filter(|address| !address.contains(':'))
+            .filter_map(|address| {
+                let name = crate::links::file_of(&address).map_or(address.clone(), |(name, _)| name);
+                let named = if name.starts_with('/') { name } else { format!("{folder}{name}") };
+                let file = crate::links::inside(&self.view_folder(), &self.config.home, &named)?;
+                is_picture(&file).then_some((address, file))
+            })
+            .collect();
+        let mut sizes = HashMap::new();
+        for (address, file) in &keys {
+            let key = self.picture_key(file);
+            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": file });
+            self.load_picture(key.clone(), resource);
+            if let Some(Picture::Ready(texture)) = self.pictures.get(&key) {
+                sizes.insert(address.clone(), texture.resolution_vec2());
+            }
+        }
+        let width = (body.width() - 48.0).min(848.0);
+        let left = ((body.width() - 48.0 - width) / 2.0).max(0.0) + 24.0;
+        let mut document = self.viewers.documents.remove(path).unwrap_or_default();
+        document.know_pictures(sizes);
+        document.update(ui.painter(), &text, width);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical().id_salt(("page", path)).auto_shrink(false).show(&mut inside, |ui| {
+            let (space, _) = ui.allocate_exact_size(vec2(left + width, document.height + 48.0), Sense::hover());
+            let at = space.min + vec2(left, 20.0);
+            document.show(ui, at, ui.scope_id().with(path));
+            for (rect, address) in document.pictures(at) {
+                let key = keys.get(address).map(|file| self.picture_key(file)).unwrap_or_default();
+                let Some(Picture::Ready(texture)) = self.pictures.get(&key) else { continue };
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                let image = egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE);
+                ui.painter().add(image.with_texture(texture.id(), whole));
+                theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
+                let response = ui.interact(rect, ui.scope_id().with(("picture", address)), Sense::click());
+                if response.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                    self.enlarged = Some((key, false));
+                }
+            }
+        });
+        self.viewers.documents.insert(path.to_owned(), document);
+    }
+
+    fn change_list(&mut self, ui: &mut Ui, area: Rect) {
+        let painter = ui.painter().clone();
+        // Two buttons stand behind those that are drawn from here to the left.
+        let right = area.right() - 58.0;
+        self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
+        let wraps = !self.stored.long_lines;
+        let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
+        if review::toggle(ui, square(right - 4.0, area.top() - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
+            self.stored.long_lines = wraps;
+        }
+        let hides = !self.viewers.whitespace;
+        let name = if hides { "Show whitespace changes" } else { "Hide whitespace changes" };
+        if review::toggle(ui, square(right + 28.0, area.top() - 0.5, 28.0), name, icons::PILCROW, hides) {
+            self.viewers.whitespace = hides;
+            self.load_changes();
+        }
+        if icon_button(ui, square(right - 144.0, area.top() - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
+            .clicked()
+        {
+            self.load_changes();
+        }
+        let body = area.with_min_y(area.top() + 40.0);
+        let files = match &self.viewers.changes {
+            Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
+                return middle_words(ui, body, "No net changes in this selection.");
+            }
+            Some(Ok(files)) if files.is_empty() => return middle_words(ui, body, "No changes"),
+            Some(Ok(files)) => files,
+            Some(Err(problem)) => return middle_words(ui, body, problem),
+            None => return middle_words(ui, body, "Loading…"),
+        };
+        let split = self.stored.split_changes && area.width() > 420.0;
+        let chosen = review::layout_buttons(ui, right - 8.0, area.top() - 0.5, split);
+        let mut writing = self.viewers.comment.take();
+        let records: Vec<Value> = self.open_comments().cloned().collect();
+        let (mut written, mut unwanted) = (None, None);
+        let mut busy = false;
+        let mut toggled = None;
+        let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
+        let fold = square(right - 112.0, area.top() - 0.5, 28.0);
+        let name = if all_open { "Close all files" } else { "Open all files" };
+        let fold = icon_button(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED).clicked();
+        let added: usize = files.iter().map(|file| file.added).sum();
+        let removed: usize = files.iter().map(|file| file.removed).sum();
+        let small = |color| xs(color).size(11.0, 16.0).mono();
+        let minus = small(ERROR_TEXT).lay(&painter, &format!("-{removed}"), 80.0);
+        let plus = small(ADDED).lay(&painter, &format!("+{added}"), 80.0);
+        let mut x = right - 152.0 - minus.size().x;
+        painter.galley(pos2(x, area.top() + 5.5), minus, ERROR_TEXT);
+        x -= 4.0 + plus.size().x;
+        painter.galley(pos2(x, area.top() + 5.5), plus, ADDED);
+
+        let base = sm(TEXT).size(13.0, CODE_LINE).mono();
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        let shown = files.iter().filter(|file| self.viewers.open_changes.contains(&file.path));
+        let letter =
+            painter.layout_job(egui::text::LayoutJob::single_section("m".repeat(20), base.format())).size().x / 20.0;
+        let widest = shown.map(|file| file.widest).max().unwrap_or(0) as f32 * letter + 60.0;
+        let half = (area.width() / 2.0).floor();
+        // So many letters stand in a row, or nothing when long lines go on.
+        let most = wraps.then(|| (((if split { half } else { area.width() }) - 57.0) / letter).max(8.0) as usize);
+        let room = most.map(|most| most as f32 * letter + 0.5);
+        let widest = if wraps { 0.0 } else { widest };
+        egui::ScrollArea::both().id_salt("changes").auto_shrink(false).show_viewport(&mut inside, |ui, _| {
+            let corner = ui.max_rect().min;
+            // The names and numbers stay when the text is scrolled sideways.
+            let side = ui.clip_rect().left().max(corner.x);
+            let width = area.width();
+            let mut y = corner.y;
+            for file in files {
+                let head = Rect::from_min_size(pos2(side, y), vec2(width, 32.0));
+                let open = self.viewers.open_changes.contains(&file.path);
+                if ui.is_rect_visible(head) {
+                    let response = ui.interact(head, ui.scope_id().with(("change", &file.path)), Sense::click());
+                    change_head(ui, head, file, open, response.hovered());
+                    let near = response.hovered() || ui.rect_contains_pointer(head);
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        toggled = Some(file.path.clone());
+                    }
+                    if near {
+                        let name = format!("Copy path of {}", file.path);
+                        let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
+                        let copy = icon_button(ui, place, &name, icons::COPY, 12.0, MUTED);
+                        if copy.on_hover_text("Copy path").clicked() {
+                            ui.copy_text(file.path.clone());
+                        }
+                    }
+                }
+                y += 32.0;
+                if !open {
+                    continue;
+                }
+                if file.binary {
+                    xs(MUTED).at(ui.painter(), pos2(corner.x + 42.0, y + 2.0), "This file is not text.");
+                    y += CODE_LINE;
+                }
+                let kind = file.path.rsplit(['.', '/']).next().unwrap_or_default();
+                let comments = review::comments(records.iter(), file);
+                let rows_of = |line: usize| {
+                    file.rows(line, most, || match &file.lines[line] {
+                        Line::Text { text, .. } => painter.layout_job(change_job(text, kind, base, room)).rows.len(),
+                        Line::Gap(_) => 1,
+                    })
+                };
+                for row in review::rows(file, split) {
+                    let high = match row {
+                        review::Row::One(line) => rows_of(line),
+                        review::Row::Pair(before, after) => {
+                            let rows = |line: Option<usize>| line.map_or(1, &rows_of);
+                            rows(before).max(rows(after))
+                        }
+                    };
+                    let high = high as f32 * CODE_LINE;
+                    let place = Rect::from_min_size(pos2(side, y), vec2(width, high));
+                    if ui.is_rect_visible(place) {
+                        let scope = ui.scope_id();
+                        let id = |line: usize| scope.with((&file.path, line));
+                        let halves = [place.with_max_x(side + half), place.with_min_x(side + half)];
+                        let lines = match row {
+                            review::Row::One(line) => [Some((line, place, corner.x, false)), None],
+                            review::Row::Pair(before, after) => [
+                                before.map(|line| (line, halves[0], corner.x, true)),
+                                after.map(|line| (line, halves[1], corner.x + half, false)),
+                            ],
+                        };
+                        for (line, place, left, before) in lines.into_iter().flatten() {
+                            let ids = [id(line).with(before), id(line).with((before, "plus"))];
+                            change_line(ui, place, left, &file.lines[line], kind, base, ids[0], before, room);
+                            let is_text = matches!(file.lines[line], Line::Text { .. });
+                            if is_text && review::plus(ui, place, ids[1]) {
+                                match writing.as_mut().filter(|draft| draft.is_begun()) {
+                                    Some(begun) => {
+                                        begun.focus();
+                                        busy = true;
+                                    }
+                                    None => writing = Some(review::Draft::new(&file.path, line, &file.lines[line])),
+                                }
+                            }
+                        }
+                        if let review::Row::Pair(before, after) = row {
+                            for (_, half) in [before, after].iter().zip(halves).filter(|(line, _)| line.is_none()) {
+                                review::nothing(ui, half);
+                            }
+                        }
+                    }
+                    y += high;
+                    let draft = writing.as_mut().filter(|draft| draft.path == file.path);
+                    let below = review::below(row, &comments, draft.as_ref().map(|draft| draft.line));
+                    let mut top = y;
+                    y += below.height();
+                    for (id, text) in &below.comments {
+                        let place = Rect::from_min_size(pos2(side + 33.0, top), vec2(width - 33.0, review::COMMENT));
+                        if review::comment(ui, place, id, text) {
+                            unwanted = Some((*id).to_owned());
+                        }
+                        top += review::COMMENT;
+                    }
+                    if let Some(draft) = draft.filter(|_| below.writing) {
+                        let place = Rect::from_min_size(pos2(side + 33.0, top), vec2(width - 33.0, review::EDITOR));
+                        match draft.show(ui, place) {
+                            Written::Nothing => {}
+                            Written::Cancelled => written = Some(None),
+                            Written::Done(text) => written = Some(Some((file.path.clone(), draft.line, text))),
+                        }
+                    }
+                }
+                y += 8.0;
+            }
+            ui.allocate_rect(
+                Rect::from_min_max(corner, pos2(corner.x + (width - 12.0).max(widest), y + 16.0)),
+                Sense::hover(),
+            );
+        });
+        if fold {
+            let all: BTreeSet<String> = files.iter().map(|file| file.path.clone()).collect();
+            self.viewers.open_changes = if all_open { BTreeSet::new() } else { all };
+        }
+        if let Some(path) = toggled
+            && !self.viewers.open_changes.remove(&path)
+        {
+            self.viewers.open_changes.insert(path);
+        }
+        self.stored.split_changes = if chosen == split { self.stored.split_changes } else { chosen };
+        match written {
+            Some(Some((path, line, text))) => {
+                let files = self.viewers.changes.as_ref().and_then(|changes| changes.as_ref().ok());
+                let file = files.and_then(|files| files.iter().find(|file| file.path == path));
+                if let Some(line) = file.and_then(|file| file.lines.get(line)).cloned() {
+                    self.add_comment(&path, &line, &text);
+                }
+            }
+            Some(None) => self.composer.focus = true,
+            None => self.viewers.comment = writing,
+        }
+        if let Some(id) = unwanted {
+            self.remove_comment(&id);
+        }
+        if busy {
+            self.say("Finish the comment you are writing first, or cancel it.");
+        }
+    }
+}
+
+fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool) {
+    let painter = ui.painter();
+    let arrow = square(head.left() + 6.0, head.top() + 6.0, 20.0);
+    if hovered {
+        theme::fill(painter, arrow, 4.0, theme::HOVER);
+    }
+    let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
+    icon.draw(painter, arrow.center(), 16.0, tint(MUTED, 0.8));
+    let (sign, color) = match file.change {
+        Change::Changed => ("", rgb(0x3b82f6)),
+        Change::New => ("+", SUCCESS),
+        Change::Deleted => ("−", ERROR_TEXT),
+        Change::Renamed => ("»", rgb(0x3b82f6)),
+    };
+    let tile = Rect::from_center_size(pos2(head.left() + 42.0, head.center().y), vec2(16.0, 16.0));
+    painter.rect_stroke(tile, CornerRadius::same(4), egui::Stroke::new(1.3, color), egui::StrokeKind::Inside);
+    if sign.is_empty() {
+        painter.circle_filled(tile.center(), 3.0, color);
+    } else if file.change == Change::Renamed {
+        icons::CHEVRONS_RIGHT.draw(painter, tile.center(), 11.0, color);
+    } else {
+        let sign = xs(color).weight(700.0).lay(painter, sign, 20.0);
+        painter.galley(tile.center() - sign.size() / 2.0, sign, color);
+    }
+    let (look, room) = (|color| sm(color).size(12.0, 20.0), head.width() - 190.0);
+    let mut at = head.min + vec2(58.0, 6.0);
+    if let Some(before) = &file.before {
+        at.x += look(MUTED).within(painter, at, before, room / 2.0) + 10.0;
+        icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 13.0, TEXT);
+        at.x += 22.0;
+    }
+    look(TEXT).within(painter, at, &file.path, room - (at.x - head.left() - 58.0));
+    let look = |color| xs(color).size(12.0, 16.0).mono();
+    look(ADDED).at(painter, pos2(head.right() - 64.0, head.top() + 8.0), &format!("+{}", file.added));
+    look(ERROR_TEXT).at(painter, pos2(head.right() - 26.0, head.top() + 8.0), &format!("-{}", file.removed));
+}
+
+/// The text of a changed line, in several rows when it is wider than `room`.
+fn change_job(text: &str, kind: &str, base: Type, room: Option<f32>) -> LayoutJob {
+    let mut job = code_line(text, &(0..text.len()), &highlight::colors(text, kind), base);
+    job.wrap.max_width = room.unwrap_or(f32::INFINITY);
+    job
+}
+
+/// One line of a change. `left` is where its text begins, which moves when it is scrolled sideways.
+/// `before` names it by its place before the change.
+#[allow(clippy::too_many_arguments)]
+fn change_line(
+    ui: &mut Ui,
+    row: Rect,
+    left: f32,
+    line: &Line,
+    kind: &str,
+    base: Type,
+    id: egui::Id,
+    before: bool,
+    room: Option<f32>,
+) {
+    let painter = ui.painter().clone();
+    let (what, old, new, text, marks) = match line {
+        Line::Text { kind, old, new, text, marks } => (*kind, *old, *new, text, marks),
+        Line::Gap(words) => {
+            theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::CONTROL);
+            xs(MUTED).size(11.0, 16.0).at(&painter, row.min + vec2(48.0, 2.0), words);
+            return;
+        }
+    };
+    let (fill, mark, number) = match what {
+        Kind::Added => (rgb(0x0d1715), Some(rgb(0x07c480)), new),
+        Kind::Removed => (rgb(0x1a1012), Some(rgb(0xff2e3f)), old),
+        Kind::Same => (Color32::TRANSPARENT, None, if before { old } else { new }),
+    };
+    painter.rect_filled(row, 0.0, fill);
+    if let Some(mark) = mark {
+        painter.rect_filled(row.with_max_x(row.left() + 4.0), 0.0, mark);
+    }
+    let label = Type { color: mark.unwrap_or(tint(MUTED, 0.9)), ..base }.lay(&painter, &number.to_string(), 80.0);
+    painter.galley(pos2(row.left() + 23.0 - label.size().x.min(20.0), row.top()), label, MUTED);
+    let galley = painter.layout_job(change_job(text, kind, base, room));
+    let clip = ui.clip_rect();
+    let clip_text = clip.intersect(row.with_min_x(row.left() + 32.0));
+    ui.set_clip_rect(clip_text);
+    let start = pos2(left + 41.0, row.top());
+    let mut first = 0;
+    for line in &galley.rows {
+        let letters = line.glyphs.len();
+        for marked in marks {
+            let part = marked.start.max(first)..marked.end.min(first + letters);
+            if part.is_empty() {
+                continue;
+            }
+            let x = |letter: usize| start.x + line.pos.x + line.x_offset((letter - first).into());
+            let top = start.y + line.pos.y;
+            let place = Rect::from_min_max(pos2(x(part.start), top + 1.0), pos2(x(part.end), top + CODE_LINE - 1.0));
+            theme::fill(ui.painter(), place, 3.0, tint(mark.unwrap_or(TEXT), 0.25));
+        }
+        first += letters;
+    }
+    crate::markdown::text(ui, start, &galley, &[], id);
+    ui.set_clip_rect(clip);
+}
+
+/// How far down a file is scrolled so that a line stands in the upper part.
+/// The name of a file that is only looked at.
+fn slanted(painter: &egui::Painter, name: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    let format = egui::TextFormat { italics: true, ..xs(TEXT).format() };
+    let mut job = LayoutJob::single_section(name.to_owned(), format);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    painter.layout_job(job)
+}
+
+pub fn offset_of(line: usize, high: f32, room: f32) -> f32 {
+    (line.saturating_sub(1) as f32 * high - room / 3.0).max(0.0)
+}
+
+fn middle_words(ui: &Ui, area: Rect, words: &str) {
+    let text = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
+    ui.painter().galley(area.center() - text.size() / 2.0, text, MUTED);
+}
+
+/// A picture in the middle of its place, never larger than it is.
+pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
+    match picture {
+        Some(Picture::Ready(texture)) => {
+            let size = texture.resolution_vec2();
+            let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
+            let place = Rect::from_center_size(area.center(), size * scale);
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(texture.id(), place, whole, Color32::WHITE);
+        }
+        Some(Picture::Broken(why)) => middle_words(ui, area, why),
+        _ => middle_words(ui, area, "Loading…"),
+    }
+}
+
+/// The line between a view and the chat.
+pub fn border(ui: &Ui, area: Rect) {
+    ui.painter().rect_filled(area.with_max_x(area.left() + 1.0), 0.0, BORDER);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_markdown_file_opens_as_text_and_its_page_shows_pictures_of_the_project() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.open_view(View::File("docs/a.md".into()));
+        let (id, _) = wire.asked("projects.readFile");
+        let text = "![One](one.png)\n\n![Two](../two.png) ![Web](https://a.b/c.png) ![Out](../../out.png)";
+        app.finish(id, Ok(json!({ "contents": text })));
+        let draw = |app: &mut App| {
+            let ctx = app.ctx.clone();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                ..Default::default()
+            };
+            let body = Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0));
+            let mut picture = ctx.run_ui(input, |ui| app.file_view(ui, body, "docs/a.md"));
+            picture.textures_delta.clear();
+        };
+        crate::theme::install(&app.ctx);
+        draw(&mut app);
+        assert!(app.viewers.documents.is_empty() && app.edits.contains_key("/p\0docs/a.md"));
+        app.stored.markdown_pages = true;
+        draw(&mut app);
+        let mut asked = [wire.asked("assets.createUrl").1, wire.asked("assets.createUrl").1]
+            .map(|payload| payload["resource"]["path"].as_str().unwrap().to_owned());
+        asked.sort();
+        assert_eq!(asked, ["docs/one.png", "two.png"]);
+        assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+    }
+
+    #[test]
+    fn the_cross_at_the_right_of_a_tab_closes_and_does_not_open_it() {
+        let (mut app, _wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let long = format!("{}.txt", "a long name ".repeat(12));
+        for name in [&long, "b.txt", "c.txt"] {
+            app.open_view(View::File(name.into()));
+        }
+        let press = |app: &mut App, events: Vec<egui::Event>| {
+            let (ctx, mut widths) = (app.ctx.clone(), Vec::new());
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
+            let mut picture = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                let wide = |name: &str| 44.0 + xs(TEXT).lay(ui.painter(), name, 100.0).size().x;
+                widths = vec![wide(&long), wide("b.txt")];
+                app.view_panel(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0)));
+            });
+            picture.textures_delta.clear();
+            widths
+        };
+        let click = |app: &mut App, x: f32, button: egui::PointerButton| {
+            let pos = egui::pos2(x, 26.0);
+            press(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let modifiers = egui::Modifiers::NONE;
+                press(app, vec![egui::Event::PointerButton { pos, button, pressed, modifiers }]);
+            }
+            press(app, Vec::new())
+        };
+        let widths = click(&mut app, 690.0, egui::PointerButton::Primary);
+        assert!(widths[0] > 130.0 && widths[0] <= 144.0, "a long name is cut before the cross: {widths:?}");
+        let names = |app: &App| app.viewers.tabs.iter().map(|tab| tab.look().1).collect::<Vec<_>>();
+        let second = 8.0 + widths[0] + 4.0;
+        click(&mut app, second + 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app).len(), app.viewers.active), (3, 1), "the icon opens the tab");
+        click(&mut app, second + widths[1] + 4.0 + widths[1] - 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app)[1].as_str(), names(&app).len(), app.viewers.active), ("b.txt", 2, 1));
+        click(&mut app, 8.0 + widths[0] - 12.0, egui::PointerButton::Primary);
+        assert_eq!((names(&app), app.viewers.active), (vec!["b.txt".to_owned()], 0));
+        click(&mut app, 8.0 + widths[1] - 12.0, egui::PointerButton::Middle);
+        assert!(app.viewers.tabs.is_empty());
+    }
+
+    #[test]
+    fn a_file_over_a_megabyte_is_shown_whole() {
+        use std::io::{Read, Write};
+        let (mut app, mut wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let (first, whole) = ("one\ntw", format!("one\ntwo\n{}\nend", "é".repeat(LONGEST_LINE)));
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        app.address = format!("http://{}", server.local_addr().unwrap());
+        let text = whole.clone();
+        let serves = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{text}", text.len()).unwrap();
+        });
+        app.open_view(View::File("big.log".into()));
+        let (id, _) = wire.asked("projects.readFile");
+        app.finish(id, Ok(json!({ "contents": first, "truncated": true })));
+        assert!(app.edits.is_empty() && app.viewers.text_of("big.log") == Some(first));
+        let (id, asked) = wire.asked("assets.createUrl");
+        assert_eq!(asked["resource"]["disposition"], "attachment");
+        app.finish(id, Ok(json!({ "relativeUrl": "/big.log" })));
+        serves.join().unwrap();
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.viewers.whole.contains_key("big.log") && std::time::Instant::now() < end {
+            let input = egui::RawInput { screen_rect: Some(area), ..Default::default() };
+            let ctx = app.ctx.clone();
+            ctx.run_ui(input, |ui| app.file_view(ui, area, "big.log")).textures_delta.clear();
+        }
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
+        // It is read again after a turn, and stays on the screen meanwhile.
+        app.reload_file("big.log");
+        let (id, _) = wire.asked("projects.readFile");
+        app.finish(id, Ok(json!({ "contents": first, "truncated": true })));
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
+        let (id, _) = wire.asked("assets.createUrl");
+        app.finish(id, Err("No.".into()));
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
+    }
+
+    #[test]
+    fn closing_all_views_gives_the_memory_of_their_pictures_back() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.open_view(View::File("a.png".into()));
+        app.pictures.expect("of the conversation");
+        let key = app.picture_key("a.png");
+        assert!(app.pictures.get(&key).is_some());
+        app.close_views();
+        assert!(app.pictures.get(&key).is_none() && app.pictures.get("of the conversation").is_some());
+    }
+
+    #[test]
+    fn lines_keep_their_colors_and_text() {
+        let Content::Code { text, lines, colors, .. } = code("let a = 1;\r\n\tb\n\n".into(), "x.rs", false) else {
+            panic!()
+        };
+        assert_eq!(lines.len(), 3);
+        let base = sm(TEXT).mono();
+        assert_eq!(code_line(&text, &lines[0], &colors, base).text, "let a = 1;");
+        assert_eq!(code_line(&text, &lines[1], &colors, base).text, "    b");
+        assert_eq!(code_line(&text, &lines[2], &colors, base).text, "");
+    }
+
+    #[test]
+    fn only_known_pictures_are_loaded() {
+        assert!(is_picture("a/B.PNG"));
+        assert!(!is_picture("a.svg"));
+    }
+}

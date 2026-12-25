@@ -1,0 +1,3 @@
+[env]
+# Without this, every SQLite allocation takes one lock to count bytes nobody reads.
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

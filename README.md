@@ -19,6 +19,10 @@ pnpm run dev
 
 Open the pairing URL that the dev runner prints. The plain address does not sign in a new browser. Development data is kept in `~/.t3/dev`, away from an installed copy of T3 Code.
 
+## The Rust app
+
+`slop-factory.exe` on the [Releases page](https://github.com/salxz696969/slop-factory/releases) is a rewrite in Rust: one Windows program with its own window and server, without Node or a web page. Its code is in [rust-ui](./rust-ui/README.md) and [rust](./rust/README.md).
+
 ## What differs from the original
 
 - The name, logo and icons, in the app and its translations.

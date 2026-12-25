@@ -1,0 +1,9 @@
+file-icons.txt is made by tools/file-icons.mjs from these icons:
+
+- Pierre's icons, from @pierre/trees 1.0.0, Apache License 2.0
+  (http://www.apache.org/licenses/LICENSE-2.0). They were put in another file format and only the
+  dark colors were kept.
+- Pierre VS Code Icons 0.0.10, MIT license.
+- Lucide icons, ISC license, see lucide-LICENSE.txt.
+- The icons of T3 Code in packages/shared/src/fileTreeIcons.ts, MIT license, see LICENSE in the
+  main folder of this project.

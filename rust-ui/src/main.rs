@@ -1,0 +1,266 @@
+//! Slop Factory with its screens written in Rust. It speaks to the same servers as the web app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod accounts;
+mod actions;
+mod activity;
+mod addresses;
+mod app;
+mod attach;
+mod bar;
+mod branches;
+mod browser;
+mod browser_view;
+mod chips;
+mod client;
+mod clock;
+mod composer;
+mod contents;
+mod covers;
+mod dialogs;
+mod diff;
+mod drafts;
+mod edit;
+mod emoji;
+mod file_icons;
+mod file_picker;
+mod file_tree;
+mod find;
+mod folds;
+mod highlight;
+mod inside;
+mod keyboard;
+mod launcher;
+mod light;
+mod limited;
+mod limits;
+mod links;
+mod log;
+mod machine;
+mod markdown;
+mod memory;
+mod menu;
+mod minimap;
+mod model;
+mod mouse;
+mod new_account;
+mod page_host;
+mod pages;
+mod palette;
+mod panes;
+mod pdf;
+mod pictures;
+mod priority;
+mod project_icons;
+mod replies;
+mod review;
+mod rich;
+mod safe;
+mod search;
+mod shell_block;
+mod shortcuts;
+mod side;
+mod sidebar;
+mod signin;
+mod spend;
+mod status;
+mod stored;
+mod strip;
+mod switcher;
+mod terminal;
+mod text_size;
+mod theme;
+mod timeline;
+mod title_menu;
+mod viewers;
+mod warnings;
+mod windows;
+
+use eframe::egui;
+use slop_factory_webview as webview;
+use std::path::PathBuf;
+
+const USAGE: &str = "\
+Usage:
+  slop-factory [options]                  Start with the server inside
+  slop-factory --server <address>         Use a server that runs already
+  slop-factory import <from> <to>         Copy a data folder; the original is only read
+
+Options:
+  --data-dir <folder>    Where the server inside keeps its data. Default: .slop-factory-rust-full/userdata in your home folder
+  --port <number>        The port of the server inside. Default: 14073
+  --server <address>     Such as http://127.0.0.1:13773, or the whole pairing link of that server
+  --state-dir <folder>   Where the window keeps its tabs, drafts and sign-in. Default: beside the data
+  --size <width>x<height>
+  --text-size <percent>  Instead of the text size of Windows
+  --status-port <number> Tells a measuring program on this computer what the window shows. Off unless given
+  --status-key <text>    With it that port also gives the session, to a program that asks with ?key=<text>.
+                         At least 16 letters, made anew for each run";
+
+pub enum Server {
+    Inside { data_dir: PathBuf, port: u16 },
+    At(String),
+}
+
+pub struct Options {
+    pub server: Server,
+    pub state_dir: PathBuf,
+    /// The size of the window if it was given, instead of that of the last time.
+    size: Option<[f32; 2]>,
+    /// How much larger everything is drawn, if it was given.
+    pub text_scale: Option<f32>,
+    pub status_port: Option<u16>,
+    /// Who knows it gets the session from that port.
+    pub status_key: Option<String>,
+}
+
+enum Command {
+    Window(Options),
+    Import(PathBuf, PathBuf),
+}
+
+fn command() -> Result<Command, String> {
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|first| first == "import") {
+        arguments.remove(0);
+        let [from, to] = <[String; 2]>::try_from(arguments).map_err(|_| USAGE)?;
+        return Ok(Command::Import(from.into(), to.into()));
+    }
+    let (mut server, mut data_dir, mut state_dir) = (None, None, None);
+    let mut port = 14073;
+    let mut size = None;
+    let (mut text_scale, mut status_port, mut status_key) = (None, None, None);
+    let mut arguments = arguments.into_iter();
+    while let Some(name) = arguments.next() {
+        let value = arguments.next().ok_or(USAGE)?;
+        match name.as_str() {
+            "--server" => server = Some(value.trim_end_matches('/').to_owned()),
+            "--data-dir" => data_dir = Some(PathBuf::from(value)),
+            "--port" => port = value.parse().map_err(|_| USAGE)?,
+            "--state-dir" => state_dir = Some(PathBuf::from(value)),
+            "--text-size" => text_scale = Some(text_size::scale_of(value.parse().map_err(|_| USAGE)?)),
+            "--status-port" => status_port = Some(value.parse().map_err(|_| USAGE)?),
+            "--status-key" if value.len() < 16 => {
+                return Err("The text after --status-key opens the session to every program that knows it. Make a new one of at least 16 letters for each run.".into());
+            }
+            "--status-key" => status_key = Some(value),
+            "--size" => {
+                let (width, height) = value.split_once('x').ok_or(USAGE)?;
+                size = Some([width.parse().map_err(|_| USAGE)?, height.parse().map_err(|_| USAGE)?]);
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let home = std::env::home_dir().map(|home| home.join(".slop-factory-rust-full"));
+    let missing = "No home folder was found, so name the folders with --data-dir and --state-dir.";
+    let (server, usual) = match server {
+        Some(address) => (Server::At(address), home),
+        None => {
+            let data_dir = data_dir.or_else(|| Some(home?.join("userdata"))).ok_or(missing)?;
+            let beside = data_dir.parent().map(PathBuf::from);
+            (Server::Inside { data_dir, port }, beside)
+        }
+    };
+    let state_dir = state_dir.or_else(|| Some(usual?.join("window"))).ok_or(missing)?;
+    if state_dir.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".t3")) {
+        return Err("The folder .t3 belongs to the normal Slop Factory. Choose another one.".into());
+    }
+    // A link can lead there under another name, and the system knows the real one.
+    let state_dir = slop_factory_server::check_allowed(&state_dir).map_err(|error| error.to_string())?;
+    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port, status_key }))
+}
+
+/// Says in a window why the program cannot start, because on Windows it has no console.
+struct Problem(String);
+
+impl eframe::App for Problem {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let area = ui.max_rect().shrink(24.0);
+        theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::CANVAS);
+        let look = theme::sm(theme::TEXT);
+        let look = if self.0.starts_with("Usage") { look.size(12.0, 18.0).mono() } else { look };
+        let text = look.wrap(ui.painter(), &self.0, area.width());
+        ui.painter().galley(area.min, text, theme::TEXT);
+    }
+}
+
+/// `scale` is how much larger everything is drawn: the window is made before it can be told.
+fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
+    let size = size.map(|side| side * scale);
+    let least = [480.0, 320.0].map(|side| side * scale);
+    let viewport = egui::ViewportBuilder::default().with_title("Slop Factory").with_inner_size(size);
+    let viewport = viewport.with_maximized(full).with_icon(icon());
+    eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
+}
+
+/// The logo, for the window and the taskbar.
+fn icon() -> egui::IconData {
+    let logo = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
+    let logo = image::load_from_memory(logo).expect("the logo is a picture").into_rgba8();
+    egui::IconData { width: logo.width(), height: logo.height(), rgba: logo.into_raw() }
+}
+
+fn show_problem(problem: String) -> std::process::ExitCode {
+    eprintln!("{problem}");
+    show(problem);
+    std::process::ExitCode::FAILURE
+}
+
+/// A small window with a few words.
+fn show(problem: String) {
+    let scale = text_size::scale();
+    let _ = eframe::run_native(
+        "slop-factory",
+        window([900.0, 360.0], false, scale),
+        Box::new(move |context| {
+            theme::install(&context.egui_ctx);
+            context.egui_ctx.set_zoom_factor(scale);
+            Ok(Box::new(Problem(problem)))
+        }),
+    );
+}
+
+fn main() -> std::process::ExitCode {
+    let options = match command() {
+        Ok(Command::Window(options)) => options,
+        Ok(Command::Import(from, to)) => {
+            return match slop_factory_server::import(&from, &to) {
+                Ok(()) => {
+                    // Without a console on Windows nobody would see that it is done.
+                    if cfg!(windows) {
+                        show(format!("The threads were copied to {}", to.display()));
+                    }
+                    std::process::ExitCode::SUCCESS
+                }
+                Err(error) => show_problem(error.to_string()),
+            };
+        }
+        Err(problem) => return show_problem(problem),
+    };
+    safe::note_problems(&options.state_dir);
+    let last = stored::Stored::read(&options.state_dir).window.unwrap_or(([1440.0, 900.0], false));
+    let (size, full) = options.size.map_or(last, |size| (size, false));
+    let scale = options.text_scale.unwrap_or_else(text_size::scale);
+    let run = move || {
+        eframe::run_native(
+            "slop-factory",
+            window(size, full, scale),
+            Box::new(move |context| {
+                context.egui_ctx.set_zoom_factor(scale);
+                let status =
+                    status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
+                Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
+            }),
+        )
+    };
+    match safe::tried(run) {
+        Some(Ok(())) => std::process::ExitCode::SUCCESS,
+        // What was open is gone, but a new start brings it back.
+        None if safe::start_again() => std::process::ExitCode::SUCCESS,
+        None => std::process::ExitCode::FAILURE,
+        Some(Err(error)) => {
+            eprintln!("The window could not open: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

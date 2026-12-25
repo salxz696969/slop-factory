@@ -1,0 +1,62 @@
+[package]
+name = "slop-factory"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Slop Factory with its screens written in Rust, made to compare with the web app"
+
+[[bin]]
+name = "slop-factory"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+egui_system_font_provider = "0.38"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "glow", "x11"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+iana-time-zone = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slop-factory-server = { path = "../rust" }
+slop-factory-webview = { path = "webview" }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = [
+  "connect",
+  "handshake",
+] }
+image = { version = "0.25", default-features = false, features = [
+  "gif",
+  "ico",
+  "jpeg",
+  "png",
+  "webp",
+] }
+pulldown-cmark = { version = "0.13", default-features = false }
+regex = "1"
+url = "2"
+ureq = { version = "3", default-features = false }
+vt100 = "0.18"
+hayro = "0.10"
+sha2 = "0.10"
+resvg = { version = "0.51.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3.7", default-features = false }
+rfd = { version = "0.15", default-features = false }
+windows-dpapi = "=0.2.0"
+winreg = "0.10"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

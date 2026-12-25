@@ -1,0 +1,294 @@
+//! Several windows in one program. Each has its own project tabs and its own connection; the server
+//! inside, the fonts and the pictures are there once.
+
+use crate::app::App;
+use crate::composer::take_shortcut;
+use crate::stored::Stored;
+use crate::theme::{self, MUTED, TEXT, icons, sm};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+struct Extra {
+    id: ViewportId,
+    builder: ViewportBuilder,
+    app: Arc<Mutex<App>>,
+}
+
+/// What draws this window again when something is ready on another thread. The other windows rest.
+pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
+    let (ctx, window) = (ctx.clone(), ctx.viewport_id());
+    move || ctx.request_repaint_of(window)
+}
+
+/// Windows that were closed in so short a time were closed as one, so they come back together.
+const TOGETHER: i64 = 120_000;
+
+/// All windows. The first one is that of the program; it lives as long as any of them.
+pub struct Windows {
+    main: App,
+    extras: Vec<Extra>,
+    /// How many were opened, so that no name is used again.
+    count: u64,
+    /// What closed windows showed, and when they were closed.
+    closed: Vec<(i64, Stored)>,
+    /// The windows of the last time are open again.
+    restored: bool,
+    noted: i64,
+}
+
+impl Windows {
+    pub fn new(main: App) -> Self {
+        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0 }
+    }
+
+    fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
+        self.count += 1;
+        let id = ViewportId::from_hash_of(("window", self.count));
+        app.draws_in(id);
+        let last = app.stored.window;
+        let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
+        let mut builder = ViewportBuilder::default()
+            .with_icon(crate::icon())
+            .with_title("Slop Factory")
+            .with_inner_size(size)
+            .with_maximized(last.is_some_and(|(_, full)| full))
+            .with_min_inner_size([480.0, 320.0]);
+        if let Some(near) = near {
+            builder = builder.with_position(near.min + vec2(32.0, 32.0));
+        }
+        self.extras.push(Extra { id, builder, app: Arc::new(Mutex::new(app)) });
+        ctx.request_repaint();
+    }
+
+    /// Closing the first window must not end the others, so it takes over what the newest one shows.
+    fn close_main(&mut self, ctx: &egui::Context) {
+        let Some(extra) = self.extras.pop() else { return };
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        let place = ctx.input_for(extra.id, |input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
+        let mut other = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+        self.main.change_places(&mut other);
+        self.main.draws_in(ViewportId::ROOT);
+        other.leave();
+        // What was typed in a closed window and not sent is still there in the first one.
+        self.main.adopt(&mut other);
+        self.closed.push((self.main.now, other.stored.as_other()));
+        if let Some((outer, inner)) = place {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(inner.size()));
+        }
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+}
+
+impl Windows {
+    /// Opens the windows of the last time, once the first one is signed in.
+    fn restore(&mut self, ctx: &egui::Context) {
+        if self.restored || !self.main.connected {
+            return;
+        }
+        self.restored = true;
+        let files = std::iter::once(&self.main.stored).chain(&self.main.stored.others);
+        let mut named: Vec<_> = files.flat_map(Stored::named_files).collect();
+        named.extend(self.main.attachments.kept().into_values().flatten().map(|file| file.path));
+        crate::attach::delete_forgotten(&self.main.stored.folder, &named);
+        let mut near = ctx.input(|input| input.viewport().outer_rect);
+        for mut stored in std::mem::take(&mut self.main.stored.others) {
+            stored.sessions.clone_from(&self.main.stored.sessions);
+            stored.started = true;
+            stored.folder.clone_from(&self.main.stored.folder);
+            let app = App::with(ctx, stored, self.main.address.clone());
+            self.open(ctx, app, near);
+            near = near.map(|near| near.translate(vec2(32.0, 32.0)));
+        }
+    }
+
+    /// Notes which windows are open, for the next start.
+    fn note(&mut self) {
+        if !self.restored {
+            return;
+        }
+        let now = self.main.now;
+        self.closed.retain(|(at, _)| now - at < TOGETHER);
+        let open =
+            self.extras.iter().map(|extra| extra.app.lock().unwrap_or_else(PoisonError::into_inner).stored.as_other());
+        self.main.stored.others = open.chain(self.closed.iter().map(|(_, stored)| stored.clone())).collect();
+        self.noted = now;
+    }
+}
+
+impl eframe::App for Windows {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let is_hidden = |id| ctx.input_for(id, |input| input.viewport().visible()) == Some(false);
+        self.main.listen_hidden();
+        // Agents go on using their pages while a window is hidden and nothing is drawn.
+        if is_hidden(ViewportId::ROOT) {
+            self.main.serve_agents(ctx);
+        }
+        for extra in &self.extras {
+            // Those that can be seen are drawn when they have news, and listen then.
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            if is_hidden(extra.id) {
+                app.listen_hidden();
+                app.serve_agents(ctx);
+            } else if app.browser.has_pages() {
+                // News of any web page wakes only the first window.
+                ctx.request_repaint_of(extra.id);
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        for extra in &self.extras {
+            extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
+        }
+        let end = Instant::now() + Duration::from_millis(500);
+        for extra in &self.extras {
+            extra.app.lock().unwrap_or_else(PoisonError::into_inner).end_log(end);
+        }
+        crate::safe::close(&self.main.stored.folder);
+        // After the last answers, so that it holds what did not arrive.
+        self.note();
+        self.main.leave();
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if !self.extras.is_empty() && ctx.input(|input| input.viewport().close_requested()) {
+            self.close_main(&ctx);
+        }
+        self.restore(&ctx);
+        if self.main.now - self.noted > 1_000 {
+            self.note();
+        }
+        self.main.window(ui);
+        let new = std::mem::take(&mut self.main.wanted_windows);
+        let mut wanted: Vec<_> = new.into_iter().map(|project| self.main.beside(project)).collect();
+        let mut near = ctx.input(|input| input.viewport().outer_rect);
+        self.extras.retain(|extra| {
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            let new = std::mem::take(&mut app.wanted_windows);
+            if !new.is_empty() {
+                near = ctx.input_for(extra.id, |input| input.viewport().outer_rect);
+                wanted.extend(new.into_iter().map(|project| app.beside(project)));
+            }
+            if app.closed {
+                app.leave();
+                // What was typed there and not sent is still there in the first one.
+                self.main.adopt(&mut app);
+                self.closed.push((self.main.now, app.stored.as_other()));
+                return false;
+            }
+            true
+        });
+        for app in wanted {
+            self.open(&ctx, app, near);
+        }
+        for extra in &self.extras {
+            let app = extra.app.clone();
+            ctx.show_viewport_deferred(extra.id, extra.builder.clone(), move |ui, _| {
+                let mut app = app.lock().unwrap_or_else(PoisonError::into_inner);
+                if ui.input(|input| input.viewport().close_requested()) {
+                    app.closed = true;
+                }
+                app.window(ui);
+                if app.closed || !app.wanted_windows.is_empty() {
+                    ui.ctx().request_repaint_of(ViewportId::ROOT);
+                }
+            });
+        }
+    }
+}
+
+impl App {
+    /// Opens another window, for this project or for one that is chosen there.
+    pub fn open_window(&mut self, project: Option<String>) {
+        self.wanted_windows.push(project);
+        self.ctx.request_repaint();
+    }
+
+    /// The state of a new window next to this one.
+    fn beside(&self, project: Option<String>) -> App {
+        let stored = self.stored.for_another(project.clone());
+        let mut app = App::with(&self.ctx, stored, self.address.clone());
+        app.choosing = project.is_none();
+        app.is_guest = true;
+        app
+    }
+
+    /// The page of a new window: the project it is for.
+    pub fn choose_project(&mut self, ui: &mut Ui, area: Rect) {
+        let laptop = self.laptop.clone();
+        let open = |id: &String| Some(id) == laptop.as_ref() || self.stored.tabs.contains(id);
+        let projects = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !open(&it.id));
+        let choices: Vec<(String, String)> = projects.map(|it| (it.id.clone(), it.title.clone())).collect();
+        let painter = ui.painter().clone();
+        let hint: &[&str] = if choices.is_empty() {
+            &["Every project is already open in", "this window. Press Esc to go back."]
+        } else {
+            &["Press Esc to go back."]
+        };
+        let height = 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
+        let left = area.center().x - 192.0;
+        let mut top = (area.center().y - height / 2.0).max(area.top() + 24.0);
+        let mut middle = |look: theme::Type, words: &str, down: f32| {
+            let words = look.lay(&painter, words, area.width() - 40.0);
+            painter.galley(pos2(area.center().x - words.size().x / 2.0, top), words, look.color);
+            top += down;
+        };
+        let title = sm(TEXT).size(30.0, 36.0).weight(600.0);
+        middle(title, "Which project", 36.0);
+        middle(title, "is this tab for?", 40.0);
+        for words in hint {
+            middle(sm(MUTED), words, 20.0);
+        }
+        top += 24.0;
+        let list = Rect::from_min_max(pos2(left, top), pos2(left + 384.0, area.bottom() - 16.0));
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        let mut chosen = None;
+        let mut add = false;
+        egui::ScrollArea::vertical().id_salt("choose").auto_shrink(false).show(&mut inside, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // The ring around the line with the keyboard is a little larger than the line.
+            ui.set_clip_rect(ui.clip_rect().expand(4.0));
+            let mut first = None;
+            for (id, title) in &choices {
+                let (space, response) = ui.allocate_exact_size(vec2(384.0, 42.0), Sense::click());
+                let row = space.with_max_y(space.bottom() - 6.0);
+                let share = if response.hovered() { 0.64 } else { 0.32 };
+                theme::fill(ui.painter(), row, 8.0, theme::tint(theme::INPUT, share));
+                theme::outline(ui.painter(), row, 8.0, theme::INPUT);
+                crate::keyboard::ring(ui.painter(), &response, 8.0);
+                self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
+                sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, 330.0);
+                first.get_or_insert(response.id);
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    chosen = Some(id.clone());
+                }
+            }
+            let (space, response) = ui.allocate_exact_size(vec2(131.5, 36.0), Sense::click());
+            let row = space.with_min_y(space.top() + 8.0);
+            if response.hovered() {
+                theme::fill(ui.painter(), row, 8.0, theme::HOVER);
+            }
+            crate::keyboard::ring(ui.painter(), &response, 8.0);
+            icons::FOLDER_PLUS.at(ui.painter(), row.min + vec2(8.0, 6.0), 16.0, TEXT);
+            sm(TEXT).weight(500.0).at(ui.painter(), row.min + vec2(28.0, 4.0), "New project…");
+            // The keyboard begins at the first line, and the arrows go on from there.
+            if ui.memory(|memory| memory.focused()).is_none() {
+                ui.memory_mut(|memory| memory.request_focus(first.unwrap_or(response.id)));
+            }
+            add = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        });
+        if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
+            self.choosing = false;
+        }
+        if add {
+            self.choosing = false;
+            self.open_add_project();
+        }
+        if chosen.is_some() {
+            self.show_project(chosen);
+        }
+    }
+}

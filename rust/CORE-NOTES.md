@@ -1,0 +1,18 @@
+# Notes of the core session
+
+The core (`src/core`) and what `cloud/rust-tools` left open are done as far as `README.md` says.
+`NOTES.md` explains how it is built. The branch `claude/rust-core-second-version` keeps another core
+that was written at the same time; what it did better is in this one now.
+
+What the next session could do, in the order the owner would miss it:
+
+1. Pull requests: the panel, making one, `git.runStackedAction` with `create_pr`.
+2. More tools for agents: `extra/agent_tools` has the endpoint, and both agents get its address.
+3. Groups and tags. Forks and "Edit from here" that take over the agent's own conversation
+   (`core/fork.rs` and `core/rewind.rs` tell it as text).
+4. Worktrees of several repositories (finding 45 in `trial/REVIEW.md`).
+5. Signing in to accounts, usage limits.
+6. Folded work and history gaps in the answers of `/bounded` and `/history`.
+
+`trial/DIFFERENCES.md` on `cloud/rust-compare` lists what still differs in the app. Done of that list, after
+commit `2be7dd42`: 1 to 6, 12, 13, 17, 18, most of 9, and `explicitQueue` of 21.

@@ -1,0 +1,165 @@
+//! What the panel beside the chat shows while nothing is open in it: what can be opened, each with a letter as its key.
+
+use crate::app::App;
+use crate::log::Area;
+use crate::palette::key_cap;
+use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint};
+use crate::viewers::View;
+use eframe::egui::{self, Event, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Opens {
+    Browser,
+    Files,
+    Diff,
+    Side,
+}
+
+const ALL: [(Opens, Icon, &str, &str); 4] = [
+    (Opens::Browser, icons::GLOBE, "Browser", "B"),
+    (Opens::Files, icons::FILES, "Files", "F"),
+    (Opens::Diff, icons::FILE_DIFF, "Diff", "D"),
+    (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
+];
+const WIDTH: f32 = 320.0;
+
+impl App {
+    /// Why something cannot be opened now.
+    fn is_missing(&self, what: Opens) -> Option<&'static str> {
+        match what {
+            Opens::Files if self.view_folder().is_empty() => Some("Available when a project is open."),
+            Opens::Diff if self.view_folder().is_empty() || !self.has_git() => Some("Available for Git repositories."),
+            Opens::Side if self.open.is_none() => Some("Available after the first message."),
+            _ => None,
+        }
+    }
+
+    fn open_surface(&mut self, what: Opens) {
+        match what {
+            Opens::Browser => self.open_view(View::Browser),
+            Opens::Files => self.open_view(View::Files),
+            Opens::Diff => self.open_view(View::Changes),
+            Opens::Side => self.new_side_chat(),
+        }
+    }
+
+    /// The letters, the arrows and Enter, as long as nobody writes and the panel was clicked last.
+    pub fn launcher_keys(&mut self, ui: &Ui) {
+        let writes = ui.memory(|memory| memory.focused().is_some());
+        if !self.viewers.is_launcher() || self.area != Area::View || writes || self.is_covered(ui.ctx()) {
+            return;
+        }
+        let there: Vec<Opens> = ALL.iter().map(|it| it.0).filter(|what| self.is_missing(*what).is_none()).collect();
+        let (step, enter) = ui.input_mut(|input| {
+            let mut taken = |key| input.consume_key(Modifiers::NONE, key);
+            let (down, up) =
+                (taken(Key::ArrowDown) | taken(Key::ArrowRight), taken(Key::ArrowUp) | taken(Key::ArrowLeft));
+            (isize::from(down) - isize::from(up), taken(Key::Enter))
+        });
+        let count = there.len() as isize;
+        if step != 0 && count > 0 {
+            let place = self.viewers.marked.map_or(if step > 0 { -1 } else { 0 }, |place| place as isize);
+            self.viewers.marked = Some((place + step).rem_euclid(count) as usize);
+        }
+        let typed = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                Event::Text(text) => ALL.iter().find(|it| it.3.eq_ignore_ascii_case(text)).map(|it| it.0),
+                _ => None,
+            })
+        });
+        let marked = self.viewers.marked.filter(|_| enter).and_then(|place| there.get(place).copied());
+        if let Some(what) = typed.filter(|what| there.contains(what)).or(marked) {
+            ui.input_mut(|input| input.events.retain(|event| !matches!(event, Event::Text(_))));
+            self.open_surface(what);
+        }
+    }
+
+    pub fn launcher(&mut self, ui: &mut Ui, area: Rect) {
+        let width = WIDTH.min(area.width() - 48.0);
+        let height = 32.0 + ALL.len() as f32 * 34.0;
+        let corner = pos2(area.center().x - width / 2.0, area.center().y - height / 2.0 - 26.0);
+        let painter = ui.painter().clone();
+        let title = sm(TEXT).weight(500.0).lay(&painter, "Open a surface", width);
+        painter.galley(pos2(area.center().x - title.size().x / 2.0, corner.y), title, TEXT);
+        let mut number = 0;
+        let mut chosen = None;
+        for (place, (what, icon, name, key)) in ALL.into_iter().enumerate() {
+            let row = Rect::from_min_size(corner + vec2(0.0, 32.0 + place as f32 * 34.0), vec2(width, 32.0));
+            let missing = self.is_missing(what);
+            let response = ui.interact(row, ui.scope_id().with(("surface", name)), Sense::click());
+            let color = if missing.is_some() { tint(MUTED, 0.5) } else { MUTED };
+            let look = if missing.is_some() { tint(TEXT, 0.5) } else { TEXT };
+            if missing.is_none() {
+                if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+                    self.viewers.marked = Some(number);
+                }
+                if self.viewers.marked == Some(number) {
+                    theme::fill(&painter, row, 8.0, theme::HOVER);
+                }
+                number += 1;
+            }
+            icon.at(&painter, row.min + vec2(10.0, 8.0), 16.0, color);
+            sm(look).at(&painter, row.min + vec2(36.0, 6.0), name);
+            key_cap(ui, pos2(row.right() - 30.0, row.top() + 6.0), key, color);
+            match missing {
+                Some(why) => drop(response.on_hover_text(why)),
+                None if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() => chosen = Some(what),
+                None => {}
+            }
+        }
+        if let Some(what) = chosen {
+            self.open_surface(what);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+
+    #[test]
+    fn the_panel_opens_empty_and_a_letter_fills_it() {
+        let (mut app, mut wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        let ctx = app.ctx.clone();
+        let draw = |app: &mut App, events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let toggle = || Event::Key {
+            key: Key::B,
+            physical_key: Some(Key::B),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL | Modifiers::ALT,
+        };
+        draw(&mut app, Vec::new());
+        draw(&mut app, vec![toggle()]);
+        assert!(app.viewers.shown() && app.viewers.tabs.is_empty());
+        // The message box still has the keyboard, as in the web app.
+        draw(&mut app, vec![Event::Text("f".into())]);
+        assert_eq!(app.stored.draft("a"), "f");
+        draw(&mut app, vec![toggle()]);
+        assert!(!app.viewers.shown());
+        draw(&mut app, vec![toggle()]);
+        // A click on the panel, so quick that both halves of it come at once.
+        let click = |pressed| Event::PointerButton {
+            pos: pos2(600.0, 700.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![Event::PointerMoved(pos2(600.0, 700.0)), click(true), click(false)]);
+        draw(&mut app, vec![Event::Text("f".into())]);
+        assert_eq!((app.viewers.tabs.as_slice(), app.stored.draft("a")), ([View::Files].as_slice(), "f"));
+        // Closed and opened again, everything is still there.
+        app.open_view(View::Changes);
+        draw(&mut app, vec![toggle()]);
+        assert!(!app.viewers.shown());
+        draw(&mut app, vec![toggle()]);
+        assert_eq!((app.viewers.shown(), app.viewers.tabs.len()), (true, 2));
+        drop(wire.asked("review.getDiffPreview"));
+    }
+}

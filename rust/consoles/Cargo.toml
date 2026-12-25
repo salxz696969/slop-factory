@@ -1,0 +1,9 @@
+[package]
+name = "consoles"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Counts the consoles on the screen, for tests. Apart from the server, because asking Windows needs `unsafe`"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = ["Win32_UI_WindowsAndMessaging"] }

@@ -1,0 +1,1951 @@
+//! The message box, with everything that is sent from it, and the page for a new thread.
+
+use crate::app::{App, Asked, Topic, new_id};
+use crate::bar::{icon_button, square};
+use crate::drafts::{Editing, Unsent, answer_key};
+use crate::keyboard::{field_id, line as menu_line, list_keys};
+use crate::model::{ModelSelection, Request, Thread};
+use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
+/// The box grows with its text up to this height, and scrolls after that.
+const MOST_TEXT: f32 = 230.0;
+/// The part of the list of models with the favorites, beside those of the accounts.
+const FAVORITES: &str = "favorites";
+/// The least room for the name and the effort of a model.
+const LEAST_MODEL: f32 = 92.0;
+/// A question that is only one line.
+const SMALL_QUESTION: f32 = 43.5;
+
+const MODES: [(&str, &str, &str, Icon); 4] = [
+    ("approval-required", "Supervised", "Ask before commands and file changes.", icons::LOCK),
+    ("auto-accept-edits", "Auto-accept edits", "Auto-approve edits, ask before other actions.", icons::PENCIL),
+    ("auto", "Auto", "Supported providers approve routine actions; others still ask.", icons::SHIELD_CHECK),
+    ("full-access", "Full access", "Allow commands and edits without prompts.", icons::SHIELD_OFF),
+];
+
+/// What the person chose and typed besides the text, which is kept with the drafts.
+#[derive(Default)]
+pub struct Composer {
+    /// Choices for the next message, by thread or by project for a new thread.
+    models: BTreeMap<String, ModelSelection>,
+    modes: BTreeMap<String, String>,
+    /// Threads whose access is being changed: how many answers are missing, and what was sent meanwhile.
+    changing: BTreeMap<String, (u32, Vec<Held>)>,
+    /// The branch a new thread starts a worktree from, by project.
+    pub worktrees: BTreeMap<String, String>,
+    /// The folder of another thread that a new one works in too, by project.
+    pub folders: BTreeMap<String, String>,
+    shown_provider: Option<String>,
+    pub search: String,
+    /// The model that Enter takes. Nothing until the list is there, and then the chosen one.
+    marked: Option<usize>,
+    /// How many lines the list has.
+    models_shown: usize,
+    all_models: bool,
+    /// The list of models opens in the next picture.
+    pub show_models: bool,
+    /// The choice of the access lies over the list of models.
+    picks_mode: bool,
+    /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
+    pub opens: Option<&'static str>,
+    /// The menu that a key opened begins at the line that is chosen now.
+    marks: bool,
+    /// The next new thread starts behind the page for new ones.
+    stays: bool,
+    pub focus: bool,
+    /// The text of the box in the last picture. Another one was put there, so the cursor goes to its end.
+    pub last: String,
+    /// Which draft that was. What can be undone belongs to it.
+    shown: String,
+    pub height: f32,
+}
+
+/// A message as it was when the person sent it, which waits until the access of its thread is changed.
+pub struct Held {
+    pub unsent: Unsent,
+    /// What it says about its files.
+    pub files: Vec<Value>,
+    pub model: ModelSelection,
+    pub queued: bool,
+    pub kind: Kind,
+}
+
+/// What a message that waits does.
+pub enum Kind {
+    Message,
+    /// It starts a side chat.
+    Side,
+    /// It goes on with this reply, which was stopped or ended at a limit, and with what waits behind it.
+    GoOn(String, bool),
+}
+
+impl Composer {
+    /// Keeps a message until the access of its thread is changed. Gives it back when nothing is changing.
+    pub fn hold(&mut self, thread: &str, held: Held) -> Option<Held> {
+        match self.changing.get_mut(thread) {
+            Some((_, waiting)) => waiting.push(held),
+            None => return Some(held),
+        }
+        None
+    }
+
+    pub fn held(&self) -> impl Iterator<Item = (&String, &Unsent)> {
+        self.changing.iter().flat_map(|(thread, (_, held))| held.iter().map(move |held| (thread, &held.unsent)))
+    }
+
+    /// The choices for a new thread that did not start.
+    pub fn put_choices(
+        &mut self,
+        key: &str,
+        model: Option<ModelSelection>,
+        mode: Option<String>,
+        worktree: Option<String>,
+    ) {
+        if let Some(mode) = mode {
+            self.modes.entry(key.to_owned()).or_insert(mode);
+        }
+        if let Some(model) = model {
+            self.models.entry(key.to_owned()).or_insert(model);
+        }
+        if let Some(worktree) = worktree {
+            self.worktrees.entry(key.to_owned()).or_insert(worktree);
+        }
+    }
+
+    /// A new thread starts with this model, or the usual one, and with the usual access and folder.
+    pub fn start_over(&mut self, key: &str, model: Option<ModelSelection>) {
+        match model {
+            Some(model) => self.models.insert(key.to_owned(), model),
+            None => self.models.remove(key),
+        };
+        self.modes.remove(key);
+        self.worktrees.remove(key);
+        self.folders.remove(key);
+    }
+}
+
+fn text_of(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+/// `Claude Sonnet 5.6` is `Sonnet 5.6` in the box, and `GPT-6 Luna` is `6 Luna`.
+fn short(name: &str) -> &str {
+    name.trim_start_matches("Claude ").trim_start_matches("GPT-")
+}
+
+pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
+    match driver {
+        "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
+        "codex" => Some((Icon('\u{e000}'), TEXT)),
+        "cursor" => Some((Icon('\u{e002}'), TEXT)),
+        _ => None,
+    }
+}
+
+impl App {
+    /// The key under which the text and choices of the open page are kept.
+    pub fn draft_key(&self) -> String {
+        match &self.open {
+            Some(thread) => thread.clone(),
+            None => format!("new:{}", self.project_id().unwrap_or_default()),
+        }
+    }
+
+    /// The key of what the box holds: the draft, or the answer to the question that is open.
+    pub fn box_key(&self) -> String {
+        let key = self.draft_key();
+        match self.conversation.open_request().filter(|request| request.kind == "user_input") {
+            Some(request) => answer_key(&key, &request.id),
+            None => key,
+        }
+    }
+
+    pub fn chosen_model(&self) -> ModelSelection {
+        let own = || self.open_thread().map(|thread| thread.model_selection.clone());
+        let chosen = self.composer.models.get(&self.draft_key()).cloned();
+        chosen.or_else(own).unwrap_or_else(|| self.new_model())
+    }
+
+    pub fn chosen_mode(&self) -> String {
+        let own = || self.open_thread().map(|thread| thread.runtime_mode.clone());
+        let usual = || self.config.settings["defaultRuntimeMode"].as_str().unwrap_or("full-access").to_owned();
+        self.composer.modes.get(&self.draft_key()).cloned().or_else(own).unwrap_or_else(usual)
+    }
+
+    fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
+        let models = self.config.provider(&choice.instance_id)?["models"].as_array()?;
+        models.iter().find(|model| model["slug"] == choice.model.as_str())
+    }
+
+    pub fn model_name(&self, choice: &ModelSelection) -> String {
+        let known = self.model_entry(choice).and_then(|model| model["name"].as_str());
+        known.unwrap_or(&choice.model).to_owned()
+    }
+
+    /// The options of a model where one of several values is chosen, such as how much it thinks.
+    pub fn choices<'a>(&'a self, choice: &ModelSelection) -> Vec<&'a Value> {
+        let options = self.model_entry(choice).and_then(|model| model["capabilities"]["optionDescriptors"].as_array());
+        options.into_iter().flatten().filter(|option| option["type"] == "select").collect()
+    }
+
+    pub fn chosen_option(choice: &ModelSelection, option: &Value) -> Option<String> {
+        let set = choice.options.as_ref().and_then(Value::as_array).into_iter().flatten();
+        let set = set.clone().find(|one| one["id"] == option["id"]).and_then(|one| one["value"].as_str());
+        let values = option["options"].as_array()?;
+        let usual = || values.iter().find(|value| value["isDefault"] == true).and_then(|value| value["id"].as_str());
+        Some(set.or_else(usual)?.to_owned())
+    }
+
+    pub fn effort_name(&self, choice: &ModelSelection) -> Option<String> {
+        let option = *self.choices(choice).first()?;
+        let chosen = Self::chosen_option(choice, option)?;
+        let value = option["options"].as_array()?.iter().find(|value| value["id"] == chosen.as_str())?;
+        Some(text_of(&value["label"]))
+    }
+
+    pub fn has_text(&self) -> bool {
+        !self.stored.draft(&self.box_key()).trim().is_empty()
+    }
+
+    pub fn ui_busy(&self) -> bool {
+        self.conversation.live_run().is_some() || self.open_thread().is_some_and(Thread::is_running)
+    }
+
+    /// The message box in the lower part of the conversation, or in the middle for a new thread.
+    /// Gives how much room it takes.
+    pub fn composer(&mut self, ui: &mut Ui, area: Rect) -> f32 {
+        let (left, width) = crate::timeline::column(area);
+        let (key, holds) = (self.draft_key(), self.box_key());
+        if self.conversation.loaded {
+            self.stored.end_answers(&key, Some(&holds));
+        }
+        let mut text = self.stored.draft(&holds).to_owned();
+        if text != self.composer.last || holds != self.composer.shown {
+            self.set_cursor(ui, text.chars().count());
+            // Ctrl+Z must not bring the words of another thread.
+            self.forget_undo(ui);
+            self.composer.shown.clone_from(&holds);
+        }
+        let request = self.conversation.open_request().cloned();
+        let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
+        let edit_height = self.composer.height.clamp(46.0, MOST_TEXT);
+        let files = self.files_room(width - 34.0);
+        let height = 17.0 + files + edit_height + 53.0;
+        let top = match self.open {
+            Some(_) => area.bottom() - 20.0 - height,
+            None => (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
+        };
+        let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
+        // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
+        if ui.interact(frame, ui.scope_id().with("box"), Sense::click()).clicked() {
+            self.composer.focus = true;
+        }
+        let mut taken = area.bottom() - frame.top();
+        if let Some(question) = &question {
+            taken += self.question_panel(ui, frame, question);
+            text = self.stored.draft(&holds).to_owned();
+        } else if self.stored.editing.contains_key(&key) {
+            taken += self.edit_strip(ui, frame, &key);
+            // Without an edit the box holds something else now.
+            text = self.stored.draft(&key).to_owned();
+        } else {
+            let reply = self.reply_strip(ui, frame);
+            taken += reply + self.limit_bar(ui, frame.with_min_y(frame.top() - reply));
+        }
+        let painter = ui.painter().clone();
+        theme::fill(&painter, frame, 16.0, theme::COMPOSER);
+        theme::outline(&painter, frame, 16.0, tint(TEXT, 0.05));
+
+        let hint = match &request {
+            Some(request) if request.kind == "user_input" => {
+                "Type your own answer, or leave this blank to use the selected option"
+            }
+            Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
+            _ => PLACEHOLDER,
+        };
+        self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
+        if let Some(cursor) = self.menu_keys(ui, &mut text) {
+            self.set_cursor(ui, cursor);
+        }
+        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
+        if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
+            self.set_cursor(ui, cursor);
+            self.stored.set_draft(&holds, text.clone());
+            self.composer.focus = true;
+        }
+        let bottom = frame.bottom();
+        let clip = square(left + 9.0, bottom - 41.0, 28.0);
+        if icon_button(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED).clicked() {
+            self.choose_files();
+        }
+
+        let busy = self.ui_busy();
+        let mut right = frame.right();
+        let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
+        let picked =
+            question.is_some() && self.stored.answers.get(&holds).is_some_and(|answers| !answers.picked.is_empty());
+        let mut goes_on = false;
+        if question.is_some() {
+            if !busy {
+                right += 37.0;
+            } else if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
+                self.stop();
+            }
+            let ready = !empty || picked;
+            let submit = Rect::from_min_size(pos2(right - 113.86, bottom - 37.0), vec2(70.86, 28.0));
+            theme::fill(&painter, submit, 14.0, tint(PRIMARY, if ready { 1.0 } else { 0.64 }));
+            let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).weight(500.0).lay(&painter, "Submit", 80.0);
+            painter.galley(submit.center() - words.size() / 2.0, words, TEXT);
+            let response = ui.interact(submit, ui.scope_id().with("submit"), Sense::click());
+            if ready && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.send(false);
+                return taken;
+            }
+            right -= 119.86;
+        } else {
+            let round = square(right - 45.0, bottom - 45.0, 36.0);
+            if busy && empty {
+                if stop_button(ui, round) {
+                    self.stop();
+                }
+            } else if empty && !self.stored.editing.contains_key(&key) && self.conversation.can_go_on() {
+                goes_on = play_button(ui, round) || sends.is_some_and(|held| !held.command);
+            } else {
+                let on = !empty && self.connected;
+                let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
+                let fill = if on && response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+                painter.circle_filled(round.center(), 18.0, tint(fill, if on { 1.0 } else { 0.5 }));
+                icons::ARROW_UP.draw(&painter, round.center(), 20.0, tint(TEXT, if on { 1.0 } else { 0.5 }));
+                if on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.send(false);
+                    return taken;
+                }
+            }
+            right -= 53.0;
+        }
+        let line = if question.is_some() { bottom - 37.0 } else { bottom - 41.0 };
+        // In a narrow box the access is only its icon, then the name of the model gets short.
+        let room = right - left - 45.0;
+        let ring = self.ring_width(ui);
+        if self.open.is_some() && self.chosen_mode() != "full-access" {
+            let look = sm(TEXT).weight(500.0);
+            let whole = ring + self.model_width(ui) + self.mode_width(ui, look, 16.0) + 8.0;
+            right = self.mode_button(ui, right, line, look, 16.0, whole <= room);
+        }
+        let rest = right - left - 45.0;
+        let ring = if ring + LEAST_MODEL > rest { 0.0 } else { ring };
+        right = self.model_button(ui, right, line, rest - ring);
+        if ring > 0.0 {
+            self.context_ring(ui, right, line);
+        }
+        if self.open.is_none() {
+            self.draft_page(ui, area, frame);
+        }
+        if let Some(held) = sends.filter(|_| !empty || picked) {
+            self.send_and_go(held, busy, &text);
+        } else if sends.is_some_and(|held| held.command) {
+            self.send_first_waiting();
+        }
+        if goes_on && self.connected {
+            self.go_on();
+        }
+        // A button that is not there now must not open its menu later.
+        self.composer.opens = None;
+        taken
+    }
+
+    /// Each window and each side chat has a message box of its own.
+    pub fn message_box(&self) -> egui::Id {
+        let side = self.open.as_deref().filter(|_| self.is_side);
+        egui::Id::unique(("message box", self.ctx.viewport_id(), side))
+    }
+
+    /// Puts the cursor of the message box after this many letters.
+    fn set_cursor(&self, ui: &Ui, letters: usize) {
+        let id = self.message_box();
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let cursor = egui::text::CCursor::new(letters);
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        state.store(ui.ctx(), id);
+    }
+
+    fn forget_undo(&self, ui: &Ui) {
+        let id = self.message_box();
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+            state.clear_undoer();
+            state.store(ui.ctx(), id);
+        }
+    }
+
+    /// The text itself. Gives the keys that were held with Enter, if it was pressed to send.
+    fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> Option<Modifiers> {
+        let area = Rect::from_min_size(frame.min + vec2(17.0, 16.0), vec2(frame.width() - 34.0, height + 1.0));
+        let id = self.message_box();
+        let mut sends = None;
+        if ui.memory(|memory| memory.has_focus(id)) {
+            crate::rich::keys(ui, id, text);
+            // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
+            sends = ui.input_mut(take_enter).filter(|_| !self.holds_enter());
+        }
+        if ui.memory(|memory| memory.has_focus(id)) {
+            crate::chips::delete_key(ui, id, text);
+        }
+        let before = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+        let caret = before.map(|range| range.primary.index.0).filter(|_| ui.memory(|memory| memory.has_focus(id)));
+        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+            crate::rich::lay_out(ui, id, text.as_str(), width, caret).galley.clone()
+        };
+        // Escape stops a reply or closes a list, and the writing goes on.
+        let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let output = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).show(&mut inside, |ui| {
+            // The boxes behind code are known once the text has its place.
+            let behind = ui.painter().add(egui::Shape::Noop);
+            let output = egui::TextEdit::multiline(text)
+                .id(id)
+                .event_filter(keys)
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .desired_width(f32::INFINITY)
+                .desired_rows(2)
+                .layouter(&mut layouter)
+                .show(ui);
+            if let Some(laid) = crate::rich::laid(ui, id) {
+                ui.painter().set(behind, laid.extras(ui, output.galley_pos));
+                laid.icons(ui, output.galley_pos);
+            }
+            output
+        });
+        self.composer.height = output.inner.galley.size().y;
+        self.composer.last.clone_from(text);
+        crate::chips::step_over(ui, id, text, before.map_or(0, |range| range.primary.index.0));
+        let cursor = output.inner.cursor_range.map(|range| range.primary.index.0);
+        if cursor != caret && output.inner.response.response.has_focus() {
+            // The signs around the words where the cursor is now get shown.
+            ui.ctx().request_repaint();
+        }
+        match cursor.filter(|_| output.inner.response.response.has_focus()) {
+            Some(cursor) => self.find_word(text, cursor),
+            None if text.is_empty() => self.find_word("", 0),
+            None => {}
+        }
+        if text.is_empty() {
+            let words = body(MUTED).wrap(ui.painter(), hint, area.width());
+            ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
+        }
+        if self.composer.focus && !self.is_covered(ui.ctx()) {
+            self.composer.focus = false;
+            self.box_takes_keyboard();
+            output.inner.response.response.request_focus();
+        }
+        if output.inner.response.response.changed() {
+            self.area = crate::log::Area::Chat;
+        }
+        if output.inner.response.response.changed() || !text.is_empty() {
+            let key = self.box_key();
+            if self.stored.drafts.get(&key) != Some(text) {
+                self.stored.drafts.insert(key, text.clone());
+            }
+        } else {
+            self.stored.drafts.remove(&self.box_key());
+        }
+        sends
+    }
+
+    /// Sends as the keys beside Enter say. With Ctrl a new thread starts while its page stays for another,
+    /// and after a message the next thread comes; with Alt too, the page for a new thread comes. While a
+    /// reply runs, Ctrl changes between waiting and joining it.
+    fn send_and_go(&mut self, held: Modifiers, busy: bool, text: &str) {
+        let edits = self.stored.editing.contains_key(&self.draft_key());
+        let answers = self.conversation.open_request().is_some() || edits;
+        let is_command = text.trim_start().starts_with(['!', '/']);
+        if !held.command || answers || is_command || self.is_side {
+            return self.send(held.command);
+        }
+        if self.open.is_none() {
+            self.composer.stays = true;
+            self.send(false);
+            self.composer.stays = false;
+            return;
+        }
+        if busy && !held.alt {
+            return self.send(true);
+        }
+        let next = self.neighbour(1).filter(|next| Some(next) != self.open.as_ref() && !held.alt);
+        self.send(false);
+        // What could not be sent is still in the box.
+        if !self.has_text() && !self.has_files() {
+            match next {
+                Some(next) => self.show_thread(&next),
+                None => self.show_draft(),
+            }
+        }
+    }
+
+    /// Hands the first message that waits to the agent now.
+    pub fn send_first_waiting(&mut self) -> bool {
+        let first = self.conversation.queued().first().map(|run| run.id.clone());
+        first.inspect(|run| self.send_waiting(run)).is_some()
+    }
+
+    fn send_waiting(&mut self, run: &str) {
+        let thread = self.open.clone();
+        let live = self.conversation.live_run().map(|run| run.id.clone());
+        let command = match live {
+            Some(live) => {
+                json!({ "type": "queued-message.promote-to-steer", "threadId": thread, "queuedRunId": run, "targetRunId": live })
+            }
+            None => json!({ "type": "queued-run.start", "threadId": thread, "runId": run }),
+        };
+        self.command("The message was not sent", command);
+    }
+
+    /// Brings the last message that waits back into the box.
+    pub fn edit_last_waiting(&mut self) -> bool {
+        let last = self.conversation.queued().last().map(|run| run.id.clone());
+        last.inspect(|run| self.edit_waiting(run)).is_some()
+    }
+
+    /// A message that waits, and what it names by its links.
+    fn waiting(&self, run: &str) -> Option<(String, Vec<Value>)> {
+        let queued = self.conversation.queued();
+        let message = queued.iter().find(|queued| queued.id == run)?.user_message_id.as_ref()?;
+        let records = self.conversation.records.get(message).cloned().unwrap_or_default();
+        Some((self.conversation.messages.get(message)?.clone(), records))
+    }
+
+    /// What is in the box now waits until the change is done.
+    pub fn edit_waiting(&mut self, run: &str) {
+        self.composer.focus = true;
+        let key = self.draft_key();
+        let Some((text, records)) = self.waiting(run) else { return };
+        if let Some(editing) = self.stored.editing.get(&key) {
+            let changed = self.waiting(&editing.run).is_none_or(|(before, _)| before != self.stored.draft(&key));
+            if editing.run == run {
+                return;
+            }
+            if changed {
+                return self.say("Save the queued message you are changing first, or leave it with the cross.");
+            }
+        }
+        for record in records {
+            if let Some(id) = record["contextId"].as_str().map(str::to_owned) {
+                self.stored.records.entry(id).or_insert(record);
+            }
+        }
+        let run = run.to_owned();
+        let before = match self.stored.editing.remove(&key) {
+            Some(editing) => editing.before,
+            None => self.stored.draft(&key).to_owned(),
+        };
+        self.stored.editing.insert(key.clone(), Editing { run, before });
+        self.stored.set_draft(&key, text);
+    }
+
+    /// Puts what was in the box before a change of a waiting message back.
+    fn end_edit(&mut self, thread: &str) {
+        if let Some(editing) = self.stored.editing.remove(thread) {
+            self.stored.set_draft(thread, editing.before);
+        }
+    }
+
+    pub fn hear_edited(&mut self, thread: &str, run: &str, text: &str, outcome: Result<Value, String>) {
+        if self.stored.editing.get(thread).is_none_or(|editing| editing.run != run) {
+            if let Err(problem) = outcome {
+                self.say(format!("The queued message was not changed. {problem}"));
+            }
+            return;
+        }
+        match outcome {
+            Ok(_) if self.stored.draft(thread) == text => self.end_edit(thread),
+            Ok(_) => self.say("The earlier edit was saved. Review your newer changes and save again."),
+            Err(problem) => {
+                let gone = self.open.as_deref() == Some(thread)
+                    && self.connected
+                    && !self.conversation.queued().iter().any(|queued| queued.id == run);
+                if gone {
+                    // It is a new message now, and what was in the box before stands below it.
+                    if let Some(editing) = self.stored.editing.remove(thread) {
+                        self.stored.put_text(thread, &editing.before);
+                    }
+                }
+                let more = if gone { " It waits no longer. Your text is still in the box." } else { "" };
+                self.say(format!("The queued message was not changed. {problem}{more}"));
+            }
+        }
+    }
+
+    /// Says that the box holds a message that waits, with a cross to leave it as it was.
+    fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) -> f32 {
+        let (strip, cross) = crate::replies::strip(ui, frame, icons::PENCIL, "Cancel editing queued message");
+        xs(TEXT).weight(500.0).at(ui.painter(), strip.min + vec2(32.0, 8.0), "Editing a queued message");
+        if cross {
+            self.end_edit(key);
+            self.composer.focus = true;
+        }
+        strip.height()
+    }
+
+    /// Sends the text. While a reply runs it waits in the queue or joins the reply, as the setting
+    /// says; `other` does the opposite, as Ctrl+Enter does.
+    pub fn send(&mut self, other: bool) {
+        let key = self.draft_key();
+        let text = self.stored.draft(&self.box_key()).to_owned();
+        if !self.connected {
+            self.say("Not connected to the server, so nothing was sent. Your text is still here.");
+            return;
+        }
+        let request = self.conversation.open_request().cloned();
+        if let Some(request) = request.as_ref().filter(|request| request.kind == "user_input") {
+            self.answer(&key, request, text.trim());
+            return;
+        }
+        // With the strip of a waiting message on the box, Enter is for that one, also when an agent asks.
+        if let Some(Editing { run, .. }) = self.stored.editing.get(&key).cloned() {
+            let saves = |asked: &Asked| matches!(&asked.topic, Topic::Edited { thread, .. } if *thread == key);
+            if !text.trim().is_empty() && !self.topics.values().any(saves) {
+                let mut command = json!({
+                    "type": "queued-run.edit", "commandId": new_id(), "threadId": key, "runId": run, "text": text,
+                });
+                let named = Unsent { records: self.stored.named_in(&text), ..Unsent::default() };
+                if let Some(context) = named.context() {
+                    command["context"] = context;
+                }
+                self.ask("orchestration.dispatchCommand", command, Topic::Edited { thread: key, run, text });
+            }
+            return;
+        }
+        if let Some(request) = request {
+            if !text.trim().is_empty() {
+                self.stored.drafts.remove(&key);
+                let records = self.stored.named_in(&text);
+                // An answer takes no records, so what a comment says goes along in words.
+                let mut feedback = text.trim().to_owned();
+                for (_, record) in &records {
+                    if let (Some(label), Some(words)) = (record["label"].as_str(), record["text"].as_str()) {
+                        feedback.push_str(&format!("\n\n{label}: {words}"));
+                    }
+                }
+                let mut command = respond(&key, &request.id);
+                command["decision"] = "decline".into();
+                command["feedback"] = feedback.into();
+                let unsent = Unsent { text, records, ..Unsent::default() };
+                self.ask("orchestration.dispatchCommand", command, Topic::Declined { thread: key, unsent });
+            }
+            return;
+        }
+        if let Some(command) = text.trim_start().strip_prefix('!') {
+            self.start_command(command.trim());
+            return;
+        }
+        if self.run_own_command(&text) {
+            return;
+        }
+        let files = match self.files_to_send() {
+            Ok(files) => files,
+            Err(why) => {
+                self.say(why);
+                return;
+            }
+        };
+        if text.trim().is_empty() && files.is_empty() {
+            return;
+        }
+        let model = self.chosen_model();
+        if model.model.is_empty() {
+            self.say("Enable a provider first.");
+            return;
+        }
+        let unsent = self.take_draft(&key, &text);
+        if self.open.is_none() {
+            let mode = self.chosen_mode();
+            self.launch(unsent, &model, &mode, files);
+            return;
+        }
+        let queues = (self.config.settings["followUpBehavior"] == "queue") != other;
+        self.dispatch(key, unsent, files, &model, self.ui_busy() && queues);
+    }
+
+    /// Sends a message to a thread. `files` is what it says about those of `unsent`.
+    pub fn dispatch(
+        &mut self,
+        thread: String,
+        unsent: Unsent,
+        files: Vec<Value>,
+        model: &ModelSelection,
+        queued: bool,
+    ) {
+        // The message must not run with the access that is being taken away.
+        let held = Held { unsent, files, model: model.clone(), queued, kind: Kind::Message };
+        let Some(Held { unsent, files, .. }) = self.composer.hold(&thread, held) else { return };
+        if !queued && self.open.as_deref() == Some(&*thread) {
+            self.timeline.place = None;
+        }
+        let text = match &unsent.reply {
+            Some(record) => crate::replies::with_reference(record, &unsent.text),
+            None => unsent.text.clone(),
+        };
+        let mut command = json!({
+            "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
+            "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
+            "commandId": new_id(),
+        });
+        if queued {
+            command["dispatchMode"] = json!({ "type": "queue_after_active" });
+            command["explicitQueue"] = true.into();
+        } else {
+            command["dispatchMode"] = json!({ "type": "start_immediately" });
+            command["deliveryIntent"] = "auto".into();
+        }
+        if let Some(context) = unsent.context() {
+            command["context"] = context;
+        }
+        // The first message of a copy names it. The server knows whether it is the first.
+        let title = title_from(&unsent.text);
+        if !title.is_empty() {
+            command["titleSeed"] = title.into();
+        }
+        self.log_message(model);
+        let topic = Topic::Sent { draft: thread, unsent, launch: false, stays: true };
+        self.ask("orchestration.dispatchCommand", command, topic);
+    }
+
+    /// Sends the output of a command to the page it was started on.
+    pub fn send_text_to(&mut self, draft: &str, text: String) {
+        let unsent = Unsent { text, ..Unsent::default() };
+        let model = match self.shell.threads.get(draft) {
+            Some(thread) => self.composer.models.get(draft).cloned().unwrap_or_else(|| thread.model_selection.clone()),
+            None if self.open.is_none() && self.draft_key() == draft => {
+                let (model, mode) = (self.chosen_model(), self.chosen_mode());
+                self.launch(unsent, &model, &mode, Vec::new());
+                return;
+            }
+            // The page for the new thread was left, so the output waits there.
+            None => {
+                self.put_back(draft, unsent);
+                return;
+            }
+        };
+        let queued = self.config.settings["followUpBehavior"] == "queue"
+            && self.shell.threads.get(draft).is_some_and(Thread::is_running);
+        self.dispatch(draft.to_owned(), unsent, Vec::new(), &model, queued);
+    }
+
+    fn log_message(&mut self, model: &ModelSelection) {
+        let account = self.config.account_name(&model.instance_id);
+        self.log(json!({ "type": "message", "model": model.model, "account": account }));
+    }
+
+    fn launch(&mut self, mut unsent: Unsent, model: &ModelSelection, mode: &str, files: Vec<Value>) {
+        let draft = self.draft_key();
+        let Some(project) = self.project_id() else { return self.put_back(&draft, unsent) };
+        let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
+        let title = title_from(&unsent.text);
+        unsent.worktree = self.composer.worktrees.get(&draft).cloned();
+        let mut payload = json!({
+            "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
+            "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
+            "interactionMode": "default", "workspaceStrategy": self.workspace_strategy(),
+            "initialMessage": { "messageId": new_id(), "text": unsent.text, "attachments": files },
+        });
+        if let Some(context) = unsent.context() {
+            payload["initialMessage"]["context"] = context;
+        }
+        let stays = self.composer.stays;
+        if !stays {
+            unsent.model = self.composer.models.remove(&draft);
+            unsent.mode = self.composer.modes.remove(&draft);
+        }
+        self.log_message(model);
+        let topic = Topic::Sent { draft, unsent, launch: true, stays };
+        self.ask("orchestration.launchThread", payload, topic);
+    }
+
+    /// The text and files of a message that did not arrive come back into the box.
+    pub fn message_sent(
+        &mut self,
+        draft: &str,
+        unsent: Unsent,
+        launch: bool,
+        stays: bool,
+        outcome: Result<Value, String>,
+    ) {
+        match outcome {
+            Ok(answer) => {
+                self.forget_files(&unsent.files);
+                // The person may be somewhere else by now, and stays there.
+                let waits = launch && !stays && self.draft_key() == draft;
+                if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
+                    // What was typed meanwhile is for the thread that comes to the screen now.
+                    self.move_draft(draft, thread);
+                    self.go_on_as(thread);
+                }
+            }
+            Err(problem) => {
+                self.put_back(draft, unsent);
+                let what = if launch { "The thread did not start" } else { "The message was not sent" };
+                self.say(format!("{what}. {problem}"));
+            }
+        }
+    }
+
+    pub fn stop(&mut self) {
+        let Some(thread) = self.open.clone() else { return };
+        self.command("The reply could not be stopped", json!({ "type": "thread.stop", "threadId": thread }));
+    }
+
+    pub fn decide(&mut self, request: &str, decision: &str) {
+        let mut command = respond(&self.draft_key(), request);
+        command["decision"] = decision.into();
+        self.command("The answer did not reach the agent", command);
+    }
+
+    fn questions(&self, request: &Request) -> Vec<Value> {
+        let own = request.more.get("questions").and_then(Value::as_array).cloned();
+        own.unwrap_or_else(|| {
+            let entry = self.conversation.items.iter().rev().find(|item| item.request_id.as_ref() == Some(&request.id));
+            entry.and_then(|item| item.more.get("questions")?.as_array().cloned()).unwrap_or_default()
+        })
+    }
+
+    /// Answers the question on screen, and sends all answers after the last one.
+    fn answer(&mut self, thread: &str, request: &Request, text: &str) {
+        let questions = self.questions(request);
+        let key = answer_key(thread, &request.id);
+        let state = self.stored.answers.entry(key.clone()).or_default();
+        let Some(question) = questions.get(state.question).filter(|_| !state.sent) else { return };
+        let id = text_of(&question["id"]);
+        if !text.is_empty() {
+            state.picked.insert(id.clone(), BTreeSet::from([text.to_owned()]));
+            self.stored.drafts.remove(&key);
+        }
+        if state.picked.get(&id).is_none_or(BTreeSet::is_empty) {
+            return;
+        }
+        if state.question + 1 < questions.len() {
+            state.question += 1;
+            return;
+        }
+        let mut answers = serde_json::Map::new();
+        for question in &questions {
+            let id = text_of(&question["id"]);
+            let picked = state.picked.get(&id).cloned().unwrap_or_default();
+            let answer = if question["multiSelect"] == true {
+                json!(picked)
+            } else {
+                json!(picked.first().cloned().unwrap_or_default())
+            };
+            answers.insert(id, answer);
+        }
+        state.sent = true;
+        let mut command = respond(thread, &request.id);
+        command["answers"] = answers.into();
+        let topic = Topic::Answered { thread: thread.to_owned(), request: request.id.clone() };
+        self.ask("orchestration.dispatchCommand", command, topic);
+    }
+
+    /// What was picked stays until the agent has it.
+    pub fn hear_answered(&mut self, thread: String, request: String, outcome: Result<Value, String>) {
+        let key = answer_key(&thread, &request);
+        if let Err(problem) = outcome {
+            if let Some(state) = self.stored.answers.get_mut(&key) {
+                state.sent = false;
+            }
+            self.say(format!("The answer did not reach the agent. {problem}"));
+        } else {
+            self.stored.answers.remove(&key);
+        }
+    }
+
+    /// Only a question that the agent asked in a message of its own can be left without an answer.
+    fn can_dismiss(&self, request: &Request) -> bool {
+        let mut entries = self.conversation.items.iter().rev();
+        let entry = entries.find(|item| item.request_id.as_ref() == Some(&request.id));
+        let capability = request.more.get("responseCapability");
+        capability.is_some_and(|it| it["type"] == "message")
+            || entry.is_some_and(|item| item.field("responseMode") == "message")
+    }
+
+    /// The question above the box, with its options. Gives its height.
+    fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request) -> f32 {
+        let questions = self.questions(request);
+        let key = answer_key(&self.draft_key(), &request.id);
+        let state = self.stored.answers.entry(key.clone()).or_default();
+        let place = state.question.min(questions.len().saturating_sub(1));
+        state.question = place;
+        let Some(question) = questions.get(place).cloned() else { return 0.0 };
+        let is_small = state.small == Some(place);
+        let options = question["options"].as_array().cloned().unwrap_or_default();
+        let painter = ui.painter().clone();
+        let width = frame.width() - 46.0;
+        let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
+        let lines = words.rows.len() as f32 * 22.75;
+        let height = if is_small { SMALL_QUESTION } else { 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0 };
+        let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
+        theme::fill(&painter, panel, 16.0, rgb(0x232323));
+        theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));
+        let left = panel.left() + 25.0;
+        // The whole line opens and closes the question.
+        let line = panel.with_max_y(panel.top() + SMALL_QUESTION);
+        let line = ui.interact(line, ui.scope_id().with("question line"), Sense::click());
+        let mut right = panel.right() - 19.0;
+        if self.can_dismiss(request) {
+            let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
+            let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+            if cross.on_hover_text("Dismiss question without answering").clicked() {
+                let dismiss =
+                    json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
+                self.command("The question was not dismissed", dismiss);
+            }
+            right -= 24.0;
+        }
+        let arrow = if is_small { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
+        let color = if line.hovered() { TEXT } else { MUTED };
+        arrow.draw(&painter, pos2(right - 12.0, panel.top() + 21.0), 14.0, color);
+        right -= 24.0;
+        if questions.len() > 1 {
+            let count = xs(MUTED).lay(&painter, &format!("{}/{}", place + 1, questions.len()), 60.0);
+            right -= count.size().x + 4.0;
+            painter.galley(pos2(right, panel.top() + 13.0), count, MUTED);
+        }
+        let head = question["header"].as_str().unwrap_or("Question");
+        let after = left + xs(MUTED).within(&painter, pos2(left, panel.top() + 13.0), head, width / 2.0);
+        if is_small {
+            let dot = after + 6.0 + xs(MUTED).at(&painter, pos2(after + 6.0, panel.top() + 13.0), "·") + 6.0;
+            let words = question["question"].as_str().unwrap_or_default();
+            xs(tint(TEXT, 0.7)).within(&painter, pos2(dot, panel.top() + 13.0), words, (right - dot - 8.0).max(20.0));
+        }
+        let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
+        if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+            self.stored.answers.entry(key.clone()).or_default().small = (!is_small).then_some(place);
+        }
+        if is_small {
+            return height;
+        }
+        painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
+        let id = text_of(&question["id"]);
+        let many = question["multiSelect"] == true;
+        for (place, option) in options.iter().enumerate() {
+            let label = text_of(&option["label"]);
+            let top = panel.top() + 41.5 + lines + 12.0 + place as f32 * 50.0;
+            let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
+            let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
+            if response.hovered() {
+                theme::fill(&painter, row, 8.0, tint(TEXT, 0.05));
+            }
+            let answers = self.stored.answers.get(&key);
+            let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
+            // Own words count instead of an option.
+            let chosen = chosen && self.stored.draft(&key).trim().is_empty();
+            let dot = pos2(left + 8.0, top + 10.0);
+            painter.circle(dot, 7.5, tint(rgb(0x2c2c3b), 0.32), egui::Stroke::new(1.0, tint(TEXT, 0.55)));
+            if chosen {
+                painter.circle_filled(dot, 7.5, PRIMARY);
+                painter.circle_filled(dot, 3.0, TEXT);
+            }
+            let color = if chosen || response.hovered() { TEXT } else { tint(TEXT, 0.7) };
+            sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
+            let about = option["description"].as_str().unwrap_or_default();
+            xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
+            if place < 9 {
+                let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
+                let cap = Rect::from_min_size(
+                    pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
+                    vec2(keys.size().x + 6.0, 20.0),
+                );
+                theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
+                painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
+            }
+            let number =
+                [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+            let by_key =
+                number.get(place).is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
+                let answers = self.stored.answers.entry(key.clone()).or_default();
+                let picked = answers.picked.entry(id.clone()).or_default();
+                if !many {
+                    picked.clear();
+                }
+                if !picked.remove(&label) {
+                    picked.insert(label);
+                }
+                self.composer.focus = true;
+                // An option counts instead of own words, which may be meant for later.
+                if let Some(words) = self.stored.drafts.remove(&key) {
+                    self.stored.put_text(&self.draft_key(), &words);
+                }
+                if !many {
+                    // One answer is all there is to choose, so the next question comes, or the agent gets it.
+                    self.answer(&self.draft_key(), request, "");
+                }
+            }
+        }
+        height
+    }
+
+    /// The card of an agent that asks whether it may do something. Gives its height.
+    pub fn approval_card(&mut self, ui: &mut Ui, corner: egui::Pos2, width: f32, draw: bool) -> f32 {
+        let request = self.conversation.open_request().filter(|request| request.kind != "user_input").cloned();
+        let Some(request) = request else { return 0.0 };
+        let painter = ui.painter().clone();
+        let entry = self.conversation.items.iter().rev().find(|item| item.request_id.as_ref() == Some(&request.id));
+        let prompt = entry.map(|item| item.field("prompt").to_owned()).unwrap_or_default();
+        let words = sm(TEXT).size(12.0, 20.0).mono().wrap(&painter, &prompt, width - 48.0);
+        let box_height = words.rows.len().max(1) as f32 * 20.0 + 18.0;
+        let height = 43.0 + box_height + 51.0;
+        if !draw {
+            return height;
+        }
+        let card = Rect::from_min_size(corner, vec2(width, height));
+        theme::fill(&painter, card, 12.0, theme::SURFACE);
+        theme::outline(&painter, card, 12.0, tint(rgb(0x1c1c2a), 0.6));
+        icons::SHIELD.at(&painter, corner + vec2(13.0, 15.0), 16.0, theme::WARNING);
+        let title = match request.kind.as_str() {
+            "command" => "Command approval",
+            "file-read" => "File read approval",
+            "file-change" | "apply-patch" => "File change approval",
+            "mcp-elicitation" => "App access approval",
+            _ => "App permission approval",
+        };
+        sm(TEXT).weight(500.0).at(&painter, corner + vec2(37.0, 13.0), title);
+        let inner = Rect::from_min_size(corner + vec2(13.0, 43.0), vec2(width - 26.0, box_height));
+        theme::fill(&painter, inner, 8.0, theme::CANVAS);
+        theme::outline(&painter, inner, 8.0, theme::BORDER);
+        crate::markdown::text(ui, inner.min + vec2(11.0, 9.0), &words, &[], ui.scope_id().with("prompt"));
+        let line = card.bottom() - 41.0;
+        let more = Rect::from_min_size(pos2(card.right() - 41.0, line), vec2(28.0, 28.0));
+        let menu = button(ui, more, "", "More approval options", false);
+        icons::ELLIPSIS.draw(&painter, more.center(), 16.0, MUTED);
+        let accept = Rect::from_min_size(pos2(more.left() - 84.58, line), vec2(76.58, 28.0));
+        let decline = Rect::from_min_size(pos2(accept.left() - 78.11, line), vec2(70.11, 28.0));
+        if button(ui, accept, "Approve", "Approve", true).clicked() {
+            self.decide(&request.id, "accept");
+        }
+        if button(ui, decline, "Decline", "Decline", false).clicked() {
+            self.decide(&request.id, "decline");
+        }
+        egui::Popup::menu(&menu).show(|ui| {
+            ui.set_width(210.0);
+            if crate::bar::menu_item(ui, Some(icons::CHECK), "Always allow this session").clicked() {
+                self.decide(&request.id, "acceptForSession");
+            }
+            if crate::bar::menu_item(ui, Some(icons::X), "Cancel").clicked() {
+                self.decide(&request.id, "cancel");
+            }
+        });
+        height
+    }
+
+    /// How much of what the agent can remember is used, and the same in words.
+    fn context_share(&self, ui: &Ui) -> Option<(f32, std::sync::Arc<egui::Galley>)> {
+        let (used, most) = self.conversation.usage.filter(|_| self.open.is_some())?;
+        let share = used as f32 / most.max(1) as f32;
+        let words = format!("{:.0}%", (share * 100.0).ceil().min(100.0));
+        Some((share, sm(TEXT).weight(500.0).lay(ui.painter(), &words, 60.0)))
+    }
+
+    fn ring_width(&self, ui: &Ui) -> f32 {
+        self.context_share(ui).map_or(0.0, |(_, words)| words.size().x + 34.0)
+    }
+
+    fn context_ring(&self, ui: &Ui, right: f32, line: f32) {
+        let Some((share, words)) = self.context_share(ui) else { return };
+        let painter = ui.painter();
+        let left = right - 10.1 - words.size().x;
+        painter.galley(pos2(left, line + 4.0), words, TEXT);
+        let center = pos2(left - 14.0, line + 14.0);
+        painter.circle_stroke(center, 7.0, egui::Stroke::new(1.6, tint(MUTED, 0.35)));
+        let arc: Vec<_> = (0..=24)
+            .map(|step| step as f32 / 24.0 * share.min(1.0) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2)
+            .map(|angle| center + egui::Vec2::angled(angle) * 7.0)
+            .collect();
+        painter.line(arc, egui::Stroke::new(1.6, theme::SUCCESS));
+    }
+
+    /// How wide the button of the model is when nothing of it is cut.
+    fn model_width(&self, ui: &Ui) -> f32 {
+        let choice = self.chosen_model();
+        let words = [short(&self.model_name(&choice)).to_owned(), self.effort_name(&choice).unwrap_or_default()];
+        let wide = words.iter().map(|words| sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x);
+        44.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+    }
+
+    /// The options of a model that are on or off: the id, the name and whether it is on.
+    fn toggles(&self, choice: &ModelSelection) -> Vec<(String, String, bool)> {
+        let options = self.model_entry(choice).and_then(|model| model["capabilities"]["optionDescriptors"].as_array());
+        let set = |id: &Value| {
+            let set = choice.options.as_ref().and_then(Value::as_array).into_iter().flatten();
+            set.clone().find(|one| one["id"] == *id).and_then(|one| one["value"].as_bool())
+        };
+        let options = options.into_iter().flatten().filter(|option| option["type"] == "boolean");
+        let on = |option: &Value| set(&option["id"]).unwrap_or(option["currentValue"] == true);
+        options.map(|option| (text_of(&option["id"]), text_of(&option["label"]), on(option))).collect()
+    }
+
+    fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
+        let choice = self.chosen_model();
+        let name = self.model_name(&choice);
+        let painter = ui.painter().clone();
+        let effort = self.effort_name(&choice).unwrap_or_default();
+        let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
+        let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| id == "ultracode" && *on);
+        let more = if ultracode { 18.0 } else { 0.0 };
+        let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
+        let name = sm(TEXT).weight(500.0).lay(
+            &painter,
+            if choice.model.is_empty() { "No agent found" } else { short(&name) },
+            space,
+        );
+        let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
+        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
+        let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
+        // With full access the choice of it is only there.
+        let mode = self.composer.opens == Some("mode") && self.open.is_some();
+        if mode {
+            self.composer.opens = None;
+        }
+        let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        if std::mem::take(&mut self.composer.show_models) || mode {
+            self.composer.picks_mode = mode;
+            if is_open && !mode {
+                egui::Popup::close_all(ui.ctx());
+            } else {
+                self.open_popup(&response);
+            }
+        }
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        self.composer.picks_mode &= open;
+        if !open {
+            self.composer.shown_provider = None;
+        }
+        if response.hovered() || open {
+            theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
+        }
+        self.provider_mark(&painter, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id, false);
+        let after = name.size().x;
+        painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
+        painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
+        if ultracode {
+            icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
+        }
+        let shape =
+            egui::Frame::NONE.fill(rgb(0x0c0a0e)).stroke(egui::Stroke::new(1.0, tint(TEXT, 0.1))).corner_radius(8);
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::TOP_END)
+            .gap(4.0)
+            .frame(shape)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.model_picker(ui, &choice));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        rect.left() - 10.0 + 9.9
+    }
+
+    pub fn provider_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str, dim: bool) {
+        let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
+        let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+        icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
+        if let Some(color) = self.account_color(instance) {
+            crate::accounts::account_dot(painter, center, size, color);
+        }
+    }
+
+    fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {
+        let mut options = choice.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+        options.retain(|one| one["id"] != option["id"]);
+        options.push(json!({ "id": option["id"], "value": value.into() }));
+        self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
+    }
+
+    /// Takes the next or the previous effort of the model. Gives whether there is one.
+    pub fn step_effort(&mut self, up: bool) -> bool {
+        let choice = self.chosen_model();
+        let Some(option) = self.choices(&choice).first().map(|option| (*option).clone()) else { return false };
+        let chosen = Self::chosen_option(&choice, &option);
+        let words = option["promptInjectedValues"].as_array().cloned().unwrap_or_default();
+        let values = option["options"].as_array().into_iter().flatten().filter(|value| !words.contains(&value["id"]));
+        let values: Vec<String> = values.map(|value| text_of(&value["id"])).collect();
+        let Some(place) = values.iter().position(|value| Some(value) == chosen.as_ref()) else { return false };
+        let next = if up { place.checked_add(1) } else { place.checked_sub(1) };
+        if let Some(next) = next.and_then(|next| values.get(next)) {
+            self.choose_option(&choice, &option, next.as_str());
+        }
+        true
+    }
+
+    /// Opens the menu of this button if a key asked for it.
+    pub fn open_menu(&mut self, response: &Response, name: &str) {
+        if self.composer.opens == Some(name) {
+            self.composer.opens = None;
+            self.open_popup(response);
+        }
+    }
+
+    /// The keyboard begins at this line of the menu if it is the chosen one.
+    pub fn mark_chosen(&mut self, line: &Response, chosen: bool) {
+        if chosen && std::mem::take(&mut self.composer.marks) {
+            line.request_focus();
+        }
+    }
+
+    /// Opens a menu by a key. The next key is for the menu, so the message box loses the keyboard at once.
+    fn open_popup(&mut self, response: &Response) {
+        self.composer.marks = true;
+        egui::Popup::open_id(&response.ctx, egui::Popup::default_response_id(response));
+        response.ctx.memory_mut(egui::Memory::stop_text_input);
+        response.ctx.request_repaint();
+    }
+
+    fn choose(&mut self, choice: ModelSelection) {
+        self.composer.models.insert(self.draft_key(), choice);
+    }
+
+    fn model_picker(&mut self, ui: &mut Ui, choice: &ModelSelection) {
+        let (area, _) = ui.allocate_exact_size(vec2(552.0, 391.0), Sense::hover());
+        let painter = ui.painter().clone();
+        let line = tint(rgb(0x1c1c29), 0.7);
+        let foot = area.bottom() - 45.0;
+        painter.vline(area.left() + 44.0, area.top()..=foot, egui::Stroke::new(1.0, line));
+        painter.vline(area.left() + 360.0, area.top()..=foot, egui::Stroke::new(1.0, line));
+        painter.hline(area.x_range(), foot, egui::Stroke::new(1.0, line));
+
+        let enabled: Vec<(String, String)> = self
+            .config
+            .providers
+            .iter()
+            .filter(|provider| provider["enabled"] == true)
+            .map(|provider| (text_of(&provider["instanceId"]), text_of(&provider["displayName"])))
+            .collect();
+        let offered = |app: &App, instance: &str, slug: &str| {
+            enabled.iter().any(|(known, _)| known == instance)
+                && app.is_favorite_model(instance, slug)
+                && !app.is_hidden_model(instance, slug)
+        };
+        let has_favorites = self.config.providers.iter().any(|provider| {
+            let models = provider["models"].as_array().into_iter().flatten();
+            let instance = provider["instanceId"].as_str().unwrap_or_default();
+            models.into_iter().any(|model| offered(self, instance, model["slug"].as_str().unwrap_or_default()))
+        });
+        let first = if has_favorites { FAVORITES.to_owned() } else { choice.instance_id.clone() };
+        let shown = self.composer.shown_provider.clone().unwrap_or(first);
+        let search_id = field_id(ui, "models");
+        if ui.ctx().read_response(search_id).is_none() {
+            self.composer.search.clear();
+            self.composer.marked = None;
+        }
+        let mark = |center: egui::Pos2| {
+            let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
+            theme::fill(&painter, bar, 2.0, PRIMARY);
+        };
+        let center = area.min + vec2(22.0, 22.0);
+        let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
+        let response = ui.interact(hit, ui.scope_id().with("favorites"), Sense::click());
+        if response.hovered() {
+            theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
+        }
+        star(&painter, center, 9.0, TEXT);
+        if shown == FAVORITES {
+            mark(center);
+        }
+        if response.on_hover_text("Favorites").clicked() {
+            self.composer.shown_provider = Some(FAVORITES.to_owned());
+        }
+        painter.hline(area.left() + 4.0..=area.left() + 39.0, area.top() + 44.5, egui::Stroke::new(1.0, line));
+        for (place, (instance, name)) in enabled.iter().enumerate() {
+            let center = pos2(area.left() + 22.0, area.top() + 67.0 + place as f32 * 40.0);
+            let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
+            let response = ui.interact(hit, ui.scope_id().with(("provider", instance)), Sense::click());
+            if response.hovered() {
+                theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
+            }
+            self.provider_mark(&painter, center, 20.0, instance, false);
+            if *instance == shown {
+                mark(center);
+            }
+            if response.on_hover_text(name).clicked() {
+                self.composer.shown_provider = Some(instance.clone());
+            }
+        }
+
+        let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(291.0, 33.0));
+        icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.55));
+        painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
+        let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
+        let (mut moved, mut enter) = (false, false);
+        if let Some(marked) = self.composer.marked.as_mut().filter(|_| ui.memory(|memory| memory.has_focus(search_id)))
+        {
+            (moved, enter) = list_keys(ui, marked, self.composer.models_shown);
+        }
+        let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
+        let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = ui.put(field, edit);
+        if self.composer.search.is_empty() {
+            sm(MUTED).at(&painter, field.min, "Search models...");
+        }
+        if ui.memory(|memory| memory.focused().is_none()) && !self.composer.picks_mode {
+            edit.request_focus();
+        }
+        if edit.changed() {
+            (self.composer.marked, moved) = (Some(0), true);
+        }
+        let wanted = self.composer.search.to_lowercase();
+        let models: Vec<(String, String, Option<Value>)> = self
+            .config
+            .providers
+            .iter()
+            .filter(|provider| provider["enabled"] == true)
+            .filter(|provider| !wanted.is_empty() || shown == FAVORITES || provider["instanceId"] == shown.as_str())
+            .flat_map(|provider| {
+                let instance = text_of(&provider["instanceId"]);
+                let models = provider["models"].as_array().cloned().unwrap_or_default();
+                models.into_iter().map(move |model| (instance.clone(), text_of(&model["slug"]), Some(model)))
+            })
+            .filter(|(instance, slug, model)| {
+                let favorite = self.is_favorite_model(instance, slug);
+                if shown == FAVORITES && wanted.is_empty() {
+                    return favorite;
+                }
+                let name = model.as_ref().and_then(|model| model["name"].as_str()).unwrap_or_default().to_lowercase();
+                let old = model.as_ref().is_some_and(|model| model["isLegacy"] == true);
+                let shown = self.composer.all_models || !old || favorite || *slug == choice.model;
+                if wanted.is_empty() { shown } else { name.contains(&wanted) || slug.contains(&wanted) }
+            })
+            .collect();
+        // Hidden models are not offered, and favorites come first.
+        let mut models = models;
+        models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
+        models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
+        let has_old = wanted.is_empty() && shown != FAVORITES;
+        let is_chosen =
+            |instance: &str, slug: &str| instance == choice.instance_id.as_str() && slug == choice.model.as_str();
+        let count = models.len() + usize::from(has_old);
+        let marked = self
+            .composer
+            .marked
+            .unwrap_or_else(|| models.iter().position(|(instance, slug, _)| is_chosen(instance, slug)).unwrap_or(0));
+        let fresh = self.composer.marked.is_none();
+        (self.composer.marked, self.composer.models_shown) = (Some(marked), count);
+        // Enter goes on with how much the model thinks.
+        let mut to_effort = false;
+        let below = self.newer_models(ui, &shown, &wanted, Rect::from_x_y_ranges(area.x_range(), area.top()..=foot));
+        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, below));
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
+            ui.add_space(3.0);
+            if models.is_empty() && shown == FAVORITES && wanted.is_empty() {
+                let (row, _) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::hover());
+                let words = sm(MUTED).lay(ui.painter(), "No favorites yet", 200.0);
+                ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
+            }
+            for (place, (instance, slug, model)) in models.into_iter().enumerate() {
+                let (row, response) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::click());
+                let row = row.with_max_y(row.bottom() - 2.0);
+                let hovered = response.hovered() || ui.rect_contains_pointer(row);
+                if hovered && ui.input(|input| input.pointer.is_moving()) {
+                    self.composer.marked = Some(place);
+                }
+                if place == marked {
+                    theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
+                    if moved || fresh {
+                        response.scroll_to_me(None);
+                    }
+                }
+                let favorite = self.is_favorite_model(&instance, &slug);
+                if hovered || (favorite && shown != FAVORITES) {
+                    let spot = square(row.right() - 28.0, row.top() + 4.0, 24.0);
+                    let name = if favorite { "Remove from favorites" } else { "Add to favorites" };
+                    let look = if favorite { Color32::TRANSPARENT } else { MUTED };
+                    if icon_button(ui, spot, &format!("{name} {slug}"), icons::STAR, 12.0, look).clicked() {
+                        self.set_favorite_model(&instance, &slug, !favorite);
+                    }
+                    if favorite {
+                        star(ui.painter(), spot.center(), 6.5, theme::WARNING);
+                    }
+                }
+                self.provider_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance, false);
+                let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
+                let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
+                if is_chosen(&instance, &slug) {
+                    icons::CHECK.at(ui.painter(), row.min + vec2(40.0 + end, 9.0), 14.0, MUTED);
+                }
+                let takes = place == marked && enter;
+                to_effort |= takes;
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
+                    // The same amount of thinking stays chosen where the new model knows it.
+                    self.choose(ModelSelection { instance_id: instance, model: slug, options: choice.options.clone() });
+                }
+            }
+            if has_old {
+                let (row, response) = ui.allocate_exact_size(vec2(291.0, 32.0), Sense::click());
+                let words = if self.composer.all_models { "Show less" } else { "Show more" };
+                let on = marked + 1 == count;
+                if on && moved {
+                    response.scroll_to_me(None);
+                }
+                let color = if response.hovered() || on { TEXT } else { MUTED };
+                sm(color).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (on && enter) {
+                    self.composer.all_models = !self.composer.all_models;
+                }
+            }
+        });
+
+        let now = self.chosen_model();
+        let choice = &now;
+        // From the end of the search field the arrow goes to the efforts too, and the other one back.
+        let left_pressed = ui.input(|input| input.key_pressed(Key::ArrowLeft));
+        let at_end = egui::TextEdit::load_state(ui.ctx(), search_id).and_then(|state| state.cursor.char_range());
+        let at_end = at_end.is_none_or(|range| range.primary.index.0 >= self.composer.search.chars().count());
+        to_effort |= edit.has_focus() && at_end && ui.input(|input| input.key_pressed(Key::ArrowRight));
+        let left = area.left() + 373.0;
+        let mut top = area.top() + 9.0;
+        for option in self.choices(choice).into_iter().cloned().collect::<Vec<_>>() {
+            sm(MUTED).at(&painter, pos2(left, top + 3.0), option["label"].as_str().unwrap_or_default());
+            let name = sm(MUTED).lay(&painter, short(&self.model_name(choice)), 110.0);
+            painter.galley(pos2(area.right() - 12.0 - name.size().x, top + 3.0), name, MUTED);
+            painter.hline(left..=area.right() - 12.0, top + 33.0, egui::Stroke::new(1.0, line));
+            top += 44.0;
+            let chosen = Self::chosen_option(choice, &option);
+            for value in option["options"].as_array().into_iter().flatten() {
+                // This one is a word in the message rather than a setting.
+                if option["promptInjectedValues"].as_array().is_some_and(|words| words.contains(&value["id"])) {
+                    continue;
+                }
+                let id = text_of(&value["id"]);
+                let row = Rect::from_min_size(pos2(left - 4.0, top), vec2(175.0, 32.0));
+                let response = ui.interact(row, ui.scope_id().with(("effort", &id)), Sense::click());
+                let response = menu_line(ui, response);
+                crate::keyboard::named(ui, &response, value["label"].as_str().unwrap_or(&id));
+                if to_effort && chosen.as_ref() == Some(&id) {
+                    to_effort = false;
+                    response.request_focus();
+                }
+                if response.has_focus() && left_pressed {
+                    edit.request_focus();
+                }
+                if response.hovered() {
+                    theme::fill(&painter, row, 4.0, tint(TEXT, 0.09));
+                }
+                sm(TEXT).at(&painter, row.min + vec2(8.0, 6.0), value["label"].as_str().unwrap_or(&id));
+                if chosen.as_ref() == Some(&id) {
+                    icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+                } else if value["isDefault"] == true {
+                    let words = xs(tint(MUTED, 0.7)).lay(&painter, "Default", 60.0);
+                    painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.choose_option(choice, &option, id.as_str());
+                }
+                top += 34.0;
+            }
+            top += 8.0;
+        }
+        self.toggles_in_picker(ui, choice, pos2(area.left() + 12.0, foot + 9.0));
+        self.mode_in_picker(ui, area, foot);
+    }
+
+    /// Which models need a newer program of their agent, below the list. Gives where the list ends.
+    fn newer_models(&mut self, ui: &mut Ui, shown: &str, wanted: &str, area: Rect) -> f32 {
+        let enabled = self.config.providers.iter().filter(|provider| provider["enabled"] == true);
+        let here = enabled.filter(|provider| !wanted.is_empty() || provider["instanceId"] == shown);
+        let mut top = area.bottom();
+        let notices: Vec<String> = here.filter_map(|provider| newer_notice(provider, wanted)).collect();
+        for notice in notices {
+            let left = area.left() + 57.0;
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = 291.0;
+            job.append(&format!("{notice} "), 0.0, xs(MUTED).size(12.0, 17.0).format());
+            job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
+            let words = ui.painter().layout_job(job);
+            top -= words.size().y + 15.0;
+            let line = egui::Stroke::new(1.0, tint(rgb(0x1c1c29), 0.7));
+            ui.painter().hline(area.left() + 44.0..=area.left() + 360.0, top, line);
+            let at = pos2(left, top + 8.0);
+            let spot = Rect::from_min_size(at, words.size());
+            let response = ui.interact(spot, ui.scope_id().with(("newer", &notice)), Sense::click());
+            let letters = notice.chars().count();
+            let on_link =
+                response.hover_pos().is_some_and(|to| usize::from(words.cursor_from_pos(to - at).index) > letters);
+            ui.painter().galley(at, words, MUTED);
+            if on_link {
+                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+                if response.clicked() {
+                    self.open_sheet(crate::pages::Sheet::Settings);
+                    ui.close();
+                }
+            }
+        }
+        top
+    }
+
+    /// The access at the end of the list of models. Only one popup can be open, so the choice is a part of
+    /// this one.
+    fn mode_in_picker(&mut self, ui: &mut Ui, area: Rect, foot: f32) {
+        // The arrow says that the choice opens above.
+        let arrow = pos2(area.right() - 27.0, foot + 23.0);
+        let response = self.mode_face(ui, area.right() - 34.0, foot + 9.0, xs(MUTED), 14.0, true);
+        icons::CHEVRON_UP.draw(ui.painter(), arrow, 12.0, tint(MUTED, 0.7));
+        let on_arrow =
+            ui.interact(square(arrow.x - 10.0, foot + 9.0, 28.0), ui.scope_id().with("arrow"), Sense::click());
+        if response.clicked() || on_arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.composer.picks_mode = !self.composer.picks_mode;
+        }
+        if !self.composer.picks_mode {
+            return;
+        }
+        let panel = Rect::from_min_size(pos2(area.right() - 12.0 - 298.0, foot + 5.0 - 132.0), vec2(298.0, 132.0));
+        theme::fill(ui.painter(), panel, 8.0, rgb(0x0c0a0e));
+        theme::outline(ui.painter(), panel, 8.0, tint(TEXT, 0.1));
+        // What lies below takes no clicks here.
+        ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
+        xs(MUTED).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
+        let row = Rect::from_min_size(panel.min + vec2(13.0, 33.0), vec2(272.0, 28.0));
+        theme::fill(ui.painter(), row, 8.0, tint(rgb(0x2c2c3b), 0.4));
+        let mode = self.chosen_mode();
+        let mut shown = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]);
+        for (place, kind) in MODES.iter().enumerate() {
+            let (id, name, _, icon) = kind;
+            let at = row.min + vec2(2.0 + place as f32 * 67.0, 2.0);
+            let part = Rect::from_min_size(at, vec2(67.0, 24.0));
+            let response = ui.interact(part, ui.scope_id().with(("mode", place)), Sense::click());
+            let response = menu_line(ui, response);
+            let chosen = *id == mode;
+            self.mark_chosen(&response, chosen);
+            if chosen {
+                theme::fill(ui.painter(), part, 6.0, tint(rgb(0x2c2c3b), 0.72));
+            }
+            if response.has_focus() {
+                theme::outline(ui.painter(), part, 6.0, theme::FOCUS);
+            }
+            let color = if chosen || response.hovered() { TEXT } else { MUTED };
+            icon.draw(ui.painter(), part.center(), 14.0, color);
+            if response.hovered() {
+                shown = kind;
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(*name).clicked() {
+                self.change_mode(id);
+                self.composer.picks_mode = false;
+            }
+        }
+        sm(TEXT).at(ui.painter(), panel.min + vec2(13.0, 67.0), shown.1);
+        let about = xs(MUTED).wrap(ui.painter(), shown.2, 272.0);
+        ui.painter().galley(panel.min + vec2(13.0, 89.0), about, MUTED);
+    }
+
+    /// The options of the model that are on or off, at the left end of the list of models.
+    fn toggles_in_picker(&mut self, ui: &mut Ui, choice: &ModelSelection, corner: egui::Pos2) {
+        let mut left = corner.x;
+        for (id, label, on) in self.toggles(choice) {
+            let words = xs(MUTED).lay(ui.painter(), &label, 160.0);
+            let rect = Rect::from_min_size(pos2(left, corner.y), vec2(words.size().x + 36.0, 28.0));
+            let response = ui.interact(rect, ui.scope_id().with(("toggle", &id)), Sense::click());
+            theme::fill(ui.painter(), rect, 8.0, tint(rgb(0x2c2c3b), 0.4));
+            if on {
+                theme::fill(ui.painter(), rect.shrink(2.0), 6.0, tint(rgb(0x2c2c3b), 0.72));
+            }
+            let color = if on || response.hovered() { TEXT } else { MUTED };
+            let icon = if id == "ultracode" { icons::WORKFLOW } else { icons::ZAP };
+            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, color);
+            xs(color).at(ui.painter(), rect.min + vec2(26.0, 6.0), &label);
+            left = rect.right() + 6.0;
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.choose_option(choice, &json!({ "id": id }), !on);
+            }
+        }
+    }
+
+    /// How much the agent may do without asking.
+    fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> f32 {
+        let response = self.mode_face(ui, right, line, look, icon_size, named);
+        self.open_menu(&response, "mode");
+        egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
+            ui.set_width(330.0);
+            self.mode_rows(ui);
+        });
+        response.rect.left() - 8.0
+    }
+
+    fn mode_width(&self, ui: &Ui, look: Type, icon_size: f32) -> f32 {
+        let mode = self.chosen_mode();
+        let name = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]).1;
+        look.lay(ui.painter(), name, 200.0).size().x + icon_size + 6.0 + 16.0
+    }
+
+    /// The button with the access that counts now.
+    fn mode_face(&self, ui: &Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> Response {
+        let mode = self.chosen_mode();
+        let (_, name, about, icon) = MODES.iter().find(|(id, ..)| *id == mode).copied().unwrap_or(MODES[3]);
+        let painter = ui.painter().clone();
+        let words = look.lay(&painter, if named { name } else { "" }, 200.0);
+        let width = if named { self.mode_width(ui, look, icon_size) } else { icon_size + 16.0 };
+        let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
+        let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
+        if response.hovered() {
+            theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
+        }
+        icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
+        let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
+        painter.galley(at, words, look.color);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about)
+    }
+
+    /// The four kinds of access. Gives whether one was chosen.
+    fn mode_rows(&mut self, ui: &mut Ui) -> bool {
+        let mode = self.chosen_mode();
+        let mut chosen = false;
+        for (id, name, about, icon) in MODES {
+            let (row, response) = ui.allocate_exact_size(vec2(330.0, 48.0), Sense::click());
+            let response = menu_line(ui, response);
+            crate::keyboard::named(ui, &response, name);
+            self.mark_chosen(&response, id == mode);
+            if response.hovered() {
+                theme::fill(ui.painter(), row, 6.0, theme::HOVER);
+            }
+            icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, MUTED);
+            sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
+            xs(MUTED).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
+            if id == mode {
+                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.change_mode(id);
+                chosen = true;
+            }
+        }
+        chosen
+    }
+
+    /// Another access counts for a thread once the server has it. Until then its messages wait.
+    pub fn change_mode(&mut self, mode: &str) {
+        let key = self.draft_key();
+        self.composer.modes.insert(key.clone(), mode.to_owned());
+        if self.open.is_some() {
+            let command = json!({
+                "type": "thread.runtime-mode.set", "commandId": new_id(), "threadId": key, "runtimeMode": mode,
+            });
+            self.composer.changing.entry(key.clone()).or_default().0 += 1;
+            let topic = Topic::Access { thread: key, mode: mode.to_owned() };
+            self.ask("orchestration.dispatchCommand", command, topic);
+        }
+    }
+
+    pub fn hear_access(&mut self, thread: &str, mode: &str, outcome: Result<Value, String>) {
+        // The person chose another one meanwhile, whose answer is still to come.
+        if let Some((left, _)) = self.composer.changing.get_mut(thread).filter(|(left, _)| *left > 1) {
+            *left -= 1;
+            return;
+        }
+        let waits = self.composer.changing.remove(thread).map(|(_, waits)| waits).unwrap_or_default();
+        self.composer.modes.remove(thread);
+        match outcome {
+            Ok(_) => {
+                if let Some(known) = self.shell.threads.get_mut(thread) {
+                    mode.clone_into(&mut known.runtime_mode);
+                }
+                for Held { unsent, files, model, queued, kind } in waits {
+                    match kind {
+                        Kind::Message => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
+                        Kind::Side => self.ask_for_side(thread, unsent, files, model),
+                        Kind::GoOn(run, queue) => self.ask_to_go_on(thread, &run, queue, &model),
+                    }
+                }
+            }
+            Err(problem) => {
+                let more = if waits.is_empty() { "" } else { " Your message was not sent and is in the box again." };
+                for held in waits {
+                    self.put_back(thread, held.unsent);
+                }
+                self.say(format!("The access was not changed. {problem}{more}"));
+            }
+        }
+    }
+
+    /// What stands around the box on the page for a new thread.
+    fn draft_page(&mut self, ui: &mut Ui, area: Rect, frame: Rect) {
+        let Some(project) = self.project_id() else { return };
+        let painter = ui.painter().clone();
+        let big = if area.width() < 560.0 { sm(TEXT).size(22.0, 28.0) } else { sm(TEXT).size(30.0, 36.0) };
+        let center = area.center().x;
+        let tight = |look: Type| egui::TextFormat { extra_letter_spacing: look.size * -0.025, ..look.format() };
+        if self.is_laptop(&project) {
+            let look = tight(big);
+            let mut job = egui::text::LayoutJob::single_section("What should we work on?".into(), look);
+            job.wrap.max_width = area.width() - 40.0;
+            let words = painter.layout_job(job);
+            let line = frame.top() - 85.0;
+            painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
+            let below = sm(TEXT).weight(500.0).lay(&painter, "My laptop", 200.0);
+            painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, TEXT);
+        } else {
+            let mut job = egui::text::LayoutJob::default();
+            job.append("What should we build in ", 0.0, tight(big));
+            job.append(&self.project_name(&project), 0.0, tight(big.weight(500.0)));
+            job.append("?", 0.0, tight(big));
+            job.wrap.max_width = area.width() - 40.0;
+            job.halign = egui::Align::Center;
+            let words = painter.layout_job(job);
+            let line = frame.top() - 49.0 - words.size().y;
+            let height = words.size().y;
+            painter.galley(pos2(center, line), words, TEXT);
+            let below = sm(MUTED).weight(500.0).lay(&painter, "or use My laptop", 200.0);
+            let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
+            let response =
+                ui.interact(Rect::from_min_size(at, below.size()), ui.scope_id().with("laptop"), Sense::click());
+            painter.galley(at, below, MUTED);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.show_project(None);
+            }
+        }
+        let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0, true);
+        if !self.is_laptop(&project) {
+            self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
+        }
+    }
+
+    /// The messages that wait for their turn, at the end of the conversation.
+    pub fn queue(&mut self, ui: &mut Ui, corner: egui::Pos2, width: f32, draw: bool) -> f32 {
+        let queued: Vec<(String, Option<String>)> =
+            self.conversation.queued().iter().map(|run| (run.id.clone(), run.user_message_id.clone())).collect();
+        let height = queued.len() as f32 * 78.0;
+        if !draw || queued.is_empty() {
+            return height;
+        }
+        let painter = ui.painter().clone();
+        let ids: Vec<String> = queued.iter().map(|(run, _)| run.clone()).collect();
+        for (place, (run, message)) in queued.iter().enumerate() {
+            let text = message.as_ref().and_then(|id| self.conversation.messages.get(id)).cloned().unwrap_or_default();
+            let top = corner.y + place as f32 * 78.0;
+            let right = corner.x + width;
+            let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
+            let size = vec2(words.size().x + 26.0, 38.0);
+            let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
+            theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
+            painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
+            let line = top + 42.0;
+            let thread = self.open.clone();
+            if icon_button(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
+                .clicked()
+            {
+                let command = json!({ "type": "queued-run.cancel", "threadId": thread, "runId": run });
+                self.command("The message was not removed", command);
+            }
+            if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
+                .clicked()
+            {
+                self.edit_waiting(run);
+            }
+            let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
+            let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
+            let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
+            if response.hovered() {
+                theme::fill(&painter, send, 8.0, theme::HOVER);
+            }
+            icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
+            xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
+            if place == 0 {
+                let end = crate::palette::key_cap(ui, send.min + vec2(86.0, 2.0), "Ctrl", MUTED);
+                crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.send_waiting(run);
+            }
+            // Alone it has no place to go to, and else the arrows come with the mouse.
+            let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + 70.0));
+            if queued.len() < 2 || !ui.rect_contains_pointer(row) {
+                continue;
+            }
+            for (up, icon, x) in
+                [(false, icons::CHEVRON_DOWN, send.left() - 26.0), (true, icons::CHEVRON_UP, send.left() - 50.0)]
+            {
+                let last = if up { place == 0 } else { place + 1 == queued.len() };
+                let name = format!("{} {run}", if up { "Move up" } else { "Move down" });
+                let color = if last { tint(MUTED, 0.4) } else { MUTED };
+                if icon_button(ui, square(x, line, 24.0), &name, icon, 14.0, color).clicked() && !last {
+                    let before = if up { ids.get(place - 1) } else { ids.get(place + 2) };
+                    let command = json!({ "type": "queued-run.reorder", "threadId": thread, "runId": run, "beforeRunId": before });
+                    self.command("The order was not changed", command);
+                }
+            }
+        }
+        height
+    }
+}
+
+/// The first words of a message, until the thread gets a better title.
+fn title_from(text: &str) -> String {
+    let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+    words.trim_end().to_owned()
+}
+
+fn respond(thread: &str, request: &str) -> Value {
+    json!({ "type": "runtime-request.respond", "commandId": new_id(), "threadId": thread, "requestId": request })
+}
+
+/// Takes Enter without Shift out of what was typed, and gives the other keys that were held with it.
+/// It asks the event itself: when the window is slow, Shift can be up again before the frame is drawn.
+pub fn take_enter(input: &mut egui::InputState) -> Option<Modifiers> {
+    let held = |event: &egui::Event| match event {
+        egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift => Some(*modifiers),
+        _ => None,
+    };
+    let first = input.events.iter().find_map(held)?;
+    input.events.retain(|event| held(event).is_none());
+    Some(first)
+}
+
+/// Takes a key out of what was typed, with the letter that some systems send beside it.
+pub fn take_events(input: &mut egui::InputState, key: Key) {
+    input.events.retain(|event| match event {
+        egui::Event::Key { key: other, pressed: true, .. } => *other != key,
+        egui::Event::Copy => key != Key::C,
+        egui::Event::Cut => key != Key::X,
+        event => !matches!(event, egui::Event::Text(_)),
+    });
+}
+
+/// Takes a shortcut out of what was typed, with the letter that some systems send beside it.
+pub fn take_shortcut(input: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
+    let taken = input.consume_key(modifiers, key);
+    if taken {
+        input.events.retain(|event| !matches!(event, egui::Event::Text(_)));
+    }
+    taken
+}
+
+/// A star that is filled, which the font of the icons does not have.
+fn star(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    let at = |step: usize, far: f32| {
+        let angle = (step as f32 / 10.0 - 0.25) * std::f32::consts::TAU;
+        center + egui::Vec2::angled(angle) * radius * far
+    };
+    for tip in 0..5 {
+        let points = vec![center, at(tip * 2 + 9, 0.45), at(tip * 2, 1.0), at(tip * 2 + 1, 0.45)];
+        painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::new(0.6, color)));
+    }
+}
+
+/// What a person must do to use the newest models of an agent, as the web app says it.
+fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
+    let fits =
+        |model: &&Value| ["name", "slug"].iter().any(|part| text_of(&model[*part]).to_lowercase().contains(wanted));
+    let models: Vec<&Value> = provider["updateRequiredModels"].as_array()?.iter().filter(fits).collect();
+    let version = |text: &str| -> Vec<u64> {
+        text.trim_start_matches('v').split(['.', '-']).map_while(|part| part.parse().ok()).collect()
+    };
+    let needed = models.iter().filter_map(|model| model["minVersion"].as_str()).max_by_key(|text| version(text))?;
+    let names: Vec<String> = models.iter().map(|model| text_of(&model["name"])).collect();
+    let names = match names.as_slice() {
+        [first, last] => format!("{first} and {last}"),
+        [rest @ .., last] if !rest.is_empty() => format!("{}, and {last}", rest.join(", ")),
+        names => names.concat(),
+    };
+    let agent = match provider["driver"].as_str() {
+        Some("claudeAgent") => "Claude Code",
+        Some("codex") => "the Codex CLI",
+        _ => provider["displayName"].as_str().unwrap_or("the agent"),
+    };
+    let needed = needed.trim_start_matches('v');
+    let latest = provider["versionAdvisory"]["latestVersion"].as_str().map(|text| text.trim_start_matches('v'));
+    if let Some(latest) = latest.filter(|latest| version(latest) < version(needed)) {
+        return Some(format!(
+            "Using {names} requires {agent} v{needed} or newer, but the newest this install can update to is v{latest}. \
+             Install {agent} another way or wait for a newer release."
+        ));
+    }
+    Some(format!("Update {agent} to v{needed} or newer to use {names}."))
+}
+
+/// Goes on with what ended too early.
+fn play_button(ui: &Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("go on"), Sense::click());
+    let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+    ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
+    let at = rect.center();
+    let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
+    ui.painter().add(egui::Shape::convex_polygon(points, TEXT, egui::Stroke::new(1.5, TEXT)));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Resume").clicked()
+}
+
+fn stop_button(ui: &Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("stop"), Sense::click());
+    let fill = if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY };
+    ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
+    theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
+}
+
+/// A button with words: blue for the main one, with an outline for the others.
+pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Response {
+    let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
+    let painter = ui.painter();
+    let fill = match (main, response.hovered()) {
+        (true, false) => PRIMARY,
+        (true, true) => theme::PRIMARY_HOVER,
+        (false, false) => tint(rgb(0x2c2c3b), 0.32),
+        (false, true) => tint(rgb(0x2c2c3b), 0.8),
+    };
+    theme::fill(painter, rect, 8.0, fill);
+    if !main {
+        theme::outline(painter, rect, 8.0, theme::INPUT);
+    }
+    let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
+    painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
+    crate::keyboard::ring(painter, &response, 8.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_counts_as_it_was_when_enter_was_pressed() {
+        let press = |modifiers| egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        // Shift is already up again: `modifiers` of the whole frame says nothing.
+        let mut input = egui::InputState::default();
+        input.events = vec![press(Modifiers::SHIFT)];
+        assert_eq!(take_enter(&mut input), None);
+        assert_eq!(input.events.len(), 1);
+        input.events.push(press(Modifiers::COMMAND));
+        assert_eq!(take_enter(&mut input), Some(Modifiers::COMMAND));
+        assert_eq!(input.events.len(), 1);
+    }
+
+    #[test]
+    fn newer_models_say_what_they_need() {
+        let model = |name: &str, version: &str| json!({ "name": name, "slug": name, "minVersion": version });
+        let mut provider = json!({ "driver": "claudeAgent", "updateRequiredModels": [] });
+        assert_eq!(newer_notice(&provider, ""), None);
+        provider["updateRequiredModels"] =
+            json!([model("One", "2.1.9"), model("Two", "2.1.10"), model("Three", "2.0")]);
+        let all = "Update Claude Code to v2.1.10 or newer to use One, Two, and Three.";
+        assert_eq!(newer_notice(&provider, "").as_deref(), Some(all));
+        provider["versionAdvisory"] = json!({ "latestVersion": "2.1.9" });
+        assert!(newer_notice(&provider, "one").unwrap().starts_with("Update Claude Code to v2.1.9 or"));
+        assert!(newer_notice(&provider, "two").unwrap().contains("can update to is v2.1.9. Install"));
+    }
+
+    #[test]
+    fn models_are_named_as_in_the_web_app() {
+        assert_eq!(short("Claude Sonnet 5.6"), "Sonnet 5.6");
+        assert_eq!(short("GPT-6 Luna"), "6 Luna");
+    }
+
+    #[test]
+    fn the_usual_value_counts_until_another_is_chosen() {
+        let option = json!({ "id": "effort", "options": [{ "id": "low" }, { "id": "medium", "isDefault": true }] });
+        let mut choice = ModelSelection::default();
+        assert_eq!(App::chosen_option(&choice, &option).as_deref(), Some("medium"));
+        choice.options = Some(json!([{ "id": "effort", "value": "low" }]));
+        assert_eq!(App::chosen_option(&choice, &option).as_deref(), Some("low"));
+    }
+}

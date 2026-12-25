@@ -1,0 +1,475 @@
+//! The window that adds an account, in the steps of the web app: which agent, its name, how it is started. Codex can
+//! also go on to its sign-in at once.
+
+use crate::accounts::{Field, fields_of};
+use crate::app::{App, Topic};
+use crate::bar::icon_button;
+use crate::composer::{brand, take_shortcut};
+use crate::keyboard::field_id;
+use crate::pages::Sheet;
+use crate::palette::sheet_frame;
+use crate::signin::{Look, is_signed_in, line_field, wide_button};
+use crate::theme::{self, CANVAS, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+/// The agents that the servers of this app run, with their usual names.
+pub const AGENTS: [(&str, &str); 2] = [("codex", "Codex"), ("claudeAgent", "Claude")];
+const STEPS: [&str; 3] = ["Provider", "Identity", "Config"];
+const WIDE: f32 = 768.0;
+
+/// What was written for one agent. Choosing another one does not lose it.
+#[derive(Clone)]
+struct Draft {
+    label: String,
+    /// The id, once the person wrote one.
+    id: Option<String>,
+    color: Option<String>,
+    config: BTreeMap<&'static str, String>,
+}
+
+pub struct NewAccount {
+    step: usize,
+    agent: usize,
+    drafts: [Draft; 2],
+    /// The person tried to go on with an id that does not fit.
+    tried: bool,
+    saving: bool,
+    /// The account is there, and its sign-in is on the screen.
+    pub created: Option<String>,
+    /// A field of this step takes the keyboard.
+    fresh: bool,
+}
+
+impl NewAccount {
+    fn new() -> Self {
+        let draft = |name: &str| Draft { label: name.into(), id: None, color: None, config: BTreeMap::new() };
+        NewAccount {
+            step: 0,
+            agent: 0,
+            drafts: AGENTS.map(|(_, name)| draft(name)),
+            tried: false,
+            saving: false,
+            created: None,
+            fresh: false,
+        }
+    }
+
+    fn draft(&self) -> &Draft {
+        &self.drafts[self.agent]
+    }
+
+    fn id(&self, taken: &[String]) -> String {
+        let (driver, name) = AGENTS[self.agent];
+        let draft = self.draft();
+        draft.id.clone().unwrap_or_else(|| free_id(driver, if draft.label == name { "" } else { &draft.label }, taken))
+    }
+
+    /// The account as the settings keep it.
+    fn instance(&self, id: &str) -> Value {
+        let (driver, _) = AGENTS[self.agent];
+        let draft = self.draft();
+        let mut config: Map<String, Value> = draft
+            .config
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), text.trim()))
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(name, text)| (name, text.into()))
+            .collect();
+        if driver == "codex" {
+            config.insert("setupMode".into(), "existing".into());
+        }
+        // The first account owns the usual folder, so one without its own would replace that sign-in. The shadow home
+        // of Codex holds only the sign-in, so that threads can go on with either account.
+        let (field, start) =
+            if driver == "codex" { ("shadowHomePath", "~/.codex-") } else { ("homePath", "~/.claude-") };
+        if !["homePath", field].iter().any(|name| config.contains_key(*name)) {
+            config.insert(field.into(), format!("{start}{id}").into());
+        }
+        let mut instance = json!({ "driver": driver, "enabled": true });
+        if !draft.label.trim().is_empty() {
+            instance["displayName"] = draft.label.trim().into();
+        }
+        if let Some(color) = &draft.color {
+            instance["accentColor"] = color.as_str().into();
+        }
+        if !config.is_empty() {
+            instance["config"] = config.into();
+        }
+        instance
+    }
+
+    fn go(&mut self, step: usize) {
+        (self.step, self.fresh) = (step, true);
+    }
+}
+
+/// An id made of the agent and the name, which no other account has.
+fn free_id(driver: &str, label: &str, taken: &[String]) -> String {
+    let mut slug = String::new();
+    for letter in label.trim().to_lowercase().chars() {
+        if letter.is_ascii_lowercase() || letter.is_ascii_digit() {
+            slug.push(letter);
+        } else if !slug.is_empty() && !slug.ends_with('_') {
+            slug.push('_');
+        }
+    }
+    let slug: String = slug.trim_end_matches('_').chars().take(48).collect();
+    let base = if slug.is_empty() { driver.to_owned() } else { format!("{driver}_{slug}") };
+    let others = (2..).map(|number| format!("{base}_{number}"));
+    std::iter::once(base.clone()).chain(others).find(|id| !taken.contains(id)).unwrap_or(base)
+}
+
+fn id_problem(id: &str, taken: &[String]) -> Option<String> {
+    let fits = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_');
+    if id.is_empty() {
+        Some("Instance ID is required.".into())
+    } else if id.len() > 64 {
+        Some("Instance ID must be 64 characters or fewer.".into())
+    } else if !id.starts_with(|letter: char| letter.is_ascii_alphabetic()) || !id.chars().all(fits) {
+        Some("Instance ID must start with a letter and use only letters, digits, '-', or '_'.".into())
+    } else if taken.iter().any(|known| known == id) {
+        Some(format!("An instance named '{id}' already exists."))
+    } else {
+        None
+    }
+}
+
+/// A line with a title and words, for something of this width at its right. Gives its middle and where it ends.
+fn row(ui: &Ui, area: Rect, y: f32, title: &str, about: &str, problem: Option<&str>) -> (f32, f32) {
+    let painter = ui.painter();
+    sm(TEXT).weight(500.0).at(painter, pos2(area.left(), y + 12.0), title);
+    let words = xs(MUTED).size(12.0, 18.0).wrap(painter, about, area.width() - 260.0);
+    let mut height = 48.0 + words.size().y;
+    painter.galley(pos2(area.left(), y + 35.0), words, MUTED);
+    if let Some(problem) = problem {
+        let words = xs(theme::ERROR_TEXT).size(12.0, 18.0).wrap(painter, problem, area.width() - 260.0);
+        painter.galley(pos2(area.left(), y + height - 11.0), words.clone(), theme::ERROR_TEXT);
+        height += words.size().y + 4.0;
+    }
+    (y + height / 2.0, y + height)
+}
+
+impl App {
+    pub fn open_new_account(&mut self) {
+        self.new_account = Some(NewAccount::new());
+    }
+
+    /// The ids that a new account cannot have. The usual ones belong to accounts that are there without settings.
+    fn taken_ids(&self) -> Vec<String> {
+        let own = self.config.settings["providerInstances"].as_object();
+        let own = own.into_iter().flat_map(|all| all.keys().cloned());
+        AGENTS.iter().map(|(driver, _)| (*driver).to_owned()).chain(own).collect()
+    }
+
+    fn create_account(&mut self, sign_in: bool) {
+        let taken = self.taken_ids();
+        let Some(new) = &mut self.new_account else { return };
+        let id = new.id(&taken);
+        if new.saving || new.created.is_some() || id_problem(&id, &taken).is_some() {
+            return;
+        }
+        new.saving = true;
+        let mutation = json!({ "operation": "create", "instanceId": id, "instance": new.instance(&id) });
+        let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
+        self.ask("server.updateSettings", payload, Topic::AccountAdded { id, sign_in });
+    }
+
+    pub fn hear_new_account(&mut self, id: String, sign_in: bool, outcome: Result<Value, String>) {
+        if let Err(problem) = outcome {
+            if let Some(new) = &mut self.new_account {
+                new.saving = false;
+            }
+            self.say(format!("The account was not added. {problem}"));
+            return;
+        }
+        self.pages.account = Some(id.clone());
+        match &mut self.new_account {
+            Some(new) if sign_in => {
+                new.saving = false;
+                new.created = Some(id);
+                new.go(2);
+            }
+            new => {
+                let agent = new.take().map_or("", |new| AGENTS[new.agent].1);
+                self.say(format!("{agent} instance '{id}' was added."));
+            }
+        }
+    }
+
+    pub fn new_account_window(&mut self, ui: &mut Ui) {
+        if self.sheet != Some(Sheet::Settings) {
+            self.new_account = None;
+        }
+        // It is put back at the end, unless it is closed.
+        let Some(mut new) = self.new_account.take() else { return };
+        let busy = egui::Popup::is_any_open(ui.ctx()) || self.question.is_some();
+        let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
+        let taken = self.taken_ids();
+        let id = new.id(&taken);
+        let problem = id_problem(&id, &taken);
+        let mut create = None;
+        let height = ui.ctx().data(|data| data.get_temp(egui::Id::unique("new account height"))).unwrap_or(420.0_f32);
+        let modal = egui::Modal::new(egui::Id::unique("new account")).frame(sheet_frame(16));
+        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+            let wide = WIDE.min(ui.ctx().content_rect().width() - 40.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
+            let painter = ui.painter().clone();
+            let left = rect.left() + 24.0;
+            sm(TEXT).size(20.0, 26.0).weight(600.0).at(&painter, pos2(left, rect.top() + 24.0), "Add provider");
+            let about = format!("Add an account or configure a provider on {}.", self.machine_name());
+            sm(MUTED).within(&painter, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
+            let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
+            close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
+            let bar = Rect::from_min_size(pos2(left, rect.top() + 88.0), vec2(wide - 48.0, 44.0));
+            if let Some(step) = steps(ui, bar, new.step, new.created.is_none() && !new.saving) {
+                if step > 1 && new.step < 2 && problem.is_some() {
+                    new.tried = true;
+                    new.go(1);
+                } else {
+                    new.go(step);
+                }
+            }
+            theme::rule(&painter, rect.left(), rect.right(), rect.top() + 144.0, theme::BORDER);
+            let area =
+                Rect::from_min_max(pos2(left + 16.0, rect.top() + 160.0), pos2(rect.right() - 40.0, rect.bottom()));
+            let bottom = if let Some(id) = new.created.clone() {
+                let missing = json!({ "instanceId": id, "driver": AGENTS[new.agent].0, "enabled": true });
+                let provider = self.config.provider(&id).cloned().unwrap_or(missing);
+                self.sign_in_section(ui, area, area.top(), &id, &provider).max(area.top() + 160.0)
+            } else {
+                match new.step {
+                    0 => self.agent_step(ui, area.with_min_x(left).with_max_x(rect.right() - 24.0), &mut new),
+                    1 => identity_step(ui, area, &mut new, &id, problem.as_deref()),
+                    _ => config_step(ui, area, &mut new),
+                }
+            } + 16.0;
+            theme::rule(&painter, rect.left(), rect.right(), bottom, theme::BORDER);
+            let (line, right) = (bottom + 16.0, rect.right() - 24.0);
+            let free = !new.saving;
+            if let Some(id) = &new.created {
+                let provider = self.config.provider(id).cloned().unwrap_or_default();
+                let signed_in = is_signed_in(&provider, &Value::Null);
+                let (words, look) = if signed_in { ("Done", Look::Main) } else { ("Skip for now", Look::Outline) };
+                close |= wide_button(ui, right, line, words, "finish", look, true).0;
+            } else {
+                let codex = AGENTS[new.agent].0 == "codex";
+                let (words, name) = match new.step {
+                    0 if codex && new.saving => ("Adding...", "sign in to it"),
+                    0 if codex => ("Sign in to Codex", "sign in to it"),
+                    0 | 1 => ("Next", "next"),
+                    _ if new.saving => ("Adding...", "add it"),
+                    _ => ("Add instance", "add it"),
+                };
+                let (mut on, mut end) = wide_button(ui, right, line, words, name, Look::Main, free);
+                if new.step == 1 && !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter)) {
+                    on = true;
+                }
+                if new.step == 0 && codex {
+                    if on {
+                        create = Some(true);
+                    }
+                    let words = "Configure manually";
+                    (on, end) = wide_button(ui, end - 8.0, line, words, "configure it", Look::Outline, free);
+                }
+                let (words, look) = if new.step == 0 { ("Cancel", Look::Quiet) } else { ("Back", Look::Outline) };
+                let back = wide_button(ui, end - 8.0, line, words, "back", look, free).0;
+                match new.step {
+                    0 => close |= back,
+                    step if back => new.go(step - 1),
+                    _ => {}
+                }
+                match new.step {
+                    1 if on && problem.is_some() => {
+                        new.tried = true;
+                        // Enter took the keyboard from it.
+                        let field = field_id(ui, "account id");
+                        ui.memory_mut(|memory| memory.request_focus(field));
+                    }
+                    0 | 1 if on => new.go(new.step + 1),
+                    2 if on => create = Some(false),
+                    _ => {}
+                }
+            }
+            let height = line + 44.0 - rect.top();
+            if (height - rect.height()).abs() > 0.5 {
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("new account height"), height));
+                ui.ctx().request_repaint();
+            }
+        });
+        close |= shown.backdrop_response.clicked() && !busy;
+        if !close {
+            self.new_account = Some(new);
+            if let Some(sign_in) = create {
+                self.create_account(sign_in);
+            }
+        }
+    }
+
+    /// Which agent the account is for.
+    fn agent_step(&self, ui: &mut Ui, area: Rect, new: &mut NewAccount) -> f32 {
+        let painter = ui.painter().clone();
+        sm(TEXT).weight(500.0).at(&painter, pos2(area.left(), area.top() + 4.0), "Provider");
+        let wide = (area.width() - 12.0) / 2.0;
+        for (place, (driver, name)) in AGENTS.into_iter().enumerate() {
+            let at = pos2(area.left() + place as f32 * (wide + 12.0), area.top() + 32.0);
+            let tile = Rect::from_min_size(at, vec2(wide, 44.0));
+            let response = ui.interact(tile, ui.scope_id().with(("agent", driver)), Sense::click());
+            let on = new.agent == place;
+            let color = if on { tint(PRIMARY, 0.14) } else { tint(TEXT, if response.hovered() { 0.07 } else { 0.04 }) };
+            theme::fill(&painter, tile, 8.0, color);
+            theme::outline(&painter, tile, 8.0, if on { PRIMARY } else { theme::BORDER });
+            crate::keyboard::ring(&painter, &response, 8.0);
+            let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+            icon.brand_or_icon(&painter, tile.left_center() + vec2(20.0, 0.0), 16.0, color);
+            sm(TEXT).weight(500.0).at(&painter, tile.min + vec2(40.0, 12.0), name);
+            if on {
+                let mark = tile.right_center() - vec2(22.0, 0.0);
+                painter.circle_filled(mark, 10.0, PRIMARY);
+                icons::CHECK.draw(&painter, mark, 12.0, CANVAS);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !new.saving {
+                (new.agent, new.tried) = (place, false);
+            }
+        }
+        let bottom = area.top() + 76.0;
+        let (driver, name) = AGENTS[new.agent];
+        let mut others = self.config.providers.iter();
+        if !others.any(|it| it["driver"] == driver && it["auth"]["status"] == "authenticated") {
+            return bottom;
+        }
+        let note = Rect::from_min_size(pos2(area.left(), bottom + 8.0), vec2(area.width(), 46.0));
+        theme::fill(&painter, note, 10.0, tint(theme::INFO, 0.06));
+        theme::outline(&painter, note, 10.0, tint(theme::INFO, 0.32));
+        icons::INFO.at(&painter, note.min + vec2(14.0, 15.0), 16.0, theme::INFO_TEXT);
+        let words = format!("We do not recommend managing multiple {name} accounts in Slop Factory.");
+        sm(MUTED).within(&painter, note.min + vec2(38.0, 13.0), &words, note.width() - 50.0);
+        note.bottom()
+    }
+}
+
+/// Where the person is, and the way back. Gives another step that was clicked.
+fn steps(ui: &Ui, bar: Rect, now: usize, on: bool) -> Option<usize> {
+    let painter = ui.painter();
+    theme::fill(painter, bar, 10.0, tint(rgb(0x2a2a3c), 0.4));
+    let wide = (bar.width() - 12.0) / 3.0;
+    let mut chosen = None;
+    for (step, name) in STEPS.into_iter().enumerate() {
+        let place = Rect::from_min_size(bar.min + vec2(6.0 + step as f32 * wide, 5.0), vec2(wide, 34.0));
+        let response = ui.interact(place, ui.scope_id().with(("step", name)), Sense::click());
+        if step == now {
+            theme::fill(painter, place, 8.0, CANVAS);
+        }
+        let mark = place.left_center() + vec2(18.0, 0.0);
+        if step < now {
+            painter.circle_filled(mark, 11.0, PRIMARY);
+            icons::CHECK.draw(painter, mark, 13.0, TEXT);
+        } else {
+            let color = if step == now { PRIMARY } else { MUTED };
+            painter.circle_filled(mark, 11.0, tint(color, 0.18));
+            let words = xs(color).weight(600.0).lay(painter, &(step + 1).to_string(), 20.0);
+            painter.galley(mark - words.size() / 2.0, words, color);
+        }
+        let color = if step == now || response.hovered() { TEXT } else { MUTED };
+        sm(color).weight(500.0).at(painter, place.min + vec2(36.0, 7.0), name);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && on && step != now {
+            chosen = Some(step);
+        }
+    }
+    chosen
+}
+
+fn identity_step(ui: &mut Ui, area: Rect, new: &mut NewAccount, id: &str, problem: Option<&str>) -> f32 {
+    let (driver, _) = AGENTS[new.agent];
+    let fresh = std::mem::take(&mut new.fresh);
+    let draft = &mut new.drafts[new.agent];
+    let place = |middle: f32| Rect::from_min_size(pos2(area.right() - 224.0, middle - 14.0), vec2(224.0, 28.0));
+    let (middle, y) = row(ui, area, area.top(), "Label", "Shown in the provider list.", None);
+    let label = field_id(ui, "account label");
+    let edit = line_field(ui, place(middle), label, &mut draft.label, "e.g. Work", false);
+    if fresh {
+        edit.request_focus();
+    }
+    let problem = problem.filter(|_| new.tried);
+    let (middle, y) = row(ui, area, y, "Instance ID", "Letters, digits, '-', or '_'.", problem);
+    let mut typed = id.to_owned();
+    let edit = line_field(ui, place(middle), field_id(ui, "account id"), &mut typed, &format!("{driver}_work"), false);
+    if problem.is_some() {
+        theme::outline(ui.painter(), place(middle), 8.0, tint(theme::ERROR, 0.7));
+    }
+    if edit.changed() {
+        draft.id = Some(typed);
+    }
+    let (middle, y) = row(ui, area, y, "Accent color", "Optional marker shown in the picker.", None);
+    let button = pos2(area.right() - 28.0, middle - 14.0);
+    if let Some(color) = crate::accounts::color_button(ui, button, "new account", draft.color.as_deref()) {
+        draft.color = color;
+    }
+    y
+}
+
+fn config_step(ui: &mut Ui, area: Rect, new: &mut NewAccount) -> f32 {
+    let (driver, _) = AGENTS[new.agent];
+    new.fresh = false;
+    let draft = &mut new.drafts[new.agent];
+    let mut y = area.top();
+    for Field { name, title, about, usual } in fields_of(driver) {
+        let (middle, next) = row(ui, area, y, title, about, None);
+        let place = Rect::from_min_size(pos2(area.right() - 224.0, middle - 14.0), vec2(224.0, 28.0));
+        let text = draft.config.entry(name).or_default();
+        line_field(ui, place, field_id(ui, &format!("account {driver} {name}")), text, usual, false);
+        y = next;
+    }
+    y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+
+    #[test]
+    fn a_new_account_gets_an_id_that_is_free() {
+        let taken = ["codex".to_owned(), "codex_work".to_owned(), "claudeAgent".to_owned()];
+        assert_eq!(free_id("codex", "", &taken), "codex_2");
+        assert_eq!(free_id("codex", " Work! ", &taken), "codex_work_2");
+        assert_eq!(free_id("claudeAgent", "Zu Hause (neu)", &taken), "claudeAgent_zu_hause_neu");
+        assert_eq!(id_problem("codex", &taken).as_deref(), Some("An instance named 'codex' already exists."));
+        assert!(id_problem("2a", &taken).is_some() && id_problem("a b", &taken).is_some());
+        assert_eq!(id_problem("a-b_2", &taken), None);
+    }
+
+    #[test]
+    fn an_account_is_added_and_goes_on_to_its_sign_in() {
+        let (mut app, mut wire) = fake::window();
+        app.config.settings = json!({ "providerInstances": { "codex_2": { "driver": "codex" } } });
+        app.sheet = Some(Sheet::Settings);
+        app.open_new_account();
+        app.create_account(true);
+        app.create_account(true);
+        let (id, payload) = wire.asked("server.updateSettings");
+        let mutation = &payload["providerInstanceMutation"];
+        assert_eq!((&mutation["operation"], &mutation["instanceId"]), (&json!("create"), &json!("codex_3")));
+        let config = json!({ "setupMode": "existing", "shadowHomePath": "~/.codex-codex_3" });
+        assert_eq!(mutation["instance"]["config"], config);
+        app.finish(id, Err("No.".into()));
+        assert!(!app.new_account.as_ref().unwrap().saving);
+        app.create_account(true);
+        let (id, _) = wire.asked("server.updateSettings");
+        app.finish(id, Ok(json!({})));
+        assert_eq!(app.new_account.as_ref().unwrap().created.as_deref(), Some("codex_3"));
+        assert_eq!(app.pages.account.as_deref(), Some("codex_3"));
+    }
+
+    #[test]
+    fn each_new_account_has_its_own_sign_in() {
+        let mut new = NewAccount::new();
+        new.drafts[0].config.insert("homePath", "~/.codex-work".into());
+        assert_eq!(new.instance("a")["config"], json!({ "setupMode": "existing", "homePath": "~/.codex-work" }));
+        new.agent = 1;
+        assert_eq!(new.instance("claude_2")["config"], json!({ "homePath": "~/.claude-claude_2" }));
+        new.drafts[1].config.insert("homePath", " ~/.mine ".into());
+        assert_eq!(new.instance("claude_2")["config"], json!({ "homePath": "~/.mine" }));
+    }
+}

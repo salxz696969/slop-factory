@@ -1,0 +1,171 @@
+//! What can be done with the open thread, behind its title, and with a project, behind its tab.
+
+use crate::actions::Question;
+use crate::app::App;
+use crate::bar::menu_label;
+use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, pos2, vec2};
+use serde_json::json;
+
+/// The frame of a menu in the web app.
+pub fn frame() -> egui::Frame {
+    let line = egui::Stroke::new(1.0, tint(TEXT, 0.1));
+    egui::Frame::NONE.fill(theme::rgb(0x0b0809)).stroke(line).corner_radius(8).inner_margin(4)
+}
+
+/// A line of a menu with an icon and perhaps the keys that do the same.
+fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
+    let line = line_of(ui, icon, text, keys, danger);
+    crate::keyboard::line(ui, line).clicked()
+}
+
+fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let response = crate::keyboard::light(ui, response);
+    crate::keyboard::named(ui, &response, text);
+    if response.hovered() {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    let (mark, color) = if danger { (ERROR_TEXT, ERROR_TEXT) } else { (tint(MUTED, 0.8), TEXT) };
+    icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
+    let keys = xs(MUTED).lay(ui.painter(), keys, 120.0);
+    sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
+    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A line of a menu to choose from, with something small at its end.
+pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let response = crate::keyboard::light(ui, response);
+    crate::keyboard::named(ui, &response, text);
+    if response.hovered() || chosen {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    let detail = xs(MUTED).lay(ui.painter(), detail, 120.0);
+    sm(TEXT).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
+    ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A line that opens another menu beside this one.
+pub fn more(ui: &mut Ui, text: &str, inside: impl FnOnce(&mut Ui)) {
+    let line = option(ui, text, "", false);
+    icons::CHEVRON_RIGHT.at(ui.painter(), line.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+    egui::containers::menu::SubMenu::new().show(ui, &line, inside);
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, theme::BORDER);
+}
+
+impl App {
+    /// The title of the open thread in the heading, with its menu.
+    pub fn thread_title(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
+        let Some(thread) = self.open_thread().cloned() else {
+            sm(TEXT).weight(500.0).within(ui.painter(), at, "New thread", width);
+            return;
+        };
+        let words = sm(TEXT).weight(500.0).lay(ui.painter(), &thread.title, width);
+        let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
+        let response = ui.interact(place, ui.scope_id().with("title"), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        if response.hovered() || open {
+            let end = pos2(place.right() - 4.0, at.y + 3.0);
+            theme::fill(ui.painter(), place.with_max_x(end.x + 20.0), 6.0, theme::HOVER);
+            icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, MUTED);
+        }
+        ui.painter().galley(at, words, TEXT);
+        egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+
+    fn title_menu(&mut self, ui: &mut Ui) {
+        let Some(thread) = self.open_thread().cloned() else { return };
+        ui.set_width(240.7);
+        if line(ui, icons::TEXT_SEARCH, "Find in thread", "", false) {
+            self.open_find();
+        }
+        if let Some(branch) = self.branch_of(&thread)
+            && line(ui, icons::MESSAGE_SQUARE_PLUS, &format!("New thread on {branch}"), "", false)
+        {
+            self.draft_beside(&thread);
+        }
+        let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
+        if line(ui, icons::PIN, pin, &self.shortcuts.label("thread.pin"), false) {
+            self.toggle_pin();
+        }
+        let settled = thread.settled_at.is_some();
+        let settle = if settled { "Take out of Archive" } else { "Move to Archive" };
+        if line(ui, icons::ARCHIVE, settle, &self.shortcuts.label("thread.settle"), false) {
+            self.settle_open();
+        }
+        divider(ui);
+        if line(ui, icons::PENCIL, "Rename thread", "", false) {
+            self.stored.sidebar_hidden = false;
+            self.rename_open();
+        }
+        if line(ui, icons::REFRESH_CW, "Regenerate title", "", false) {
+            let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });
+            self.command("The title was not made again", command);
+        }
+        if thread.can_be_unread() && line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
+            let command = json!({ "type": "thread.mark-unread", "threadId": thread.id });
+            self.command("The thread was not marked as unread", command);
+        }
+        divider(ui);
+        if line(ui, icons::MESSAGE_SQUARE, "Copy link", "", false) {
+            ui.copy_text(self.thread_link(&thread.id));
+        }
+        let more = line_of(ui, icons::COPY, "Copy other", "", false);
+        icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
+        self.copy_menu(ui, &more, &thread);
+        divider(ui);
+        if line(ui, icons::TRASH_2, "Delete", "", true) {
+            self.question = Some(Question::DeleteThread { id: thread.id.clone(), title: thread.title });
+        }
+    }
+
+    /// The menu of a project tab: its color, another window, removing and closing it.
+    pub fn tab_menu(&mut self, ui: &mut Ui, project: &str) {
+        ui.set_width(246.0);
+        let Some(known) = self.shell.project(project).cloned() else { return };
+        menu_label(ui, "Colour");
+        let (colors, _) = ui.allocate_exact_size(vec2(246.0, 88.0), Sense::hover());
+        let now = self.project_color(&known);
+        for (place, (name, light, color)) in theme::PROJECT_COLORS.into_iter().enumerate() {
+            let middle = vec2(21.0 + (place % 7) as f32 * 34.0, 14.0 + (place / 7) as f32 * 28.0);
+            let hit = Rect::from_center_size(colors.min + middle, vec2(34.0, 28.0));
+            let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
+            let response = crate::keyboard::line(ui, response);
+            if response.hovered() {
+                theme::fill(ui.painter(), hit, 4.0, tint(TEXT, 0.09));
+            }
+            ui.painter().circle_filled(hit.center(), 9.0, color);
+            if light == now {
+                icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+                self.color_project(project, name);
+            }
+        }
+        if line(ui, icons::IMAGE, "Choose an icon…", "", false) {
+            self.open_icon_picker(project);
+        }
+        divider(ui);
+        if line(ui, icons::APP_WINDOW, "Open in a new window", "", false) {
+            self.open_window(Some(project.to_owned()));
+        }
+        if line(ui, icons::TRASH_2, "Remove project", "", true) {
+            self.question = Some(Question::RemoveProject { id: project.to_owned(), title: known.title });
+        }
+        divider(ui);
+        if line(ui, icons::X, "Close tab", "", false) {
+            self.close_tab(project);
+        }
+        if self.stored.tabs.len() > 1 && line(ui, icons::FOLDER, "Close other tabs", "", false) {
+            self.close_other_tabs(project);
+        }
+    }
+}

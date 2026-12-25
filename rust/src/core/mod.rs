@@ -1,0 +1,212 @@
+//! Threads that do something: commands from the app, runs, and the agents that carry them out.
+//!
+//! A command only decides and stores (`commands.rs`). What it leads to outside the database, such
+//! as starting an agent, happens afterwards, for one thread in one order (`runs.rs`). What an
+//! agent reports comes back through the same writer (`events.rs`).
+
+pub mod accounts;
+mod branch_names;
+mod claude;
+mod claude_end;
+mod clones;
+mod codex;
+mod commands;
+pub mod events;
+mod feedback;
+mod find;
+mod fork;
+mod handoff;
+mod idle;
+mod ids;
+mod launch;
+mod limited;
+mod limits;
+mod models;
+mod moves;
+mod program;
+mod projects;
+mod prompt;
+mod providers;
+mod questions;
+mod recovery;
+mod rewind;
+mod runs;
+mod settle;
+mod shadow_home;
+mod signin;
+mod streaming;
+mod titles;
+mod turn;
+
+use crate::App;
+use crate::config::ConfigParts;
+use crate::db::Failure;
+use crate::registry::Registry;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub use idle::close_idle_agents;
+pub use limited::{follow_limited_threads, for_new_thread};
+pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
+pub use recovery::{recover, stop};
+pub use settle::settle_quiet_threads;
+pub use titles::small_text;
+pub use turn::{merge as merge_fields, merge_deep};
+
+/// The agent of a thread.
+#[derive(Clone)]
+enum Agent {
+    Claude(Arc<claude::Session>),
+    Codex(Arc<codex::Conversation>),
+}
+
+impl Agent {
+    /// Hands over a message while a turn runs. `false` when there is no turn any more.
+    async fn steer(&self, app: &App, message: &Value) -> Result<bool, Failure> {
+        match self {
+            Agent::Claude(session) => session.steer(app, message).await,
+            Agent::Codex(conversation) => conversation.steer(app, message).await,
+        }
+    }
+
+    /// `false` when the agent did not confirm that it stopped.
+    async fn stop(&self, app: &App) -> bool {
+        match self {
+            Agent::Claude(session) => {
+                session.stop(app).await;
+                true
+            }
+            Agent::Codex(conversation) => conversation.stop().await,
+        }
+    }
+
+    /// Answers something the agent asked. `false` when it no longer waits for it.
+    async fn answer(&self, request: &str, answer: &Value) -> bool {
+        match self {
+            Agent::Claude(session) => session.answer(request, answer).await,
+            Agent::Codex(conversation) => conversation.answer(request, answer).await,
+        }
+    }
+
+    async fn rename(&self, title: &str) {
+        match self {
+            Agent::Claude(session) => session.rename(title),
+            Agent::Codex(conversation) => conversation.rename(title).await,
+        }
+    }
+
+    fn account(&self) -> &str {
+        match self {
+            Agent::Claude(session) => session.account(),
+            Agent::Codex(conversation) => conversation.account(),
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Agent::Claude(session) => session.close().await,
+            Agent::Codex(conversation) => conversation.close().await,
+        }
+    }
+}
+
+/// The agent of a thread. Whoever starts, steers, stops or ends it holds this, so for one thread
+/// these never overlap.
+type Slot = Arc<tokio::sync::Mutex<Option<Agent>>>;
+
+#[derive(Default)]
+pub struct Core {
+    slots: Mutex<HashMap<String, Slot>>,
+    codex: codex::Programs,
+    providers: providers::Providers,
+    stopping: AtomicBool,
+}
+
+impl Core {
+    fn slot(&self, thread: &str) -> Slot {
+        let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+        slots.entry(thread.to_owned()).or_default().clone()
+    }
+
+    fn forget(&self, thread: &str) {
+        let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+        slots.remove(thread);
+    }
+
+    /// Ends every agent, for when the server stops.
+    pub async fn close(&self) {
+        let slots: Vec<Slot> = {
+            let mut slots = self.slots.lock().unwrap_or_else(|held| held.into_inner());
+            slots.drain().map(|(_, slot)| slot).collect()
+        };
+        let closing = slots.into_iter().map(|slot| async move {
+            if let Some(agent) = slot.lock().await.take() {
+                agent.close().await;
+            }
+        });
+        futures_util::future::join_all(closing).await;
+        self.codex.close().await;
+    }
+}
+
+/// Stops and ends all agents of some accounts, whose sign-in changes.
+async fn leave(app: &App, accounts: &[String]) {
+    let core = app.shared::<Core>();
+    let slots: Vec<(String, Slot)> = {
+        let slots = core.slots.lock().unwrap_or_else(|held| held.into_inner());
+        let all = slots.iter();
+        all.map(|(thread, slot)| (thread.clone(), slot.clone()))
+            .collect()
+    };
+    for (thread, slot) in slots {
+        let agent = slot.lock().await;
+        let is_one = |agent: &Agent| accounts.iter().any(|id| id == agent.account());
+        if agent.as_ref().is_some_and(is_one) {
+            drop(agent);
+            commands::leave(app, &thread).await;
+        }
+    }
+    core.codex.forget(accounts).await;
+}
+
+pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
+    registry.share(Arc::new(Core::default()));
+    commands::register(registry);
+    launch::register(registry);
+    moves::register(registry);
+    projects::register(registry);
+    clones::register(registry, config);
+    providers::register(registry, config);
+    signin::register(registry);
+    feedback::register(registry);
+    questions::register(registry);
+    find::register(registry);
+}
+
+/// What an agent may do without asking. Any other word must never start one.
+fn is_access_mode(mode: &str) -> bool {
+    matches!(
+        mode,
+        "approval-required" | "auto-accept-edits" | "auto" | "full-access"
+    )
+}
+
+fn is_interaction_mode(mode: &str) -> bool {
+    matches!(mode, "default" | "plan")
+}
+
+const UNKNOWN_MODE: &str = "This thread has an unknown access mode. Choose another one.";
+
+/// Stores events of a thread that no command asked for.
+async fn store(app: &App, thread: &str, events: Vec<events::Event>) -> Result<(), Failure> {
+    // Once the server stops, the records say that the turn was cut off, and that has to stay.
+    if events.is_empty() || app.shared::<Core>().stopping.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let thread = thread.to_owned();
+    app.db
+        .write(move |tx| events::append(tx, &thread, None, events).map(|_| ()))
+        .await
+}
