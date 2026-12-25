@@ -214,7 +214,8 @@ What keeps it that way:
 - **A chunk is confirmed after it was used** (`Client::heard`), so the server waits for a slow window. egui does not draw a
   minimized window: `Windows::logic` listens for it.
 - **Only the window with news is drawn** (`App::draws_in`, and `windows::waker` for work on other threads). A plain
-  `ctx.request_repaint()` from another thread wakes only the first window.
+  `ctx.request_repaint()` from another thread wakes only the first window. Web pages have one waker for all windows, so
+  `Windows::logic` passes it on to those with pages.
 - Pictures of messages are kept only near the screen once there are more than twelve, and only the file in front is laid out.
 - The end of the program waits at most a second for the log, and a plain request ends after a minute without an answer.
 
