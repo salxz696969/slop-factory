@@ -36,7 +36,8 @@ pub enum Then {
     /// Tells the agent that the thread has another name.
     Renamed(String),
     CloseTerminals,
-    /// Ends every terminal of the thread, busy or not, and forgets what they printed.
+    /// Ends every terminal of the thread, busy or not, and forgets what they printed. Also closes
+    /// the tabs of its browser.
     DeleteTerminals,
     /// Goes back to an earlier point, as the command with this id asked.
     Rewind(String),
@@ -367,6 +368,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
             }
             Then::Rewind(request) => rewind::carry_out(app, thread, &request),
             Then::DeleteTerminals => {
+                crate::previews::close_thread(app, thread);
                 let terminals = app.shared::<crate::terminal::Terminals>();
                 let thread = thread.to_owned();
                 tokio::task::spawn_blocking(move || terminals.close_for_good(&thread));
