@@ -70,6 +70,8 @@ struct Block {
     heading: bool,
     height: f32,
     parts: Vec<Part>,
+    /// When it came while the reply was already on the screen. It fades in then.
+    born: Option<f64>,
 }
 
 /// A text that is laid out for one width.
@@ -85,6 +87,8 @@ pub struct Document {
     pub runs: bool,
     /// How large the pictures are that are here, by their address. The others are shown as links.
     sizes: HashMap<String, Vec2>,
+    /// The time, while a reply grows on the screen.
+    pub grows: Option<f64>,
 }
 
 impl Document {
@@ -133,18 +137,22 @@ impl Document {
         if self.width != width {
             old.clear();
         }
+        let grown = self.grows.filter(|_| !old.is_empty());
+        let born: Vec<_> = old.iter().map(|block| block.born).collect();
         self.width = width;
         self.height = 0.0;
         for (place, source) in blocks(text).into_iter().enumerate() {
             let kept = old.get_mut(place).filter(|block| block.source == source);
-            let block = match kept {
+            let mut block = match kept {
                 Some(block) => {
-                    let empty = Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new() };
+                    let empty =
+                        Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new(), born: None };
                     std::mem::replace(block, empty)
                 }
                 None => safe::tried(|| Builder::new(painter, width, self.keep_tags, &self.sizes).block(source))
                     .unwrap_or_else(|| Builder::new(painter, width, self.keep_tags, &self.sizes).plain(source)),
             };
+            block.born = born.get(place).copied().unwrap_or(grown);
             if place > 0 {
                 self.height += if block.heading { 20.0 } else { GAP };
             }
@@ -170,12 +178,17 @@ impl Document {
             if place > 0 {
                 top += if block.heading { 20.0 } else { GAP };
             }
+            let before = ui.opacity();
+            if let Some(born) = block.born {
+                ui.multiply_opacity(crate::motion::since(ui.ctx(), born, crate::motion::BLOCK));
+            }
             for (number, part) in block.parts.iter().enumerate() {
                 if matches!(part, Part::Run { .. }) && !self.runs {
                     continue;
                 }
                 show_part(ui, part, pos2(at.x, top), id.with((place, number)));
             }
+            ui.set_opacity(before);
             top += block.height;
         }
     }
@@ -495,7 +508,7 @@ impl<'a> Builder<'a> {
         let mut words = Words::new(body(TEXT), self.width);
         words.push(source.trim_end(), Inline::default());
         self.place(words, 0.0);
-        Block { source: source.to_owned(), heading: false, height: self.top, parts: self.parts }
+        Block { source: source.to_owned(), heading: false, height: self.top, parts: self.parts, born: None }
     }
 
     fn block(mut self, source: &str) -> Block {
@@ -505,7 +518,7 @@ impl<'a> Builder<'a> {
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
         self.flow(&mut events, 0.0, true);
-        Block { source: source.to_owned(), heading, height: self.top, parts: self.parts }
+        Block { source: source.to_owned(), heading, height: self.top, parts: self.parts, born: None }
     }
 
     fn place(&mut self, words: Words, left: f32) {

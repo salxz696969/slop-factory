@@ -64,6 +64,8 @@ mod shortcuts;
 mod side;
 mod sidebar;
 mod signin;
+#[cfg(test)]
+mod specimen;
 mod spend;
 mod status;
 mod stored;

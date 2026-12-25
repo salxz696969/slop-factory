@@ -929,6 +929,7 @@ impl App {
             assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
             document.keep_tags = entry.kind == "user_message";
+            document.grows = entry.streaming.then(|| ui.input(|input| input.time));
             document.update(ui.painter(), text, width);
             (*version, *wide) = (entry.version, width);
         }

@@ -319,8 +319,10 @@ impl App {
                 let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
                 let near = crate::motion::lit(ui, &response, on && response.hovered());
                 let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
-                painter.circle_filled(round.center(), 18.0, tint(fill, if on { 1.0 } else { 0.5 }));
-                icons::ARROW_UP.draw(&painter, round.center(), 20.0, tint(TEXT, if on { 1.0 } else { 0.5 }));
+                let goal = if on { 1.0 } else { 0.5 };
+                let shown = crate::motion::toward(ui.ctx(), response.id.with("on"), goal, crate::motion::COLORS);
+                painter.circle_filled(round.center(), 18.0, tint(fill, shown));
+                icons::ARROW_UP.draw(&painter, round.center(), 20.0, tint(TEXT, shown));
                 if on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.send(false);
                     return taken;

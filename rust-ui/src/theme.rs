@@ -147,8 +147,9 @@ pub fn install(ctx: &egui::Context) {
         visuals.selection.bg_fill = tint(PRIMARY, 0.45);
         visuals.selection.stroke = Stroke::new(1.0, TEXT);
         visuals.text_cursor.stroke = Stroke::new(1.0, TEXT);
-        // Close to how the browser draws light letters on dark.
-        visuals.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.8);
+        // The closest to how Chrome draws light letters on the owner's Windows, see `specimen.rs`.
+        visuals.text_options.color_transfer_function =
+            egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq;
         style.spacing.item_spacing = Vec2::ZERO;
         style.interaction.selectable_labels = true;
         style.spacing.scroll = egui::style::ScrollStyle::thin();
