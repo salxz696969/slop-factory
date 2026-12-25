@@ -318,12 +318,13 @@ impl App {
         }
         theme::outline(&painter, panel, 12.0, tint(color, line));
         crate::keyboard::ring(&painter, &response, 12.0);
-        icon.at(&painter, panel.min + vec2(15.0, 13.0), 14.0, color);
+        icon.draw(&painter, Icon::settled(&painter, panel.min + vec2(22.0, 20.0), 14.0), 14.0, color);
         let weight = if selected { 600.0 } else { 500.0 };
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 10.0), group.name());
         let count = part.threads.len().to_string();
         xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 12.0), &count);
-        motion::chevron(&painter, panel.min + vec2(218.0, 20.0), 14.0, MUTED, part.open);
+        let arrow = Icon::settled(&painter, panel.min + vec2(218.0, 20.0), 14.0);
+        motion::chevron(&painter, arrow, 14.0, MUTED, part.open);
         let (enabled, open_now) = (ui.is_enabled(), !part.closed);
         response.widget_info(|| {
             let state = if open_now { "open" } else { "closed" };

@@ -1,5 +1,6 @@
 //! Colors, fonts and icons, the same as in `apps/web/src/slopDarkTheme.ts` and `index.css`.
 
+use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
     Stroke, Vec2,
@@ -473,6 +474,16 @@ impl Icon {
     /// With the corner of its box at `at`, as the web app places it.
     pub fn at(self, painter: &Painter, at: Pos2, size: f32, color: Color32) {
         self.draw(painter, at + Vec2::splat(size / 2.0), size, color);
+    }
+
+    /// Where the middle of an icon must be given, so that its picture is in the middle of `center`. The line of the font is
+    /// rounded to pixels, which puts the picture up to two of them too high, most of all at 150 percent.
+    pub fn settled(painter: &Painter, center: Pos2, size: f32) -> Pos2 {
+        // This one is as high above the middle of its box as below it, and all of them stand on the same line.
+        let even = icons::CHEVRON_RIGHT.0.to_string();
+        let galley = painter.layout_no_wrap(even, FontId::new(size, FontFamily::Name("icons".into())), TEXT);
+        let top = (center.y - galley.mesh_bounds.center().y).round_to_pixels(painter.pixels_per_point());
+        egui::pos2(center.x, top + galley.size().y / 2.0)
     }
 }
 

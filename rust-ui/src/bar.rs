@@ -7,6 +7,9 @@ use crate::strip::Strip;
 use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
+/// The room beside the lights of the bottom bar. Above and below them it is the same, as `FOOTER` is higher than they are.
+const BESIDE: f32 = 5.5;
+
 /// The tab for work that belongs to no project.
 pub const HOME: &str = "Home";
 
@@ -375,6 +378,7 @@ impl App {
         self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
     }
 
+    /// The light of each button has as much room beside it as above and below.
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = &ui.painter().clone();
         theme::fill(painter, area, 0.0, theme::SURFACE);
@@ -386,9 +390,10 @@ impl App {
             let share = (used / self.host.total) as f32;
             let full = (share * 100.0).round() >= 90.0;
             let (bar, number) = if full { (theme::ERROR, theme::ERROR_TEXT) } else { (theme::SUCCESS, TEXT) };
-            let mut x = area.left() + 16.0;
+            let mut x = area.left() + BESIDE + 8.0;
             let behind = painter.add(egui::Shape::Noop);
-            icons::MEMORY_STICK.at(painter, pos2(x, line), 16.0, if full { theme::ERROR_TEXT } else { MUTED });
+            let middle = Icon::settled(painter, pos2(x + 8.0, line + 8.0), 16.0);
+            icons::MEMORY_STICK.draw(painter, middle, 16.0, if full { theme::ERROR_TEXT } else { MUTED });
             x += 20.0;
             x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), "RAM") + 6.0;
             let track = Rect::from_min_size(pos2(x, line + 5.0), vec2(74.0, 6.0));
@@ -404,7 +409,7 @@ impl App {
                 x += xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0)) + 14.0;
             }
             end = x - 6.0;
-            let button = Rect::from_min_max(pos2(area.left() + 8.0, line - 5.0), pos2(end, line + 21.0));
+            let button = Rect::from_min_max(pos2(area.left() + BESIDE, line - 5.0), pos2(end, line + 21.0));
             let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
             let enabled = ui.is_enabled();
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));
@@ -415,7 +420,7 @@ impl App {
                 painter.set(behind, color);
             }
         }
-        self.plan_button(ui, area.right() - 16.0, line, end + 16.0);
+        self.plan_button(ui, area.right() - BESIDE - 8.0, line, end + 16.0);
     }
 }
 
