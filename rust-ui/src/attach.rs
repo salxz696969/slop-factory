@@ -125,6 +125,10 @@ impl Default for Attachments {
 }
 
 impl Attachments {
+    pub fn any(&self, draft: &str) -> bool {
+        self.all.get(draft).is_some_and(|files| !files.is_empty())
+    }
+
     pub fn take(&mut self, draft: &str) -> Vec<Attached> {
         self.all.remove(draft).unwrap_or_default()
     }
@@ -254,7 +258,7 @@ fn copied_files(_: &Ui, _: &mut f64, _: bool) -> Vec<PathBuf> {
 
 impl App {
     pub fn has_files(&self) -> bool {
-        self.attachments.all.get(&self.draft_key()).is_some_and(|files| !files.is_empty())
+        self.attachments.any(&self.draft_key())
     }
 
     pub fn choose_files(&mut self) {

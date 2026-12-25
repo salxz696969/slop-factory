@@ -31,6 +31,9 @@ pub struct Answers {
     pub picked: BTreeMap<String, BTreeSet<String>>,
     /// The question on the screen.
     pub question: usize,
+    /// The question that is only one line, so that the text above can be read.
+    #[serde(skip)]
+    pub small: Option<usize>,
     /// They are on their way.
     #[serde(skip)]
     pub sent: bool,
@@ -57,6 +60,7 @@ pub struct Unsent {
     pub records: Vec<(String, Value)>,
     /// What was chosen for a new thread.
     pub model: Option<ModelSelection>,
+    pub mode: Option<String>,
     pub worktree: Option<String>,
 }
 
@@ -238,7 +242,7 @@ impl App {
             // The person goes on where they are.
             self.composer.last = self.stored.draft(key).to_owned();
         }
-        self.composer.put_choices(key, unsent.model, unsent.worktree);
+        self.composer.put_choices(key, unsent.model, unsent.mode, unsent.worktree);
         self.send_files_again(key, unsent.files);
     }
 

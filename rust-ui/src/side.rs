@@ -95,13 +95,14 @@ impl App {
         let mut side = self.sides.remove(id).unwrap_or_else(|| {
             let mut side = App::with(&self.ctx, self.stored.for_another(None), self.address.clone());
             side.is_side = true;
-            side.draws_in(ui.ctx().viewport_id());
             side.open = Some(id.to_owned());
             // What was not sent there is kept here while it is not on the screen.
             side.stored.copy_unsent(&self.stored, id);
             side.take_files_over(id, self.attachments.take(id));
             Box::new(side)
         });
+        // Its window can become another one, when the first window closes.
+        side.draws_in(ui.ctx().viewport_id());
         let painter = ui.painter().clone();
         let head = area.with_max_y(area.top() + 36.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
