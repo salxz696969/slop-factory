@@ -9,7 +9,7 @@ use crate::motion;
 use crate::pages::Sheet;
 use crate::rows::Place;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 /// Recently done starts this short, so that the groups below stay in view.
@@ -312,9 +312,8 @@ impl App {
         let head = if bare { panel } else { panel.with_max_y(panel.top() + HEAD) };
         let response = ui.interact(head, ui.scope_id().with(("group", &key)), Sense::click());
         if response.hovered() {
-            let below = if bare { 12 } else { 0 };
-            let corners = CornerRadius { nw: 12, ne: 12, sw: below, se: below };
-            painter.rect_filled(head, corners, tint(color, 0.18));
+            // The panel stays around it, as around its rows.
+            theme::fill(&painter, head.shrink(4.0), 8.0, tint(color, 0.18));
         }
         theme::outline(&painter, panel, 12.0, tint(color, line));
         crate::keyboard::ring(&painter, &response, 12.0);
