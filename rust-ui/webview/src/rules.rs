@@ -67,6 +67,18 @@ pub fn may_open(address: &str, closed: &[Closed]) -> bool {
     is_web && !is_closed(address, closed)
 }
 
+/// Whether the address belongs to another program, such as one for mail. What Windows does by itself with
+/// `ms-settings:`, `search-ms:` and others like them is not for a page, and neither is anything with files.
+pub fn is_for_program(address: &str) -> bool {
+    let own = ["http", "https", "ws", "wss", "ftp", "blob", "data", "about", "file", "filesystem", "javascript"];
+    let browser = ["edge", "chrome", "chrome-extension", "extension", "devtools", "view-source", "res", "shell"];
+    Url::parse(address).is_ok_and(|url| {
+        let scheme = url.scheme();
+        let windows = scheme.starts_with("ms-") || scheme.starts_with("microsoft") || scheme.starts_with("search");
+        !windows && !own.contains(&scheme) && !browser.contains(&scheme)
+    })
+}
+
 /// Names of profiles are names of folders, with few signs allowed. Two different ones never become one.
 pub fn profile_name(profile: &str) -> String {
     let mut name = String::from("p-");
@@ -115,6 +127,27 @@ mod tests {
             "",
         ] {
             assert!(!may_open(address, &[]), "{address}");
+        }
+    }
+
+    #[test]
+    fn only_harmless_links_go_to_other_programs() {
+        for address in ["mailto:a@example.com", "tel:123", "vscode://file/x", "slack://open"] {
+            assert!(is_for_program(address) && !may_open(address, &[]), "{address}");
+        }
+        for address in [
+            "https://example.com/",
+            "file:///C:/x.exe",
+            "javascript:alert(1)",
+            "ms-settings:network",
+            "ms-msdt:/id",
+            "search-ms:query=x",
+            "microsoft-edge:https://example.com",
+            "edge://settings",
+            "shell:startup",
+            "",
+        ] {
+            assert!(!is_for_program(address), "{address}");
         }
     }
 

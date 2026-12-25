@@ -830,6 +830,13 @@ fn flag(get: impl FnOnce(*mut BOOL) -> Result<()>) -> bool {
     get(&mut flag).is_ok() && flag.as_bool()
 }
 
+/// A link that a person clicked and that another program opens. The page itself stays where it is.
+fn goes_to_program(arguments: &ICoreWebView2NavigationStartingEventArgs, url: &str) -> bool {
+    // SAFETY: only called in the event that the arguments are from.
+    let clicked = flag(|out| unsafe { arguments.IsUserInitiated(out) });
+    clicked && rules::is_for_program(url)
+}
+
 /// The name Chromium has for the reason, which the app shows.
 fn reason(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match status {
@@ -892,7 +899,7 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
             let Some(arguments) = arguments else { return Ok(()) };
             let url = text(|out| arguments.Uri(out));
             if !may_open(&url) {
-                return arguments.SetCancel(true);
+                return arguments.SetCancel(!goes_to_program(&arguments, &url));
             }
             let mut navigation = 0;
             arguments.NavigationId(&mut navigation)?;
@@ -905,7 +912,8 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         // A page cannot send its frames to local files or other programs either.
         let frame = NavigationStartingEventHandler::create(Box::new(move |_, arguments| {
             let Some(arguments) = arguments else { return Ok(()) };
-            if may_open(&text(|out| arguments.Uri(out))) { Ok(()) } else { arguments.SetCancel(true) }
+            let url = text(|out| arguments.Uri(out));
+            arguments.SetCancel(!may_open(&url) && !goes_to_program(&arguments, &url))
         }));
         webview.add_FrameNavigationStarting(&frame, &mut token)?;
 
@@ -995,12 +1003,15 @@ unsafe fn follow(id: PageId, live: &Live) -> Result<()> {
         }));
         webview.add_PermissionRequested(&permission, &mut token)?;
 
-        // Links such as `ms-settings:` or `mailto:` start other programs. After a click WebView2 asks the
-        // person, and a page that tries it by itself gets nothing.
-        if let Ok(webview) = webview.cast::<ICoreWebView2_18>() {
+        // Links such as `mailto:` start other programs. After a click WebView2 asks the person, and a page that
+        // tries it by itself gets nothing.
+        {
+            // Every WebView2 since 2023 has this. Without it a page could start programs, so there is no page.
+            let webview = webview.cast::<ICoreWebView2_18>()?;
             let program = LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
-                arguments.SetCancel(!flag(|out| arguments.IsUserInitiated(out)))
+                let allowed = rules::is_for_program(&text(|out| arguments.Uri(out)));
+                arguments.SetCancel(!(allowed && flag(|out| arguments.IsUserInitiated(out))))
             }));
             webview.add_LaunchingExternalUriScheme(&program, &mut token)?;
         }

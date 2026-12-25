@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Windows program of a commit and puts it on the branch cloud/rust-full-browser-build:
-#   pack-browser.sh <work folder> [commit]
+#   pack-browser.sh <work folder> [commit] [--build-only]
 # It builds in a checkout of its own, so that what is changed meanwhile does not get in. Not on the laptop.
 set -eu
 work=$(realpath -m "$1"); repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -11,6 +11,7 @@ mkdir -p "$work"
 [ -e "$work/source" ] || git -C "$repo" worktree add -q --detach "$work/source" "$commit"
 git -C "$work/source" checkout -q --detach "$commit"
 (cd "$work/source/rust-ui" && CARGO_TARGET_DIR="$work/target" cargo build --release --locked --target "$target")
+[ "${3:-}" != "--build-only" ] || exit 0
 program="$work/target/$target/release/slop-factory.exe"
 # WebView2 must not be needed to start: its loader is inside the program and is no import of it.
 if x86_64-w64-mingw32-objdump -p "$program" | grep -qi "DLL Name: WebView2Loader"; then
