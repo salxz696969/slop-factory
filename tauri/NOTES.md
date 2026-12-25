@@ -18,7 +18,8 @@ Seen on the owner's laptop, a real Windows 11 with WebView2 and text at 120 %, w
 | Menu over a page, holes   | On top at once and right, but without round corners and without the shadow at its edge |
 
 **Not yet seen there:** everything after `254fa251`. That is round holes, dialogs with holes, the app's own bar
-for finding, popups that talk to their page, all shortcuts of the app over a page, and the newer server.
+for finding, popups that talk to their page, all shortcuts of the app over a page, the newer server, and what
+came of the review (`REVIEW.md`): downloads, emptying a profile, previews of a device, threads in a window.
 The parts of it in `src/pages.rs` compile for Windows and nothing more: WebView2 cannot be downloaded in the
 sandbox. Popups and finding use parts of WebView2 that were not used before, so look at them first.
 
@@ -30,14 +31,16 @@ The Windows build is on `cloud/tauri-build`. `START.txt` in it says how to start
 | ----------------------------------------- | ------------------------------------------------------------------ |
 | `src/options.rs`                          | The command line, and the refusal of `.t3`                         |
 | `src/server.rs`                           | Starts `slop-factory-server` beside it, and stops it               |
-| `src/main.rs`                             | Windows, signing in, the four commands and who may call them       |
+| `src/main.rs`                             | Windows, signing in, the commands and who may call them            |
 | `src/pages.rs`                            | The web pages, with WebView2 itself. `pages_elsewhere.rs` on Linux |
 | `src/rules.rs`                            | What a page may open, and which keys go to the app                 |
+| `src/downloads.rs`                        | Where files of pages grow, and how they get to the downloads       |
 | `src/wire.rs`                             | The messages between the app and the shell                         |
 | `apps/web/src/browser/tauriPages.ts`      | The other side: looks like the bridge of Electron to the app       |
 | `apps/web/src/browser/TauriPage.tsx`      | The element that a page covers                                     |
 | `apps/web/src/browser/pagePlacer.ts`      | Place, picture and holes. `pageCovers.ts` finds menus and dialogs  |
 | `apps/web/src/browser/tauriFocus.ts`      | Who has the keyboard. `tauriKeys.ts` says which keys go to the app |
+| `apps/web/src/tauriWindow.ts`             | Threads in a window of their own, which the shell makes            |
 | `shell.mjs`, `check.mjs`                  | A stand-in for the window, and the checks that use it              |
 | `rust/src/previews.rs`, `rust/src/web.rs` | New in the server: tabs of the browser, and serving the web app    |
 
@@ -80,6 +83,18 @@ A window that a page opens with a size or without an address is one it goes on t
 another site does. It keeps that connection (`SetNewWindow`): its page is made at once, and the tab that the app
 makes for it takes that page. When it closes itself, the tab goes. All other links get a tab of their own.
 
+## Profiles, files and threads in a window
+
+- WebView2 gets a profile as `p-<name>` when the name has only small letters, digits and `-`, and as a hash
+  otherwise (`src/rules.rs`). Changing that signs everybody out. A profile without an open tab is emptied through
+  a hidden page that is made for it.
+- A file grows in `<folder>/browser-downloads`, which is emptied at every start, and is then moved to the
+  downloads. Only whole files get there. The Explorer shows them, as in today's app.
+- A thread in a window of its own is an empty page that the app draws into. The app announces it, and the shell
+  lets that one empty window through. It is named `thread/...`, so it has none of the commands. It goes with the
+  window of the app, and when that loads again.
+- A device preview is drawn at a scale of its own (`RasterizationScale`), not with the zoom.
+
 ## Security
 
 - Pages are made without Tauri: no script, no message channel, no commands in them. The commands are allowed
@@ -114,9 +129,10 @@ In Electron the server steers the page through Chrome's debugging protocol (`Des
 - `node tauri/check.mjs [folder for pictures]`, about 15 seconds: the real server and web app in Chromium at
   125 % with a stand-in for the shell. Signing in, address, back, reload, zoom, tabs, menus, dialogs, hints,
   finding, shortcuts, links, popups, a page that is lost, hiding and showing the panel, switching threads,
-  loading the app again, a second window, a strange website, and `--stop-with-input`.
+  loading the app again, a second window, a strange website, and `--stop-with-input`. Also a thread in a window of
+  its own, the width of a device preview, messages of downloads, profiles, and deleting a thread.
 - Linux, the same program with WebKit in place of WebView2: start, signing in, the commands arriving from the
-  app, the server ending with the window.
+  app, the server ending with the window, and a thread in a window of its own.
 - `cargo test` and `clippy` for both programs, `rust/standins/check.mjs`, `vp run check` for the changed files.
 
 ## Compared with today's app
@@ -161,6 +177,11 @@ Check, in this order:
    typing goes on in the page. Ctrl+Left still moves by a word in a text field.
 5. Go to another program with Alt+Tab and back: typing goes on in the page.
 6. A second screen with another scaling, and changing the size of the panel.
-7. A download, a wrong address, a link that opens a new tab, closing a tab.
-8. Memory and pictures a second as last time. App: port 9333, panel: 9334.
-9. After closing the window no process of it is left.
+7. A wrong address, a link that opens a new tab, closing a tab.
+8. A download: a message of the app, and the Explorer with the file. The address of a file in a new tab: the tab
+   names the file. No bar of WebView2.
+9. Sign in to a site, close its tab, Clear cookies in the menu of another tab, open the site again: signed out.
+10. Right click on a thread, "Pop out into window": the chat is there and goes on while the first window is
+    covered or minimized. Closing it with the X, and "Bring back here".
+11. Memory and pictures a second as last time. App: port 9333, panel: 9334.
+12. After closing the window no process of it is left.

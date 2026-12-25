@@ -513,15 +513,21 @@ fn open(
         awaited: None,
         files: Vec::new(),
     };
-    let state = page.state.clone();
+    let (name, state) = (page.name.clone(), page.state.clone());
     HOST.with_borrow_mut(|host| host.pages.insert(key.clone(), page));
     tell_state(app, key, &state);
     let key = key.clone();
-    with_environment(app, move |app, environment| match environment {
-        Ok(environment) => make_page(app, &key, &environment, None),
-        Err(error) => {
-            let reason = format!("WebView2 did not start: {}", error.message());
-            give_up(app, &key, &reason);
+    with_environment(app, move |app, environment| {
+        // Closed while WebView2 started. A new page in its place has a wish of its own.
+        if !is_current(&name) {
+            return;
+        }
+        match environment {
+            Ok(environment) => make_page(app, &key, &environment, None),
+            Err(error) => {
+                let reason = format!("WebView2 did not start: {}", error.message());
+                give_up(app, &key, &reason);
+            }
         }
     });
     Ok(())
