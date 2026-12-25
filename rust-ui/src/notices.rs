@@ -142,9 +142,10 @@ fn register() {}
 impl App {
     /// The thread that the person looks at, if this window is the one they work in.
     pub fn thread_in_front(&self, window: ViewportId) -> Option<String> {
-        let (hidden, focused) =
-            self.ctx.input_for(window, |input| (input.viewport().visible() == Some(false), input.focused));
-        let looks = !hidden && (focused || self.browser.active);
+        // The input of a minimized window stands still. What the first one knows of all windows is always new.
+        let info = self.ctx.input_for(ViewportId::ROOT, |input| input.raw.viewports.get(&window).cloned());
+        let looks = info
+            .is_some_and(|info| info.visible() != Some(false) && (info.focused == Some(true) || self.browser.active));
         self.open.clone().filter(|_| looks && matches!(self.page, Page::Main) && !self.choosing)
     }
 
@@ -165,7 +166,7 @@ mod tests {
     use crate::app::fake;
     use crate::webview::notices::{clear, click, shown};
     use crate::windows::Windows;
-    use eframe::egui::RawInput;
+    use eframe::egui::{RawInput, ViewportInfo};
     use serde_json::{Value, json};
 
     /// Tells the window about a thread, as the server does.
@@ -189,7 +190,14 @@ mod tests {
     }
 
     fn look(ctx: &Context, focused: bool) {
-        ctx.run_ui(RawInput { focused, ..RawInput::default() }, |_| {}).textures_delta.clear();
+        look_at(ctx, ViewportId::ROOT, ViewportInfo { focused: Some(focused), ..Default::default() });
+    }
+
+    /// What the system says of a window. It always comes with the input of the first one.
+    fn look_at(ctx: &Context, window: ViewportId, info: ViewportInfo) {
+        let mut input = RawInput::default();
+        input.viewports.insert(window, info);
+        ctx.run_ui(input, |_| {}).textures_delta.clear();
     }
 
     fn titles() -> Vec<(String, String)> {
@@ -240,6 +248,18 @@ mod tests {
     }
 
     #[test]
+    fn nobody_looks_at_a_minimized_window() {
+        let (app, _wire) = fake::window();
+        let other = ViewportId::from_hash_of("other");
+        for minimized in [false, true] {
+            let info = ViewportInfo { focused: Some(true), minimized: Some(minimized), ..Default::default() };
+            look_at(&app.ctx, other, info);
+            assert_eq!(app.thread_in_front(other).is_none(), minimized);
+            assert_eq!(app.thread_in_front(ViewportId::ROOT), None);
+        }
+    }
+
+    #[test]
     fn each_request_is_told_once_and_goes_with_its_answer() {
         clear();
         let (mut app, _wire) = fake::window();
@@ -256,6 +276,9 @@ mod tests {
         assert_eq!(step(&mut app, asks("1")), [], "it was told already");
         assert_eq!(step(&mut app, asks("2")), [is("b", "Approval needed")]);
         assert_eq!(step(&mut app, working()), [], "it was answered");
+        let mut queued = done(4);
+        queued["status"] = "queued".into();
+        assert_eq!(step(&mut app, queued), [], "the next message follows at once");
         let mut stopped = done(5);
         stopped["latestRunStopRequested"] = true.into();
         assert_eq!(step(&mut app, stopped), [], "the person stopped it");
