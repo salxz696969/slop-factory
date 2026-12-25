@@ -4,14 +4,18 @@
 mod accounts;
 mod actions;
 mod activity;
+mod addresses;
 mod app;
 mod attach;
 mod bar;
 mod branches;
+mod browser;
+mod browser_view;
 mod chips;
 mod client;
 mod clock;
 mod composer;
+mod covers;
 mod dialogs;
 mod diff;
 mod drafts;
@@ -53,6 +57,7 @@ mod viewers;
 mod windows;
 
 use eframe::egui;
+use slop_factory_webview as webview;
 use std::path::PathBuf;
 
 const USAGE: &str = "\

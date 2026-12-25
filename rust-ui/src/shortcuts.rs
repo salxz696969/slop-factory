@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 41] = [
+const USUAL: [(&str, &str, &str); 49] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -29,7 +29,15 @@ const USUAL: [(&str, &str, &str); 41] = [
     ("ctrl+n", "chat.new", "!terminalFocus"),
     ("ctrl+shift+o", "chat.new", "!terminalFocus"),
     ("ctrl+alt+n", "chat.newWithoutProject", "!terminalFocus"),
-    ("ctrl+f", "chat.find", "!terminalFocus"),
+    ("ctrl+f", "chat.find", "!terminalFocus && !previewFocus"),
+    ("ctrl+f", "preview.find", "previewFocus"),
+    ("ctrl+l", "preview.focusUrl", "previewFocus"),
+    ("ctrl+r", "preview.refresh", "previewFocus"),
+    ("ctrl+=", "preview.zoomIn", "previewFocus"),
+    ("ctrl++", "preview.zoomIn", "previewFocus"),
+    ("ctrl+shift++", "preview.zoomIn", "previewFocus"),
+    ("ctrl+-", "preview.zoomOut", "previewFocus"),
+    ("ctrl+0", "preview.resetZoom", "previewFocus"),
     ("ctrl+shift+m", "modelPicker.toggle", "!terminalFocus"),
     ("ctrl+shift+e", "composer.effort", "!terminalFocus"),
     ("ctrl+shift+,", "composer.decreaseEffort", "!terminalFocus"),
@@ -72,9 +80,13 @@ impl Default for Shortcuts {
 }
 
 fn usual_rule((keys, command, when): (&str, &str, &str)) -> Rule {
-    let mut parts: Vec<&str> = keys.split('+').collect();
-    let key = parts.pop().unwrap_or_default().to_owned();
-    let held = |name| parts.contains(&name);
+    // The last key can be the plus itself.
+    let (parts, key) = match keys.strip_suffix("++") {
+        Some(parts) => (parts, "+"),
+        None => keys.rsplit_once('+').unwrap_or(("", keys)),
+    };
+    let key = key.to_owned();
+    let held = |name| parts.split('+').any(|part| part == name);
     let modifiers =
         Modifiers { ctrl: held("ctrl"), shift: held("shift"), alt: held("alt"), command: held("ctrl"), mac_cmd: false };
     let one = |name: &str| match name.strip_prefix('!') {
@@ -151,6 +163,21 @@ impl Shortcuts {
         self.0.iter().rev().find(fits)
     }
 
+    /// The keys of these commands, for those who have to know them before they are pressed.
+    pub fn keys_of(&self, commands: &[&str]) -> Vec<(Key, Modifiers)> {
+        let rules = self.0.iter().filter(|rule| commands.contains(&&*rule.command));
+        let of = |rule: &Rule| {
+            let modifiers = rule.modifiers;
+            Key::ALL.iter().filter(|key| names(**key, None).contains(&rule.key)).map(|key| (*key, modifiers)).collect()
+        };
+        rules.flat_map(|rule| -> Vec<_> { of(rule) }).collect()
+    }
+
+    /// The command of a key where only these conditions hold.
+    pub fn command_of(&self, key: Key, modifiers: Modifiers, holding: &[&str]) -> Option<String> {
+        self.find(&names(key, Some(key)), modifiers, &|name| holding.contains(&name)).map(|rule| rule.command.clone())
+    }
+
     /// The keys of a command as a person reads them, as in "Ctrl+Shift+S".
     pub fn label(&self, command: &str) -> String {
         self.0.iter().find(|rule| rule.command == command).map(Rule::label).unwrap_or_default()
@@ -202,6 +229,8 @@ impl App {
                 "turnRunning" => self.ui_busy(),
                 "draftThreadRoute" => self.open.is_none(),
                 "rightPanelOpen" => self.viewers.shown(),
+                "previewFocus" => self.is_in_browser(),
+                "previewOpen" => self.front_page().is_some(),
                 "usagePageOpen" => self.sheet == Some(Sheet::Usage),
                 "isDesktop" | "true" => true,
                 "isMac" => cfg!(target_os = "macos"),
@@ -231,6 +260,7 @@ impl App {
             }
             "terminal.toggle" => self.toggle_terminals(),
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
+            "rightPanel.toggle" if self.viewers.show_again() => {}
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {
@@ -239,6 +269,7 @@ impl App {
             },
             "diff.toggle" => self.toggle_view(View::Changes),
             "preview.toggle" => self.toggle_view(View::Browser),
+            preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
             "filePicker.toggle" => {
                 self.open_view(View::Files);

@@ -243,6 +243,7 @@ impl App {
         other.stored.files.clear();
         other.stored.edits.clear();
         self.stored.take_unsent(&mut other.stored);
+        self.stored.browser.adopt(&mut other.stored.browser);
     }
 
     /// Something the person wrote is on its way, and must come back if it does not arrive.

@@ -3,6 +3,7 @@
 use crate::actions::{Question, Renaming};
 use crate::attach::Attachments;
 use crate::branches::Branches;
+use crate::browser::Browser;
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
@@ -298,6 +299,7 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
+    pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
     other_viewers: HashMap<String, Viewers>,
     /// Files that can be changed, by their folder and path. A changed one stays until it is saved.
@@ -410,6 +412,7 @@ impl App {
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
+            browser: Browser::default(),
             other_viewers: HashMap::new(),
             edits: HashMap::new(),
             asked_changes: 0,
@@ -863,6 +866,20 @@ impl App {
             self.other_viewers.insert(open, old);
         }
         self.pictures.clear();
+        self.bring_page_tabs();
+        self.settle_page_tabs();
+    }
+
+    /// The views of a thread that is not on the screen, by a page that they hold.
+    pub fn other_viewers_with(&mut self, page: &str) -> Option<&mut Viewers> {
+        let page = View::Page(page.to_owned());
+        self.other_viewers.values_mut().find(|views| views.tabs.contains(&page))
+    }
+
+    fn settle_page_tabs(&mut self) {
+        let others = std::mem::take(&mut self.other_viewers);
+        self.keep_page_tabs(&others);
+        self.other_viewers = others;
     }
 
     /// Writes down what the next start brings back, at most once a second.
@@ -879,6 +896,7 @@ impl App {
             self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
         }
         self.drop_old_edits();
+        self.settle_page_tabs();
         let (size, full) = ui.input(|input| {
             let window = input.viewport();
             (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
@@ -985,7 +1003,7 @@ impl App {
         let counts = self.shell.threads.values().any(Thread::is_running);
         let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
         self.ctx.request_repaint_after(std::time::Duration::from_millis(wait as u64));
-        let focused = self.ctx.input(|input| input.focused);
+        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
         }
@@ -1073,11 +1091,14 @@ impl App {
         std::mem::swap(&mut self.status, &mut other.status);
         std::mem::swap(&mut self.is_guest, &mut other.is_guest);
         std::mem::swap(&mut self.text_scale, &mut other.text_scale);
+        // The windows of the system stay where they are, and the pages come along.
+        std::mem::swap(&mut self.browser.window, &mut other.browser.window);
         self.stored.take_place_of(&mut other.stored);
     }
 
     /// The window closes, or the whole program ends.
     pub fn leave(&mut self) {
+        self.browser.close_all();
         // Another program can have this folder open, and then its state counts and not the one read here.
         if !self.brought {
             (self.client, self.inside) = (None, None);
@@ -1105,12 +1126,13 @@ impl App {
         self.tell_status();
         self.hear_inside();
         self.listen();
+        self.hear_pages(ui);
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
-        let active = ui.input(|input| input.focused && input.events.iter().any(did));
+        let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
         self.keep_log(active);
         if active {
             self.used = self.now;
@@ -1126,10 +1148,12 @@ impl App {
             };
             let text = theme::sm(color).wrap(ui.painter(), &words, 520.0);
             ui.painter().galley(area.center() - text.size() / 2.0, text, color);
+            self.hide_pages();
             return;
         }
         if matches!(self.page, Page::SignIn { .. }) {
             self.sign_in_page(ui);
+            self.hide_pages();
             self.remember(ui);
             return;
         }
@@ -1207,6 +1231,7 @@ impl App {
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
+        self.place_pages(ui);
         self.remember(ui);
         self.status.end(&self.ctx);
     }

@@ -330,6 +330,15 @@ pub mod icons {
         MESSAGES_SQUARE '\u{e40d}'
         APP_WINDOW '\u{e426}'
         MAIL_OPEN '\u{e363}'
+        ARROW_LEFT '\u{e048}'
+        ELLIPSIS_VERTICAL '\u{e0b7}'
+        EXTERNAL_LINK '\u{e0b9}'
+        MINUS '\u{e11c}'
+        ROTATE_CCW '\u{e148}'
+        HISTORY '\u{e1f5}'
+        DOWNLOAD '\u{e0b2}'
+        VOLUME_2 '\u{e1ab}'
+        VOLUME_X '\u{e1ac}'
     }
 }
 

@@ -51,6 +51,8 @@ pub struct Stored {
     pub edits: BTreeMap<String, Unsaved>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
+    /// The tabs of the browser, the pages it visited and its profiles.
+    pub browser: crate::browser::Kept,
     /// Which terminals of a thread stand together.
     pub terminals: BTreeMap<String, Vec<crate::panes::Group>>,
     /// The size of the window, and whether it filled the screen.
@@ -81,6 +83,7 @@ impl Stored {
             split_changes: self.split_changes,
             long_lines: self.long_lines,
             bar_colors: self.bar_colors.clone(),
+            browser: self.browser.for_another(),
             folder: self.folder.clone(),
             ..Stored::default()
         }
