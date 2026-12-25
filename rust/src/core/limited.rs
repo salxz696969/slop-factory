@@ -21,7 +21,7 @@ const WINDOW_MS: i64 = 10 * 60 * 1000;
 /// Without a known reset the account is tried again after this long.
 const UNKNOWN_RESET_MS: i64 = 30 * 60 * 1000;
 /// With a list an account counts as used up here, so that work moves before it is cut off.
-const NEARLY_USED: f64 = 95.0;
+pub const NEARLY_USED: f64 = 95.0;
 const PAUSE: Duration = Duration::from_secs(3);
 
 /// The run of a thread that ended last.
@@ -288,7 +288,7 @@ impl Choice<'_> {
 }
 
 /// Whether so much of a limit that counts for this model is used.
-fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
+pub fn is_used(provider: &Value, model: &str, most: f64, now: i64) -> bool {
     let windows = provider["usageLimits"]["windows"].as_array();
     let windows = windows.map(Vec::as_slice).unwrap_or_default();
     let has = |ids: [&str; 2]| windows.iter().any(|it| ids.contains(&text(it, "id")));

@@ -32,6 +32,7 @@ mod shortcuts;
 mod terminal;
 mod thread;
 mod time;
+pub mod tips;
 mod usage;
 mod wire;
 mod workspaces;

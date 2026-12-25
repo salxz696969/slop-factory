@@ -323,6 +323,46 @@ const checks = {
     NodeAssert.equal(thread.rows("provider_threads")[0].nativeConversationHeadRef, null);
     NodeAssert.equal(thread.items("handoff").length + thread.items("system_notice").length, 1);
   },
+  async tipsComeFromCountsOnly() {
+    const ask = async (body) => {
+      const answer = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify(body),
+      });
+      NodeAssert.equal(answer.status, 200);
+      return answer.json();
+    };
+    const at = new Date().toISOString();
+    const events = Array.from({ length: 60 }, () => ({
+      at,
+      type: "command",
+      name: "terminal.toggle",
+    }));
+    events.push({ at, type: "message", project: "Hidden", threadId: "Hidden" });
+    await ask({ op: "log", events });
+    const wanted = { op: "tips", ask: true, keys: { "terminal.toggle": "Ctrl+J" } };
+    const asks = () =>
+      heard(({ kind, value }) => kind === "text" && value.startsWith("You help one person"));
+    // It waits until no agent works, and the other checks run at the same time.
+    const found = await until(
+      "the tip of the model",
+      async () => {
+        const { counts, suggested } = await ask(wanted);
+        NodeAssert.equal(counts["terminal.toggle"].clicks, 60);
+        return suggested[0];
+      },
+      60_000,
+    );
+    NodeAssert.deepEqual(found, {
+      command: "terminal.toggle",
+      reason: "You open it many times a day",
+    });
+    await ask(wanted);
+    await sleep(500);
+    NodeAssert.equal(asks().length, 1);
+    NodeAssert.doesNotMatch(asks()[0].value, /Hidden/);
+  },
   async theChosenContextReachesTheAgent() {
     const sized = (model, size) => ({
       ...model,

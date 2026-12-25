@@ -54,8 +54,18 @@ pub use limited::{follow_limited_threads, for_new_thread};
 pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
-pub use titles::small_text;
+pub use titles::{small_text, small_text_has_room};
 pub use turn::{merge as merge_fields, merge_deep};
+
+/// Whether an agent works on a reply now. Nothing when that cannot be read.
+pub async fn is_working(app: &App) -> Option<bool> {
+    const WORKING: &str = "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('preparing', 'starting', 'running'))";
+    let read = app
+        .db
+        .read(|tx| Ok(tx.query_row(WORKING, [], |row| row.get(0))?));
+    read.await.ok()
+}
 
 /// The agent of a thread.
 #[derive(Clone)]
