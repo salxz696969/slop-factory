@@ -404,6 +404,8 @@ pub struct App {
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
+    /// The number in the title of the window.
+    told_waiting: usize,
     /// The person closed this window.
     pub closed: bool,
     /// This is not the first window, so the program neither starts nor ends with it.
@@ -441,8 +443,6 @@ pub struct App {
     pub shortcuts: Shortcuts,
     /// Threads that go to Archive as soon as they have stopped, and since when.
     pub stopping: Vec<(String, i64)>,
-    /// When the person did something last.
-    used: i64,
     /// When the thread on the screen was opened, until it is known that it does no harm.
     opened_at: Option<i64>,
     /// How many pictures in a row failed, and when the last one did.
@@ -532,6 +532,7 @@ impl App {
             search: Search::default(),
             wanted_windows: Vec::new(),
             choosing: false,
+            told_waiting: 0,
             closed: false,
             is_guest: false,
             is_side: false,
@@ -559,7 +560,6 @@ impl App {
             visited: Visited::default(),
             shortcuts: Shortcuts::default(),
             stopping: Vec::new(),
-            used: clock::now(),
             opened_at: None,
             failed: (0, 0),
             status: Status::default(),
@@ -1224,6 +1224,15 @@ impl App {
         }
     }
 
+    /// The taskbar says how many threads of this window need the person.
+    fn keep_title(&mut self, ctx: &egui::Context) {
+        let waiting = self.waiting_threads();
+        if std::mem::replace(&mut self.told_waiting, waiting) != waiting {
+            let title = if waiting > 0 { format!("({waiting}) Slop Factory") } else { "Slop Factory".to_owned() };
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+    }
+
     /// Tells the measuring program what the last picture showed, and does what it asked for.
     fn tell_status(&mut self) {
         let cookie = self.stored.sessions.get(&self.address);
@@ -1418,11 +1427,7 @@ impl App {
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
         self.keep_log(active);
-        if active {
-            self.used = self.now;
-        }
-        // Each blink draws the whole window, so it ends when nobody types for a while.
-        ui.style_mut().visuals.text_cursor.blink = self.now - self.used < 10_000;
+        self.keep_title(ui.ctx());
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
         if let Page::Starting(problem) = &self.page {
@@ -1451,10 +1456,11 @@ impl App {
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
-        let strip =
-            if self.terminals.shown { self.terminals.height.min(middle.height() - 200.0).max(60.0) } else { 0.0 };
+        // A new tab covers the thread with all that belongs to it.
+        let (views_shown, terminals) = (self.viewers.shown() && !self.choosing, self.terminals.shown && !self.choosing);
+        let strip = if terminals { self.terminals.height.min(middle.height() - 200.0).max(60.0) } else { 0.0 };
         let (middle, strip) = middle.split_top_bottom_at_y(middle.bottom() - strip);
-        let chat = if self.viewers.shown() {
+        let chat = if views_shown {
             let most = middle.width() - 260.0;
             let width =
                 if self.viewers.full { 0.0 } else { self.stored.chat_width.unwrap_or(420.0).min(most).max(280.0) };
@@ -1473,7 +1479,7 @@ impl App {
             self.sidebar(ui, left);
         }
         self.end_lost_rename();
-        if self.viewers.shown() {
+        if views_shown {
             self.view_panel(ui, views);
         }
         if self.choosing {
@@ -1489,7 +1495,7 @@ impl App {
                 self.turn_map(ui, chat);
                 self.broken_bar(ui, content);
             }
-            if self.viewers.shown() {
+            if views_shown {
                 viewers::border(ui, chat);
                 self.chat_edge(ui, chat);
             }
@@ -1503,15 +1509,15 @@ impl App {
             })
         });
         if let Some(at) = pressed {
-            if self.terminals.shown && strip.contains(at) {
+            if terminals && strip.contains(at) {
                 self.area = Area::Terminal;
-            } else if self.viewers.shown() && views.contains(at) {
+            } else if views_shown && views.contains(at) {
                 self.area = Area::View;
             } else if chat.contains(at) {
                 self.area = Area::Chat;
             }
         }
-        if self.terminals.shown {
+        if terminals {
             self.terminal_strip(ui, strip);
         }
         self.clone_cards(ui, content);

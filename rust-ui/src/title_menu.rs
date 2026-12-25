@@ -162,5 +162,8 @@ impl App {
         if line(ui, icons::X, "Close tab", "", false) {
             self.close_tab(project);
         }
+        if self.stored.tabs.len() > 1 && line(ui, icons::FOLDER, "Close other tabs", "", false) {
+            self.close_other_tabs(project);
+        }
     }
 }

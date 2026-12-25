@@ -524,7 +524,7 @@ impl App {
             }
         }
         if pressed(ctrl, Key::T) {
-            self.open_add_project();
+            self.new_tab();
         }
         let groups = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
         for (group, key) in Group::ALL.into_iter().zip(groups) {

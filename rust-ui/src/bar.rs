@@ -74,8 +74,10 @@ impl App {
     }
 
     pub fn project_bar(&mut self, ui: &mut Ui, area: Rect) {
-        let color =
-            self.stored.active.as_deref().and_then(|id| self.shell.project(id)).map(|it| self.project_color(it));
+        // A new tab covers the active one until it has a project.
+        let choosing = self.choosing;
+        let shown = self.stored.active.as_deref().filter(|_| !choosing);
+        let color = shown.and_then(|id| self.shell.project(id)).map(|it| self.project_color(it));
         let (fill, line) = match color {
             Some(color) => (mix(color, 0.24, CANVAS), mix(color, 0.45, CANVAS)),
             None => (theme::SIDEBAR, theme::BORDER),
@@ -97,7 +99,7 @@ impl App {
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
         let waiting = self.shell.waiting(&laptop);
-        let active = self.stored.active.is_none();
+        let active = self.stored.active.is_none() && !choosing;
         let (response, width) = self.tab(ui, left, None, &laptop, "My laptop", waiting, active);
         if response.clicked() {
             self.show_project(None);
@@ -108,7 +110,7 @@ impl App {
         for (number, project) in self.stored.tabs.clone().into_iter().enumerate() {
             let name = self.project_name(&project);
             let waiting = self.shell.waiting(&project);
-            let active = self.stored.active.as_ref() == Some(&project);
+            let active = self.stored.active.as_ref() == Some(&project) && !choosing;
             let (response, width) = self.tab(ui, left, Some(24.0), &project, &name, waiting, active);
             if active {
                 front = Some((number + 1, place(left, width)));
@@ -124,8 +126,21 @@ impl App {
             egui::Popup::menu(&menu).frame(crate::title_menu::frame()).show(|ui| self.tab_menu(ui, &project));
             left += width + 4.0;
         }
+        if choosing {
+            let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
+            let tab = place(left, words.size().x + 44.0);
+            theme::fill(ui.painter(), tab, 8.0, tint(CANVAS, 0.6));
+            ui.painter().galley(tab.min + vec2(10.0, 4.0), words, TEXT);
+            let cross = square(tab.right() - 24.0, 10.5, 24.0);
+            if icon_button(ui, cross, "Close new tab", icons::X, 14.0, tint(TEXT, 0.6)).clicked() {
+                self.choosing = false;
+            }
+            front = Some((self.stored.tabs.len() + 1, tab));
+            left = tab.right() + 4.0;
+        }
         let left = strip.end(ui, left, front);
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Add a project to this window", icons::PLUS, 16.0, MUTED);
+        let plus = plus.on_hover_text("Add a project to this window (Ctrl+T)");
         egui::Popup::menu(&plus).show(|ui| self.project_menu(ui));
     }
 
@@ -178,8 +193,31 @@ impl App {
         self.stored.tabs.remove(place);
         if self.stored.active.as_deref() == Some(project) {
             let next = self.stored.tabs.get(place.min(self.stored.tabs.len().saturating_sub(1))).cloned();
+            // The page of a new tab stays in front.
+            let choosing = self.choosing;
             self.show_project(next);
+            self.choosing = choosing;
         }
+    }
+
+    pub fn close_other_tabs(&mut self, project: &str) {
+        self.stored.tabs.retain(|tab| tab == project);
+        self.show_project(Some(project.to_owned()));
+    }
+
+    /// A new tab, which asks which project it is for.
+    pub fn new_tab(&mut self) {
+        if self.shell.projects.iter().any(|it| it.archived_at.is_none() && !self.is_laptop(&it.id)) {
+            self.choosing = true;
+        } else {
+            self.open_add_project();
+        }
+    }
+
+    /// How many threads of the tabs in this window need the person.
+    pub fn waiting_threads(&self) -> usize {
+        let laptop = self.laptop.iter();
+        laptop.chain(&self.stored.tabs).map(|project| self.shell.waiting(project)).sum()
     }
 
     fn project_menu(&mut self, ui: &mut Ui) {
@@ -298,9 +336,49 @@ pub fn menu_words(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, lit: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{Key, Modifiers};
 
     fn named(title: &str) -> Project {
         Project { title: title.into(), ..Project::default() }
+    }
+
+    #[test]
+    fn a_new_tab_covers_the_active_one_until_it_has_a_project() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let ctx = app.ctx.clone();
+        let draw = |app: &mut App, key: Option<(Key, Modifiers)>| {
+            let event = |(key, modifiers)| egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
+            let input =
+                egui::RawInput { screen_rect, events: key.map(event).into_iter().collect(), ..Default::default() };
+            ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        app.close_tab("q");
+        draw(&mut app, None);
+        draw(&mut app, Some((Key::T, Modifiers::CTRL)));
+        assert!(app.choosing && app.new_project.is_none());
+        draw(&mut app, None);
+        draw(&mut app, Some((Key::Escape, Modifiers::NONE)));
+        assert_eq!((app.choosing, app.open.as_deref()), (false, Some("a")), "Escape goes back to the thread");
+        draw(&mut app, Some((Key::T, Modifiers::CTRL)));
+        draw(&mut app, None);
+        draw(&mut app, None);
+        // The first project has the keyboard.
+        draw(&mut app, Some((Key::Enter, Modifiers::NONE)));
+        assert_eq!((app.choosing, app.stored.active.as_deref()), (false, Some("q")));
+        assert_eq!(app.stored.tabs, ["p", "q"]);
+        app.close_other_tabs("p");
+        assert_eq!(
+            (app.stored.tabs.as_slice(), app.stored.active.as_deref()),
+            (["p".to_owned()].as_slice(), Some("p"))
+        );
     }
 
     #[test]
