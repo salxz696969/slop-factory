@@ -21,7 +21,7 @@ What is left out: ids, times, ports, folder names, the clock, memory and CPU in 
 
 ## State
 
-Everything in `steps/` was compared for both versions on 25 December: the Rust server of `5875690d` on this branch, and the Electron app of `1e2ed0cd`. All 36 files ran. Only `30-browser` stops, because today's app cannot download its browser there. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
+Everything in `steps/` was compared for both versions on 25 December: the Rust server of `5875690d` on this branch, and the Electron app of `1e2ed0cd`. All 36 files ran. Of the Electron app of `1c986af3`, which is the published one, only `02-lists`, `04`, `09`, `10`, `11-files`, `13-restart`, `15` and `21` ran. Only `30-browser` stops, because today's app cannot download its browser there. The usual next step after a merge of `cloud/rust-app`: build, run everything, and bring `DIFFERENCES.md` up to date. After that, what stands under "Not compared yet" in the list.
 
 ## What to know
 

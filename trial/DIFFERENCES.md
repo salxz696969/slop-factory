@@ -170,4 +170,4 @@ Commit `1e2ed0cd` of `cloud/electron-app`, built and started on Linux with a vir
 
 The in-app browser is another one: a real page in the window. It opened a page of this computer at once, where today's app first downloads a browser of its own, so the two could not be put side by side.
 
-Not compared: the title bar, two windows with tabs of their own, voice input, the packed program for Windows, and the real Claude and Codex. The commits after `5ebc583b` make the first start faster and fix what a review found, see `trial/REVIEW.md` on that branch.
+Not compared: the title bar, two windows with tabs of their own, voice input, the packed program for Windows, and the real Claude and Codex. The published Windows build is from `1c986af3`, which fixes a few more points of the review (`trial/REVIEW.md` on that branch). For that one, eight of the steps were run again, and nothing new came out.
