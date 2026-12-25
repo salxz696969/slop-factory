@@ -85,10 +85,10 @@ impl Pictures {
         key: String,
         read: impl FnOnce() -> Result<ColorImage, String> + Send + 'static,
     ) {
-        let (send, ctx) = (self.send.clone(), ctx.clone());
+        let (send, wake) = (self.send.clone(), crate::windows::waker(ctx));
         std::thread::spawn(move || {
             let _ = send.send((key, read()));
-            ctx.request_repaint();
+            wake();
         });
     }
 
