@@ -30,9 +30,11 @@ export function TauriPage(props: Props) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ties the real page to the element it covers, for as long as that element is there
   useLayoutEffect(() => {
     if (!boxRef.current || !pictureRef.current) return;
-    placerRef.current = createPagePlacer(runtimeTabId, boxRef.current, pictureRef.current);
+    const placer = createPagePlacer(runtimeTabId, boxRef.current, pictureRef.current);
+    placerRef.current = placer;
     return () => {
       placerRef.current = null;
+      placer.dispose();
     };
   }, [runtimeTabId]);
 

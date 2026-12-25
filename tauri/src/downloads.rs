@@ -20,7 +20,8 @@ pub fn part(folder: &Path, number: u64, wanted: &Path) -> PathBuf {
     let ending = wanted
         .extension()
         .and_then(|ending| ending.to_str())
-        .filter(|ending| ending.len() <= 10 && ending.bytes().all(|b| b.is_ascii_alphanumeric()));
+        .filter(|ending| (1..=10).contains(&ending.len()))
+        .filter(|ending| ending.bytes().all(|sign| sign.is_ascii_alphanumeric()));
     let name = format!("{}-{number}", std::process::id());
     folder.join(match ending {
         Some(ending) => format!("{name}.{ending}"),

@@ -338,6 +338,63 @@ const checks = {
       ),
     );
   },
+  async picturesAndPagesGoWithTheirTab() {
+    await app.evaluate(() => {
+      window.pictures = new Set();
+      const { createObjectURL, revokeObjectURL } = URL;
+      URL.createObjectURL = (blob) => {
+        const url = createObjectURL.call(URL, blob);
+        if (blob.type === "image/png") window.pictures.add(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        window.pictures.delete(url);
+        revokeObjectURL.call(URL, url);
+      };
+    });
+    // One closes while its picture shows, the other while the picture is on its way.
+    for (const wait of [400, 0]) {
+      await go(`${strange}/picture`);
+      const key = tab();
+      const before = shell.asked.filter(({ command }) => command === "page_picture").length;
+      await app.keyboard.press("Control+Shift+P");
+      await until(
+        "a request for a picture",
+        () => shell.asked.filter(({ command }) => command === "page_picture").length > before,
+      );
+      if (wait) await until("a picture", () => app.evaluate(() => window.pictures.size === 1));
+      await tell(app, { type: "closed", tab: key });
+      await until("no page", () => !shell.pages.has(key));
+      // The tab beside it shows now, and has a picture of its own until the dialog closes.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await app.keyboard.press("Escape");
+      await until("no picture", () => app.evaluate(() => window.pictures.size === 0));
+    }
+  },
+  async aDeletedThreadTakesItsPagesFromEveryWindow() {
+    await go(`${strange}/last`);
+    const key = tab();
+    const thread = app.url();
+    const other = await shell.context.newPage();
+    await other.goto(thread);
+    const asked = (kind) =>
+      shell.asked.some(
+        (entry) => entry.app === other && entry.tab === key && entry.action?.do === kind,
+      );
+    await until("the page in both windows", () => asked("open"));
+    // Chromium draws only the window in front.
+    await app.bringToFront();
+    await app.locator("[data-thread-item]").first().click({ button: "right" });
+    await app.getByRole("menuitem", { name: /^Delete/ }).click();
+    await until("a picture behind the question", () =>
+      app.evaluate(() => !document.querySelector("[data-tauri-page] img").hidden),
+    );
+    await picture("question");
+    await app.getByRole("button", { name: "Confirm" }).click();
+    await until("no page in the other window", () => asked("close"));
+    await until("no picture", () => app.evaluate(() => window.pictures.size === 0));
+    await other.close();
+  },
   async anotherWindowHasItsOwnPages() {
     const other = await shell.context.newPage();
     const start = shell.asked.length;

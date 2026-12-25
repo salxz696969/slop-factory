@@ -14,6 +14,8 @@ export interface PagePlacer {
   readonly update: (active: boolean, width: number | null) => void;
   /** Forgets what was sent, for a page that was just made. */
   readonly again: () => void;
+  /** Lets go of the picture, also of one that is still on its way. */
+  readonly dispose: () => void;
 }
 
 /** From the units of the page to pixels of the screen. */
@@ -113,8 +115,10 @@ export function createPagePlacer(
 
   const cover = async (): Promise<void> => {
     standIn = "coming";
-    await show(await pagePicture(tabId, PICTURE_WAIT_MS));
-    // Closed again in the meantime.
+    const png = await pagePicture(tabId, PICTURE_WAIT_MS);
+    // Closed again in the meantime, the menu or the whole tab.
+    if (standIn !== "coming") return;
+    await show(png);
     if (standIn !== "coming") return show(null);
     standIn = "there";
     place();
@@ -163,6 +167,10 @@ export function createPagePlacer(
     again: () => {
       sent = "";
       place();
+    },
+    dispose: () => {
+      standIn = "none";
+      void show(null);
     },
   };
 }
