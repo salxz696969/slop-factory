@@ -41,6 +41,8 @@ pub struct ModelSelection {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pending {
+    #[serde(deserialize_with = "or_default")]
+    pub id: String,
     pub kind: String,
 }
 
@@ -72,6 +74,8 @@ pub struct Thread {
     pub latest_run_completed_at: Option<i64>,
     #[serde(deserialize_with = "or_default")]
     pub latest_run_quiet: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub latest_run_stop_requested: bool,
     pub active_run_id: Option<String>,
     #[serde(deserialize_with = "time")]
     pub activity_run_started_at: Option<i64>,
@@ -273,6 +277,8 @@ pub struct Shell {
     pub loaded: bool,
     pub projects: Vec<Project>,
     pub threads: HashMap<String, Thread>,
+    /// How often the server told something new.
+    pub changes: u64,
 }
 
 impl Shell {
@@ -290,6 +296,7 @@ impl Shell {
     }
 
     pub fn apply(&mut self, mut item: Value) {
+        self.changes += 1;
         match item["kind"].as_str() {
             // The server sends projects again once it knows their repositories, without the threads.
             Some("snapshot") if item.get("resolvedRepositoryIdentityRoots").is_some() => {

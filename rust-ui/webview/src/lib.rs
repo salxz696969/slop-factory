@@ -6,6 +6,7 @@
 
 mod desktop;
 mod keyboard;
+pub mod notices;
 pub mod rules;
 mod wire;
 
