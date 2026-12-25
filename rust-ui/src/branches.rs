@@ -2,6 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::menu_item;
+use crate::keyboard::field_id;
 use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
@@ -116,6 +117,7 @@ impl App {
         icons::SEARCH.at(ui.painter(), line.min + vec2(8.0, 9.0), 14.0, MUTED);
         let field = Rect::from_min_size(line.min + vec2(30.0, 6.0), vec2(220.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.branches.search).frame(egui::Frame::NONE);
+        let edit = edit.id(field_id(ui, "branches"));
         let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
         if self.branches.search.is_empty() {
             sm(MUTED).at(ui.painter(), field.min, "Search branches");

@@ -72,7 +72,8 @@ impl App {
         divider(ui);
         if line(ui, icons::PENCIL, "Rename thread", "", false) {
             self.stored.sidebar_hidden = false;
-            self.renaming = Some(Renaming { thread: thread.id.clone(), text: thread.title.clone(), started: false });
+            self.renaming =
+                Some(Renaming { thread: thread.id.clone(), text: thread.title.clone(), started: false, tries: 0 });
         }
         if line(ui, icons::REFRESH_CW, "Regenerate title", "", false) {
             let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });

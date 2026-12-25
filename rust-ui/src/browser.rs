@@ -1,0 +1,1346 @@
+//! The browser beside a thread: its tabs, what they do and where their pages belong. The pages themselves
+//! are in `slop_factory_webview`, and `browser_view.rs` draws what is around them.
+
+use crate::addresses;
+use crate::app::{App, new_id};
+use crate::covers;
+use crate::log::Area;
+use crate::viewers::{View, Viewers};
+use crate::webview::{self, Action, Chord, Event, Nav, PageId, Place, Profile, Setup, State, Window, rules::Closed};
+use eframe::egui::{self, Key, Modifiers, Rect, TextureHandle, Ui};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+
+/// The steps of the zoom, as in Chromium.
+const ZOOM: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+/// The profile of a page that leaves nothing behind.
+pub const INCOGNITO: &str = "incognito";
+pub const DEFAULT: &str = "default";
+const MOST_VISITS: usize = 50;
+const MOST_PROJECTS: usize = 20;
+const MOST_PROFILES: usize = 24;
+/// So long after the last thing that an agent did, the keyboard is not taken for that of a person.
+pub const AGENT_HOLDS: i64 = 1_500;
+
+/// A page that was visited, for the start page of the browser.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    pub at: i64,
+}
+
+/// What is known of a tab at the next start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeptTab {
+    pub url: String,
+    pub title: String,
+    pub profile: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub tabs: BTreeMap<String, KeptTab>,
+    /// The visited pages of each project, the last one first.
+    pub visits: BTreeMap<String, Vec<Visit>>,
+    /// The person's own profiles: id and name.
+    pub profiles: Vec<(String, String)>,
+}
+
+impl Kept {
+    /// What a new window knows from the start.
+    pub fn for_another(&self) -> Kept {
+        Kept { tabs: BTreeMap::new(), ..self.clone() }
+    }
+
+    /// Takes over what a window knew that closes.
+    pub fn adopt(&mut self, other: &mut Kept) {
+        for (project, visits) in std::mem::take(&mut other.visits) {
+            let own = self.visits.entry(project).or_default();
+            for visit in visits {
+                match own.iter_mut().find(|known| known.url == visit.url) {
+                    Some(known) if known.at < visit.at => *known = visit,
+                    Some(_) => {}
+                    None => own.push(visit),
+                }
+            }
+            own.sort_by_key(|visit| std::cmp::Reverse(visit.at));
+            own.truncate(MOST_VISITS);
+        }
+        for profile in std::mem::take(&mut other.profiles) {
+            if !self.profiles.iter().any(|(id, _)| *id == profile.0) {
+                self.profiles.push(profile);
+            }
+        }
+    }
+}
+
+/// A file that a page wants to save.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    pub number: u64,
+    pub name: String,
+    pub from: String,
+}
+
+#[derive(Default)]
+pub struct Tab {
+    pub page: Option<PageId>,
+    /// Empty as long as the tab shows the start page.
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    /// When loading began, for the line that grows.
+    pub since: f64,
+    /// The name Chromium has for what went wrong.
+    pub failed: Option<String>,
+    /// Why there can be no page at all.
+    pub gone: Option<String>,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub zoom: f64,
+    /// When the zoom changed last, because it is shown for a moment.
+    pub zoomed: f64,
+    pub muted: bool,
+    pub audible: bool,
+    pub profile: String,
+    pub icon: Option<TextureHandle>,
+    /// Stands in for the page while a dialog dims it.
+    pub picture: Option<TextureHandle>,
+    picture_asked: bool,
+    pub wanted: VecDeque<Wanted>,
+    /// The tab whose page opened this one.
+    opener: Option<String>,
+    /// More is told about what went wrong.
+    pub details: bool,
+    /// What the server calls this tab, once it knows it.
+    pub server: Option<String>,
+    /// The server was asked to take it on.
+    pub offered: bool,
+    /// The question of an agent that is answered as soon as the server knows the tab.
+    pub opened_for: Option<u64>,
+    /// An agent works with the page, so it is there also while nobody sees it.
+    pub by_agent: bool,
+    /// When an agent did something in the page last.
+    pub agent_at: i64,
+    /// Where the page was last. Hidden pages keep their size.
+    place: webview::Area,
+}
+
+impl Tab {
+    fn new(url: &str, profile: &str) -> Self {
+        // The size of a page that nobody has seen yet.
+        let place = webview::Area { x: 0, y: 0, width: 1280, height: 800 };
+        Tab { url: url.into(), profile: profile.into(), zoom: 1.0, zoomed: f64::MIN, place, ..Tab::default() }
+    }
+
+    pub fn name(&self) -> String {
+        match self.title.trim() {
+            "" => addresses::host(&self.url).filter(|host| !host.is_empty()).unwrap_or_else(|| "Browser".into()),
+            title => title.to_owned(),
+        }
+    }
+
+    /// A page is there and shows something that menus can act on.
+    pub fn is_live(&self) -> bool {
+        self.page.is_some() && self.failed.is_none()
+    }
+
+    fn take(&mut self, state: State, now: f64) {
+        let loads = state.nav == Nav::Loading;
+        if loads && !self.loading {
+            self.since = now;
+        }
+        self.failed = match state.nav {
+            Nav::Failed(reason) => Some(reason),
+            _ => None,
+        };
+        if self.zoom != state.zoom {
+            (self.zoom, self.zoomed) = (state.zoom, now);
+        }
+        // The page before the first one has no address that anybody typed.
+        if !(state.url.is_empty() || state.url == "about:blank" && self.opener.is_none()) {
+            self.url = state.url;
+        }
+        (self.title, self.loading) = (state.title, loads);
+        (self.can_go_back, self.can_go_forward) = (state.can_go_back, state.can_go_forward);
+        (self.muted, self.audible) = (state.muted, state.audible);
+    }
+}
+
+#[derive(Default)]
+pub struct FindWords {
+    pub tab: String,
+    pub text: String,
+    pub fresh: bool,
+    /// The match on the screen and how many there are.
+    pub found: Option<(i32, i32)>,
+}
+
+/// All of the browser that belongs to one window.
+pub struct Browser {
+    /// Tells the windows of this program apart.
+    pub number: u64,
+    /// The thread of each tab that the server knows, also when the thread is gone here.
+    pub threads: HashMap<String, String>,
+    pub tabs: HashMap<String, Tab>,
+    /// The window of the system, as soon as it was drawn once. It stays when windows change places.
+    pub window: Arc<AtomicIsize>,
+    /// The tab on the screen and the place for its page, in the picture that is being made.
+    pub shown: Option<(String, Rect)>,
+    pub find: Option<FindWords>,
+    /// What is typed in the address field, while it has the keyboard.
+    pub typed: Option<String>,
+    /// The address field gets the keyboard in the next picture.
+    pub to_address: bool,
+    /// The page gets the keyboard as soon as it is there.
+    to_page: Option<String>,
+    /// A page has the keyboard, so egui does not know that somebody is at work.
+    pub active: bool,
+    /// The site that the activity log knows of last.
+    last_site: Option<String>,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        Browser {
+            number: COUNT.fetch_add(1, Ordering::Relaxed),
+            threads: HashMap::new(),
+            tabs: HashMap::new(),
+            window: Arc::default(),
+            shown: None,
+            find: None,
+            typed: None,
+            to_address: false,
+            to_page: None,
+            active: false,
+            last_site: None,
+        }
+    }
+}
+
+impl Browser {
+    pub fn window(&self) -> Option<Window> {
+        let window = self.window.load(Ordering::Relaxed);
+        (window != 0).then_some(Window(window))
+    }
+
+    pub fn page(&self, tab: &str) -> Option<PageId> {
+        self.tabs.get(tab)?.page
+    }
+
+    pub fn has_keyboard(&self) -> bool {
+        self.tabs.values().filter_map(|tab| tab.page).any(webview::has_keyboard)
+    }
+
+    fn act(&self, tab: &str, action: Action) {
+        if let Some(page) = self.page(tab) {
+            webview::act(page, action);
+        }
+    }
+
+    fn close(&mut self, tab: &str) {
+        if let Some(page) = self.tabs.remove(tab).and_then(|tab| tab.page) {
+            webview::close(page);
+        }
+        self.find.take_if(|find| find.tab == tab);
+    }
+
+    /// The tab that the server calls this.
+    pub fn of_server(&self, server: &str) -> Option<String> {
+        self.tabs.iter().find(|(_, tab)| tab.server.as_deref() == Some(server)).map(|(id, _)| id.clone())
+    }
+
+    pub fn close_all(&mut self) {
+        let tabs: Vec<String> = self.tabs.keys().cloned().collect();
+        tabs.iter().for_each(|tab| self.close(tab));
+    }
+
+    /// Finds out which window of the system this one is. That is only known while it is drawn.
+    fn find_window(&self, ui: &Ui) {
+        if self.window().is_some() {
+            return;
+        }
+        let (window, ctx) = (self.window.clone(), ui.ctx().clone());
+        let callback = eframe::egui_glow::CallbackFn::new(move |_, _| {
+            if let Some(found) = webview::window_being_drawn() {
+                window.store(found.0, Ordering::Relaxed);
+                ctx.request_repaint();
+            }
+        });
+        let corner = Rect::from_min_size(ui.max_rect().min, egui::vec2(1.0, 1.0));
+        ui.painter().add(egui::PaintCallback { rect: corner, callback: Arc::new(callback) });
+    }
+}
+
+/// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
+/// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
+const OVER_PAGE: [&str; 18] = [
+    "sidebar.toggle",
+    "rightPanel.toggle",
+    "rightPanel.toggleMaximized",
+    "rightPanel.close",
+    "view.reopenClosed",
+    "terminal.toggle",
+    "preview.toggle",
+    "preview.focusUrl",
+    "preview.find",
+    "thread.copyReference",
+    "thread.next",
+    "thread.previous",
+    "thread.settle",
+    "chat.new",
+    "chat.newWithoutProject",
+    "window.new",
+    "commandPalette.toggle",
+    "commandPalette.open",
+];
+
+/// The keys that egui names, with the numbers Windows has for them.
+const KEYS: [(Key, u32); 16] = [
+    (Key::ArrowLeft, 0x25),
+    (Key::ArrowUp, 0x26),
+    (Key::ArrowRight, 0x27),
+    (Key::ArrowDown, 0x28),
+    (Key::Tab, 0x09),
+    (Key::Enter, 0x0d),
+    (Key::Escape, 0x1b),
+    (Key::Equals, 0xbb),
+    (Key::Plus, 0xbb),
+    (Key::Plus, 0x6b),
+    (Key::Minus, 0xbd),
+    (Key::Minus, 0x6d),
+    (Key::Comma, 0xbc),
+    (Key::Period, 0xbe),
+    (Key::OpenBracket, 0xdb),
+    (Key::CloseBracket, 0xdd),
+];
+
+/// The number of a key on the keyboard, for a letter, a digit or one of `KEYS`.
+fn numbers(key: Key) -> Vec<u32> {
+    let name = key.name();
+    match name.as_bytes() {
+        [sign] if sign.is_ascii_alphanumeric() => vec![u32::from(*sign)],
+        _ => KEYS.iter().filter(|(known, _)| *known == key).map(|(_, number)| *number).collect(),
+    }
+}
+
+fn key_of(chord: Chord) -> Option<Key> {
+    let letter = char::from_u32(chord.key).filter(|sign| sign.is_ascii_uppercase() || sign.is_ascii_digit());
+    let name = |sign: char| Key::from_name(sign.encode_utf8(&mut [0; 4]));
+    // Ctrl and + is Ctrl and Shift and = on many keyboards.
+    let plus = chord.key == 0xbb && chord.shift;
+    let known =
+        || KEYS.iter().find(|(key, number)| *number == chord.key && (*key == Key::Plus) == (plus || chord.key == 0x6b));
+    letter.and_then(name).or_else(|| known().map(|(key, _)| *key))
+}
+
+fn modifiers_of(chord: Chord) -> Modifiers {
+    let Chord { ctrl, alt, shift, .. } = chord;
+    Modifiers { ctrl, alt, shift, command: ctrl, mac_cmd: false }
+}
+
+fn chords(key: Key, modifiers: Modifiers) -> impl Iterator<Item = Chord> {
+    let Modifiers { ctrl, alt, shift, .. } = modifiers;
+    numbers(key).into_iter().map(move |key| Chord { key, ctrl, alt, shift })
+}
+
+/// Keys after which the page still has the keyboard: they only change what is around it.
+fn stays_in_page(chord: Chord, command: Option<&str>) -> bool {
+    let arrow = (0x25..=0x28).contains(&chord.key);
+    let resizes = chord.alt && chord.ctrl && arrow;
+    let whole = chord.alt && !chord.ctrl && chord.key == u32::from(b'0');
+    let around = ["sidebar.toggle", "rightPanel.toggleMaximized", "preview.zoomIn", "preview.zoomOut"];
+    let also = ["preview.resetZoom", "preview.refresh", "thread.copyReference"];
+    resizes || whole || command.is_some_and(|command| around.contains(&command) || also.contains(&command))
+}
+
+impl App {
+    /// Tells the pages which keys are those of this window. They change with `keybindings.json`.
+    fn share_keys(&self) {
+        let mut keys: HashSet<Chord> = HashSet::new();
+        for (key, modifiers) in self.shortcuts.keys_of(&OVER_PAGE) {
+            keys.extend(chords(key, modifiers));
+        }
+        let (alt, both) = (Modifiers::ALT, Modifiers::ALT | Modifiers::CTRL);
+        for key in [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::N] {
+            keys.extend(chords(key, alt));
+        }
+        for key in [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown] {
+            keys.extend(chords(key, both));
+        }
+        keys.extend(chords(Key::T, Modifiers::CTRL));
+        webview::want_keys(keys);
+    }
+
+    fn set_up_pages(&self) {
+        let ctx = self.ctx.clone();
+        let mut closed: Vec<Closed> = Closed::at(&self.address).into_iter().collect();
+        closed.extend(crate::status::port().map(Closed::here));
+        webview::configure(Setup {
+            folder: self.stored.folder.join("browser"),
+            closed,
+            wake: Box::new(move || ctx.request_repaint_of(egui::ViewportId::ROOT)),
+        });
+    }
+
+    /// The tab of the browser that is in front, if one is.
+    pub fn front_page(&self) -> Option<&str> {
+        match self.viewers.tabs.get(self.viewers.active)? {
+            View::Page(tab) if self.viewers.shown() => Some(tab),
+            _ => None,
+        }
+    }
+
+    /// The keyboard belongs to the browser: to its page, or to what is around that.
+    pub fn is_in_browser(&self) -> bool {
+        self.front_page().is_some() && (self.area == Area::View || self.browser.has_keyboard())
+    }
+
+    /// Opens a tab for this address, or one with the start page.
+    pub fn open_page_tab(&mut self, url: &str, profile: &str) -> String {
+        let tab = self.new_page_tab(url, profile);
+        self.show_page_tab(&tab, None);
+        tab
+    }
+
+    /// A tab that is in no thread yet.
+    pub fn new_page_tab(&mut self, url: &str, profile: &str) -> String {
+        let tab = format!("page-{}", new_id());
+        self.browser.tabs.insert(tab.clone(), Tab::new(url, profile));
+        tab
+    }
+
+    /// Shows a new tab, after the tab that opened it or at the end.
+    fn show_page_tab(&mut self, tab: &str, after: Option<&str>) {
+        let place = after.and_then(|after| self.viewers.tabs.iter().position(|it| it == &View::Page(after.into())));
+        let place = place.map_or(self.viewers.tabs.len(), |place| place + 1);
+        self.viewers.tabs.insert(place, View::Page(tab.to_owned()));
+        self.viewers.active = place;
+        self.area = Area::View;
+        self.browser.to_address = self.browser.tabs.get(tab).is_some_and(|tab| tab.url.is_empty());
+    }
+
+    /// Alt+2: goes to the browser, or closes it when the person is in it already.
+    pub fn toggle_browser(&mut self) {
+        if let Some(tab) = self.front_page().map(str::to_owned) {
+            if self.is_in_browser() {
+                self.close_views();
+                self.composer.focus = true;
+            } else {
+                self.focus_browser(&tab);
+            }
+            return;
+        }
+        let last = self.viewers.tabs.iter().rposition(|view| matches!(view, View::Page(_)));
+        match last {
+            Some(place) => {
+                let view = self.viewers.tabs[place].clone();
+                self.open_view(view);
+            }
+            None => drop(self.open_page_tab("", DEFAULT)),
+        }
+    }
+
+    /// Gives the keyboard to the page, or to the address field when there is none.
+    fn focus_browser(&mut self, tab: &str) {
+        self.area = Area::View;
+        match self.browser.tabs.get(tab).is_some_and(Tab::is_live) {
+            true => self.browser.to_page = Some(tab.to_owned()),
+            false => self.browser.to_address = true,
+        }
+    }
+
+    /// Takes the tabs of the last start back that these views name. The pages load when they are shown.
+    pub fn bring_page_tabs(&mut self) {
+        for view in &self.viewers.tabs {
+            let View::Page(id) = view else { continue };
+            if !self.browser.tabs.contains_key(id) {
+                let kept = self.stored.browser.tabs.get(id).cloned().unwrap_or_default();
+                let profile = if kept.profile.is_empty() { DEFAULT } else { &kept.profile };
+                let mut tab = Tab::new(&kept.url, profile);
+                tab.title = kept.title;
+                self.browser.tabs.insert(id.clone(), tab);
+            }
+        }
+    }
+
+    /// Closes the pages of tabs that no thread has any more, and notes the others for the next start.
+    pub fn keep_page_tabs(&mut self, others: &HashMap<String, Viewers>) {
+        let named: HashSet<&String> = std::iter::once(&self.viewers)
+            .chain(others.values())
+            .flat_map(|views| &views.tabs)
+            .filter_map(|view| if let View::Page(tab) = view { Some(tab) } else { None })
+            .collect();
+        let gone: Vec<String> = self.browser.tabs.keys().filter(|tab| !named.contains(tab)).cloned().collect();
+        for tab in &gone {
+            self.withdraw_tab(tab);
+            self.browser.close(tab);
+        }
+        for (id, tab) in &self.browser.tabs {
+            // Nothing of a page without traces is written down.
+            let kept = match &*tab.profile {
+                INCOGNITO => KeptTab { profile: INCOGNITO.into(), ..KeptTab::default() },
+                profile => KeptTab { url: tab.url.clone(), title: tab.title.clone(), profile: profile.into() },
+            };
+            if self.stored.browser.tabs.get(id) != Some(&kept) {
+                self.stored.browser.tabs.insert(id.clone(), kept);
+            }
+        }
+        if self.shell.loaded {
+            let views = self.stored.views.values().flat_map(|(views, _)| views);
+            let stored: HashSet<&String> =
+                views.filter_map(|view| if let View::Page(tab) = view { Some(tab) } else { None }).collect();
+            self.stored.browser.tabs.retain(|tab, _| stored.contains(tab) || self.browser.tabs.contains_key(tab));
+        }
+    }
+
+    /// Takes what the pages have to say. Keys of the app that were pressed in a page become keys of this
+    /// window, so that all that listens to keys hears them.
+    pub fn hear_pages(&mut self, ui: &egui::Context) {
+        self.browser.shown = None;
+        self.browser.active = false;
+        let pages: Vec<(String, PageId)> =
+            self.browser.tabs.iter().filter_map(|(id, tab)| Some((id.clone(), tab.page?))).collect();
+        for (tab, page) in pages {
+            for event in webview::news(page) {
+                self.hear_page(ui, &tab, event);
+            }
+        }
+        if self.browser.has_keyboard() {
+            self.browser.active = true;
+        }
+    }
+
+    fn hear_page(&mut self, ui: &egui::Context, id: &str, event: Event) {
+        let now = ui.input(|input| input.time);
+        let disturbs = event == Event::FocusAlone && self.page_disturbs(ui);
+        let Some(tab) = self.browser.tabs.get_mut(id) else { return };
+        match event {
+            Event::State(state) => {
+                let before = (tab.url.clone(), tab.title.clone());
+                tab.take(state, now);
+                let host = addresses::site(&tab.url);
+                let new_site = host.as_ref().filter(|host| self.last_site(id, host)).cloned();
+                let Some(tab) = self.browser.tabs.get(id) else { return };
+                if let Some(host) = new_site.filter(|_| !tab.loading && tab.profile != INCOGNITO) {
+                    self.browser.last_site = Some(host.clone());
+                    self.log(serde_json::json!({ "type": "site", "host": host }));
+                }
+                let Some(tab) = self.browser.tabs.get(id) else { return };
+                let visited = !tab.loading && tab.failed.is_none() && tab.profile != INCOGNITO;
+                let (url, title) = (tab.url.clone(), tab.title.clone());
+                if visited && (url.clone(), title.clone()) != before {
+                    self.note_title(&url, &title);
+                }
+                self.report_tab(id);
+            }
+            Event::Answer { number, outcome } => self.answer_question(number, outcome.map(crate::page_host::json_of)),
+            // A click of an agent takes the keyboard, and the person did not ask for that.
+            Event::Focus | Event::FocusAlone if self.now - tab.agent_at < AGENT_HOLDS => self.take_keyboard_back(),
+            Event::FocusAlone if disturbs => self.take_keyboard_back(),
+            Event::Focus | Event::FocusAlone => {
+                self.leave_field();
+                self.share_keys();
+                self.area = Area::View;
+                // A click into the page closes what is open over it, as a click anywhere does.
+                egui::Popup::close_all(ui);
+                ui.memory_mut(|memory| memory.stop_text_input());
+                self.browser.typed = None;
+            }
+            Event::Key { chord, repeat } => {
+                let Some(key) = key_of(chord) else { return };
+                let modifiers = modifiers_of(chord);
+                self.area = Area::View;
+                let command = self.shortcuts.command_of(key, modifiers, &["previewFocus", "rightPanelOpen"]);
+                if !stays_in_page(chord, command.as_deref())
+                    && let Some(window) = self.browser.window()
+                {
+                    webview::take_keyboard(window);
+                }
+                let physical_key = Some(key);
+                ui.input_mut(|input| {
+                    input.events.push(egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers })
+                });
+            }
+            Event::Opened { page, url } => {
+                let (profile, new) = (tab.profile.clone(), format!("page-{}", new_id()));
+                // It is empty when the page that asked writes into the new one itself.
+                let url = if url.is_empty() { "about:blank" } else { &url };
+                let opened = Tab { page: Some(page), opener: Some(id.into()), ..Tab::new(url, &profile) };
+                self.browser.tabs.insert(new.clone(), opened);
+                // The page of another thread can open one as well, and then nothing comes to the screen.
+                if self.viewers.tabs.contains(&View::Page(id.into())) {
+                    self.show_page_tab(&new, Some(id));
+                    self.browser.to_page = Some(new);
+                } else if let Some(views) = self.other_viewers_with(id) {
+                    views.tabs.push(View::Page(new));
+                }
+            }
+            Event::Icon(icon) => {
+                let picture = icon.and_then(|icon| crate::pictures::decode(&icon).ok());
+                tab.icon =
+                    picture.map(|picture| ui.load_texture(format!("icon {id}"), picture, egui::TextureOptions::LINEAR));
+            }
+            Event::Found { place, count } => {
+                if let Some(find) = self.browser.find.as_mut().filter(|find| find.tab == id) {
+                    find.found = Some((place, count));
+                }
+            }
+            Event::Picture(picture) => {
+                // The dialog may be closed again by now.
+                if tab.picture_asked
+                    && let Ok(picture) = crate::pictures::decode(&picture)
+                {
+                    let name = format!("page {id}");
+                    tab.picture = Some(ui.load_texture(name, picture, egui::TextureOptions::LINEAR));
+                }
+            }
+            Event::Download { number, name, from } => {
+                tab.wanted.push_back(Wanted { number, name, from });
+            }
+            Event::Closed => {
+                let (page, opener) = (View::Page(id.into()), tab.opener.clone());
+                if let Some(place) = self.viewers.tabs.iter().position(|view| *view == page) {
+                    self.close_view(place);
+                    // Back to the page that waits for what was done here.
+                    let opener = opener.map(View::Page);
+                    if let Some(place) = self.viewers.tabs.iter().position(|view| Some(view) == opener.as_ref()) {
+                        self.viewers.active = place;
+                    }
+                } else if let Some(views) = self.other_viewers_with(id) {
+                    views.tabs.retain(|view| *view != page);
+                    views.active = views.active.min(views.tabs.len().saturating_sub(1));
+                }
+            }
+            Event::Gone(reason) => {
+                (tab.page, tab.loading, tab.gone) = (None, false, Some(reason));
+                (tab.audible, tab.picture, tab.picture_asked, tab.failed) = (false, None, false, None);
+                tab.wanted.clear();
+            }
+        }
+    }
+
+    /// Whether the site is another one than the last that was noted, in the tab in front.
+    fn last_site(&self, id: &str, host: &str) -> bool {
+        self.front_page() == Some(id) && self.browser.last_site.as_deref() != Some(host)
+    }
+
+    /// Goes to an address in a tab, and makes its page if there is none.
+    pub fn go_to_page(&mut self, id: &str, url: String) {
+        let Some(tab) = self.browser.tabs.get_mut(id) else { return };
+        (tab.failed, tab.gone, tab.details) = (None, None, false);
+        tab.url.clone_from(&url);
+        tab.title.clear();
+        let remembers = tab.profile != INCOGNITO;
+        match tab.page {
+            Some(page) => webview::act(page, Action::Navigate(url.clone())),
+            None => tab.icon = None,
+        }
+        self.browser.to_page = Some(id.to_owned());
+        if remembers {
+            self.note_visit(&url);
+        }
+    }
+
+    pub fn act_on_page(&mut self, id: &str, action: Action) {
+        let Some(tab) = self.browser.tabs.get_mut(id) else { return };
+        if tab.page.is_none() && matches!(action, Action::Reload | Action::HardReload) {
+            // Without a page, loading again means making one.
+            tab.gone = None;
+            return;
+        }
+        let action = match action {
+            // What could not load has no page that could load again.
+            Action::Reload | Action::HardReload if tab.failed.is_some() => Action::Navigate(tab.url.clone()),
+            action => action,
+        };
+        if matches!(action, Action::Find(_) | Action::FindNext { .. }) {
+            self.keyboard.searched_at = crate::clock::now();
+        }
+        self.browser.act(id, action);
+    }
+
+    fn zoom_page(&mut self, id: &str, step: i32) {
+        let now = self.browser.tabs.get(id).map_or(1.0, |tab| tab.zoom);
+        let next = match step {
+            0 => Some(1.0),
+            1.. => ZOOM.into_iter().find(|level| *level > now + 0.001),
+            _ => ZOOM.into_iter().rev().find(|level| *level < now - 0.001),
+        };
+        if let Some(next) = next {
+            self.browser.act(id, Action::Zoom(next));
+        }
+    }
+
+    /// The commands that begin with `preview.`. Gives whether there was something to do.
+    pub fn page_command(&mut self, command: &str) -> bool {
+        let Some(tab) = self.front_page().map(str::to_owned) else { return false };
+        match command {
+            "preview.refresh" => self.act_on_page(&tab, Action::Reload),
+            "preview.hardReload" => self.act_on_page(&tab, Action::HardReload),
+            "preview.focusUrl" => {
+                self.take_keyboard_back();
+                self.browser.to_address = true;
+            }
+            "preview.zoomIn" => self.zoom_page(&tab, 1),
+            "preview.zoomOut" => self.zoom_page(&tab, -1),
+            "preview.resetZoom" => self.zoom_page(&tab, 0),
+            "preview.find" => {
+                if !self.browser.tabs.get(&tab).is_some_and(Tab::is_live) {
+                    self.say("Find on page isn't available for this page");
+                    return true;
+                }
+                self.take_keyboard_back();
+                let find = self.browser.find.get_or_insert_default();
+                find.tab = tab;
+                find.fresh = true;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn close_page_find(&mut self) {
+        if let Some(find) = self.browser.find.take() {
+            self.browser.act(&find.tab, Action::Find(String::new()));
+            self.keyboard.searched_at = 0;
+            self.browser.to_page = Some(find.tab);
+        }
+    }
+
+    pub fn take_keyboard_back(&self) {
+        if let Some(window) = self.browser.window() {
+            webview::take_keyboard(window);
+        }
+    }
+
+    pub fn answer_download(&mut self, id: &str, allowed: bool) {
+        let Some(wanted) = self.browser.tabs.get_mut(id).and_then(|tab| tab.wanted.pop_front()) else { return };
+        self.browser.act(id, Action::Download { number: wanted.number, allowed });
+    }
+
+    pub fn is_own_server(&self, url: &str) -> bool {
+        let closed: Vec<Closed> =
+            Closed::at(&self.address).into_iter().chain(crate::status::port().map(Closed::here)).collect();
+        webview::rules::is_closed(url, &closed)
+    }
+
+    /// Clears what the pages of a profile kept, closes them and forgets the profile.
+    pub fn remove_profile(&mut self, id: &str, profile: &str) {
+        self.act_on_page(id, Action::ClearCookies);
+        self.act_on_page(id, Action::ClearCache);
+        self.stored.browser.profiles.retain(|(known, _)| known != profile);
+        self.say("The profile is removed. Its open tabs stay until you close them.");
+    }
+
+    /// Default, the one without traces, and the person's own: id and name.
+    pub fn browser_profiles(&self) -> Vec<(String, String)> {
+        let built_in = [(DEFAULT, "Default"), (INCOGNITO, "Incognito")];
+        let built_in = built_in.map(|(id, name)| (id.to_owned(), name.to_owned()));
+        built_in.into_iter().chain(self.stored.browser.profiles.iter().cloned()).collect()
+    }
+
+    /// Opens a tab with a profile of its own that is new.
+    pub fn open_in_new_profile(&mut self) {
+        if self.stored.browser.profiles.len() >= MOST_PROFILES {
+            self.say("There are too many browser profiles.");
+            return;
+        }
+        let taken = |name: &String| self.stored.browser.profiles.iter().any(|(_, known)| known == name);
+        let Some(name) = (1..).map(|number| format!("Profile {number}")).find(|name| !taken(name)) else { return };
+        let id = new_id();
+        self.stored.browser.profiles.push((id.clone(), name));
+        self.open_page_tab("", &id);
+    }
+
+    fn note_visit(&mut self, url: &str) {
+        let (Some(project), Some(url)) = (self.project_id(), addresses::for_history(url)) else { return };
+        let now = self.now;
+        let visits = self.stored.browser.visits.entry(project).or_default();
+        let old = visits.iter().position(|visit| visit.url == url).map(|place| visits.remove(place));
+        visits.insert(0, Visit { url, title: old.map(|old| old.title).unwrap_or_default(), at: now });
+        visits.truncate(MOST_VISITS);
+        while self.stored.browser.visits.len() > MOST_PROJECTS {
+            let last = |visits: &Vec<Visit>| visits.first().map_or(0, |visit| visit.at);
+            let oldest = self.stored.browser.visits.iter().min_by_key(|(_, visits)| last(visits));
+            let Some(oldest) = oldest.map(|(project, _)| project.clone()) else { break };
+            self.stored.browser.visits.remove(&oldest);
+        }
+    }
+
+    /// A page that is on the list gets the title it has now.
+    fn note_title(&mut self, url: &str, title: &str) {
+        let (Some(project), Some(url)) = (self.project_id(), addresses::for_history(url)) else { return };
+        let visits = self.stored.browser.visits.get_mut(&project);
+        if let Some(visit) = visits.and_then(|visits| visits.iter_mut().find(|visit| visit.url == url)) {
+            visit.title = title.chars().take(512).collect();
+        }
+    }
+
+    pub fn visits(&self) -> Vec<Visit> {
+        let project = self.project_id().unwrap_or_default();
+        self.stored
+            .browser
+            .visits
+            .get(&project)
+            .map(|visits| visits.iter().take(8).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn forget_visit(&mut self, url: &str) {
+        if let Some(visits) = self.project_id().and_then(|project| self.stored.browser.visits.get_mut(&project)) {
+            visits.retain(|visit| visit.url != url);
+        }
+    }
+
+    /// Puts each page where its tab is, at the end of a picture, when all that lies over it is drawn.
+    pub fn place_pages(&mut self, ui: &Ui) {
+        if self.is_side {
+            return;
+        }
+        self.browser.find_window(ui);
+        let shown = self.browser.shown.take();
+        let Some(window) = self.browser.window() else { return };
+        if let Some((id, _)) = &shown {
+            self.make_page(id, window);
+        }
+        self.make_agent_pages();
+        let scale = ui.ctx().pixels_per_point();
+        let mut focus = None;
+        for (id, tab) in &mut self.browser.tabs {
+            let Some(page) = tab.page else { continue };
+            let place =
+                shown.as_ref().filter(|(shown, _)| shown == id && tab.failed.is_none()).map(|(_, place)| *place);
+            let Some(area) = place.filter(|area| area.width() >= 1.0 && area.height() >= 1.0) else {
+                (tab.picture, tab.picture_asked) = (None, false);
+                webview::place(page, window, Place { area: tab.place, ..Place::default() });
+                continue;
+            };
+            let covers = covers::find(ui.ctx(), area);
+            if !covers.dimmed {
+                (tab.picture, tab.picture_asked) = (None, false);
+            } else if !std::mem::replace(&mut tab.picture_asked, true) {
+                webview::act(page, Action::Picture);
+            }
+            let covered = tab.picture.is_some();
+            let holes = if covered { Vec::new() } else { covers::holes(&covers, scale) };
+            let area = covers::in_pixels(area, scale);
+            tab.place = area;
+            webview::place(page, window, Place { area, shown: true, covered, holes });
+            if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
+                focus = Some(page);
+            }
+        }
+        if let Some(page) = focus {
+            webview::act(page, Action::Focus);
+        }
+        if shown.is_some() {
+            self.browser.to_page = None;
+        }
+    }
+
+    /// Pages for agents are there without being seen.
+    pub fn make_agent_pages(&mut self) {
+        let Some(window) = self.browser.window() else { return };
+        let wanted = |tab: &Tab| tab.by_agent && tab.page.is_none();
+        let ids: Vec<String> =
+            self.browser.tabs.iter().filter(|(_, tab)| wanted(tab)).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.make_page(&id, window);
+        }
+    }
+
+    /// Makes the page of a tab when it is shown for the first time.
+    fn make_page(&mut self, id: &str, window: Window) {
+        let ready = |tab: &&Tab| tab.page.is_none() && tab.gone.is_none() && !tab.url.is_empty();
+        if self.browser.tabs.get(id).filter(ready).is_none() {
+            return;
+        }
+        self.set_up_pages();
+        self.share_keys();
+        let Some(tab) = self.browser.tabs.get_mut(id) else { return };
+        let profile = Profile { name: tab.profile.clone(), private: tab.profile == INCOGNITO };
+        tab.page = Some(webview::open(window, &tab.url, profile, tab.zoom));
+        (tab.failed, tab.loading) = (None, true);
+    }
+
+    /// All pages of this window go away.
+    pub fn hide_pages(&self) {
+        if let Some(window) = self.browser.window() {
+            let pages = self.browser.tabs.values().filter_map(|tab| tab.page);
+            pages.for_each(|page| webview::hide(page, window));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+    use crate::webview::{Hole, count, page, press, say};
+    use eframe::egui::{RawInput, pos2, vec2};
+
+    /// A window whose pages are pretended, with thread `a` on the screen.
+    fn window() -> (App, fake::Wire) {
+        webview::pretend();
+        let (app, wire) = fake::window();
+        crate::theme::install(&app.ctx);
+        (app, wire)
+    }
+
+    fn draw_with(app: &mut App, scale: f32, events: Vec<egui::Event>) {
+        let ctx = app.ctx.clone();
+        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+        ctx.set_zoom_factor(scale);
+        let mut output = ctx.run_ui(RawInput { screen_rect, events, ..RawInput::default() }, |ui| app.window(ui));
+        output.textures_delta.clear();
+        // The callback that finds the window out runs only while a real window is drawn.
+        app.browser.window.store(1, Ordering::Relaxed);
+    }
+
+    /// Three pictures: what a page says or a menu does is on the screen after them.
+    fn draw(app: &mut App) {
+        (0..3).for_each(|_| draw_with(app, 1.0, Vec::new()));
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }
+    }
+
+    fn front(app: &App) -> (String, PageId) {
+        let tab = app.front_page().expect("a tab of the browser is in front").to_owned();
+        let page = app.browser.page(&tab).expect("its page is there");
+        (tab, page)
+    }
+
+    #[test]
+    fn a_page_is_made_when_it_is_shown_and_nothing_stays_of_the_last_one() {
+        let (mut app, _wire) = window();
+        app.toggle_view(View::Browser);
+        draw(&mut app);
+        assert_eq!(count(), 0, "the start page needs no web view");
+        let tab = app.front_page().unwrap().to_owned();
+        app.open_typed(&tab, "example.com");
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let place = page(id).unwrap().place;
+        assert!(place.shown && !place.covered && place.holes.is_empty());
+        assert!(place.area.x >= 256 && place.area.right() <= 1400 - 280, "{place:?}");
+        assert_eq!(app.page_name(&tab), "Stand-in for example.com");
+        assert_eq!(app.visits()[0].url, "https://example.com/");
+        app.close_view(0);
+        draw(&mut app);
+        assert_eq!((count(), app.browser.tabs.len()), (0, 0));
+        assert!(!app.viewers.shown());
+    }
+
+    #[test]
+    fn a_page_stays_in_its_place() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let before = page(id).unwrap().place.area;
+        // The text size of Windows.
+        (0..3).for_each(|_| draw_with(&mut app, 1.2, Vec::new()));
+        let larger = page(id).unwrap().place.area;
+        assert_eq!(larger.y, (before.y as f32 * 1.2).round() as i32);
+        draw(&mut app);
+        // A wider chat, then a thread and a window without it.
+        draw_with(&mut app, 1.0, vec![key(Key::ArrowLeft, Modifiers::CTRL | Modifiers::ALT)]);
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().place.area.width, before.width - 40);
+        app.show_thread("b");
+        draw(&mut app);
+        assert!(!page(id).unwrap().place.shown);
+        app.show_thread("a");
+        draw(&mut app);
+        assert!(page(id).unwrap().place.shown);
+        assert_eq!(front(&app).1, id, "it is the same page, which was not loaded again");
+        app.browser.window.store(7, Ordering::Relaxed);
+        app.place_after_test(id);
+        assert_eq!(page(id).unwrap().window, Window(7));
+    }
+
+    #[test]
+    fn closing_the_views_hides_the_page_and_the_same_key_brings_it_back() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        say(id, Event::Focus);
+        draw(&mut app);
+        let toggle = Chord { key: u32::from(b'B'), ctrl: true, alt: true, shift: false };
+        assert!(press(id, toggle));
+        draw(&mut app);
+        assert!(!app.viewers.shown() && !webview::has_keyboard(id));
+        assert!(!page(id).unwrap().place.shown);
+        draw_with(&mut app, 1.0, vec![key(Key::B, Modifiers::CTRL | Modifiers::ALT)]);
+        draw(&mut app);
+        assert!(page(id).unwrap().place.shown);
+    }
+
+    #[test]
+    fn keys_go_where_they_belong() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        say(id, Event::Focus);
+        draw(&mut app);
+        let chord = |key: u8, ctrl, alt, shift| Chord { key: key.into(), ctrl, alt, shift };
+        for theirs in [
+            chord(b'P', true, false, false),
+            chord(b'C', true, false, false),
+            chord(b'R', true, false, false),
+            chord(b'5', false, true, false),
+            chord(b'J', false, false, false),
+            chord(0x25, false, true, false),
+            chord(0x26, true, false, false),
+        ] {
+            assert!(!press(id, theirs), "{theirs:?}");
+        }
+        for ours in [
+            chord(b'J', true, false, false),
+            chord(b'N', false, true, false),
+            chord(b'0', false, true, false),
+            chord(b'K', true, false, false),
+            chord(b'S', true, false, true),
+            chord(b'W', true, false, false),
+            chord(0x09, true, false, false),
+        ] {
+            assert!(webview_wants(id, ours), "{ours:?}");
+        }
+        webview::news(id);
+        // Making the chat wider can be repeated: the page keeps the keyboard.
+        assert!(press(id, chord(0x25, true, true, false)));
+        draw(&mut app);
+        assert!(webview::has_keyboard(id) && app.stored.chat_width == Some(460.0));
+        assert!(press(id, chord(b'L', true, false, false)));
+        draw(&mut app);
+        assert!(!webview::has_keyboard(id) && app.browser.typed.is_some());
+    }
+
+    fn webview_wants(id: PageId, chord: Chord) -> bool {
+        press(id, chord)
+    }
+
+    #[test]
+    fn a_menu_has_a_hole_and_a_dialog_gets_a_picture() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        app.say("Something went wrong");
+        draw(&mut app);
+        app.notice = None;
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().place.holes, []);
+        app.open_palette();
+        draw(&mut app);
+        let place = page(id).unwrap().place;
+        assert!(place.shown && !place.covered && place.holes.len() == 1, "{place:?}");
+        assert!(matches!(place.holes[0], Hole { radius: 12, .. }));
+        assert_eq!(page(id).unwrap().asked.iter().filter(|it| **it == Action::Picture).count(), 1);
+        let mut png = Vec::new();
+        let picture = image::DynamicImage::new_rgb8(8, 8);
+        picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        say(id, Event::Picture(png));
+        draw(&mut app);
+        assert!(page(id).unwrap().place.covered && app.browser.tabs[&tab].picture.is_some());
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(!page(id).unwrap().place.covered && app.browser.tabs[&tab].picture.is_none());
+    }
+
+    fn click(app: &mut App, at: egui::Pos2) {
+        draw_with(app, 1.0, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let button = egui::PointerButton::Primary;
+            let event = egui::Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+            draw_with(app, 1.0, vec![event]);
+        }
+    }
+
+    #[test]
+    fn the_menu_of_the_page_is_seen_at_once() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let area = page(id).unwrap().place.area;
+        let button = pos2(area.right() as f32 - 20.0, area.y as f32 - 26.0);
+        click(&mut app, button);
+        assert!(egui::Popup::is_any_open(&app.ctx));
+        draw_with(&mut app, 1.0, Vec::new());
+        let holes = page(id).unwrap().place.holes;
+        assert_eq!(holes.len(), 1, "in the picture after the click: {holes:?}");
+        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 8, "{holes:?}");
+        // A click into the page closes the menu.
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().place.holes, []);
+    }
+
+    /// Writes letter by letter, as Windows tells it, while the page answers and takes the keyboard.
+    fn write(app: &mut App, id: PageId, text: &str) {
+        for sign in text.chars() {
+            let letter = Key::from_name(&sign.to_uppercase().to_string()).unwrap();
+            draw_with(app, 1.0, vec![key(letter, Modifiers::NONE), egui::Event::Text(sign.into())]);
+            say(id, Event::Found { place: 1, count: 1000 });
+            say(id, Event::FocusAlone);
+            let mut state = page(id).unwrap().state;
+            (state.title, state.audible) = (format!("Title {sign}"), !state.audible);
+            say(id, Event::State(state));
+            app.say(format!("Something happened after {sign}"));
+            draw(app);
+            assert!(!webview::has_keyboard(id), "after {sign}");
+        }
+    }
+
+    /// A window with a page that the person clicked into.
+    fn in_page() -> (App, fake::Wire, PageId) {
+        let (mut app, wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        say(id, Event::Focus);
+        draw(&mut app);
+        (app, wire, id)
+    }
+
+    #[test]
+    fn words_to_find_stay_in_their_field_while_the_page_answers() {
+        let (mut app, mut wire, id) = in_page();
+        assert!(press(id, Chord { key: b'F'.into(), ctrl: true, alt: false, shift: false }));
+        draw(&mut app);
+        write(&mut app, id, "Cars");
+        let words = |app: &App| app.browser.find.as_ref().map(|find| find.text.clone());
+        assert_eq!((words(&app).as_deref(), app.stored.draft("a")), (Some("Cars"), ""));
+        // Enter goes to the next match, and the field keeps the keyboard.
+        draw_with(&mut app, 1.0, vec![key(Key::Enter, Modifiers::NONE)]);
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().asked.last(), Some(&Action::FindNext { back: false }));
+        write(&mut app, id, "x");
+        assert_eq!(words(&app).as_deref(), Some("Carsx"));
+        // A click on the number or an arrow in the bar leaves the keyboard in the field too.
+        let bar = page(id).unwrap().place.holes[0].area;
+        for from_right in [106, 57] {
+            click(&mut app, pos2((bar.right() - from_right) as f32, (bar.y + 18) as f32));
+            draw(&mut app);
+            write(&mut app, id, "y");
+        }
+        assert_eq!((words(&app).as_deref(), app.stored.draft("a")), (Some("Carsxyy"), ""));
+        // After Escape the page has it again, although the search just ended.
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(app.browser.find.is_none() && webview::has_keyboard(id));
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "message.dispatch"));
+    }
+
+    #[test]
+    fn every_field_keeps_what_is_written_in_it() {
+        type Field = (&'static str, fn(&mut App), fn(&App) -> String);
+        let fields: [Field; 9] = [
+            (
+                "address",
+                |app| assert!(app.page_command("preview.focusUrl")),
+                |app| app.browser.typed.clone().unwrap_or_default(),
+            ),
+            (
+                "find in the thread",
+                |app| app.open_find(),
+                |app| app.find.as_ref().map(|find| find.text.clone()).unwrap_or_default(),
+            ),
+            ("search", |app| app.open_search(), |app| app.search.text.clone()),
+            ("palette", |app| app.open_palette(), |app| app.palette.text.clone()),
+            ("idea", |app| app.open_idea_box(), |app| app.idea.text.clone()),
+            (
+                "folder",
+                |app| app.open_add_project(),
+                |app| app.new_project.as_ref().unwrap().path.trim_matches('/').to_owned(),
+            ),
+            (
+                "name of a thread",
+                |app| app.rename_open(),
+                |app| app.renaming.as_ref().map(|renaming| renaming.text.clone()).unwrap_or_default(),
+            ),
+            ("models", |app| app.composer.show_models = true, |app| app.composer.search.clone()),
+            (
+                "files",
+                |app| {
+                    app.stored.sidebar_hidden = false;
+                    app.open_view(View::Files);
+                    app.viewers.find_file = true;
+                },
+                |app| app.viewers.search.clone(),
+            ),
+        ];
+        for (name, open, look) in fields {
+            let (mut app, _wire, id) = in_page();
+            app.shell.threads.get_mut("a").unwrap().latest_run_id = Some("r".into());
+            app.take_keyboard_back();
+            open(&mut app);
+            draw(&mut app);
+            write(&mut app, id, "Cars");
+            assert_eq!((look(&app).as_str(), app.stored.draft("a")), ("Cars", ""), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_can_be_changed_while_the_list_shows_what_was_searched() {
+        let (mut app, _wire) = window();
+        app.open_search();
+        draw(&mut app);
+        app.rename_open();
+        (0..2).for_each(|_| draw(&mut app));
+        assert!(app.renaming.is_none(), "the list never has a row for a thread without a run");
+        app.shell.threads.get_mut("a").unwrap().latest_run_id = Some("r".into());
+        app.open_search();
+        app.search.text = "nothing like it".into();
+        draw(&mut app);
+        app.rename_open();
+        (0..2).for_each(|_| draw(&mut app));
+        assert!(app.renaming.as_ref().is_some_and(|renaming| renaming.started) && !app.search.open);
+    }
+
+    #[test]
+    fn a_click_into_the_page_still_gives_it_the_keyboard() {
+        let (mut app, _wire, id) = in_page();
+        app.page_command("preview.find");
+        draw(&mut app);
+        write(&mut app, id, "Ca");
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(webview::has_keyboard(id) && app.ctx.memory(|memory| memory.focused()).is_none());
+        // Without a search or words that are written, a page is believed: a finger is no button of the mouse.
+        app.take_keyboard_back();
+        (app.keyboard.searched_at, app.keyboard.typed_at) = (0, 0);
+        say(id, Event::FocusAlone);
+        draw(&mut app);
+        assert!(webview::has_keyboard(id));
+    }
+
+    #[test]
+    fn a_page_can_open_another_and_close_it() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", "work");
+        app.open_view(View::Files);
+        app.viewers.active = 0;
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let other = webview::open(Window(1), "https://sign-in.example/", page(id).unwrap().profile, 1.0);
+        say(id, Event::Opened { page: other, url: String::new() });
+        draw(&mut app);
+        assert_eq!(front(&app).1, other);
+        assert_eq!(app.viewers.active, 1, "it is beside the tab that opened it");
+        assert_eq!(app.browser.tabs[app.front_page().unwrap()].profile, "work");
+        say(other, Event::Closed);
+        draw(&mut app);
+        assert_eq!((front(&app).0, count()), (tab, 1));
+    }
+
+    #[test]
+    fn the_browser_does_not_open_the_app_itself() {
+        let (mut app, _wire) = window();
+        app.address = "http://127.0.0.1:14073".into();
+        let tab = app.open_page_tab("", DEFAULT);
+        app.open_typed(&tab, "localhost:14073/threads");
+        draw(&mut app);
+        assert_eq!(count(), 0);
+        app.open_typed(&tab, "file:///etc/passwd");
+        draw(&mut app);
+        assert_eq!(count(), 0);
+        app.open_typed(&tab, "localhost:5173");
+        draw(&mut app);
+        assert_eq!(count(), 1);
+    }
+
+    #[test]
+    fn a_file_is_saved_only_after_a_yes() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let height = page(id).unwrap().place.area.height;
+        for number in [4, 5] {
+            say(id, Event::Download { number, name: "a.pdf".into(), from: "https://example.com/a".into() });
+        }
+        draw(&mut app);
+        assert!(page(id).unwrap().place.area.height < height, "the question is above the page and not under it");
+        app.answer_download(&tab, false);
+        app.answer_download(&tab, true);
+        let asked = page(id).unwrap().asked;
+        let answers: Vec<_> = asked.iter().filter(|it| matches!(it, Action::Download { .. })).collect();
+        assert_eq!(
+            answers,
+            [&Action::Download { number: 4, allowed: false }, &Action::Download { number: 5, allowed: true }]
+        );
+    }
+
+    #[test]
+    fn what_cannot_load_says_so_and_can_be_tried_again() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://nowhere.invalid/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        assert!(app.browser.tabs[&tab].failed.is_some() && !page(id).unwrap().place.shown);
+        app.act_on_page(&tab, Action::Reload);
+        assert_eq!(page(id).unwrap().asked, [Action::Navigate("https://nowhere.invalid/".into())]);
+        webview::close(id);
+        say(id, Event::Gone("The browser stopped".into()));
+        draw(&mut app);
+        assert_eq!(count(), 0, "it does not start again by itself");
+        app.act_on_page(&tab, Action::Reload);
+        draw(&mut app);
+        assert_eq!(count(), 1);
+    }
+
+    #[test]
+    fn tabs_come_back_without_those_that_leave_no_traces() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        app.open_page_tab("https://secret.example/", INCOGNITO);
+        draw(&mut app);
+        app.show_thread("b");
+        draw(&mut app);
+        let stored = serde_json::to_string(&app.stored).unwrap();
+        assert!(stored.contains("https://example.com/") && !stored.contains("secret.example"));
+        assert_eq!(app.visits().len(), 0, "only what the person typed or chose is on the list");
+        app.browser.close_all();
+        app.show_thread("a");
+        let names: Vec<_> = app.viewers.tabs.iter().filter_map(|view| app.view_name(view)).collect();
+        assert_eq!(names, ["Stand-in for example.com", "Browser"]);
+    }
+
+    #[test]
+    fn keys_of_windows_become_keys_of_the_app_and_back() {
+        for (key, modifiers) in crate::shortcuts::Shortcuts::default().keys_of(&OVER_PAGE) {
+            let all: Vec<Chord> = chords(key, modifiers).collect();
+            assert!(!all.is_empty(), "{key:?} has no number");
+            for chord in all {
+                assert_eq!((key_of(chord), modifiers_of(chord)), (Some(key), modifiers), "{chord:?}");
+            }
+        }
+        let chord = |key, shift| Chord { key, ctrl: true, alt: false, shift };
+        assert_eq!(key_of(chord(0xbb, false)), Some(Key::Equals));
+        assert_eq!(key_of(chord(0xbb, true)), Some(Key::Plus));
+        assert_eq!(key_of(chord(0x6b, false)), Some(Key::Plus));
+    }
+
+    impl App {
+        /// Places a page again without looking for its place.
+        fn place_after_test(&mut self, id: PageId) {
+            let place = page(id).unwrap().place;
+            webview::place(id, self.browser.window().unwrap(), place);
+        }
+    }
+}

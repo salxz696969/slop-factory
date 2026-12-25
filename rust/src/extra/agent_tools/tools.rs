@@ -1,5 +1,6 @@
 //! The tools themselves: what an agent is told about each, and who answers it.
 
+use super::browser;
 use super::credentials::Caller;
 use super::projects;
 use super::schema;
@@ -31,6 +32,9 @@ pub fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {
     }
 }
 
+/// The field of an answer that holds a PNG in base64. The agent gets it as a picture.
+pub const IMAGE: &str = "$image";
+
 /// The outer error is a fault of this server. The agent learns only that it happened.
 pub type Answer = Result<Result<Value, Refusal>, Failure>;
 type Run = fn(ToolCall) -> BoxFuture<'static, Answer>;
@@ -53,6 +57,13 @@ macro_rules! run {
 const ANSWERED: &[(&str, Run)] = &[
     ("t3_project_list", run!(projects::list)),
     ("t3_project_read", run!(projects::read)),
+    ("preview_status", run!(browser::status)),
+    ("preview_open", run!(browser::open)),
+    ("preview_navigate", run!(browser::navigate)),
+    ("preview_snapshot", run!(browser::snapshot)),
+    ("preview_act", run!(browser::act)),
+    ("preview_evaluate", run!(browser::evaluate)),
+    ("preview_wait_for", run!(browser::wait_for)),
 ];
 
 static TOOLS: LazyLock<Vec<(&str, Tool)>> = LazyLock::new(|| {
@@ -102,9 +113,16 @@ pub async fn call(
         arguments,
     };
     let refusal = match (tool.run)(call).await {
-        Ok(Ok(value)) => {
+        Ok(Ok(mut value)) => {
+            let image = value
+                .as_object_mut()
+                .and_then(|fields| fields.remove(IMAGE));
+            let mut content = vec![json!({ "type": "text", "text": value.to_string() })];
+            content.extend(
+                image.map(|data| json!({ "type": "image", "data": data, "mimeType": "image/png" })),
+            );
             return Ok(json!({
-                "content": [{ "type": "text", "text": value.to_string() }],
+                "content": content,
                 "structuredContent": value,
                 "isError": false,
             }));

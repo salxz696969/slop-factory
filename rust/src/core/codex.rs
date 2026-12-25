@@ -359,9 +359,11 @@ pub async fn begin(
         }
         known.close().await;
     }
+    let project = plan.thread["projectId"].as_str().unwrap_or_default();
+    let browser = crate::previews::is_allowed(app, project);
     let issued =
         app.shared::<Credentials>()
-            .issue(&plan.turn.thread, &plan.turn.instance, false, false);
+            .issue(&plan.turn.thread, &plan.turn.instance, false, browser);
     let model = &plan.run["modelSelection"]["model"];
     let params = json!({
         "cwd": plan.turn.cwd,

@@ -1,7 +1,8 @@
 # Slop Factory, written only in Rust
 
-One Windows program with a real window. There is no web page, browser or Node inside, and the Rust server
-of `../rust` runs in the same program. It is made to compare with the web version, not to replace it yet.
+One Windows program with a real window. There is no web page or Node inside, and the Rust server of `../rust` runs in
+the same program. The browser tab uses the WebView2 of Windows, which starts with the first page. It is made to compare
+with the web version, not to replace it yet.
 
 ## Trying it on the laptop
 
@@ -58,7 +59,7 @@ All of it was tried on Linux. The program from `20f8dc9e` was only started, type
 
 ## What is missing
 
-See "Known differences" in [NOTES.md](NOTES.md). The most important: the in-app browser, speech, signing in and
+See "Known differences" in [NOTES.md](NOTES.md). The most important: speech, signing in and
 out. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers

@@ -3,6 +3,7 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::composer::{button, take_shortcut};
+use crate::keyboard::{field_id, pressed_in};
 use crate::palette::sheet_frame;
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Find {
-    text: String,
+    pub text: String,
     place: usize,
     fresh: bool,
     /// The entry to bring into view in the next picture, by its id: older ones may come before it.
@@ -23,7 +24,7 @@ pub struct Find {
 
 #[derive(Default)]
 pub struct NewProject {
-    path: String,
+    pub path: String,
     asked: String,
     /// The folders inside the typed one: name and whole path.
     folders: Vec<(String, String)>,
@@ -108,7 +109,7 @@ impl App {
         let Some(find) = &mut self.find else { return };
         let field = Rect::from_min_size(bar.min + vec2(12.0, 9.0), vec2(170.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-        let edit = ui.put(field, edit.font(sm(TEXT).format().font_id));
+        let edit = ui.put(field, edit.id(field_id(&ui, "find in thread")).font(sm(TEXT).format().font_id));
         if find.text.is_empty() {
             sm(MUTED).at(&painter, field.min, "Find in thread");
         }
@@ -122,7 +123,8 @@ impl App {
             step = if ui.input(|input| input.modifiers.shift) { -1 } else { 1 };
             edit.request_focus();
         }
-        if std::mem::take(&mut find.fresh) {
+        // A click beside the field, but still in the bar, does not end the writing.
+        if std::mem::take(&mut find.fresh) || pressed_in(&ui, bar) {
             edit.request_focus();
         }
         let count = match (find.text.trim().is_empty(), matches.is_empty()) {
@@ -197,7 +199,8 @@ impl App {
             let field = Rect::from_min_size(corner + vec2(0.0, 40.0), vec2(526.0, 34.0));
             theme::fill(&painter, field, 8.0, tint(rgb(0x2c2c3b), 0.32));
             let edit = egui::TextEdit::singleline(&mut dialog.path).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-            let edit = ui.put(field.shrink2(vec2(12.0, 7.0)), edit.font(sm(TEXT).format().font_id));
+            let edit =
+                ui.put(field.shrink2(vec2(12.0, 7.0)), edit.id(field_id(ui, "folder")).font(sm(TEXT).format().font_id));
             theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
             if std::mem::take(&mut dialog.fresh) || !edit.has_focus() {
                 edit.request_focus();

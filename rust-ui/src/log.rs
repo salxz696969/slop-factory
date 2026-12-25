@@ -114,7 +114,7 @@ impl App {
         let panel = match (self.area, self.viewers.tabs.get(self.viewers.active)) {
             (Area::Terminal, _) => "terminal",
             (Area::View, Some(View::Changes)) => "diff",
-            (Area::View, Some(View::Browser)) => "browser",
+            (Area::View, Some(View::Browser | View::Page(_))) => "browser",
             (Area::View, Some(_)) => "files",
             _ => "chat",
         };

@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::composer::{take_enter, take_shortcut};
+use crate::keyboard::field_id;
 use crate::log::Answer;
 use crate::pages::Sheet;
 use crate::search::Hit;
@@ -45,7 +46,7 @@ struct Command {
 #[derive(Default)]
 pub struct Palette {
     pub open: bool,
-    text: String,
+    pub text: String,
     place: usize,
     fresh: bool,
     pub messages: crate::search::Messages,
@@ -199,6 +200,7 @@ impl App {
             icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
             let field = Rect::from_min_size(rect.min + vec2(42.0, 14.0), vec2(510.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut self.palette.text).frame(egui::Frame::NONE);
+            let edit = edit.id(field_id(ui, "commands"));
             let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
             if self.palette.text.is_empty() {
                 sm(MUTED).at(&painter, field.min, "Search commands, projects, and threads...");
@@ -377,6 +379,7 @@ impl App {
         if field.trim() == text {
             field.clear();
             if !from_page && std::mem::take(&mut self.idea.open) {
+                self.leave_field();
                 self.composer.focus = true;
             }
         }
@@ -392,6 +395,7 @@ pub fn sheet_frame(radius: u8) -> egui::Frame {
 pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
     theme::fill(ui.painter(), field, 8.0, tint(rgb(0x2c2c3b), 0.32));
     let edit = egui::TextEdit::multiline(text)
+        .id(field_id(ui, "idea"))
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
         .desired_rows(2)
