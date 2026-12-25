@@ -2,10 +2,10 @@
 
 **What a person would miss first**
 
-1. Files: Ctrl+P and Enter do not open a file, the tree goes away when a file is open, and Ctrl+Alt+B opens nothing and forgets the open tabs.
-2. Messages that are not where they belong: one sent during a reply is hidden after it, one typed in the search field of the model picker goes to the agent, and Ctrl+Z brings back words of another thread.
-3. Escape in the message box ends the typing without a sign, until the box is clicked again.
-4. After a stop, waiting messages cannot be started with Enter or a button Play.
+1. **The program ends by itself** as soon as a list entry starts with bold words, `- **Tests:** …`, as agents write in most answers (S0).
+2. Files: Ctrl+P and Enter do not open a file, the tree goes away when a file is open, and Ctrl+Alt+B opens nothing and forgets the open tabs.
+3. Messages that are not where they belong: one sent during a reply is hidden after it, one typed in the search field of the model picker goes to the agent, and Ctrl+Z brings back words of another thread.
+4. After a stop, waiting messages cannot be started with Enter or a button Play, and Escape in the message box ends the typing until the box is clicked again.
 5. Find in a long thread counts the match and then shows another place.
 
 Found by doing the same steps in both, side by side, with the same window size (1440 x 900), on two copies of the same made-up data and with the same stand-in agents: today's app with the TypeScript server in a browser, and the Rust window with its server inside. Rust: commit `9f2f3dca` of `cloud/rust-full`, compared on 25 December, on Linux with a virtual screen. `trial/compare/rust-window.mjs` keeps both open and runs small scripts in them.
@@ -15,6 +15,14 @@ Found by doing the same steps in both, side by side, with the same window size (
 Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names under "Known differences", and what comes from the Rust server, which is in `trial/DIFFERENCES.md`.
 
 ## Serious
+
+### S0. The whole program ends when a list entry starts with bold words
+
+- **Steps:** send `- **bold** and text`, or get such an answer. The stand-in repeats it.
+- **Today:** a list with a bold beginning.
+- **Rust:** the window closes at once, with the server inside and so with every agent that is working. The same with `1. **bold**`, `- *slanted*` and a link at the beginning. `- one **bold** end` works.
+- **It then does not start any more:** open that thread again, and the program ends again. The thread was noted as the open one, so each start ends within a second, until `window/window.json` is moved away by hand. The words that were just sent are also back in the message box after the first time, although they were sent.
+- **Where:** `markdown.rs:427`: in a list without empty lines, `Some(Event::Start(_)) => self.flow(…)` also takes the beginning of bold, slanted and linked words, which are no blocks. `words` then gets their end without their beginning, and `looks[looks.len() - 1]` in line 451 fails: "index out of bounds: the len is 0". Besides the repair, no text of an agent should be able to end the program.
 
 ### S1. The model picker does not take the keys, and Enter sends them to the agent
 
