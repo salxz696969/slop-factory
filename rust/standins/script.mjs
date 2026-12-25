@@ -20,6 +20,9 @@ export function choose(text) {
   // "lump 1600": a reply of so many letters at once after a tool call. "drip 1600": in small pieces.
   const reply = /\b(lump|drip) (\d+)/.exec(words);
   if (reply) return { name: reply[1], letters: Number(reply[2]) };
+  // "spell /tmp/reply.md": the words of a file, in small pieces.
+  const spell = /\bspell (\S+)/.exec(text);
+  if (spell) return { name: "spell", file: spell[1] };
   for (const name of [
     "tools",
     "approve",

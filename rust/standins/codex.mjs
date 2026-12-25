@@ -513,7 +513,8 @@ const terminals = new Map();
 class Refused extends Error {}
 
 // Signed in with ChatGPT until something else happens in a home of its own.
-const chatgpt = { type: "chatgpt", email: "standin@example.com", planType: "pro" };
+const email = process.env.STANDIN_EMAIL ?? "standin@example.com";
+const chatgpt = { type: "chatgpt", email, planType: "pro" };
 const signInFile =
   process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-account");
 const signIn = () =>
@@ -521,10 +522,11 @@ const signIn = () =>
 const remember = (account) => signInFile && NodeFS.writeFileSync(signInFile, account);
 const logins = new Map();
 // STANDIN_PLAN: an account with limits. Without it, one that reports none.
+const used = Math.round(Number(process.env.STANDIN_USED ?? 0.3) * 100);
 const plan = {
   rateLimits: {
     limitId: "codex",
-    primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1893466800 },
+    primary: { usedPercent: used, windowDurationMins: 300, resetsAt: 1893466800 },
     secondary: { usedPercent: 64, windowDurationMins: 10080, resetsAt: 1893812400 },
     individualLimit: { limit: "100", used: "75", remainingPercent: 25, resetsAt: 1896000000 },
     planType: "prolite",

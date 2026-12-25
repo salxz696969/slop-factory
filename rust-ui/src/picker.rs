@@ -12,8 +12,6 @@ use serde_json::Value;
 
 /// An account with the room below it.
 const ROW: f32 = 60.0;
-/// How far an account can be pulled over the end of the list.
-const PULL: f32 = 10.0;
 
 #[derive(Default)]
 pub struct Picker {
@@ -100,7 +98,7 @@ impl App {
         };
         ids.remove(from);
         let others = vec![ROW; ids.len()];
-        let at = (mouse.y - grab - top).clamp(-PULL, ROW * ids.len() as f32 + PULL);
+        let at = (mouse.y - grab - top).clamp(0.0, ROW * ids.len() as f32);
         let to = slot_at(&others, at);
         ids.insert(to, id.clone());
         if !ui.input(|input| input.pointer.primary_down()) {
@@ -133,7 +131,7 @@ impl App {
         let mut out = None;
         let list = Rect::from_min_max(area.min + vec2(-4.0, 24.0), area.max + vec2(4.0, 0.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        egui::ScrollArea::vertical().id_salt("accounts").auto_shrink(false).show(&mut inside, |ui| {
+        egui::ScrollArea::vertical().id_salt(("accounts", driver)).auto_shrink(false).show(&mut inside, |ui| {
             let (all, _) = ui.allocate_exact_size(vec2(list.width(), ROW * ids.len() as f32), Sense::hover());
             let held = self.follow_account(ui, all.top(), &mut ids);
             let first = ids.iter().position(|id| id == chosen).unwrap_or(0);
@@ -232,7 +230,10 @@ impl App {
                 Some(format!("\n{}: {:.0}% used, resets in {left}", reading.short(), reading.used))
             });
             let about = account + &resets.collect::<String>();
-            response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+            // With the keyboard it would lie over the next account, and with the models open over them.
+            if response.contains_pointer() && !self.composer.picker.open {
+                response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+            }
         }
         clicked.then_some(by_key)
     }

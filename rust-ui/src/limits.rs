@@ -147,24 +147,35 @@ impl App {
         }
         let mut x = right;
         let mut about = Vec::new();
+        let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
+        let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
+        // With little room the times go first, and then what is left over. The words of the mouse still say all.
+        let rings: f32 = readings.iter().map(|reading| number(reading).size().x + 36.0).sum();
+        let times: f32 = readings.iter().filter_map(resets_in).map(|words| words.size().x + 6.0).sum();
+        let has_times = rings + times <= room(right);
         for reading in readings.iter().rev() {
-            if let Some(left) = &reading.left {
-                let words = xs(MUTED).lay(painter, left, 80.0);
+            let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
+            about.insert(0, format!("{}: {:.0}% used{resets}", reading.label, reading.used));
+            let words = number(reading);
+            if room(x) < words.size().x + 22.0 {
+                continue;
+            }
+            if let Some(words) = resets_in(reading).filter(|_| has_times) {
                 x -= words.size().x;
                 painter.galley(pos2(x, line), words, MUTED);
                 x -= 6.0;
             }
-            let words = xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
             x -= words.size().x;
             painter.galley(pos2(x, line), words, TEXT);
             x -= 14.0;
             ring(painter, pos2(x, line + 8.0), reading.used);
             x -= 8.0;
-            let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
-            about.insert(0, format!("{}: {:.0}% used{resets}", reading.label, reading.used));
             x -= 14.0;
         }
         about.insert(0, name.clone());
+        if room(x) < 24.0 {
+            return (x + 6.0, about.join("\n"));
+        }
         let words = xs(TEXT).lay(painter, &name, room(x));
         let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
         if let Some(email) = email {

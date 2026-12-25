@@ -21,6 +21,7 @@ if (args.includes("--version")) {
   console.log("2.1.301 (Claude Code)");
   process.exit(0);
 }
+const email = process.env.STANDIN_EMAIL ?? "standin@example.com";
 // Signed in until a sign-out in a home of its own.
 const home = process.env.CLAUDE_CONFIG_DIR || NodePath.join(NodeOS.homedir(), ".claude");
 const signedOut = NodePath.join(home, "standin-signed-out");
@@ -54,7 +55,7 @@ if (args[0] === "auth") {
             loggedIn,
             authMethod: "claude.ai",
             subscriptionType: "max",
-            email: "standin@example.com",
+            email,
           }
         : { loggedIn },
     ),
@@ -147,7 +148,10 @@ const event = (message) => {
   send({ ...message, uuid, session_id: session });
 };
 const plan = {
-  five_hour: { utilization: 41.5, resets_at: "2030-01-01T03:00:00.123456+00:00" },
+  five_hour: {
+    utilization: Number(process.env.STANDIN_USED ?? 0.415) * 100,
+    resets_at: "2030-01-01T03:00:00.123456+00:00",
+  },
   seven_day: { utilization: 12, resets_at: "2030-01-05T03:00:00Z" },
   seven_day_opus: { utilization: 99, resets_at: null },
   model_scoped: [
@@ -426,6 +430,10 @@ const scenarios = {
     const text = markdown(letters);
     return say([{ type: "text", text, pieces: text.match(/[^]{1,9}/g) }], 20);
   },
+  spell: ({ file }) => {
+    const text = NodeFS.readFileSync(file, "utf8");
+    return say([{ type: "text", text, pieces: text.match(/[^]{1,9}/g) }], 30);
+  },
   slow: () => say([{ type: "text", text: [...words(40)].join(""), pieces: [...words(40)] }], 250),
   stream: ({ count, wait }) =>
     say([{ type: "text", text: [...words(count)].join(""), pieces: [...words(count)] }], wait),
@@ -592,7 +600,7 @@ lines(
           ],
           account: NodeFS.existsSync(signedOut)
             ? { tokenSource: "none" }
-            : { email: "standin@example.com", subscriptionType: "Claude Max" },
+            : { email, subscriptionType: "Claude Max" },
           pid: process.pid,
         },
         set_permission_mode: { mode },
