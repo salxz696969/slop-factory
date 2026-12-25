@@ -23,6 +23,7 @@ mod drafts;
 mod edit;
 mod emoji;
 mod file_icons;
+mod folds;
 mod highlight;
 mod inside;
 mod keyboard;

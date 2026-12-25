@@ -245,6 +245,11 @@ impl App {
                 "isMac" => cfg!(target_os = "macos"),
                 _ => false,
             };
+            // Escape closes the menu or leaves the field, and stops nothing behind it.
+            let elsewhere = self.keyboard.leaves_field || self.choosing || egui::Popup::is_any_open(ui.ctx());
+            if !(modifiers.ctrl || modifiers.alt) && elsewhere {
+                continue;
+            }
             let Some(rule) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
             let (command, label) = (rule.command.clone(), rule.label());
             let on_page = command.starts_with("usage.");

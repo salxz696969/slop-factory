@@ -120,6 +120,8 @@ pub enum Topic {
         /// The thread that it starts does not come to the screen.
         stays: bool,
     },
+    /// The reply of this thread that goes on, and whether messages wait behind it.
+    GoesOn(String, bool),
     /// Another text for a message that waits.
     Edited {
         thread: String,
@@ -867,6 +869,7 @@ impl App {
             (Some(Topic::Sent { draft, unsent, launch, stays }), outcome) => {
                 self.message_sent(&draft, unsent, launch, stays, outcome);
             }
+            (Some(Topic::GoesOn(thread, queue)), outcome) => self.hear_going_on(&thread, queue, outcome),
             (Some(Topic::Edited { thread, run, text }), outcome) => self.hear_edited(&thread, &run, &text, outcome),
             (Some(Topic::Declined { thread, unsent }), Err(problem)) => {
                 self.put_back(&thread, unsent);
@@ -1400,6 +1403,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.cover_keyboard(ui);
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
@@ -1478,6 +1482,7 @@ impl App {
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
         self.place_pages(ui);
+        self.note_keyboard(ui);
         self.remember(ui);
         self.status.end(&self.ctx);
     }

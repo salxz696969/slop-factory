@@ -3570,6 +3570,7 @@ dependencies = [
  "iana-time-zone",
  "image",
  "pulldown-cmark",
+ "regex",
  "resvg",
  "rfd",
  "serde",

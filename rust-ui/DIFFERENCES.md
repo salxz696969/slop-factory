@@ -36,6 +36,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the cursor is in "Search models…". The list gets shorter, and Enter takes the model.
 - **Rust:** the cursor stays in the message box behind the picker. The word lands there, and Enter sends it as a message.
 - **Where:** `composer.rs`, the picker opened by `show_models`: its search field never asks for the focus.
+- **State:** repaired, by tests. The search field has the keyboard from the first picture on, Enter takes the marked model and goes on
+  with how much it thinks, the arrows move the mark, and Ctrl+Shift+M closes the list too.
 
 ### S2. A message sent during a reply is hidden after it, together with the first part of the reply
 
@@ -43,6 +45,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** everything stays open: the first answer, then the second message with "Steer" above it, then the answer to it. Before the agent has read it, it says "Steer · waiting to be read".
 - **Rust:** only the last answer stays. The message of the person and the whole first answer are behind "Worked for 5s". The same happens to what is typed to decline an approval.
 - **Where:** `timeline.rs:211-217`: `stays` lacks the messages of the person, and all text before the last answer counts as work.
+- **State:** repaired, by a test and in the window. The message stays, with "Steer" or "Steer · waiting to be read" above it, and so does a real
+  answer before it (`folds.rs` has the rules of the web app). Work after it folds below it as "Continued for …".
 
 ### S3. Escape in the message box ends the typing
 
@@ -50,6 +54,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the cursor stays in the box.
 - **Rust:** the box loses the focus. Backspace and arrows do nothing until the box is clicked.
 - **Where:** `composer.rs:275`, the text field: egui gives up the focus at Escape, unless the event filter of the field keeps it.
+- **State:** repaired, by a test. Escape in the search field of a thread also stopped the reply at once; it only closes the field now.
 
 ### S4. Ctrl+Z puts words of another thread into the message box
 
@@ -57,6 +62,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the thread comes back out of the Archive.
 - **Rust:** the thread stays in the Archive, and `hello there` stands in the message box of the thread that is open now, ready to be sent.
 - **Where:** `composer.rs:277`: all threads share one text field and so its list of steps to undo. It must be emptied, or have an own id, for each thread. `thread.undo` is missing in `shortcuts.rs`.
+- **State:** was repaired by another session: the steps to undo are forgotten with each change of the text from outside, and
+  Ctrl+Z brings the thread back. A test keeps both.
 
 ### S5. Waiting messages do not go on after a stop
 
@@ -64,6 +71,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the round button becomes Play. Enter or a click goes on with the queue ("Resumed thread"), and both messages are answered.
 - **Rust:** the button is a gray arrow, and Enter does nothing. The messages wait until "Send now" is clicked at each one.
 - **Where:** `composer.rs`, the round button and Enter with an empty box, when the queue is held.
+- **State:** repaired, by a test and in the window. The round button is Play as soon as something can go on: a stopped reply too, also when
+  nothing waits, as in today's app. Enter goes on with that reply and then with all that waits.
 
 ### S6. Ctrl+P does not open a file
 
@@ -113,6 +122,11 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** "New worktree" is chosen.
 - **Rust:** the menu does not move, and Enter sends the message, so the thread starts in the wrong folder. With an empty box nothing happens and the menu stays open. The other menus opened by a key look the same in the source.
 - **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
+- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at the end
+  (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line. The same
+  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there presses Cancel
+  now, as in today's app, and Tab goes to the other button. Escape at an open menu
+  stopped the reply behind it. Typing the first letter of a line does not go there yet, as it does in today's app.
 
 ## Medium
 

@@ -15,11 +15,13 @@ pub fn frame() -> egui::Frame {
 
 /// A line of a menu with an icon and perhaps the keys that do the same.
 fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
-    line_of(ui, icon, text, keys, danger).clicked()
+    let line = line_of(ui, icon, text, keys, danger);
+    crate::keyboard::line(ui, line).clicked()
 }
 
 fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let response = crate::keyboard::light(ui, response);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
@@ -34,6 +36,7 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
 /// A line of a menu to choose from, with something small at its end.
 pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let response = crate::keyboard::light(ui, response);
     if response.hovered() || chosen {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
@@ -131,6 +134,7 @@ impl App {
             let middle = vec2(21.0 + (place % 7) as f32 * 34.0, 14.0 + (place / 7) as f32 * 28.0);
             let hit = Rect::from_center_size(colors.min + middle, vec2(34.0, 28.0));
             let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
+            let response = crate::keyboard::line(ui, response);
             if response.hovered() {
                 theme::fill(ui.painter(), hit, 4.0, tint(TEXT, 0.09));
             }
