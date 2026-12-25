@@ -852,6 +852,29 @@ fn found(app: &AppHandle, key: &Key, find: Option<&ICoreWebView2Find>) {
     }
 }
 
+/// Links such as `ms-settings:` or `mailto:`, also those in a frame, would start other programs.
+unsafe fn refuse_programs(webview: &ICoreWebView2) -> Result<()> {
+    let Ok(webview) = webview.cast::<ICoreWebView2_18>() else {
+        return Ok(());
+    };
+    let refuse = LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, arguments| {
+        // SAFETY: the arguments live as long as the event.
+        arguments.map_or(Ok(()), |arguments| unsafe { arguments.SetCancel(true) })
+    }));
+    unsafe { webview.add_LaunchingExternalUriScheme(&refuse, &mut 0) }
+}
+
+/// The same for the window of the app, which shows HTML files that others wrote.
+pub fn keep_programs_shut(controller: &ICoreWebView2Controller) {
+    // SAFETY: called on the thread of the windows with the page of a window that was just made.
+    let refused = unsafe {
+        controller
+            .CoreWebView2()
+            .and_then(|page| refuse_programs(&page))
+    };
+    blame("links to programs", refused);
+}
+
 /// # Safety
 /// Only on the thread that made the page.
 unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
@@ -1073,17 +1096,7 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
         }));
         webview.add_PermissionRequested(&permission, &mut token)?;
 
-        // Links such as `ms-settings:` or `mailto:` would start other programs.
-        if let Ok(webview) = webview.cast::<ICoreWebView2_18>() {
-            let program =
-                LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, arguments| {
-                    let Some(arguments) = arguments else {
-                        return Ok(());
-                    };
-                    arguments.SetCancel(true)
-                }));
-            webview.add_LaunchingExternalUriScheme(&program, &mut token)?;
-        }
+        refuse_programs(webview)?;
 
         let (app, name) = for_each();
         let broken = ProcessFailedEventHandler::create(Box::new(move |_, arguments| {

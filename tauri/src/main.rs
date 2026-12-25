@@ -200,6 +200,8 @@ fn open_window(
             stays
         })
         .build()?;
+    #[cfg(windows)]
+    window.with_webview(|webview| pages::keep_programs_shut(&webview.controller()))?;
     Ok(window)
 }
 

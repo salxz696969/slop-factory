@@ -1,5 +1,6 @@
 //! A message for the person, and links that belong in the system's browser.
 
+use crate::rules;
 use tauri::Url;
 
 pub fn say(message: &str) {
@@ -20,9 +21,10 @@ pub fn say(message: &str) {
     }
 }
 
-/// Only addresses for a browser or a mail program: any other kind could start a program.
+/// Only addresses for the browser, as in the Electron version: any other kind starts a program, and
+/// a file that the app shows can ask for one without a click.
 pub fn open(url: &Url) {
-    if !matches!(url.scheme(), "http" | "https" | "mailto") {
+    if !rules::is_web(url) {
         return;
     }
     #[cfg(windows)]

@@ -16,6 +16,11 @@ pub fn may_open(address: &str) -> bool {
     })
 }
 
+/// What the app may hand to the system's browser.
+pub fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.has_host()
+}
+
 /// The name WebView2 gets for a profile. It allows few signs, 64 of them, and takes `A` for `a`, so
 /// a name that would not survive that is replaced by one that no other profile has.
 pub fn profile_name(profile: &str) -> String {
@@ -188,6 +193,21 @@ mod tests {
             "",
         ] {
             assert!(!may_open(address), "{address}");
+        }
+    }
+
+    #[test]
+    fn only_web_addresses_leave_the_app() {
+        let leaves = |address: &str| is_web(&Url::parse(address).unwrap());
+        assert!(leaves("https://example.com/a") && leaves("http://localhost:5173/"));
+        for address in [
+            "mailto:a@example.com?attach=C:/x",
+            "ms-settings:network",
+            "file:///C:/x.exe",
+            "about:blank",
+            "data:text/html,x",
+        ] {
+            assert!(!leaves(address), "{address}");
         }
     }
 
