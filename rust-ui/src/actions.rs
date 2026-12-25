@@ -226,7 +226,7 @@ impl App {
     pub fn rename_field(&mut self, ui: &mut Ui, row: Rect, thread: &str) -> bool {
         let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread == thread) else { return false };
         let rect = Rect::from_min_size(row.min + vec2(9.0, 7.0), vec2(row.width() - 25.0, 22.0));
-        theme::fill(ui.painter(), rect, 4.0, theme::SURFACE);
+        theme::fill(ui.painter(), rect, 4.0, theme::CONTROL);
         theme::outline(ui.painter(), rect, 4.0, TEXT);
         let edit = egui::TextEdit::singleline(&mut renaming.text)
             .id(field_id(ui, "title"))
@@ -317,9 +317,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
-        let shape =
-            egui::Frame::NONE.fill(theme::SURFACE).stroke(egui::Stroke::new(1.0, theme::INPUT)).corner_radius(16);
-        let modal = egui::Modal::new(egui::Id::unique("question")).frame(shape);
+        let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(theme::PANEL, 16));
         modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
             let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, 464.0);

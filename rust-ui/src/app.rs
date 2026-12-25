@@ -1330,8 +1330,7 @@ impl App {
         let sides = if saved { 72.0 } else { 32.0 };
         let size = text.size() + egui::vec2(sides, 20.0);
         let rect = Rect::from_min_size(pos2(area.right() - size.x - 16.0, area.top() + 8.0), size);
-        theme::fill(&painter, rect, 12.0, theme::CONTROL);
-        theme::outline(&painter, rect, 12.0, theme::INPUT);
+        theme::float(&painter, rect, 12.0);
         let left = if saved { 36.0 } else { 16.0 };
         painter.galley(rect.min + egui::vec2(left, 10.0), text, theme::TEXT);
         if saved {
@@ -1370,7 +1369,6 @@ impl App {
         if let Page::SignIn { link, problem, answer } = &mut self.page {
             let field = Rect::from_min_size(pos2(left, top + 76.0), egui::vec2(400.0, 36.0));
             theme::fill(&painter, field, 8.0, theme::CONTROL);
-            theme::outline(&painter, field, 8.0, theme::INPUT);
             let edit = egui::TextEdit::singleline(link)
                 .id(field_id(ui, "link"))
                 .frame(egui::Frame::NONE)

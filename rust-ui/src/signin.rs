@@ -7,7 +7,7 @@ use crate::app::{App, Topic};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -127,7 +127,7 @@ pub enum Look {
 /// A field in the look of the settings. Nothing in it is shown when it is secret.
 pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usual: &str, secret: bool) -> Response {
     let painter = ui.painter().clone();
-    theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
+    theme::fill(&painter, place, 8.0, theme::CONTROL);
     let edit = egui::TextEdit::singleline(text).password(secret).id(id).char_limit(16_384);
     let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
     let inner = place.shrink2(vec2(10.0, 4.0));
@@ -135,15 +135,14 @@ pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usu
     if text.is_empty() {
         sm(MUTED).within(&painter, inner.min, usual, inner.width());
     }
-    theme::outline(&painter, place, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+    theme::focus(&painter, place, 8.0, edit.has_focus());
     edit
 }
 
 /// A closed list of choices. Gives the one that was chosen now.
 pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(String, String)]) -> Option<String> {
     let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
-    theme::fill(ui.painter(), place, 8.0, tint(rgb(0x2c2c3b), if response.hovered() { 0.6 } else { 0.32 }));
-    theme::outline(ui.painter(), place, 8.0, theme::INPUT);
+    theme::fill(ui.painter(), place, 8.0, theme::control(response.hovered()));
     crate::keyboard::ring(ui.painter(), &response, 8.0);
     sm(TEXT).within(ui.painter(), place.min + vec2(10.0, 4.0), shown, place.width() - 34.0);
     icons::CHEVRON_DOWN.at(ui.painter(), pos2(place.right() - 20.0, place.top() + 7.0), 14.0, MUTED);

@@ -942,7 +942,7 @@ impl App {
             // Own words count instead of an option.
             let chosen = chosen && self.stored.draft(&key).trim().is_empty();
             let dot = pos2(left + 8.0, top + 10.0);
-            painter.circle(dot, 7.5, tint(rgb(0x2c2c3b), 0.32), egui::Stroke::new(1.0, tint(TEXT, 0.55)));
+            painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
             if chosen {
                 painter.circle_filled(dot, 7.5, PRIMARY);
                 painter.circle_filled(dot, 3.0, TEXT);
@@ -1001,8 +1001,7 @@ impl App {
             return height;
         }
         let card = Rect::from_min_size(corner, vec2(width, height));
-        theme::fill(&painter, card, 12.0, theme::SURFACE);
-        theme::outline(&painter, card, 12.0, tint(rgb(0x1c1c2a), 0.6));
+        theme::fill(&painter, card, 12.0, theme::PANEL);
         icons::SHIELD.at(&painter, corner + vec2(13.0, 15.0), 16.0, theme::WARNING);
         let title = match request.kind.as_str() {
             "command" => "Command approval",
@@ -1013,8 +1012,7 @@ impl App {
         };
         sm(TEXT).weight(500.0).at(&painter, corner + vec2(37.0, 13.0), title);
         let inner = Rect::from_min_size(corner + vec2(13.0, 43.0), vec2(width - 26.0, box_height));
-        theme::fill(&painter, inner, 8.0, theme::CANVAS);
-        theme::outline(&painter, inner, 8.0, theme::BORDER);
+        theme::fill(&painter, inner, 8.0, theme::CONTROL);
         crate::markdown::text(ui, inner.min + vec2(11.0, 9.0), &words, &[], ui.scope_id().with("prompt"));
         let line = card.bottom() - 41.0;
         let more = Rect::from_min_size(pos2(card.right() - 41.0, line), vec2(28.0, 28.0));
@@ -1132,12 +1130,10 @@ impl App {
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
         }
-        let shape =
-            egui::Frame::NONE.fill(rgb(0x0c0a0e)).stroke(egui::Stroke::new(1.0, tint(TEXT, 0.1))).corner_radius(8);
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(4.0)
-            .frame(shape)
+            .frame(theme::frame(theme::PANEL, 8))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1206,7 +1202,7 @@ impl App {
     fn model_picker(&mut self, ui: &mut Ui, choice: &ModelSelection) {
         let (area, _) = ui.allocate_exact_size(vec2(552.0, 391.0), Sense::hover());
         let painter = ui.painter().clone();
-        let line = tint(rgb(0x1c1c29), 0.7);
+        let line = theme::BORDER;
         let foot = area.bottom() - 45.0;
         painter.vline(area.left() + 44.0, area.top()..=foot, egui::Stroke::new(1.0, line));
         painter.vline(area.left() + 360.0, area.top()..=foot, egui::Stroke::new(1.0, line));
@@ -1271,7 +1267,7 @@ impl App {
         }
 
         let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(291.0, 33.0));
-        icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.55));
+        icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.8));
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
         let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
         let (mut moved, mut enter) = (false, false);
@@ -1433,7 +1429,7 @@ impl App {
                 if chosen.as_ref() == Some(&id) {
                     icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
                 } else if value["isDefault"] == true {
-                    let words = xs(tint(MUTED, 0.7)).lay(&painter, "Default", 60.0);
+                    let words = xs(MUTED).lay(&painter, "Default", 60.0);
                     painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1461,7 +1457,7 @@ impl App {
             job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
             let words = ui.painter().layout_job(job);
             top -= words.size().y + 15.0;
-            let line = egui::Stroke::new(1.0, tint(rgb(0x1c1c29), 0.7));
+            let line = egui::Stroke::new(1.0, theme::BORDER);
             ui.painter().hline(area.left() + 44.0..=area.left() + 360.0, top, line);
             let at = pos2(left, top + 8.0);
             let spot = Rect::from_min_size(at, words.size());
@@ -1497,13 +1493,12 @@ impl App {
             return;
         }
         let panel = Rect::from_min_size(pos2(area.right() - 12.0 - 298.0, foot + 5.0 - 132.0), vec2(298.0, 132.0));
-        theme::fill(ui.painter(), panel, 8.0, rgb(0x0c0a0e));
-        theme::outline(ui.painter(), panel, 8.0, tint(TEXT, 0.1));
+        theme::float(ui.painter(), panel, 8.0);
         // What lies below takes no clicks here.
         ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
         xs(MUTED).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
         let row = Rect::from_min_size(panel.min + vec2(13.0, 33.0), vec2(272.0, 28.0));
-        theme::fill(ui.painter(), row, 8.0, tint(rgb(0x2c2c3b), 0.4));
+        theme::fill(ui.painter(), row, 8.0, theme::CONTROL);
         let mode = self.chosen_mode();
         let mut shown = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]);
         for (place, kind) in MODES.iter().enumerate() {
@@ -1515,7 +1510,7 @@ impl App {
             let chosen = *id == mode;
             self.mark_chosen(&response, chosen);
             if chosen {
-                theme::fill(ui.painter(), part, 6.0, tint(rgb(0x2c2c3b), 0.72));
+                theme::fill(ui.painter(), part, 6.0, theme::ACTIVE);
             }
             if response.has_focus() {
                 theme::outline(ui.painter(), part, 6.0, theme::FOCUS);
@@ -1542,9 +1537,9 @@ impl App {
             let words = xs(MUTED).lay(ui.painter(), &label, 160.0);
             let rect = Rect::from_min_size(pos2(left, corner.y), vec2(words.size().x + 36.0, 28.0));
             let response = ui.interact(rect, ui.scope_id().with(("toggle", &id)), Sense::click());
-            theme::fill(ui.painter(), rect, 8.0, tint(rgb(0x2c2c3b), 0.4));
+            theme::fill(ui.painter(), rect, 8.0, theme::CONTROL);
             if on {
-                theme::fill(ui.painter(), rect.shrink(2.0), 6.0, tint(rgb(0x2c2c3b), 0.72));
+                theme::fill(ui.painter(), rect.shrink(2.0), 6.0, theme::ACTIVE);
             }
             let color = if on || response.hovered() { TEXT } else { MUTED };
             let icon = if id == "ultracode" { icons::WORKFLOW } else { icons::ZAP };
@@ -1877,20 +1872,16 @@ fn stop_button(ui: &Ui, rect: Rect) -> bool {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
 }
 
-/// A button with words: blue for the main one, with an outline for the others.
+/// A button with words: blue for the main one, gray for the others.
 pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Response {
     let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
     let painter = ui.painter();
     let fill = match (main, response.hovered()) {
         (true, false) => PRIMARY,
         (true, true) => theme::PRIMARY_HOVER,
-        (false, false) => tint(rgb(0x2c2c3b), 0.32),
-        (false, true) => tint(rgb(0x2c2c3b), 0.8),
+        (false, hovered) => theme::control(hovered),
     };
     theme::fill(painter, rect, 8.0, fill);
-    if !main {
-        theme::outline(painter, rect, 8.0, theme::INPUT);
-    }
     let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
     painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
     crate::keyboard::ring(painter, &response, 8.0);

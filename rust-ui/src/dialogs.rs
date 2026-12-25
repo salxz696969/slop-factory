@@ -351,7 +351,7 @@ impl App {
                 }
                 icon.at(&painter, pos2(rect.left() + 16.0, line + 8.0), 16.0, MUTED);
                 sm(TEXT).within(&painter, pos2(rect.left() + 40.0, line + 7.0), title, 510.0);
-                let dim = tint(MUTED, 0.85);
+                let dim = MUTED;
                 xs(dim).within(&painter, pos2(rect.left() + 40.0, line + 27.0), about, 510.0);
                 top += over;
             }
@@ -395,7 +395,7 @@ impl App {
                     row.icon.at(ui.painter(), line.min + vec2(8.0, 8.0), 16.0, MUTED);
                     let end = sm(TEXT).within(ui.painter(), line.min + vec2(32.0, 6.0), &row.name, 500.0);
                     let at = line.min + vec2(38.0 + end, 8.0);
-                    xs(tint(MUTED, 0.7)).within(ui.painter(), at, &row.detail, (480.0 - end).max(20.0));
+                    xs(MUTED).within(ui.painter(), at, &row.detail, (480.0 - end).max(20.0));
                     if row.run == Do::Go(Step::Sources) {
                         let at = pos2(line.right() - 22.0, line.top() + 8.0);
                         icons::CHEVRON_RIGHT.at(ui.painter(), at, 16.0, tint(MUTED, 0.7));
@@ -571,8 +571,7 @@ impl App {
             let card = Rect::from_min_size(pos2(area.right() - size.x - 32.0, top), size);
             ui.set_clip_rect(card.expand(12.0));
             let _ = ui.interact(card, ui.scope_id().with(("card", &id)), Sense::click());
-            theme::fill(&painter, card, 8.0, theme::SURFACE);
-            theme::outline(&painter, card, 8.0, tint(TEXT, 0.1));
+            theme::float(&painter, card, 8.0);
             icon.at(&painter, card.min + vec2(14.0, 14.0), 16.0, color);
             sm(TEXT).weight(500.0).within(&painter, card.min + vec2(38.0, 12.0), &title, 280.0);
             painter.galley(card.min + vec2(14.0, 36.0), words, MUTED);
@@ -641,12 +640,11 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     let place = Rect::from_min_size(pos2(rect.right() - 10.0 - width, rect.top() + 12.0), vec2(width, 24.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(place, ui.scope_id().with("submit"), sense);
-    theme::fill(painter, place, 6.0, tint(TEXT, if enabled && response.hovered() { 0.1 } else { 0.03 }));
-    theme::outline(painter, place, 6.0, fade(theme::INPUT));
+    theme::fill(painter, place, 6.0, fade(theme::control(enabled && response.hovered())));
     let cap = Rect::from_min_max(pos2(place.right() - keys.size().x - 12.0, place.top() + 2.0), place.max)
         .with_max_x(place.right() - 2.0)
         .with_max_y(place.bottom() - 2.0);
-    theme::fill(painter, cap, 4.0, tint(TEXT, 0.1));
+    theme::fill(painter, cap, 4.0, tint(Color32::BLACK, 0.2));
     painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, TEXT);
     painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, MUTED);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()

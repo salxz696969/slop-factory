@@ -133,7 +133,7 @@ fn about_client(client: &Value) -> (String, String) {
     (name, parts.join(" · "))
 }
 
-/// A small button with a line around it, as `xs` in the web app. Gives where it begins.
+/// A small button, as `xs` in the web app. Gives where it begins.
 fn small(ui: &Ui, right: f32, middle: f32, words: &str, name: &str, look: (Color32, Color32)) -> (Response, f32) {
     let painter = ui.painter();
     let (color, fill) = look;
@@ -142,14 +142,11 @@ fn small(ui: &Ui, right: f32, middle: f32, words: &str, name: &str, look: (Color
     let rect = Rect::from_min_size(pos2(right - size.x, middle - 12.0), size);
     let response = ui.interact(rect, ui.scope_id().with(("small", name)), Sense::click());
     theme::fill(painter, rect, 6.0, if response.hovered() { theme::mix(fill, 0.85, Color32::WHITE) } else { fill });
-    if fill != theme::PRIMARY {
-        theme::outline(painter, rect, 6.0, theme::INPUT);
-    }
     painter.galley(rect.min + vec2(7.0, 4.0), words, color);
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.left())
 }
 
-const QUIET: Color32 = rgb(0x131318);
+const QUIET: Color32 = theme::CONTROL;
 
 impl App {
     /// Follows who is signed in while the settings are open.
@@ -189,21 +186,18 @@ impl App {
     /// The machine and its clients. Gives where they end.
     pub fn machine_page(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
         let painter = ui.painter().clone();
-        let edge = tint(rgb(0x1c1c2a), 0.6);
         icons::SERVER.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, TEXT);
         let machine = if self.config.machine.is_empty() { "This machine" } else { &self.config.machine };
         sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 40.0, top), machine);
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
-        let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
-        let set = |place: [egui::layers::ShapeIdx; 2], card: Rect| {
-            painter.set(place[0], egui::epaint::RectShape::filled(card, 12.0, tint(theme::SURFACE, 0.4)));
-            let line = egui::Stroke::new(1.0, edge);
-            painter.set(place[1], egui::epaint::RectShape::stroke(card, 12.0, line, egui::StrokeKind::Inside));
+        let frame = painter.add(egui::Shape::Noop);
+        let set = |place: egui::layers::ShapeIdx, card: Rect| {
+            painter.set(place, egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
         };
         let version = [self.config.version.clone(), format!("{}/", self.address)];
         let version = version.into_iter().filter(|part| part.len() > 1).collect::<Vec<_>>().join(" · ");
         let y = self.line(ui, card, card.top(), "Version", &version);
-        theme::rule(&painter, card.left(), card.right(), y, edge);
+        theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
         let words = if self.is_own_machine() {
             "Only this machine can connect."
         } else {
@@ -213,7 +207,7 @@ impl App {
         set(frame, card.with_max_y(y));
 
         let card = Rect::from_min_size(pos2(left, y + 32.0), vec2(width, 0.0));
-        let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
+        let frame = painter.add(egui::Shape::Noop);
         let bottom = self.clients(ui, card);
         set(frame, card.with_max_y(bottom));
         bottom
@@ -259,7 +253,7 @@ impl App {
         if self.machine.closed {
             return y;
         }
-        theme::rule(&painter, card.left(), card.right(), y, tint(rgb(0x1c1c2a), 0.6));
+        theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
         if !self.machine.known {
             let words = if self.machine.refused { "The clients could not be read." } else { "Loading…" };
             xs(MUTED).at(&painter, pos2(card.left() + 17.0, y + 14.0), words);
@@ -282,7 +276,7 @@ impl App {
                 Some(_) => "Copy the token and pair from another client using this backend's reachable host.",
                 None => "Create a new link to share from this client.",
             };
-            xs(tint(MUTED, 0.7)).size(11.0, 16.0).at(&painter, pos2(card.left() + 17.0, y + 56.0), words);
+            xs(MUTED).size(11.0, 16.0).at(&painter, pos2(card.left() + 17.0, y + 56.0), words);
             let (revoke, end) = small(ui, right, y + 42.0, "Revoke", &format!("revoke {id}"), danger);
             if revoke.clicked() {
                 let body = json!({ "id": id });
@@ -305,10 +299,9 @@ impl App {
             let dot = if client["connected"] == true { theme::SUCCESS } else { tint(MUTED, 0.3) };
             let end = row(y, dot, &name, &about);
             if client["current"] == true {
-                let words = xs(tint(MUTED, 0.8)).size(10.0, 14.0).lay(&painter, "This device", 90.0);
+                let words = xs(MUTED).size(10.0, 14.0).lay(&painter, "This device", 90.0);
                 let mark = Rect::from_min_size(pos2(end + 6.0, y + 13.0), words.size() + vec2(8.0, 4.0));
-                theme::fill(&painter, mark, 6.0, tint(theme::CONTROL, 0.5));
-                theme::outline(&painter, mark, 6.0, theme::BORDER);
+                theme::fill(&painter, mark, 6.0, theme::CONTROL);
                 painter.galley(mark.min + vec2(4.0, 2.0), words, MUTED);
             } else {
                 let id = client["sessionId"].as_str().unwrap_or_default().to_owned();
@@ -365,14 +358,14 @@ impl App {
             close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
             xs(TEXT).weight(500.0).at(&painter, pos2(left, rect.top() + 116.0), "Client label (optional)");
             let field = Rect::from_min_size(pos2(left, rect.top() + 138.0), vec2(wide, 32.0));
-            theme::fill(&painter, field, 8.0, tint(rgb(0x2c2c3b), 0.32));
+            theme::fill(&painter, field, 8.0, theme::CONTROL);
             let edit = egui::TextEdit::singleline(&mut link.label).id(field_id(ui, "client label"));
             let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
             let edit = ui.put(field.shrink2(vec2(12.0, 6.0)), edit);
             if link.label.is_empty() {
                 sm(MUTED).at(&painter, field.min + vec2(12.0, 6.0), "e.g. Living room iPad");
             }
-            theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+            theme::focus(&painter, field, 8.0, edit.has_focus());
             if std::mem::take(&mut link.fresh) {
                 edit.request_focus();
             }
@@ -387,7 +380,7 @@ impl App {
                 link.rights = READ_ONLY.to_vec();
             }
             let list = Rect::from_min_max(pos2(left, top + 44.0), pos2(left + wide, rect.bottom() - 64.0));
-            theme::outline(&painter, list, 8.0, theme::BORDER);
+            theme::fill(&painter, list, 8.0, theme::CONTROL);
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink(1.0)));
             egui::ScrollArea::vertical().id_salt("rights").auto_shrink(false).show(&mut inside, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -401,11 +394,9 @@ impl App {
                     let (row, response) = ui.allocate_exact_size(size, Sense::click());
                     let on = link.rights.contains(&name);
                     let mark = Rect::from_min_size(row.min + vec2(12.0, 12.0), vec2(16.0, 16.0));
-                    theme::fill(ui.painter(), mark, 4.0, if on { theme::PRIMARY } else { QUIET });
+                    theme::fill(ui.painter(), mark, 4.0, if on { theme::PRIMARY } else { theme::CROSS });
                     if on {
                         icons::CHECK.draw(ui.painter(), mark.center(), 12.0, TEXT);
-                    } else {
-                        theme::outline(ui.painter(), mark, 4.0, theme::INPUT);
                     }
                     xs(TEXT).weight(500.0).at(ui.painter(), row.min + vec2(40.0, 11.0), title);
                     let below = row.min + vec2(40.0, 27.0);
@@ -509,8 +500,7 @@ pub fn color_field(ui: &mut Ui, id: egui::Id, now: Color32) -> Option<Color32> {
     let chosen = of(color.h, color.s, color.v);
     let (space, _) = ui.allocate_exact_size(vec2(224.0, 28.0), Sense::hover());
     let field = space.shrink2(vec2(12.0, 0.0));
-    theme::fill(ui.painter(), field, 8.0, tint(rgb(0x2c2c3b), 0.32));
-    theme::outline(ui.painter(), field, 8.0, theme::INPUT);
+    theme::fill(ui.painter(), field, 8.0, theme::CONTROL);
     let typed = id.with("typed");
     let mut text = ui.data(|data| data.get_temp::<String>(typed)).unwrap_or_else(|| name_of(chosen));
     if color != before {

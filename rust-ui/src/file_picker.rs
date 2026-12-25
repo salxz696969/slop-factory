@@ -173,7 +173,7 @@ impl App {
                         let after = row.left() + 38.0 + name.size().x;
                         ui.painter().galley(row.min + vec2(32.0, 6.0), name, TEXT);
                         let room = (row.right() - 8.0 - after).max(20.0);
-                        let whole = marked_text(path, 0, &found, xs(tint(MUTED, 0.7)), room);
+                        let whole = marked_text(path, 0, &found, xs(MUTED), room);
                         let whole = ui.painter().layout_job(whole);
                         ui.painter().galley(pos2(after, row.top() + 8.0), whole, MUTED);
                     }

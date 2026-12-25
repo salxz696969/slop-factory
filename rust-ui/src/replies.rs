@@ -188,8 +188,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(None);
         }
-        let shape = egui::Frame::NONE.fill(theme::CANVAS).stroke(egui::Stroke::new(1.0, tint(TEXT, 0.08)));
-        let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(shape.corner_radius(16));
+        let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(theme::frame(theme::PANEL, 16));
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(510.0, 188.5), Sense::hover());
             let painter = ui.painter().clone();
@@ -199,7 +198,7 @@ impl App {
             painter.galley(rect.min + vec2(24.0, 59.5), about, MUTED);
             let foot = rect.with_min_y(rect.bottom() - 65.0);
             let round = egui::CornerRadius { sw: 16, se: 16, ..egui::CornerRadius::ZERO };
-            painter.rect_filled(foot, round, tint(rgb(0x13131a), 0.72));
+            painter.rect_filled(foot, round, tint(TEXT, 0.02));
             theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::BORDER);
             let line = |right: f32, width: f32| {
                 Rect::from_min_size(pos2(rect.right() - right - width, foot.top() + 17.0), vec2(width, 32.0))
@@ -208,9 +207,8 @@ impl App {
                 answer = Some(Some(false));
             }
             let files = line(225.5, 124.4);
-            let color = tint(theme::ERROR_TEXT, if with_files { 1.0 } else { 0.64 });
-            theme::fill(&painter, files, 8.0, tint(rgb(0x2c2c3b), 0.32));
-            theme::outline(&painter, files, 8.0, theme::INPUT);
+            let color = if with_files { theme::ERROR_TEXT } else { MUTED };
+            theme::fill(&painter, files, 8.0, theme::CONTROL);
             let words = sm(color).weight(500.0).lay(&painter, "Revert files too", 124.0);
             painter.galley(files.center() - words.size() / 2.0, words, color);
             let response = ui.interact(files, ui.scope_id().with("files too"), Sense::click());
@@ -321,7 +319,7 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
     let strip = Rect::from_min_max(frame.min + vec2(22.0, -34.0), pos2(frame.right() - 22.0, frame.top()));
     let painter = ui.painter();
     let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
-    painter.rect_filled(strip, round, rgb(0x282828));
+    painter.rect_filled(strip, round, theme::PANEL);
     painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
     icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
     let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);

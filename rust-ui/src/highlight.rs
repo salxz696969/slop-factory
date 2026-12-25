@@ -5,19 +5,19 @@ use crate::theme::rgb;
 use eframe::egui::Color32;
 
 const PLAIN: Color32 = rgb(0xffffff);
-const COMMENT: Color32 = rgb(0x444b6a);
+const COMMENT: Color32 = rgb(0x9097b8);
 const TEXT: Color32 = rgb(0x85d0b7);
-const NUMBER: Color32 = rgb(0xc0768e);
+const NUMBER: Color32 = rgb(0xcc859b);
 const KEYWORD: Color32 = rgb(0xbb9af7);
 const IMPORT: Color32 = rgb(0x7dcfff);
 const SIGN: Color32 = rgb(0x89ddff);
 const FUNCTION: Color32 = rgb(0x7aa2f7);
 const NAME: Color32 = rgb(0xc0caf5);
-const PARAMETER: Color32 = rgb(0xe0687a);
+const PARAMETER: Color32 = rgb(0xe87886);
 const PROPERTY: Color32 = rgb(0x7dcfff);
 const TAG: Color32 = rgb(0xf7768e);
-const ADDED: Color32 = rgb(0x449dab);
-const REMOVED: Color32 = rgb(0x914c54);
+const ADDED: Color32 = rgb(0x55acba);
+const REMOVED: Color32 = rgb(0xe0808a);
 
 struct Language {
     line_comments: &'static [&'static str],

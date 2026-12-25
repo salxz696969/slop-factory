@@ -362,10 +362,7 @@ impl App {
         let height = 43.0 + (lines.len() + 1) as f32 * 22.0;
         let most = ui.ctx().content_rect().bottom() - height - 8.0;
         let card = Rect::from_min_size(pos2(row.right() + 4.0, row.top().min(most)), vec2(width, height));
-        let shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: tint(Color32::BLACK, 0.3) };
-        painter.add(shadow.as_shape(card, 6));
-        theme::fill(&painter, card, 6.0, theme::rgb(0x0b0809));
-        theme::outline(&painter, card, 6.0, tint(TEXT, 0.1));
+        theme::float(&painter, card, 6.0);
         painter.galley(card.min + vec2(13.0, 12.0), title, TEXT);
         let mut line = card.top() + 36.0;
         for (icon, words) in lines {

@@ -351,14 +351,14 @@ fn title_of(name: &str) -> String {
 }
 
 fn field(ui: &mut Ui, rect: Rect, name: &str, text: &mut String, hint: &str, left: f32) -> bool {
-    theme::fill(ui.painter(), rect, 8.0, tint(rgb(0x2c2c3b), 0.32));
+    theme::fill(ui.painter(), rect, 8.0, theme::CONTROL);
     let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
     let place = rect.with_min_x(rect.left() + left).shrink2(vec2(0.0, 6.0));
     let edit = ui.put(place, edit.id(field_id(ui, name)).font(sm(TEXT).format().font_id));
     if text.is_empty() {
         sm(MUTED).at(ui.painter(), place.min, hint);
     }
-    theme::outline(ui.painter(), rect, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+    theme::focus(ui.painter(), rect, 8.0, edit.has_focus());
     edit.changed()
 }
 
@@ -372,10 +372,7 @@ fn grid<'a>(ui: &mut Ui, names: &[&'a str], on: &str, paint: impl Fn(&Ui, Rect, 
             let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
             let is_on = *name == on;
             if is_on || response.hovered() {
-                theme::fill(ui.painter(), place, 6.0, theme::HOVER);
-            }
-            if is_on {
-                theme::outline(ui.painter(), place, 6.0, theme::BORDER);
+                theme::fill(ui.painter(), place, 6.0, if is_on { theme::ACTIVE } else { theme::HOVER });
             }
             paint(ui, place, name, is_on || response.hovered());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -414,11 +411,9 @@ impl Picker {
         }
         y += 72.0;
         let card = Rect::from_min_size(pos2(left, y), vec2(width, 70.0));
-        theme::fill(&painter, card, 12.0, tint(rgb(0x2a2a3c), 0.16));
-        theme::outline(&painter, card, 12.0, theme::BORDER);
+        theme::fill(&painter, card, 12.0, theme::CONTROL);
         let tile = square(left + 13.0, y + 13.0, 44.0);
-        theme::fill(&painter, tile, 8.0, theme::CANVAS);
-        theme::outline(&painter, tile, 8.0, theme::BORDER);
+        theme::fill(&painter, tile, 8.0, theme::SHEET);
         let color = color_named(self.color).0;
         let (kind, what, about) = match self.mode {
             0 => ("lucide", self.name.clone(), title_of(&self.name)),
@@ -432,14 +427,14 @@ impl Picker {
         y += 86.0;
 
         let bar = Rect::from_min_size(pos2(left, y), vec2(width, 28.0));
-        theme::fill(&painter, bar, 8.0, tint(rgb(0x2a2a3c), 0.4));
+        theme::fill(&painter, bar, 8.0, theme::CONTROL);
         for (place, name) in ["Icons", "Emoji", "Monogram"].into_iter().enumerate() {
             let part = square(left + 2.0 + place as f32 * 153.3, y + 2.0, 24.0)
                 .with_max_x(left + place as f32 * 153.3 + 153.3);
             let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
             let on = self.mode == place;
             if on {
-                theme::fill(&painter, part, 6.0, tint(rgb(0x2b2b3c), 0.72));
+                theme::fill(&painter, part, 6.0, theme::ACTIVE);
             }
             let color = if on || response.hovered() { TEXT } else { MUTED };
             let words = sm(color).weight(500.0).lay(&painter, name, 150.0);
@@ -497,7 +492,7 @@ impl Picker {
 
         let foot = rect.with_min_y(rect.bottom() - 66.0);
         let shape = egui::CornerRadius { nw: 0, ne: 0, sw: 16, se: 16 };
-        painter.rect_filled(foot.shrink2(vec2(1.0, 0.0)), shape, rgb(0x101014));
+        painter.rect_filled(foot.shrink2(vec2(1.0, 0.0)), shape, tint(TEXT, 0.02));
         theme::rule(&painter, foot.left(), foot.right(), foot.top(), theme::BORDER);
         let save = Rect::from_min_size(pos2(rect.right() - 114.0, foot.top() + 17.0), vec2(89.0, 32.0));
         let cancel = Rect::from_min_size(pos2(save.left() - 78.0, save.top()), vec2(70.0, 32.0));

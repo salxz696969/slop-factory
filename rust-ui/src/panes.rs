@@ -100,8 +100,7 @@ fn buttons(ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
 /// The buttons over the only terminal.
 pub fn toolbar(ui: &Ui, area: Rect) -> Option<Wish> {
     let bar = Rect::from_min_size(pos2(area.right() - 119.0, area.top() + 9.0), vec2(111.0, 23.0));
-    theme::fill(ui.painter(), bar, 6.0, theme::CANVAS);
-    theme::outline(ui.painter(), bar, 6.0, tint(theme::BORDER, 0.8));
+    theme::fill(ui.painter(), bar, 6.0, theme::PANEL);
     buttons(ui, bar.right(), bar.top() + 1.0, true)
 }
 
@@ -119,7 +118,7 @@ impl App {
     /// whose cross was.
     pub fn terminal_list(&self, ui: &mut Ui, area: Rect, groups: &[Group], active: &str) -> (Option<Wish>, Click) {
         let line = tint(theme::BORDER, 0.7);
-        theme::outline(ui.painter(), area, 0.0, line);
+        theme::fill(ui.painter(), area, 0.0, theme::PANEL);
         theme::rule(ui.painter(), area.left(), area.right(), area.top() + 22.0, line);
         let wish = buttons(ui, area.right(), area.top() + 1.0, false);
         let mut click = Click::None;

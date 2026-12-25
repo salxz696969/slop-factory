@@ -4,9 +4,9 @@ use crate::app::{App, Topic};
 use crate::bar::icon_button;
 use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
-use crate::palette::{SCRIM, idea_field, sheet_frame};
+use crate::palette::{SCRIM, idea_field};
 use crate::spend::{Spend, TABS};
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -58,13 +58,13 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Opt
     let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
     let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
     let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
-    theme::fill(painter, whole, 8.0, tint(rgb(0x2a2a3c), 0.4));
+    theme::fill(painter, whole, 8.0, theme::CONTROL);
     let mut left = whole.left() + 2.0;
     let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
         let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(words.size().x + 22.0, 24.0));
         if place == on {
-            theme::fill(painter, rect, 6.0, tint(rgb(0x2b2b3c), 0.72));
+            theme::fill(painter, rect, 6.0, theme::ACTIVE);
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let color = if place == on || response.hovered() { TEXT } else { MUTED };
@@ -87,7 +87,7 @@ pub fn pair(ui: &Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) 
 pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let rect = Rect::from_min_size(at, vec2(30.0, 18.0));
     let response = ui.interact(rect.expand(4.0), ui.scope_id().with(("switch", name)), Sense::click());
-    theme::fill(ui.painter(), rect, 9.0, if on { PRIMARY } else { theme::INPUT });
+    theme::fill(ui.painter(), rect, 9.0, if on { PRIMARY } else { theme::ACTIVE });
     let x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
     ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -164,7 +164,7 @@ impl App {
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = (window.size() - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0)).max(vec2(420.0, 280.0));
-        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(sheet_frame(16).fill(theme::CANVAS));
+        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(theme::SHEET, 16));
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter().clone();

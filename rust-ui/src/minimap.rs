@@ -3,7 +3,7 @@
 
 use crate::app::App;
 use crate::bar::square;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 
 /// The space between two strips, and the least that keeps them apart.
@@ -155,10 +155,7 @@ impl App {
         });
         let height = 46.0 + answer.as_ref().map_or(0.0, |text| 4.0 + text.size().y);
         let card = Rect::from_min_size(at - vec2(0.0, height / 2.0), vec2(320.0, height));
-        let shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: tint(egui::Color32::BLACK, 0.35) };
-        painter.add(shadow.as_shape(card, 12));
-        theme::fill(&painter, card, 12.0, rgb(0x0b0809));
-        theme::outline(&painter, card, 12.0, tint(TEXT, 0.1));
+        theme::float(&painter, card, 12.0);
         painter.galley(card.min + vec2(13.0, 13.0), asked, TEXT);
         if let Some(answer) = answer {
             painter.galley(card.min + vec2(13.0, 37.0), answer, MUTED);

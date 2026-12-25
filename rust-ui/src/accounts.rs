@@ -60,7 +60,7 @@ pub fn fields_of(driver: &str) -> &'static [Field] {
 }
 
 fn line_color() -> Color32 {
-    tint(rgb(0x1c1e2a), 0.5)
+    theme::BORDER
 }
 
 /// The models of an account that the person took out of the list.
@@ -165,7 +165,7 @@ impl App {
             let (state, more) = summary(provider);
             // What is wrong stands in the settings of the account too, and more than that only there.
             let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            let mut job = egui::text::LayoutJob::single_section(words, xs(tint(MUTED, 0.8)).size(12.0, 18.0).format());
+            let mut job = egui::text::LayoutJob::single_section(words, xs(MUTED).size(12.0, 18.0).format());
             job.wrap = egui::text::TextWrapping {
                 max_width: 165.0 - dot,
                 max_rows: 2,
@@ -205,11 +205,9 @@ impl App {
             });
         }
         let card = card.with_max_y(end);
-        let line = tint(rgb(0x1c1c2a), 0.6);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, tint(theme::SURFACE, 0.4)));
-        let stroke = egui::Stroke::new(1.0, line);
-        painter.set(frame[1], egui::epaint::RectShape::stroke(card, 12.0, stroke, egui::StrokeKind::Inside));
-        painter.set(frame[2], egui::Shape::vline(card.left() + 272.0, card.y_range(), stroke));
+        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
+        let stroke = egui::Stroke::new(1.0, theme::BORDER);
+        painter.set(frame[1], egui::Shape::vline(card.left() + 272.0, card.y_range(), stroke));
         card.bottom()
     }
 
@@ -410,7 +408,7 @@ impl App {
         secret: bool,
     ) -> Option<String> {
         let painter = ui.painter().clone();
-        theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
+        theme::fill(&painter, place, 8.0, theme::CONTROL);
         let look = if mono { sm(TEXT).size(13.0, 20.0).mono() } else { sm(TEXT) };
         let text = self.pages.typing.entry(key.to_owned()).or_insert_with(|| now.to_owned());
         let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
@@ -420,7 +418,7 @@ impl App {
         if text.is_empty() {
             theme::Type { color: MUTED, ..look }.within(&painter, inner.min, usual, inner.width());
         }
-        theme::outline(&painter, place, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+        theme::focus(&painter, place, 8.0, edit.has_focus());
         if !edit.lost_focus() {
             return None;
         }
@@ -469,7 +467,7 @@ impl App {
             let mut open = true;
             for (text, usual, wide_from, wide_to) in [(&mut name, "NAME", 0.0, 0.4), (&mut value, "value", 0.42, 1.0)] {
                 let place = Rect::from_min_max(pos2(left + wide * wide_from, y), pos2(left + wide * wide_to, y + 28.0));
-                theme::fill(&painter, place, 8.0, tint(rgb(0x2c2c3b), 0.32));
+                theme::fill(&painter, place, 8.0, theme::CONTROL);
                 let look = sm(TEXT).size(13.0, 20.0).mono();
                 // A new variable is always kept secret, so its value is not shown either.
                 let edit = egui::TextEdit::singleline(text).password(usual == "value");
@@ -480,7 +478,7 @@ impl App {
                 if text.is_empty() {
                     theme::Type { color: MUTED, ..look }.at(&painter, inner.min, usual);
                 }
-                theme::outline(&painter, place, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+                theme::focus(&painter, place, 8.0, edit.has_focus());
             }
             let cross = square(right - 26.0, y + 2.0, 24.0);
             open &= !icon_button(ui, cross, "Forget the new variable", icons::X, 14.0, MUTED).clicked();
@@ -536,12 +534,7 @@ impl App {
             }
             let name = model["name"].as_str().unwrap_or(slug);
             let end = xs(TEXT).weight(500.0).within(&painter, pos2(left + 34.0, y + 4.0), name, 200.0);
-            xs(tint(MUTED, 0.7)).mono().within(
-                &painter,
-                pos2(left + 42.0 + end, y + 4.0),
-                slug,
-                right - left - end - 100.0,
-            );
+            xs(MUTED).mono().within(&painter, pos2(left + 42.0 + end, y + 4.0), slug, right - left - end - 100.0);
             let on = !hidden.iter().any(|one| one == slug);
             if switch(ui, pos2(right - 30.0, y + 3.0), &format!("model {slug}"), on).clicked() {
                 changes.push(json!({ "provider": id, "model": slug, "hidden": on }));

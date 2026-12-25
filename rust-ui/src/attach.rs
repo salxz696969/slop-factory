@@ -274,8 +274,17 @@ pub fn cover(picture: egui::Vec2, place: egui::Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), shown)
 }
 
+/// The cross that takes a file away: a solid circle, so that it shows on every photo.
+fn round_cross(ui: &Ui, place: Rect, name: &str) -> egui::Response {
+    let spot = ui.painter().add(egui::Shape::Noop);
+    let response = icon_button(ui, place, name, icons::X, 12.0, TEXT);
+    let color = if response.hovered() { theme::CROSS_HOVER } else { theme::CROSS };
+    ui.painter().set(spot, egui::Shape::circle_filled(place.center(), 10.0, color));
+    response
+}
+
 pub fn thumbnail(ui: &Ui, place: Rect, radius: f32, picture: Option<&Picture>) {
-    theme::fill(ui.painter(), place, radius, rgb(0x0b090c));
+    theme::fill(ui.painter(), place, radius, theme::CONTROL);
     match picture {
         Some(Picture::Ready(texture)) => {
             let part = cover(texture.resolution_vec2(), place.size());
@@ -633,7 +642,6 @@ impl App {
             }
             let tile = square(x, y, TILE);
             thumbnail(ui, tile, 8.0, self.attachments.previews.get(&file.key));
-            theme::outline(&painter, tile, 8.0, tint(theme::BORDER, 0.8));
             let response = ui.interact(tile, ui.scope_id().with(("file", &file.key)), Sense::click());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 shown = Some(file.key.clone());
@@ -655,8 +663,7 @@ impl App {
                 State::Ready(_) => {}
             }
             let cross = square(x + TILE - 24.0, y + 4.0, 20.0);
-            theme::fill(&painter, cross, 6.0, tint(Color32::BLACK, 0.65));
-            if icon_button(ui, cross, &format!("Remove {}", file.key), icons::X, 12.0, TEXT).clicked() {
+            if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
                 gone = Some(file.key.clone());
             }
             x += TILE + GAP;
@@ -676,7 +683,7 @@ impl App {
             sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
             painter.galley(pos2(left, y + 6.0), about, color);
             let cross = square(at.x + width - 22.0, y + 3.0, 22.0);
-            if icon_button(ui, cross, &format!("Remove {}", file.key), icons::X, 12.0, MUTED).clicked() {
+            if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
                 gone = Some(file.key.clone());
             }
             y += LINE + 4.0;
@@ -701,7 +708,7 @@ impl App {
             {
                 wanted_again = Some(file);
             }
-            if icon_button(ui, place(22.0), &format!("Remove {id}"), icons::X, 12.0, MUTED).clicked() {
+            if round_cross(ui, place(22.0), &format!("Remove {id}")).clicked() {
                 left_out = Some(file);
             }
             y += LINE + 4.0;

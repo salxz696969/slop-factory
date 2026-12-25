@@ -9,9 +9,7 @@ use crate::composer::{button, take_shortcut};
 use crate::covers;
 use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
-use crate::theme::{
-    self, BORDER, CANVAS, CONTROL, ERROR_TEXT, INPUT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs,
-};
+use crate::theme::{self, BORDER, CONTROL, ERROR_TEXT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
 use crate::webview::Action;
@@ -143,8 +141,7 @@ impl App {
             let words = xs(TEXT).weight(500.0).lay(&painter, &format!("{:.0}%", tab.zoom * 100.0), 80.0);
             let size = words.size() + vec2(20.0, 8.0);
             let place = Rect::from_min_size(area.right_top() + vec2(-12.0 - size.x, 12.0), size);
-            theme::fill(&painter, place, 12.0, rgb(0x0b0809));
-            theme::outline(&painter, place, 12.0, BORDER);
+            theme::float(&painter, place, 12.0);
             painter.galley(place.min + vec2(10.0, 4.0), words, TEXT);
             ui.request_repaint_after(std::time::Duration::from_secs_f64(left));
         }
@@ -173,7 +170,7 @@ impl App {
             let name = names.iter().find(|(id, _)| *id == profile).map_or("Removed profile", |(_, name)| name);
             let words = xs(TEXT).weight(500.0).lay(ui.painter(), name, 96.0);
             let badge = Rect::from_min_size(pos2(left, row.top() + 4.0), vec2(words.size().x + 12.0, 20.0));
-            theme::outline(ui.painter(), badge, 6.0, INPUT);
+            theme::fill(ui.painter(), badge, 6.0, CONTROL);
             ui.painter().galley(badge.min + vec2(6.0, 2.0), words, TEXT);
             left = badge.right() + 4.0;
         }
@@ -198,7 +195,7 @@ impl App {
         let had_focus = ui.memory(|memory| memory.has_focus(name));
         let over = ui.rect_contains_pointer(field);
         if had_focus {
-            theme::fill(ui.painter(), field, 8.0, CANVAS);
+            theme::fill(ui.painter(), field, 8.0, CONTROL);
             theme::outline(ui.painter(), field, 8.0, theme::FOCUS);
         } else if over {
             theme::fill(ui.painter(), field, 8.0, tint(theme::HOVER, 0.6));
@@ -280,7 +277,7 @@ impl App {
         ] {
             let place = square(rect.right() - from_right, top, 24.0);
             if name != "Reset zoom" {
-                theme::outline(ui.painter(), place, 8.0, INPUT);
+                theme::fill(ui.painter(), place, 8.0, CONTROL);
             }
             if small_button(ui, place, name, icon, live) {
                 self.page_command(command);
@@ -327,8 +324,7 @@ impl App {
         if let Some(reason) = reason {
             if details {
                 let frame = Rect::from_min_size(pos2(left, top + 24.0), vec2(width, 120.0));
-                theme::fill(&painter, frame, 8.0, tint(theme::HOVER, 0.4));
-                theme::outline(&painter, frame, 8.0, BORDER);
+                theme::fill(&painter, frame, 8.0, theme::PANEL);
                 sm(TEXT).weight(500.0).at(&painter, frame.min + vec2(16.0, 16.0), "Try:");
                 for (place, text) in [
                     "Checking your connection",
@@ -370,8 +366,7 @@ impl App {
             let painter = ui.painter().with_clip_rect(area);
             let middle = area.center();
             let tile = Rect::from_center_size(middle - vec2(0.0, 58.0), vec2(36.0, 36.0));
-            theme::fill(&painter, tile, 8.0, CONTROL);
-            theme::outline(&painter, tile, 8.0, BORDER);
+            theme::fill(&painter, tile, 8.0, theme::PANEL);
             icons::GLOBE.draw(&painter, tile.center(), 18.0, MUTED);
             let title = sm(TEXT).size(20.0, 28.0).weight(600.0).lay(&painter, "No preview yet", area.width());
             painter.galley(pos2(middle.x - title.size().x / 2.0, middle.y - 16.0), title, TEXT);
@@ -392,6 +387,7 @@ impl App {
             icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
             sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
             let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, visits.len() as f32 * 61.0));
+            theme::fill(&painter, list, 12.0, theme::PANEL);
             for (place, visit) in visits.iter().enumerate() {
                 let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
                 let response = ui.interact(row, ui.scope_id().with(("visit", place)), Sense::click());
@@ -427,7 +423,6 @@ impl App {
                     opens = Some(visit.url.clone());
                 }
             }
-            theme::outline(&painter, list, 12.0, BORDER);
         });
         if let Some(url) = forgets {
             self.forget_visit(&url);
@@ -441,8 +436,7 @@ impl App {
         let Some(wanted) = self.browser.tabs.get(id).and_then(|tab| tab.wanted.front().cloned()) else { return };
         let painter = ui.painter().clone();
         let bar = Rect::from_min_max(area.min + vec2(8.0, 0.0), area.max - vec2(8.0, 8.0));
-        theme::fill(&painter, bar, 8.0, CONTROL);
-        theme::outline(&painter, bar, 8.0, BORDER);
+        theme::fill(&painter, bar, 8.0, theme::PANEL);
         icons::DOWNLOAD.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, MUTED);
         let host = addresses::host(&wanted.from).filter(|host| !host.is_empty()).unwrap_or_else(|| "This page".into());
         let words = format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name);
@@ -466,8 +460,7 @@ impl App {
         let bar = Rect::from_min_size(pos2(area.right() - 12.0 - width, area.top() + 12.0), vec2(width, 36.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(covers::layer()).max_rect(bar));
         let painter = ui.painter().clone();
-        theme::fill(&painter, bar, 16.0, rgb(0x0b0809));
-        theme::outline(&painter, bar, 16.0, tint(TEXT, 0.1));
+        theme::float(&painter, bar, 16.0);
         let Some(find) = &mut self.browser.find else { return };
         let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);

@@ -227,7 +227,7 @@ impl App {
         let line = row.top() + 26.0;
         let mut x = left + xs(MUTED).within(painter, pos2(left, line), &project, 200.0) + 6.0;
         if !self.config.machine.is_empty() {
-            x += xs(tint(MUTED, 0.7)).at(painter, pos2(x, line), "·") + 6.0;
+            x += xs(MUTED).at(painter, pos2(x, line), "·") + 6.0;
             icons::SERVER.at(painter, pos2(x, line + 1.0), 14.0, tint(MUTED, 0.7));
             xs(MUTED).within(painter, pos2(x + 20.0, line), &self.config.machine, 200.0);
         }

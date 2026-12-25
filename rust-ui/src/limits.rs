@@ -193,7 +193,7 @@ impl App {
             y += 40.0;
             for (name, driver, plan, readings) in &accounts {
                 let card = Rect::from_min_size(pos2(left, y), vec2(width, 146.0));
-                theme::outline(&painter, card, 12.0, theme::BORDER);
+                theme::fill(&painter, card, 12.0, theme::PANEL);
                 let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
                 icon.brand_or_icon(&painter, card.min + vec2(28.0, 30.0), 16.0, tone);
                 let end = sm(TEXT).weight(500.0).within(&painter, card.min + vec2(44.0, 20.0), name, width / 2.0);

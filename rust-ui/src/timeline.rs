@@ -909,9 +909,7 @@ impl App {
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
-        let fill = if response.hovered() { theme::HOVER } else { theme::CANVAS };
-        theme::fill(ui.painter(), place, 12.0, tint(fill, if response.hovered() { 1.0 } else { 0.8 }));
-        theme::outline(ui.painter(), place, 12.0, tint(rgb(0x1c1c2a), 0.6));
+        theme::fill(ui.painter(), place, 12.0, theme::control(response.hovered()));
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1214,7 +1212,7 @@ impl App {
                 if response.hovered() {
                     self.time_at_end(&painter, rect, *at, 7.4);
                 }
-                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, tint(rgb(0x1c1c2a), 0.6));
+                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.toggle(run);
                 }
@@ -1223,7 +1221,7 @@ impl App {
                 let took = since.map_or("0s".into(), |since| clock::took((self.now - since).max(0) / 1000 * 1000));
                 let took = if took == "1ms" { "0s".into() } else { took };
                 body(MUTED).at(&painter, rect.min + vec2(4.0, 4.0), &format!("Working for {took}"));
-                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, tint(rgb(0x1c1c2a), 0.6));
+                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
             }
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
@@ -1258,7 +1256,7 @@ impl App {
                 let galley = self.thought_text(ui, *item, *inset, rect.width());
                 let bottom = rect.top() + 12.0 + galley.size().y;
                 let line = Rect::from_min_max(pos2(left, rect.top() + 2.0), pos2(left + 1.0, bottom));
-                theme::fill(&painter, line, 0.0, theme::INPUT);
+                theme::fill(&painter, line, 0.0, theme::ACTIVE);
                 let id = ui.scope_id().with(("detail", *item));
                 markdown::text(ui, pos2(left + 17.0, rect.top() + 4.0), &galley, &[], id);
                 if !self.conversation.items[*item].is_running() {
@@ -1269,8 +1267,7 @@ impl App {
             Row::Detail(item, _) => {
                 let galley = self.detail_text(ui, *item, rect.width());
                 let place = Rect::from_min_max(rect.min + vec2(28.0, 0.0), rect.max - vec2(6.0, 6.0));
-                theme::fill(&painter, place, 8.0, theme::SURFACE);
-                theme::outline(&painter, place, 8.0, theme::BORDER);
+                theme::fill(&painter, place, 8.0, theme::PANEL);
                 let id = ui.scope_id().with(("detail", *item));
                 markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
             }
@@ -1491,7 +1488,7 @@ impl App {
         if stopped {
             let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
             let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
-            theme::outline(&painter, pill, 10.0, theme::BORDER);
+            theme::fill(&painter, pill, 10.0, theme::PANEL);
             painter.galley(pill.center() - text.size() / 2.0, text, MUTED);
             x += pill.width() + 8.0;
         }

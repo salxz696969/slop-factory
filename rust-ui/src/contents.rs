@@ -246,8 +246,7 @@ impl App {
                 edit.request_focus();
             }
             let group = Rect::from_min_size(pos2(rect.right() - 135.0, rect.top() + 9.0), vec2(125.0, 30.0));
-            theme::fill(&painter, group, 8.0, tint(theme::CONTROL, 0.3));
-            theme::outline(&painter, group, 8.0, theme::BORDER);
+            theme::fill(&painter, group, 8.0, theme::CONTROL);
             let ways = [("Aa", "Match case"), ("ab", "Match whole word"), (".*", "Use regular expression")];
             for (place, (sign, name)) in ways.into_iter().enumerate() {
                 let spot = Rect::from_min_size(group.min + vec2(3.0 + place as f32 * 41.0, 3.0), vec2(37.0, 24.0));
@@ -325,7 +324,7 @@ impl App {
                     if number == contents.place {
                         theme::fill(ui.painter(), row, 0.0, theme::CONTROL);
                     }
-                    let dim = tint(MUTED, 0.7);
+                    let dim = MUTED;
                     let count = xs(dim).mono().lay(ui.painter(), &found.line.to_string(), 90.0);
                     let at = pos2(row.left() + 12.0 + column - count.size().x, row.top() + 6.0);
                     ui.painter().galley(at, count, dim);

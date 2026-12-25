@@ -443,7 +443,7 @@ impl App {
         let about = sm(MUTED).wrap(&painter, about, 384.0);
         painter.galley(pos2(left, top + 31.5), about, MUTED);
         let list = Rect::from_min_size(pos2(left, top + 92.0), vec2(384.0, questions.len() as f32 * 63.0));
-        theme::outline(&painter, list, 12.0, theme::BORDER);
+        theme::fill(&painter, list, 12.0, theme::PANEL);
         for (place, (account, driver)) in questions.iter().enumerate() {
             let row = list.top() + place as f32 * 63.0;
             if place > 0 {
@@ -574,8 +574,7 @@ fn hint(ui: &Ui, plot: Rect, pointer: Pos2, name: &str, rows: &[(&str, f64)], fo
         at.y = (pointer.y - 12.0 - size.y).max(plot.top());
     }
     let card = Rect::from_min_size(at, size);
-    theme::fill(painter, card, 12.0, rgb(0x0c0a0e));
-    theme::outline(painter, card, 12.0, tint(theme::BORDER, 0.5));
+    theme::fill(painter, card, 12.0, theme::CONTROL);
     xs(MUTED).at(painter, at + vec2(11.0, 9.0), name);
     let mut y = at.y + 29.0;
     for (label, driver, value) in lines {

@@ -178,13 +178,13 @@ impl App {
         }
         let layer = egui::Area::new(egui::Id::unique("broken")).order(egui::Order::Middle);
         let most = (area.width() - 32.0).min(768.0);
-        let words = sm(tint(ERROR_TEXT, 0.85)).wrap(ui.painter(), &words_of(&error), most - 86.0);
+        let words = sm(ERROR_TEXT).wrap(ui.painter(), &words_of(&error), most - 86.0);
         let size = vec2(words.size().x + 86.0, words.size().y + 30.0);
         let place = pos2(area.center().x - size.x / 2.0, area.top() + 12.0);
         layer.fixed_pos(place).constrain(false).show(ui.ctx(), |ui| {
             let (bar, _) = ui.allocate_exact_size(size, Sense::click());
             let painter = ui.painter().clone();
-            theme::fill(&painter, bar, 12.0, tint(rgb(0x0a0a0d), 0.94));
+            theme::float(&painter, bar, 12.0);
             theme::outline(&painter, bar, 12.0, tint(theme::ERROR, 0.32));
             icons::CIRCLE_ALERT.at(&painter, bar.min + vec2(15.0, 17.0), 16.0, theme::ERROR);
             painter.galley(bar.min + vec2(39.0, 15.0), words, ERROR_TEXT);

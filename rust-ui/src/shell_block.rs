@@ -118,14 +118,13 @@ impl App {
         let copied = if shell.output.is_empty() { shell.command } else { shell.output }.to_owned();
         let block = rect.with_max_y(rect.top() + laid.height());
         let painter = ui.painter().clone();
-        theme::fill(&painter, block, 8.0, theme::SURFACE);
+        theme::fill(&painter, block, 8.0, theme::PANEL);
         let head = block.with_max_y(block.top() + laid.head());
         let mut round = egui::CornerRadius { nw: 8, ne: 8, ..egui::CornerRadius::ZERO };
         if laid.output.is_none() {
             round = egui::CornerRadius::same(8);
         }
         painter.rect_filled(head, round, tint(TEXT, 0.05));
-        theme::outline(&painter, block, 8.0, theme::BORDER);
         look(MUTED).at(&painter, head.min + vec2(13.0, 6.5), "$");
         crate::markdown::text(ui, head.min + vec2(28.8, 6.5), &laid.command, &[], ui.scope_id().with(("shell", &id)));
         if let Some(status) = &laid.status {

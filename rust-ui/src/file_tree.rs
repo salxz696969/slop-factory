@@ -4,7 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::file_icons;
 use crate::keyboard::field_id;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
@@ -104,7 +104,7 @@ impl App {
             *right -= 28.0;
             let place = square(*right, area.top() + 2.0, 24.0);
             if on {
-                theme::fill(ui.painter(), place, 6.0, rgb(0x202330));
+                theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
             }
             icon_button(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).on_hover_text(name).clicked()
         };
@@ -180,6 +180,7 @@ impl App {
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).size(13.0, 20.0).format().font_id);
+        theme::fill(&painter, field, 8.0, theme::CONTROL);
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
         if std::mem::take(&mut self.viewers.find_file) {
             edit.request_focus();
@@ -195,7 +196,7 @@ impl App {
         if let Some(path) = first.map(|entry| entry.path.clone()) {
             return self.glance_at(path);
         }
-        theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+        theme::focus(&painter, field, 8.0, edit.has_focus());
         if self.viewers.search.is_empty() {
             sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
         }
@@ -223,7 +224,7 @@ impl App {
                 let is_shown = shown == Some(path.as_str());
                 if response.hovered() || is_shown {
                     let place = Rect::from_min_max(row.min + vec2(8.0, 0.0), row.max - vec2(8.0, 0.0));
-                    theme::fill(ui.painter(), place, 6.0, if is_shown { rgb(0x202330) } else { theme::CONTROL });
+                    theme::fill(ui.painter(), place, 6.0, if is_shown { theme::CONTROL } else { theme::HOVER });
                 }
                 let left = row.left() + 16.0 + *depth as f32 * 16.0;
                 if *folder {

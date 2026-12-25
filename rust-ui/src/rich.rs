@@ -495,7 +495,7 @@ impl Laid {
                         None => row(fence.code.end).bottom() + 8.0,
                     };
                     let place = Rect::from_min_max(pos2(at.x, top), pos2(at.x + self.width, bottom));
-                    shapes.push(Shape::rect_filled(place, 8.0, theme::SURFACE));
+                    shapes.push(Shape::rect_filled(place, 8.0, theme::SHEET));
                     if *named {
                         let name = language_name(&fence.language);
                         let words = sm(MUTED).size(12.0, 16.0).lay(ui.painter(), name, self.width - 60.0);

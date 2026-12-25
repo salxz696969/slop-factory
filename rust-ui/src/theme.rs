@@ -13,27 +13,39 @@ pub const CANVAS: Color32 = rgb(0x0a0a0d);
 pub const SURFACE: Color32 = rgb(0x08080b);
 pub const SIDEBAR: Color32 = rgb(0x08080b);
 pub const TEXT: Color32 = rgb(0xffffff);
-pub const MUTED: Color32 = rgb(0xa3a9c6);
+pub const MUTED: Color32 = rgb(0xa8aec9);
 pub const ICON: Color32 = rgb(0x8c91aa);
-pub const BORDER: Color32 = rgb(0x1c1d29);
-pub const INPUT: Color32 = rgb(0x2b2b3b);
-pub const HOVER: Color32 = rgb(0x1c1d29);
-pub const CONTROL: Color32 = rgb(0x13131a);
-pub const FOCUS: Color32 = rgb(0x3d59a1);
+/// A thin line between parts. It is see-through, so it shows on black and on every gray.
+pub const BORDER: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
+/// Lies over what is below it, for the same reason.
+pub const HOVER: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+pub const FOCUS: Color32 = rgb(0x5f82d8);
 pub const PRIMARY: Color32 = rgb(0x0285ff);
 pub const PRIMARY_HOVER: Color32 = rgb(0x0169cc);
 pub const MESSAGE: Color32 = rgb(0x004f99);
 pub const COMPOSER: Color32 = rgb(0x282828);
 pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
+/// The large pages over the window, a little darker than the cards on them.
+pub const SHEET: Color32 = rgb(0x1e1e1e);
+/// Menus, dialogs, notices, cards and code: solid gray, without a line around it.
+pub const PANEL: Color32 = COMPOSER;
+/// Buttons and fields, lighter than a panel because they also lie on one.
+pub const CONTROL: Color32 = rgb(0x363636);
+pub const CONTROL_HOVER: Color32 = COMPOSER_HOVER;
+/// The chosen part of a control, and a switch that is off.
+pub const ACTIVE: Color32 = rgb(0x4d4d4d);
+/// The cross on a photo, which can be white or black.
+pub const CROSS: Color32 = rgb(0x5a5a5a);
+pub const CROSS_HOVER: Color32 = rgb(0x6e6e6e);
 pub const SUCCESS: Color32 = rgb(0x00bc7d);
 pub const WARNING: Color32 = rgb(0xe0af68);
 pub const WARNING_TEXT: Color32 = rgb(0xffb900);
 pub const INFO: Color32 = rgb(0x2b7fff);
-pub const INFO_TEXT: Color32 = rgb(0x51a2ff);
+pub const INFO_TEXT: Color32 = rgb(0x6bb0ff);
 /// Only Archive is gray.
 pub const GRAY: Color32 = rgb(0xa1a1a1);
 pub const ERROR: Color32 = rgb(0xdb4b4b);
-pub const ERROR_TEXT: Color32 = rgb(0xff6467);
+pub const ERROR_TEXT: Color32 = rgb(0xff8587);
 pub const LINK: Color32 = rgb(0x7aa2f7);
 
 pub const fn rgb(hex: u32) -> Color32 {
@@ -42,8 +54,15 @@ pub const fn rgb(hex: u32) -> Color32 {
 
 /// The color, see-through as far as `alpha` says.
 pub fn tint(color: Color32, alpha: f32) -> Color32 {
+    if !color.is_opaque() {
+        return color.gamma_multiply(alpha);
+    }
     let [red, green, blue, _] = color.to_array();
     Color32::from_rgba_unmultiplied(red, green, blue, (alpha * 255.0).round() as u8)
+}
+
+pub fn control(hovered: bool) -> Color32 {
+    if hovered { CONTROL_HOVER } else { CONTROL }
 }
 
 /// `part` of one color with the rest of another, as `color-mix` in CSS.
@@ -115,8 +134,9 @@ pub fn install(ctx: &egui::Context) {
         let visuals = &mut style.visuals;
         *visuals = egui::Visuals::dark();
         visuals.panel_fill = CANVAS;
-        visuals.window_fill = rgb(0x0c0a0e);
-        visuals.window_stroke = Stroke::new(1.0, tint(TEXT, 0.1));
+        visuals.window_fill = PANEL;
+        visuals.window_stroke = Stroke::new(1.0, PANEL);
+        visuals.popup_shadow = SHADOW;
         visuals.window_corner_radius = CornerRadius::same(12);
         visuals.menu_corner_radius = CornerRadius::same(8);
         style.spacing.menu_margin = egui::Margin::same(4);
@@ -389,6 +409,28 @@ impl Icon {
 
 pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, CornerRadius::same(radius as u8), color);
+}
+
+/// Sets a gray thing apart from the gray below it.
+pub const SHADOW: egui::Shadow =
+    egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_rgba_premultiplied(0, 0, 0, 110) };
+
+/// A panel that floats over other things.
+pub fn float(painter: &Painter, rect: Rect, radius: f32) {
+    painter.add(SHADOW.as_shape(rect, radius as u8));
+    fill(painter, rect, radius, PANEL);
+}
+
+/// The frame of a menu or a dialog. The line has its color and only keeps the room it had.
+pub fn frame(color: Color32, radius: u8) -> egui::Frame {
+    egui::Frame::NONE.fill(color).stroke(Stroke::new(1.0, color)).corner_radius(radius).shadow(SHADOW)
+}
+
+/// The border that shows where the keyboard is.
+pub fn focus(painter: &Painter, rect: Rect, radius: f32, has_focus: bool) {
+    if has_focus {
+        outline(painter, rect, radius, FOCUS);
+    }
 }
 
 /// A border inside the edge, as in CSS.

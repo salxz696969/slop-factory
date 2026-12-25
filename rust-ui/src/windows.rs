@@ -255,9 +255,7 @@ impl App {
             for (id, title) in &choices {
                 let (space, response) = ui.allocate_exact_size(vec2(384.0, 42.0), Sense::click());
                 let row = space.with_max_y(space.bottom() - 6.0);
-                let share = if response.hovered() { 0.64 } else { 0.32 };
-                theme::fill(ui.painter(), row, 8.0, theme::tint(theme::INPUT, share));
-                theme::outline(ui.painter(), row, 8.0, theme::INPUT);
+                theme::fill(ui.painter(), row, 8.0, theme::control(response.hovered()));
                 crate::keyboard::ring(ui.painter(), &response, 8.0);
                 self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
                 sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, 330.0);

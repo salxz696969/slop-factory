@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::bar::{icon_button, square};
 use crate::model::ModelSelection;
-use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -20,8 +20,7 @@ fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> 
     let place =
         Rect::from_min_size(pos2(right - words.size().x - 22.0 - mark, top), vec2(words.size().x + 22.0 + mark, 28.0));
     let response = ui.interact(place, ui.scope_id().with(("opens", name)), Sense::click());
-    theme::fill(ui.painter(), place, 8.0, tint(rgb(0x2c2c3b), if response.hovered() { 0.8 } else { 0.32 }));
-    theme::outline(ui.painter(), place, 8.0, theme::INPUT);
+    theme::fill(ui.painter(), place, 8.0, theme::control(response.hovered()));
     crate::keyboard::ring(ui.painter(), &response, 8.0);
     ui.painter().galley(place.min + vec2(11.0 + mark, 4.0), words, TEXT);
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), place)
@@ -208,9 +207,7 @@ impl App {
             }
         }
         let card = card.with_max_y(y);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, tint(theme::SURFACE, 0.4)));
-        let edge = egui::Stroke::new(1.0, tint(rgb(0x1c1c2a), 0.6));
-        painter.set(frame[1], egui::epaint::RectShape::stroke(card, 12.0, edge, egui::StrokeKind::Inside));
+        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
         y
     }
 

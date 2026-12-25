@@ -595,7 +595,7 @@ impl App {
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
-                theme::fill(&painter, tab, 6.0, if on { rgb(0x202330) } else { theme::HOVER });
+                theme::fill(&painter, tab, 6.0, if on { theme::CONTROL } else { theme::HOVER });
             }
             if on {
                 front = Some((place, tab));
@@ -666,7 +666,7 @@ impl App {
         ] {
             let place = square(right - from_right, area.top() + 12.0, 28.0);
             if on {
-                theme::fill(&painter, place, 8.0, rgb(0x202330));
+                theme::fill(&painter, place, 8.0, theme::CONTROL);
             }
             if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
                 if icon == icons::PANEL_RIGHT {
@@ -1084,7 +1084,7 @@ fn change_line(
     let (what, old, new, text, marks) = match line {
         Line::Text { kind, old, new, text, marks } => (*kind, *old, *new, text, marks),
         Line::Gap(words) => {
-            theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::CONTROL);
+            theme::fill(&painter, row.shrink2(vec2(6.0, 1.0)), 4.0, theme::PANEL);
             xs(MUTED).size(11.0, 16.0).at(&painter, row.min + vec2(48.0, 2.0), words);
             return;
         }

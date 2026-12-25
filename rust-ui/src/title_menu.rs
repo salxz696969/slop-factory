@@ -9,8 +9,7 @@ use serde_json::json;
 
 /// The frame of a menu in the web app.
 pub fn frame() -> egui::Frame {
-    let line = egui::Stroke::new(1.0, tint(TEXT, 0.1));
-    egui::Frame::NONE.fill(theme::rgb(0x0b0809)).stroke(line).corner_radius(8).inner_margin(4)
+    theme::frame(theme::PANEL, 8).inner_margin(4)
 }
 
 /// A line of a menu with an icon and perhaps the keys that do the same.

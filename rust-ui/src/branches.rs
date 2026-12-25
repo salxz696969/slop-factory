@@ -48,7 +48,9 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     let words = look.lay(painter, name, most.min(180.0));
     let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 32.0, 24.0));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-    if look.color == TEXT || response.hovered() {
+    if look.color == TEXT {
+        theme::fill(painter, rect, 8.0, theme::control(response.hovered()));
+    } else if response.hovered() {
         theme::fill(painter, rect, 8.0, theme::HOVER);
     }
     painter.galley(rect.min + vec2(8.0, 12.0 - words.size().y / 2.0), words, look.color);

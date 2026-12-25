@@ -4,7 +4,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::pages::Sheet;
-use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint, xs};
 use chrono::{Days, Local, TimeZone};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -308,11 +308,11 @@ impl App {
         let can_sign_in = provider["setup"]["canAuthenticate"] == true;
         let painter = ui.painter().clone();
         let (color, below, sign, edge) = match note.look {
-            Look::Plain => (TEXT, MUTED, MUTED, theme::BORDER),
+            Look::Plain => (TEXT, MUTED, MUTED, theme::PANEL),
             Look::Warning => {
                 (theme::WARNING_TEXT, tint(theme::WARNING_TEXT, 0.8), theme::WARNING, tint(theme::WARNING, 0.32))
             }
-            Look::Error => (theme::ERROR_TEXT, tint(theme::ERROR_TEXT, 0.8), theme::ERROR, tint(theme::ERROR, 0.32)),
+            Look::Error => (theme::ERROR_TEXT, theme::ERROR_TEXT, theme::ERROR, tint(theme::ERROR, 0.32)),
         };
         let most = area.width() - 32.0 - 86.0;
         let title = sm(color).weight(500.0).lay(&painter, &note.title, most);
@@ -334,7 +334,7 @@ impl App {
         let card = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), area.top() + 12.0), size);
         // Clicks on the note must not reach what is below it.
         ui.interact(card, ui.scope_id().with("agent note"), Sense::click());
-        theme::fill(&painter, card, 12.0, tint(theme::CANVAS, 0.94));
+        theme::float(&painter, card, 12.0);
         theme::outline(&painter, card, 12.0, edge);
         icons::INFO.at(&painter, card.min + vec2(15.0, 17.0), 16.0, sign);
         let left = card.left() + 39.0;
@@ -351,11 +351,10 @@ impl App {
         let fill = match (action, response.hovered()) {
             (Some(_), false) => theme::PRIMARY,
             (Some(_), true) => theme::PRIMARY_HOVER,
-            (None, hovered) => tint(rgb(0x2c2c3b), if hovered { 0.8 } else { 0.32 }),
+            (None, hovered) => theme::control(hovered),
         };
         theme::fill(&painter, place, 8.0, fill);
         if action.is_none() {
-            theme::outline(&painter, place, 8.0, theme::INPUT);
             icons::REFRESH_CW.at(&painter, place.min + vec2(6.0, 5.0), 14.0, MUTED);
         }
         crate::keyboard::ring(&painter, &response, 8.0);

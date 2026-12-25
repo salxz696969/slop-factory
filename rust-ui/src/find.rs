@@ -242,8 +242,7 @@ impl App {
         let layer = egui::UiBuilder::new().layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("find")));
         let mut ui = ui.new_child(layer.max_rect(bar));
         let painter = ui.painter().clone();
-        theme::fill(&painter, bar, 10.0, rgb(0x0c0a0e));
-        theme::outline(&painter, bar, 10.0, theme::INPUT);
+        theme::float(&painter, bar, 10.0);
         let Some(find) = &mut self.find else { return };
         let field = Rect::from_min_size(bar.min + vec2(12.0, 9.0), vec2(170.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);

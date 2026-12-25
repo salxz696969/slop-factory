@@ -4,7 +4,7 @@
 use crate::file_icons;
 use crate::highlight;
 use crate::safe;
-use crate::theme::{self, BORDER, Icon, MUTED, SURFACE, TEXT, Type, body, icons, rgb, sm, tint};
+use crate::theme::{self, Icon, MUTED, TEXT, Type, body, icons, rgb, sm, tint};
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
     text::{LayoutJob, TextFormat},
@@ -773,7 +773,7 @@ impl<'a> Builder<'a> {
         let galley = self.painter.layout_job(job);
         let height = 43.36 + galley.rows.len().max(1) as f32 * base.line + 14.24;
         let rect = Rect::from_min_size(pos2(left, self.top), vec2(width, height));
-        self.parts.push(Part::Box { rect, radius: 8.0, fill: SURFACE, line: BORDER });
+        self.parts.push(Part::Box { rect, radius: 8.0, fill: theme::PANEL, line: Color32::TRANSPARENT });
         let words = if name.is_empty() { "text" } else { name };
         let of_language = file_icons::file_of_language(words);
         let mut label = title.as_deref().unwrap_or(words);

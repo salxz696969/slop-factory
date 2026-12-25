@@ -9,7 +9,7 @@ use crate::keyboard::field_id;
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
 use crate::signin::{Look, is_signed_in, line_field, wide_button};
-use crate::theme::{self, CANVAS, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
+use crate::theme::{self, CANVAS, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -317,9 +317,11 @@ impl App {
             let tile = Rect::from_min_size(at, vec2(wide, 44.0));
             let response = ui.interact(tile, ui.scope_id().with(("agent", driver)), Sense::click());
             let on = new.agent == place;
-            let color = if on { tint(PRIMARY, 0.14) } else { tint(TEXT, if response.hovered() { 0.07 } else { 0.04 }) };
+            let color = if on { tint(PRIMARY, 0.14) } else { theme::control(response.hovered()) };
             theme::fill(&painter, tile, 8.0, color);
-            theme::outline(&painter, tile, 8.0, if on { PRIMARY } else { theme::BORDER });
+            if on {
+                theme::outline(&painter, tile, 8.0, PRIMARY);
+            }
             crate::keyboard::ring(&painter, &response, 8.0);
             let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
             icon.brand_or_icon(&painter, tile.left_center() + vec2(20.0, 0.0), 16.0, color);
@@ -352,14 +354,14 @@ impl App {
 /// Where the person is, and the way back. Gives another step that was clicked.
 fn steps(ui: &Ui, bar: Rect, now: usize, on: bool) -> Option<usize> {
     let painter = ui.painter();
-    theme::fill(painter, bar, 10.0, tint(rgb(0x2a2a3c), 0.4));
+    theme::fill(painter, bar, 10.0, theme::CONTROL);
     let wide = (bar.width() - 12.0) / 3.0;
     let mut chosen = None;
     for (step, name) in STEPS.into_iter().enumerate() {
         let place = Rect::from_min_size(bar.min + vec2(6.0 + step as f32 * wide, 5.0), vec2(wide, 34.0));
         let response = ui.interact(place, ui.scope_id().with(("step", name)), Sense::click());
         if step == now {
-            theme::fill(painter, place, 8.0, CANVAS);
+            theme::fill(painter, place, 8.0, theme::ACTIVE);
         }
         let mark = place.left_center() + vec2(18.0, 0.0);
         if step < now {
@@ -367,9 +369,9 @@ fn steps(ui: &Ui, bar: Rect, now: usize, on: bool) -> Option<usize> {
             icons::CHECK.draw(painter, mark, 13.0, TEXT);
         } else {
             let color = if step == now { PRIMARY } else { MUTED };
-            painter.circle_filled(mark, 11.0, tint(color, 0.18));
-            let words = xs(color).weight(600.0).lay(painter, &(step + 1).to_string(), 20.0);
-            painter.galley(mark - words.size() / 2.0, words, color);
+            painter.circle_filled(mark, 11.0, tint(color, 0.3));
+            let words = xs(TEXT).weight(600.0).lay(painter, &(step + 1).to_string(), 20.0);
+            painter.galley(mark - words.size() / 2.0, words, TEXT);
         }
         let color = if step == now || response.hovered() { TEXT } else { MUTED };
         sm(color).weight(500.0).at(painter, place.min + vec2(36.0, 7.0), name);

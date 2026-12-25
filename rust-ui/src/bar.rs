@@ -129,7 +129,7 @@ impl App {
         if choosing {
             let words = sm(TEXT).weight(600.0).lay(ui.painter(), "New tab", 100.0);
             let tab = place(left, words.size().x + 44.0);
-            theme::fill(ui.painter(), tab, 8.0, tint(CANVAS, 0.6));
+            theme::fill(ui.painter(), tab, 8.0, theme::CONTROL);
             ui.painter().galley(tab.min + vec2(10.0, 4.0), words, TEXT);
             let cross = square(tab.right() - 24.0, 10.5, 24.0);
             if icon_button(ui, cross, "Close new tab", icons::X, 14.0, tint(TEXT, 0.6)).clicked() {
@@ -167,7 +167,7 @@ impl App {
         let hit = Rect::from_min_size(rect.min, vec2(button, 28.0));
         let response = ui.interact(hit, ui.scope_id().with(("tab", project)), Sense::click());
         if active {
-            theme::fill(painter, rect, 8.0, tint(CANVAS, 0.6));
+            theme::fill(painter, rect, 8.0, theme::CONTROL);
         } else if response.hovered() {
             theme::fill(painter, hit, 8.0, theme::HOVER);
         }

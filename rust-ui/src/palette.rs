@@ -575,7 +575,7 @@ impl App {
             Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, MUTED),
             Sign::Project(id) => self.project_icon(ui, sign, id),
         }
-        let dim = tint(MUTED, 0.7);
+        let dim = MUTED;
         let top = if matches!(command.below, Below::Nothing) { 6.0 } else { 7.0 };
         let mut left = row.left() + 32.0;
         let mut right = row.right() - 8.0;
@@ -631,7 +631,7 @@ impl App {
 
     /// The project of a thread, its branch and its agent, on one line.
     fn about_thread(&self, ui: &Ui, at: egui::Pos2, right: f32, thread: &Thread) {
-        let (painter, dim) = (ui.painter(), tint(MUTED, 0.7));
+        let (painter, dim) = (ui.painter(), MUTED);
         let mut x = at.x;
         let word = |x: &mut f32, words: &str, most: f32| {
             *x += xs(dim).within(painter, pos2(*x, at.y), words, most.min(right - *x).max(0.0)) + 4.0;
@@ -829,12 +829,12 @@ impl App {
 }
 
 pub fn sheet_frame(radius: u8) -> egui::Frame {
-    egui::Frame::NONE.fill(rgb(0x0a0a0c)).stroke(egui::Stroke::new(1.0, tint(TEXT, 0.08))).corner_radius(radius)
+    theme::frame(theme::PANEL, radius)
 }
 
 /// The field for an idea, which is the same in the box and on the page.
 pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
-    theme::fill(ui.painter(), field, 8.0, tint(rgb(0x2c2c3b), 0.32));
+    theme::fill(ui.painter(), field, 8.0, theme::CONTROL);
     let edit = egui::TextEdit::multiline(text)
         .id(field_id(ui, "idea"))
         .frame(egui::Frame::NONE)
@@ -845,7 +845,7 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
     if text.is_empty() {
         sm(MUTED).at(ui.painter(), field.min + vec2(12.0, 7.0), "What should the app do better?");
     }
-    theme::outline(ui.painter(), field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
+    theme::focus(ui.painter(), field, 8.0, edit.has_focus());
     if focus {
         edit.request_focus();
     }
