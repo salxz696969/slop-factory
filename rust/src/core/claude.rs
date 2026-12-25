@@ -68,11 +68,22 @@ struct State {
     /// The conversation went back to an earlier message, and nothing was written after that yet.
     went_back: bool,
     stopping: bool,
-    /// Messages sent into the running turn: the id Claude knows, and ours.
-    steers: Vec<(String, String)>,
+    /// Messages sent into the running turn that Claude did not take in yet.
+    steers: Vec<Steer>,
     /// An end that came while such a message was not read yet, and how long to wait for its answer.
     held: Option<(Value, Instant)>,
     session: Value,
+}
+
+struct Steer {
+    /// As it went to Claude, which knows it by the `uuid` in there.
+    sent: Value,
+    /// Our id of the message.
+    message: String,
+    /// The request that takes it back, so that it can go again and be read at once.
+    recall: Option<String>,
+    /// It was taken back and has to go again.
+    again: bool,
 }
 
 struct Active {
@@ -569,6 +580,8 @@ impl Session {
             });
         }
         state.waiting.clear();
+        // What was not read gets a run of its own, and must not hold the end of a later turn.
+        state.steers.clear();
         state.last = Some(active.turn.clone());
         let end = End {
             status,
@@ -597,8 +610,10 @@ impl Session {
                 if response["request_id"] == "usage" {
                     super::providers::claude_usage(app, &self.launch.account.id, response);
                 }
+                self.recalled(&mut state, response);
                 return Ok(());
             }
+            "command_lifecycle" => return self.taken(app, &mut state, &message).await,
             "keep_alive" => return Ok(()),
             _ => {}
         }
@@ -697,14 +712,16 @@ impl Session {
             None => one.into_iter().collect(),
         };
         // An older Claude does not say what it read.
+        let silent = ids.is_none() && one.is_none();
         let (done, waits): (Vec<_>, Vec<_>) = std::mem::take(&mut state.steers)
             .into_iter()
-            .partition(|(id, _)| read.is_empty() || read.contains(&id.as_str()));
+            .partition(|steer| silent || read.contains(&text(&steer.sent, "uuid")));
         state.steers = waits;
         let Some(active) = state.turn.take() else {
             return Ok(());
         };
-        let events = runs::steered(app, &active.turn, done.into_iter().map(|(_, id)| id)).await?;
+        let done = done.into_iter().map(|steer| steer.message);
+        let events = runs::steered(app, &active.turn, done).await?;
         store(app, &active.turn.thread, events).await?;
         if message["is_error"] != true && !state.stopping && !state.steers.is_empty() {
             state.turn = Some(active);
@@ -874,13 +891,81 @@ impl Session {
         let sent = user_message(&content);
         let told = self.program.send(&sent);
         if told {
-            let ids = (
-                text(&sent, "uuid").to_owned(),
-                text(message, "id").to_owned(),
-            );
-            state.steers.push(ids);
+            state.steers.push(Steer {
+                sent,
+                message: text(message, "id").to_owned(),
+                recall: None,
+                again: false,
+            });
         }
         Ok(told)
+    }
+
+    /// Claude says that it takes in a message, which can be long before its turn ends.
+    async fn taken(&self, app: &App, state: &mut State, message: &Value) -> Result<(), Failure> {
+        let uuid = text(message, "command_uuid");
+        let place = state
+            .steers
+            .iter()
+            .position(|steer| steer.sent["uuid"] == uuid);
+        let Some(place) = place.filter(|_| message["state"] == "started") else {
+            return Ok(());
+        };
+        let steer = state.steers.remove(place);
+        // The work goes on with it, so an end that was held back is none.
+        state.held = None;
+        let Some(active) = &state.turn else {
+            return Ok(());
+        };
+        let done = std::iter::once(steer.message);
+        let events = runs::steered(app, &active.turn, done).await?;
+        store(app, &active.turn.thread, events).await
+    }
+
+    /// Lets Claude read at once what waits for its next step. A command that runs goes on in the
+    /// background. Claude does this only for messages that say so when they come, so each one is
+    /// taken back first. One that Claude has already is left alone.
+    pub async fn read_now(&self) -> bool {
+        let mut state = self.state.lock().await;
+        if state.turn.is_none() || state.stopping || self.gone.load(Ordering::Acquire) {
+            return false;
+        }
+        for steer in &mut state.steers {
+            if steer.recall.is_some() || steer.again || steer.sent["priority"] == "now" {
+                continue;
+            }
+            let request = control(json!({
+                "subtype": "cancel_async_message", "message_uuid": steer.sent["uuid"],
+            }));
+            if self.program.send(&request) {
+                steer.recall = Some(text(&request, "request_id").to_owned());
+            }
+        }
+        true
+    }
+
+    /// Claude answered whether it gave a message back. They go again together and in their order,
+    /// because each one alone would stop the turn that the one before it began.
+    fn recalled(&self, state: &mut State, response: &Value) {
+        let request = text(response, "request_id");
+        let Some(steer) = state
+            .steers
+            .iter_mut()
+            .find(|steer| steer.recall.as_deref() == Some(request))
+        else {
+            return;
+        };
+        steer.recall = None;
+        steer.again = response["response"]["cancelled"] == true;
+        if state.stopping || state.steers.iter().any(|steer| steer.recall.is_some()) {
+            return;
+        }
+        for steer in state.steers.iter_mut().filter(|steer| steer.again) {
+            steer.again = false;
+            steer.sent["uuid"] = json!(time::uuid());
+            steer.sent["priority"] = json!("now");
+            self.program.send(&steer.sent);
+        }
     }
 
     pub fn account(&self) -> &str {
@@ -1164,13 +1249,14 @@ impl Active {
         let index = event["index"].as_i64().unwrap_or(0);
         match text(event, "type") {
             "message_start" => {
+                let mut events = self.cut_off();
                 let message = &event["message"];
                 self.message = text(message, "id").to_owned();
                 self.streamed.insert(self.message.clone());
                 self.model = message["model"].as_str().map(str::to_owned);
-                self.blocks.clear();
                 self.counts.clear();
-                self.counted(&message["usage"])
+                events.extend(self.counted(&message["usage"]));
+                events
             }
             "content_block_start" => {
                 let block = &event["content_block"];
@@ -1259,6 +1345,35 @@ impl Active {
             },
             _ => Vec::new(),
         }
+    }
+
+    /// Ends what was still being written when Claude left it to read a message of the person.
+    fn cut_off(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for (_, block) in std::mem::take(&mut self.blocks) {
+            match block {
+                Block::Text(writing) if !writing.text().is_empty() => {
+                    self.said.push(writing.text().trim().to_owned());
+                    events.extend(self.turn.reply(
+                        &writing.native,
+                        writing.text(),
+                        "completed",
+                        &writing.started,
+                        &json!({}),
+                    ));
+                }
+                Block::Thought(writing) if !writing.text().trim().is_empty() => {
+                    events.push(thought(&self.turn, &writing, "completed"));
+                }
+                Block::Tool { id, .. } => {
+                    if let Some(tool) = self.tools.get(&id) {
+                        events.extend(self.tool_events(&id, tool, "interrupted", None));
+                    }
+                }
+                _ => {}
+            }
+        }
+        events
     }
 
     fn counted(&mut self, usage: &Value) -> Vec<Event> {

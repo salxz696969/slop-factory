@@ -147,8 +147,9 @@ pub fn delivery(items: &[Item], place: usize) -> Option<(&'static str, Option<&'
         (joins, "failed") => Some((if joins { "Steer" } else { "" }, Some("Not sent"))),
         (false, _) => None,
         (true, "cancelled") => Some(("Steer", Some("Cancelled"))),
-        (true, _) if place > 0 && joins(&items[place - 1]) => None,
-        (true, "pending") => Some(("Steer · waiting to be read", None)),
+        // One label is enough for several in a row, unless only the ones before were read.
+        (true, _) if place > 0 && joins(&items[place - 1]) && is_unread(&items[place - 1]) == is_unread(item) => None,
+        (true, "pending") => Some(("Read at the next step", None)),
         (true, _) => Some(("Steer", None)),
     }
 }

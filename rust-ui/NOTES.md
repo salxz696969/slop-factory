@@ -64,6 +64,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                  |
 | `activity.rs`      | The activity page                                                                     |
 | `light.rs`         | The light over the words of what runs now                                             |
+| `spark.rs`         | The star, the words and the colors of work                                            |
 | `limits.rs`        | Rings and the usage page                                                              |
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`            |
 | `log.rs`           | What goes into the activity log                                                       |

@@ -860,11 +860,9 @@ impl Words {
         self.push(&text[rest..], look);
     }
 
-    fn code(&mut self, text: &str, look: Inline) {
+    fn code(&mut self, text: &str, look: Inline, color: Color32) {
         let mut format = self.base.code(theme::CODE_IN_CHAT);
-        if look.link {
-            format.color = LINK_TEXT;
-        }
+        format.color = if look.link { LINK_TEXT } else { color };
         format.background = tint(TEXT, 0.1);
         format.expand_bg = 0.0;
         format.background_margin = Margin { left: 5, right: 5, top: 0, bottom: 2 };
@@ -1138,7 +1136,9 @@ impl<'a> Builder<'a> {
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => {
                     let start = words.letters;
-                    words.code(&text, look);
+                    // On the blue of a message of the person it stays white.
+                    let color = if self.keep_tags { words.base.color } else { crate::spark::CODE };
+                    words.code(&text, look, color);
                     if !look.link && crate::links::is_file(&text) {
                         words.links.push((start..words.letters, text.to_string()));
                     }

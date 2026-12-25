@@ -420,6 +420,13 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 - **The logo of the agent** is back beside the model in the message box, and stands in the bottom bar in place of its name.
 - **The limits in the bottom bar follow the work.** The server dropped what a newer Claude says about them, so only its look every five minutes
   changed the numbers. Now it reads that, and asks the Claude that works at most every five seconds and at the end of each turn. This costs nothing of the plan.
+- **A message sent while Claude works** no longer looks stuck. It stood there as not read until the whole turn was over, although Claude reads it at its next step
+  and says so (`command_lifecycle`). Now the label goes when Claude has it. The wait for an answer also ends then; before, it cut off work that took longer than 20 seconds.
+- **"Send now"** above such a message, or Ctrl+Shift+Enter, lets Claude read it at once. A command that runs goes on in the background. Codex cannot do this, so
+  it has no button there.
+- **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, the time, and signs
+  that are green, red, or blink while something runs. It stands below the work, where the news is. With the highest efforts the word has all colors of the rainbow.
+  Code among the words of a reply is lavender. Nothing moves when Windows has its animations switched off or nobody sees the window.
 
 ## Programs
 

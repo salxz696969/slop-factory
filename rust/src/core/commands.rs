@@ -21,6 +21,8 @@ pub enum Then {
         run: String,
         message: Value,
     },
+    /// The agent reads at once what waits for its next step.
+    ReadNow,
     Stop {
         run: String,
     },
@@ -377,6 +379,16 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
                 tokio::spawn(async move {
                     if let Err(error) = steer(&app, &thread, &run, &message).await {
                         eprintln!("a message could not reach a running agent: {error}");
+                    }
+                });
+            }
+            Then::ReadNow => {
+                let (app, thread) = (app.clone(), thread.to_owned());
+                tokio::spawn(async move {
+                    let slot = app.shared::<Core>().slot(&thread);
+                    let agent = slot.lock().await.clone();
+                    if let Some(agent) = agent {
+                        agent.read_now().await;
                     }
                 });
             }
@@ -836,7 +848,7 @@ pub fn cannot_move(tx: &Transaction, command: &Value) -> Result<Result<(), Strin
     Ok(Ok(()))
 }
 
-const KNOWN: [&str; 34] = [
+const KNOWN: [&str; 35] = [
     "checkpoint.rollback",
     "thread.fork",
     "thread.merge_back",
@@ -864,6 +876,7 @@ const KNOWN: [&str; 34] = [
     "provider-session.detach",
     "message.dispatch",
     "run.interrupt",
+    "run.read-now",
     "queued-message.promote-to-steer",
     "queue.resume",
     "queued-run.start",
@@ -983,6 +996,15 @@ impl Deciding<'_> {
                     .to_owned();
                 let hold = *self.asked("holdQueue") == true;
                 return self.stop(Some(&run), &reason, hold);
+            }
+            // Only the window of this app asks for it.
+            "run.read-now" => {
+                let run = self.asked("runId").as_str().unwrap_or_default().to_owned();
+                let open = self.active_run()?;
+                if !open.is_some_and(|open| open["id"] == run && open["status"] == "running") {
+                    return Ok(Err(format!("Run {run} is not running.")));
+                }
+                return Ok(Ok(vec![Then::ReadNow]));
             }
             "runtime-request.respond" | "thread.user-input.dismiss" => return self.respond(),
             kind if kind.starts_with("queue") => return self.queue(kind),
