@@ -226,16 +226,18 @@ impl App {
     }
 
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
-        let painter = ui.painter();
+        let painter = &ui.painter().clone();
         theme::fill(painter, area, 0.0, theme::SURFACE);
         theme::rule(painter, area.left(), area.right(), area.top(), theme::BORDER);
         let line = area.top() + 9.5;
+        let mut end = area.left();
         if self.host.total > 0.0 {
             let used = self.host.total - self.host.free;
             let share = (used / self.host.total) as f32;
             let full = (share * 100.0).round() >= 90.0;
             let (bar, number) = if full { (theme::ERROR, theme::ERROR_TEXT) } else { (theme::SUCCESS, TEXT) };
             let mut x = area.left() + 16.0;
+            let behind = painter.add(egui::Shape::Noop);
             icons::MEMORY_STICK.at(painter, pos2(x, line), 16.0, if full { theme::ERROR_TEXT } else { MUTED });
             x += 20.0;
             x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), "RAM") + 6.0;
@@ -249,10 +251,21 @@ impl App {
             x += xs(MUTED).weight(500.0).at(painter, pos2(x, line), &total) + 14.0;
             if let Some(cpu) = self.host.cpu {
                 x += xs(MUTED).weight(500.0).at(painter, pos2(x, line), "CPU") + 3.4;
-                xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0));
+                x += xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0)) + 14.0;
+            }
+            end = x - 6.0;
+            let button = Rect::from_min_max(pos2(area.left() + 8.0, line - 6.0), pos2(end, line + 22.0));
+            let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
+            let enabled = ui.is_enabled();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            self.memory_menu(&response);
+            if response.hovered() || self.memory.is_open() {
+                let color = egui::Shape::rect_filled(button, 8.0, theme::HOVER);
+                painter.set(behind, color);
             }
         }
-        self.plan_rings(painter, area.right() - 16.0, line, area.width() / 2.0);
+        self.plan_rings(ui, area.right() - 16.0, line, end + 16.0);
     }
 }
 

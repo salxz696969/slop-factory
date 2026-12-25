@@ -54,6 +54,8 @@ pub enum Topic {
     Config,
     Laptop,
     Host,
+    /// The programs that use the memory of the computer.
+    Memory,
     Thread(String),
     /// One entry of the open thread with all that it holds.
     Item(String),
@@ -349,6 +351,7 @@ pub struct App {
     pub config: Config,
     pub host: Host,
     host_asked: i64,
+    pub memory: crate::memory::Memory,
     /// The project of the tab "My laptop".
     pub laptop: Option<String>,
     /// The open thread, with the stream it comes from.
@@ -494,6 +497,7 @@ impl App {
             config: Config::default(),
             host: Host::default(),
             host_asked: 0,
+            memory: Default::default(),
             laptop: None,
             open: None,
             stream: None,
@@ -873,6 +877,7 @@ impl App {
                     cpu: answer["cpuUtilization"].as_f64(),
                 };
             }
+            (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
             (Some(Topic::Item(item)), outcome) => {
                 self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
             }
@@ -1522,7 +1527,6 @@ impl App {
         self.enlarged_picture(ui);
         self.ask_question(ui);
         self.rewind_window(ui);
-        self.footer(ui, bottom);
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));

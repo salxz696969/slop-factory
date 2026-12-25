@@ -3,6 +3,7 @@
 
 pub mod agent_tools;
 pub mod checkpoints;
+mod memory;
 mod paths;
 pub mod permissions;
 pub mod process;
@@ -16,6 +17,7 @@ use serde_json::Value;
 pub fn register(registry: &mut Registry) {
     agent_tools::register(registry);
     checkpoints::register(registry);
+    memory::register(registry);
     shell_command::register(registry);
     thread_lookups::register(registry);
 }

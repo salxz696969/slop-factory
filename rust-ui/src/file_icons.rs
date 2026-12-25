@@ -74,6 +74,10 @@ pub fn file_of_language(language: &str) -> String {
 
 fn picture(icon: &str, color: &str, side: u32) -> Option<ColorImage> {
     let (frame, body) = ICONS.drawings.get(icon)?;
+    render(frame, color, body, side)
+}
+
+fn render(frame: &str, color: &str, body: &str, side: u32) -> Option<ColorImage> {
     let text = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="{color}">{body}</svg>"#
     );
@@ -87,26 +91,41 @@ fn picture(icon: &str, color: &str, side: u32) -> Option<ColorImage> {
 
 /// Draws the icon of the file with its top left corner at `at`. Each drawing is made once per size.
 pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
-    let ctx = painter.ctx();
     let (icon, color) = icon_of(path);
+    if !draw_once(painter, at, side, (icon, color), |pixels| picture(icon, color, pixels)) {
+        theme::icons::FILE.at(painter, at, side, MUTED);
+    }
+}
+
+/// Draws what stands inside of an SVG with colors of its own.
+pub fn draw_svg(painter: &Painter, at: Pos2, side: f32, frame: &'static str, body: &'static str) {
+    draw_once(painter, at, side, (frame, body), |pixels| render(frame, "#fff", body, pixels));
+}
+
+fn draw_once(
+    painter: &Painter,
+    at: Pos2,
+    side: f32,
+    name: (&str, &str),
+    make: impl FnOnce(u32) -> Option<ColorImage>,
+) -> bool {
+    let ctx = painter.ctx();
     let dots = ctx.pixels_per_point();
     let pixels = (side * dots).round().max(1.0) as u32;
-    let id = egui::Id::unique(("file icon", icon, color, pixels));
+    let id = egui::Id::unique(("file icon", name.0, name.1, pixels));
     let known: Option<Option<egui::TextureHandle>> = ctx.data(|data| data.get_temp(id));
     let texture = known.unwrap_or_else(|| {
-        let made = picture(icon, color, pixels);
-        let made = made.map(|image| ctx.load_texture(icon, image, egui::TextureOptions::LINEAR));
+        let made = make(pixels).map(|image| ctx.load_texture("icon", image, egui::TextureOptions::LINEAR));
         ctx.data_mut(|data| data.insert_temp(id, made.clone()));
         made
     });
-    let Some(texture) = texture else {
-        return theme::icons::FILE.at(painter, at, side, MUTED);
-    };
+    let Some(texture) = texture else { return false };
     // On whole pixels, or the thin lines get blurred.
     let corner = ((at.to_vec2() * dots).round() / dots).to_pos2();
     let place = Rect::from_min_size(corner, vec2(pixels as f32, pixels as f32) / dots);
     let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
     painter.image(texture.id(), place, whole, Color32::WHITE);
+    true
 }
 
 #[cfg(test)]

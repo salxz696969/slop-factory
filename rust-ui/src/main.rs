@@ -38,6 +38,7 @@ mod links;
 mod log;
 mod machine;
 mod markdown;
+mod memory;
 mod menu;
 mod minimap;
 mod model;

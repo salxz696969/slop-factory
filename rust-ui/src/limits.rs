@@ -83,17 +83,20 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
 }
 
 impl App {
-    /// The account in use with its rings, from the right end of the bottom bar.
-    pub fn plan_rings(&self, painter: &Painter, right: f32, line: f32, most: f32) {
+    /// The account in use with its rings, from the right end of the bottom bar to `most_left`.
+    pub fn plan_rings(&self, ui: &Ui, right: f32, line: f32, most_left: f32) {
         let instance = match self.open_thread() {
             Some(thread) => thread.provider_instance_id.clone(),
             None => self.new_model().instance_id,
         };
-        let limits = match self.config.provider(&instance) {
-            Some(provider) if !provider["usageLimits"].is_null() => &provider["usageLimits"],
+        let provider = match self.config.provider(&instance) {
+            Some(provider) if !provider["usageLimits"].is_null() => provider,
             _ => return,
         };
+        let limits = &provider["usageLimits"];
         let name = self.config.account_name(&instance);
+        let painter = ui.painter();
+        let room = |right: f32| (right - most_left).max(0.0);
         let readings = readings(limits, self.now);
         if readings.is_empty() {
             let given = limits["unavailable"]["message"].as_str();
@@ -102,12 +105,13 @@ impl App {
                 Some("probeFailed") => given.unwrap_or("Could not read limits."),
                 _ => "No limits reported.",
             };
-            let text = xs(MUTED).lay(painter, &format!("{name}: {notice}"), most);
+            let text = xs(MUTED).lay(painter, &format!("{name}: {notice}"), room(right));
             painter.galley(pos2(right - text.size().x, line), text, MUTED);
             return;
         }
         let mut x = right;
-        for reading in readings.iter().rev() {
+        for (place, reading) in readings.iter().enumerate().rev() {
+            let end = x;
             if let Some(left) = &reading.left {
                 let words = xs(MUTED).lay(painter, left, 80.0);
                 x -= words.size().x;
@@ -119,9 +123,26 @@ impl App {
             painter.galley(pos2(x, line), words, TEXT);
             x -= 14.0;
             ring(painter, pos2(x, line + 8.0), reading.used);
-            x -= 8.0 + 14.0;
+            x -= 8.0;
+            let all = Rect::from_min_max(pos2(x, line), pos2(end, line + 16.0));
+            let mut words = format!("{}: {:.0}% used", reading.label, reading.used);
+            if let Some(left) = &reading.left {
+                words += &format!(", resets in {left}");
+            }
+            ui.interact(all, ui.scope_id().with(("ring", place)), Sense::hover()).on_hover_text(words);
+            x -= 14.0;
         }
-        let words = xs(TEXT).lay(painter, &name, most / 2.0);
+        let words = xs(TEXT).lay(painter, &name, room(x));
+        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
+        if let Some(email) = email {
+            let left = room(x) - words.size().x - 6.0;
+            if left > 24.0 {
+                let email = xs(MUTED).lay(painter, email, left);
+                x -= email.size().x;
+                painter.galley(pos2(x, line), email, MUTED);
+                x -= 6.0;
+            }
+        }
         painter.galley(pos2(x - words.size().x, line), words, TEXT);
     }
 
