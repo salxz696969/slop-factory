@@ -90,6 +90,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `title_menu.rs`    | Menus of the title and of a project tab                                               |
 | `windows.rs`       | Several windows                                                                       |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                       |
+| `hands.rs`         | The open and the closed hand of the mouse, for what can be dragged                    |
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge |
 | `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                    |
 | `copied.rs`        | Selecting copies; the card at a link with its address                                 |

@@ -3,36 +3,36 @@
 What `trial/FEATURES-JOB.md` on `cloud/rust-features-job` asks for, and how far it is. Five groups built parts of it on branches of their
 own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand below.
 
-| Point | What                                               | State                                       |
-| ----- | -------------------------------------------------- | ------------------------------------------- |
-| 14    | Heads of the thread groups                         | Done                                        |
-| 2     | One button for usage in the bottom bar             | Done                                        |
-| 3     | The bottom bar follows the chosen model            | Done                                        |
-| 10    | A gray for side chats                              | Done                                        |
-| 7     | Project tabs, "Home"                               | Done                                        |
-| 8     | The + button                                       | Done                                        |
-| 1, 16 | Saved resets, accounts dragged into order          | Done, merged (group Accounts)               |
-| 11, 6 | Alt+C to the message box, the floating chat        | Done, merged (group Chats)                  |
-| 4, 12 | Size of the context window, tips                   | Done, merged (group Context)                |
-| 17,18 | Replies written out, nothing in a chat snaps       | Done, merged (group Motion)                 |
-| 13    | T3 Code updates                                    | Done, merged (group Updates)                |
-| 21    | Quieter grays                                      | Done                                        |
-| 19    | Zoom like a website                                | Done                                        |
-| 20    | Copying by selecting, a card for links             | Done                                        |
-| 9     | Small windows                                      | Done                                        |
-| 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
+| Point | What                                         | State                                           |
+| ----- | -------------------------------------------- | ----------------------------------------------- |
+| 14    | Heads of the thread groups                   | Done                                            |
+| 2     | One button for usage in the bottom bar       | Done                                            |
+| 3     | The bottom bar follows the chosen model      | Done                                            |
+| 10    | A gray for side chats                        | Done                                            |
+| 7     | Project tabs, "Home"                         | Done                                            |
+| 8     | The + button                                 | Done                                            |
+| 1, 16 | Saved resets, accounts dragged into order    | Done, merged (group Accounts)                   |
+| 11, 6 | Alt+C to the message box, the floating chat  | Done, merged (group Chats)                      |
+| 4, 12 | Size of the context window, tips             | Done, merged (group Context)                    |
+| 17,18 | Replies written out, nothing in a chat snaps | Done, merged (group Motion)                     |
+| 13    | T3 Code updates                              | Done, merged (group Updates)                    |
+| 21    | Quieter grays                                | Done                                            |
+| 19    | Zoom like a website                          | Done                                            |
+| 20    | Copying by selecting, a card for links       | Done                                            |
+| 9     | Small windows                                | Done                                            |
+| 5, 15 | The browser in two places                    | Postponed by the owner. Nothing of it was built |
 
 ## New shortcuts
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
 
-| Keys         | Command               | What                                                                         |
-| ------------ | --------------------- | ---------------------------------------------------------------------------- |
-| Ctrl+R       | `project.existing`    | The list of projects. In a page of the browser it still loads the page again |
-| Ctrl+O       | `project.folder`      | Open a folder                                                                |
-| Ctrl+Shift+W | `project.close`       | Close the project tab in front                                               |
-| Alt+C        | `chat.focus`          | The keyboard goes to the message box of the main chat                        |
-| Alt+F        | `floatingChat.toggle` | The floating chat: open it, go into it, put it aside                         |
+| Keys                           | Command                             | What                                                                                                  |
+| ------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Ctrl+R                         | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again                          |
+| Ctrl+O                         | `project.folder`                    | Open a folder                                                                                         |
+| Ctrl+Shift+W                   | `project.close`                     | Close the project tab in front                                                                        |
+| Alt+C                          | `chat.focus`                        | The keyboard goes to the message box of the main chat                                                 |
+| Alt+F                          | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                                                  |
 | Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before. Also Ctrl with the wheel and two fingers on the touchpad |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
@@ -71,11 +71,11 @@ Settings page, Alt+Up and Alt+Down move it.
 
 `src/room.rs` decides it, by the width of the window in its own points (a window of 1440 x 900 at 150% counts as 960 x 600).
 
-| Width | With the chat alone | With views beside the chat |
-| --- | --- | --- |
-| 856 and more | List, chat | List, views, chat |
-| 580 to 855 | List, chat (from 556 on) | Views, chat |
-| below 580 | List, chat (from 556 on), else only the chat | Only the views |
+| Width        | With the chat alone                          | With views beside the chat |
+| ------------ | -------------------------------------------- | -------------------------- |
+| 856 and more | List, chat                                   | List, views, chat          |
+| 580 to 855   | List, chat (from 556 on)                     | Views, chat                |
+| below 580    | List, chat (from 556 on), else only the chat | Only the views             |
 
 - **The thread list** then lies over the chat when it is asked for, with Ctrl+B or its button at the top left. A click beside it, Escape, Alt+C or
   choosing a thread takes it away. In a larger window it is back, as it was chosen there.
@@ -179,10 +179,13 @@ a button that allows it.
 - The token of Claude goes only to Claude. It follows to no other address, and no error repeats what the service said.
 
 **Point 16, the order of the accounts.** The usage page and "Account priority" on the Settings page show the same order: numbered providers
-with numbered accounts in them. An account is dragged inside its provider, a whole provider by its head.
+with numbered accounts in them. Each provider is a box of its own. An account is dragged inside its box, a whole box by its head, and the one on
+top comes first. The mouse is an open hand over what can be dragged and a closed one while it holds it.
 
 - `rust-ui/src/order.rs` has the order and the dragging for both pages; `priority.rs` and `limits.rs` only draw the rows.
 - `accountPriority` stays the flat list with the same fields. A mixed list is shown in groups and is written that way at the first change.
+- `rust-ui/src/hands.rs` draws both hands, because the window library shows a cross of four arrows for them on Windows. It counts for
+  everything that asks egui for `Grab` or `Grabbing`: also the project tabs, the floating chat and the accounts in the list of models.
 - What is dragged is worked out anew in each picture from the present list, so lists that change meanwhile do no harm. It is saved once.
 
 ### Keys
@@ -195,7 +198,8 @@ is dragged, **Escape** puts it back.
 - Point 1 existed twice. This version stays, and took over from the other one: refusing a second click, a request for each credit, an end before
   the window gives up, and "Allow" on the card. The unused draft `ranking.rs` is deleted.
 - An account below the line "Not in the order" is not in it. Dragging one over the line puts it in, and under the line takes it out, as "Add" and the
-  cross do. A provider with nobody in the order stands at the end and cannot be dragged, because the list has nothing to keep of it.
+  cross do. A provider with nobody in the order stands at the end. Dragged up, it brings all its accounts into the order, because the list
+  has no other way to keep its place.
 - With nobody in the order nothing is dimmed, because no account is behind another one.
 - The usage page also shows accounts that report no limits, when chats can move to them. Otherwise the two pages would have different orders.
 - An account that is not found belongs to the provider its model names, else to that of the one before it.
@@ -321,7 +325,7 @@ Claude Code). A number that the model cannot do is refused with the range that i
 
 ### Point 12: tips above the message box
 
-One quiet line above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal  Ctrl+J  14 times
+One quiet line above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal Ctrl+J 14 times
 with the mouse lately". `rust/src/tips.rs` has the list of the commands and counts them, `src/tips.rs` chooses and draws.
 
 - **From counts, without AI.** A command that was done at least 5 times in the last two weeks without its keys, and at most a third as often

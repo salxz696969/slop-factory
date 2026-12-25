@@ -15,6 +15,8 @@ use std::collections::HashMap;
 
 /// The line between the accounts of a group that are in the order and those that are not.
 const LINE: f32 = 28.0;
+/// The room between the side of the box of a provider and its accounts.
+const SIDE: f32 = 6.0;
 /// How far something can be pulled over the end of where it may go.
 const PULL: f32 = 10.0;
 /// Near an edge of the page a drag scrolls it.
@@ -134,7 +136,8 @@ pub enum Item {
 }
 
 /// Puts something at this place among the others of its kind. An account that goes above the line gets the model that
-/// is usual for it, and one that goes below the line loses it. A place that is not there changes nothing.
+/// is usual for it, and one that goes below the line loses it. A provider with nobody in the order brings all its
+/// accounts when it goes up, because the list has no other way to keep its place. A place that is not there changes nothing.
 fn moved(
     shelves: &[Shelf],
     item: &Item,
@@ -144,10 +147,21 @@ fn moved(
     let mut out = shelves.to_vec();
     match item {
         Item::Group(driver) => {
-            let from = out.iter().position(|it| it.driver == *driver && it.is_ranked())?;
-            let shelf = out.remove(from);
+            let from = out.iter().position(|it| it.driver == *driver)?;
+            let mut shelf = out.remove(from);
             // Groups with nobody in the order stay at the end.
             let count = out.iter().filter(|it| it.is_ranked()).count();
+            if !shelf.is_ranked() {
+                if slot >= from {
+                    return Some(shelves.to_vec());
+                }
+                shelf.rows.retain(|row| *row != Row::Line);
+                for row in &mut shelf.rows {
+                    if let Row::One(one) = row {
+                        one.choice = Some(usual(&one.id)?);
+                    }
+                }
+            }
             out.insert(slot.min(count), shelf);
         }
         Item::Account(driver, key) => {
@@ -190,12 +204,19 @@ pub enum Page {
 }
 
 impl Page {
-    /// The head of a group, and the room below it.
-    fn sizes(self) -> (f32, f32) {
+    /// The head of a box, the room in it below the accounts, and that between two boxes.
+    fn sizes(self) -> (f32, f32, f32) {
         match self {
-            Page::Settings => (34.0, 8.0),
-            Page::Usage => (40.0, 16.0),
+            Page::Settings => (40.0, 8.0, 8.0),
+            // The accounts have room below them already.
+            Page::Usage => (40.0, 4.0, 12.0),
         }
+    }
+
+    /// How high a box is, with the room below it.
+    fn whole(self, shelf: &Shelf, heights: &HashMap<String, f32>) -> f32 {
+        let (head, inside, between) = self.sizes();
+        head + inside + between + shelf.rows.iter().map(|row| height(heights, row)).sum::<f32>()
     }
 }
 
@@ -312,23 +333,29 @@ impl Picture<'_> {
                 }
             }
         }
-        if self.is_held(item) {
+        if self.is_held(item) || response.is_pointer_button_down_on() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         } else if response.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
     }
 
-    /// The row is a little lighter under the mouse, and lies over the others while it is dragged.
-    fn ground(&self, ui: &Ui, response: &Response, held: bool, place: Rect, round: f32, color: egui::Color32) {
+    /// What can be dragged is a little lighter under the mouse, and lies over the others while the mouse holds it. A
+    /// box has its color always, and an account only then.
+    fn ground(&self, ui: &Ui, response: &Response, item: &Item, place: Rect) {
+        let held = self.is_held(item);
+        let is_box = matches!(item, Item::Group(_));
+        let (round, color) = if is_box { (12.0, theme::PANEL) } else { (8.0, theme::CONTROL) };
         let lifted = motion::shows(ui.ctx(), response.id.with("lifted"), held, COLORS);
         if lifted > 0.0 {
             let shadow = theme::SHADOW.as_shape(place, round);
             let mut shadow = egui::Shape::from(shadow);
             motion::fade(&mut shadow, lifted);
             ui.painter().add(shadow);
-            theme::fill(ui.painter(), place, round, tint(color, lifted));
         }
+        let shown = if is_box { 1.0 } else { lifted };
+        theme::fill(ui.painter(), place, round, tint(color, shown));
+        theme::outline(ui.painter(), place, round, tint(theme::LINE, lifted));
         let lit = motion::lit(ui, response, response.hovered() || held);
         theme::fill(ui.painter(), place, round, tint(TEXT, 0.04 * lit));
         crate::keyboard::ring(ui.painter(), &response.clone().with_new_rect(place.shrink(2.0)), round - 2.0);
@@ -437,14 +464,12 @@ impl App {
         let picture =
             Picture { page, left, width, top, shelves: &shown, heights: &heights, held, empty: flat(&now).is_empty() };
         let mut told = Told::default();
-        let (head, room) = page.sizes();
-        let whole = |shelf: &Shelf| head + room + shelf.rows.iter().map(|row| picture.height(row)).sum::<f32>();
         let mut goal = 0.0;
         let mut last = None;
         for (number, shelf) in shown.iter().enumerate() {
             let item = Item::Group(shelf.driver.clone());
             let at = picture.top_of(ui, &item, goal);
-            goal += whole(shelf);
+            goal += page.whole(shelf, &heights);
             if picture.is_held(&item) {
                 last = Some((number, at));
             } else {
@@ -474,16 +499,18 @@ impl App {
             return stays;
         }
         let Some(mouse) = ui.input(|input| input.pointer.interact_pos()) else { return stays };
-        let (head, room) = page.sizes();
-        let whole = |shelf: &Shelf| head + room + shelf.rows.iter().map(|row| height(heights, row)).sum::<f32>();
+        let whole = |shelf: &Shelf| page.whole(shelf, heights);
         let (base, others): (f32, Vec<f32>) = match &held.item {
             Item::Group(driver) => {
-                let others = now.iter().filter(|it| it.is_ranked() && it.driver != *driver);
-                (0.0, others.map(whole).collect())
+                let Some(place) = now.iter().position(|it| it.driver == *driver) else { return stays };
+                // One with nobody in the order can only go up.
+                let end = if now[place].is_ranked() { now.len() } else { place };
+                let others = now[..end].iter().filter(|it| it.is_ranked() || !now[place].is_ranked());
+                (0.0, others.filter(|it| it.driver != *driver).map(whole).collect())
             }
             Item::Account(driver, key) => {
                 let Some(place) = now.iter().position(|it| it.driver == *driver) else { return stays };
-                let base = now[..place].iter().map(whole).sum::<f32>() + head;
+                let base = now[..place].iter().map(whole).sum::<f32>() + page.sizes().0;
                 let others = now[place].rows.iter().filter(|row| row.key() != key);
                 (base, others.map(|row| height(heights, row)).collect())
             }
@@ -568,38 +595,32 @@ impl App {
         }
     }
 
-    /// A group with its accounts.
+    /// The box of a provider with its accounts.
     fn order_shelf(&mut self, ui: &mut Ui, picture: &Picture, number: usize, at: f32, told: &mut Told) {
         let shelf = &picture.shelves[number];
         let (left, width, page) = (picture.left, picture.width, picture.page);
-        let (tall, room) = page.sizes();
+        let (tall, _, between) = page.sizes();
         let item = Item::Group(shelf.driver.clone());
         let head = Rect::from_min_size(pos2(left, picture.top + at), vec2(width, tall));
-        // A group with nobody in the order has no place that could be kept.
-        let moves = shelf.is_ranked() || picture.is_held(&item);
-        let sense = if moves { Sense::click_and_drag() } else { Sense::hover() };
-        let response = ui.interact(head, ui.scope_id().with(("group", &shelf.driver)), sense);
-        let held = picture.is_held(&item);
-        let rows: f32 = shelf.rows.iter().map(|row| picture.height(row)).sum();
-        let ground = if page == Page::Settings { theme::CONTROL } else { theme::SHEET };
-        let place = if held { head.with_max_y(head.bottom() + rows + room / 2.0) } else { head };
-        picture.ground(ui, &response, held, place, 8.0, ground);
+        let response = ui.interact(head, ui.scope_id().with(("group", &shelf.driver)), Sense::click_and_drag());
+        let whole = page.whole(shelf, picture.heights) - between;
+        let whole = motion::toward(ui.ctx(), picture.id(&item).with("height"), whole, FOLD);
+        picture.ground(ui, &response, &item, head.with_max_y(head.top() + whole));
         let name = name_of(&shelf.driver);
-        if moves {
-            picture.grip(ui, &item, &response, &[], told);
-            mark_of_grip(ui, pos2(left + 14.0, head.center().y), &response);
-        }
-        let painter = ui.painter().clone();
+        picture.grip(ui, &item, &response, &[], told);
         let line = head.center().y;
-        let mut x = left + 28.0;
-        if moves {
+        mark_of_grip(ui, pos2(left + SIDE + 14.0, line), &response);
+        let painter = ui.painter().clone();
+        let mut x = left + SIDE + 28.0;
+        if shelf.is_ranked() {
             sm(MUTED).at(&painter, pos2(x, line - 10.0), &(number + 1).to_string());
         }
         x += 18.0;
         let (icon, color) = brand(&shelf.driver).unwrap_or((icons::BOT, MUTED));
         icon.brand_or_icon(&painter, pos2(x + 8.0, line), 16.0, color);
-        sm(TEXT).weight(600.0).within(&painter, pos2(x + 26.0, line - 10.0), name, width - 80.0);
-        let (enabled, words) = (ui.is_enabled(), format!("{name}, provider {}", number + 1));
+        sm(TEXT).weight(600.0).within(&painter, pos2(x + 26.0, line - 10.0), name, width - 92.0);
+        let place = if shelf.is_ranked() { format!("provider {}", number + 1) } else { "not in the order".to_owned() };
+        let (enabled, words) = (ui.is_enabled(), format!("{name}, {place}"));
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::ListItem, enabled, &words));
 
         let start = head.bottom();
@@ -620,11 +641,11 @@ impl App {
         let shows = motion::shows(ui.ctx(), id, line_at.is_some(), COLORS);
         if shows > 0.0 {
             let words = xs(tint(MUTED, 0.8 * shows)).lay(&painter, "Not in the order", width);
-            let at = pos2(left + 46.0, line_at.unwrap_or(start + goal) + 6.0);
+            let at = pos2(left + SIDE + 46.0, line_at.unwrap_or(start + goal) + 6.0);
             theme::rule(
                 &painter,
                 at.x + words.size().x + 10.0,
-                left + width - 8.0,
+                left + width - SIDE - 8.0,
                 at.y + 8.0,
                 tint(TEXT, 0.09 * shows),
             );
@@ -652,7 +673,7 @@ impl App {
         let tall = picture.heights.get(&one.key).copied().unwrap_or(32.0);
         let tall = motion::toward(ui.ctx(), picture.id(item).with("height"), tall, FOLD);
         let gap = if picture.page == Page::Usage { 12.0 } else { 0.0 };
-        let rect = Rect::from_min_size(pos2(picture.left, at), vec2(picture.width, tall - gap));
+        let rect = Rect::from_min_size(pos2(picture.left + SIDE, at), vec2(picture.width - 2.0 * SIDE, tall - gap));
         let moves = one.choice.is_some() || self.can_take_over(&one.id);
         let sense = if moves { Sense::click_and_drag() } else { Sense::hover() };
         let held = picture.is_held(item);
@@ -660,11 +681,7 @@ impl App {
         if !ui.is_rect_visible(rect) && !held && !response.has_focus() {
             return;
         }
-        let round = if picture.page == Page::Usage { 12.0 } else { 6.0 };
-        if picture.page == Page::Usage {
-            theme::fill(ui.painter(), rect, round, theme::PANEL);
-        }
-        picture.ground(ui, &response, held, rect, round, theme::CONTROL);
+        picture.ground(ui, &response, item, rect);
         let bright = one.choice.is_some() || picture.empty;
         let share = motion::toward(ui.ctx(), picture.id(item).with("bright"), if bright { 1.0 } else { 0.55 }, COLORS);
         let before = ui.opacity();
@@ -831,6 +848,17 @@ mod tests {
         assert_eq!(put(account(CLAUDE, "x"), 0), None, "not in the group of another provider");
         assert_eq!(put(account(CLAUDE, "gone"), 0), None);
 
+        // A provider with nobody in the order brings its accounts when it goes up, and stays the same otherwise.
+        let (app, _wire) = window(json!([choice("a", "m")]));
+        let now = app.shelves();
+        assert_eq!(told(&now), ["claudeAgent: a | b c", "codex: | x y"]);
+        let put = |slot| moved(&now, &Item::Group("codex".into()), slot, |id| app.usual_model(id)).unwrap();
+        assert_eq!(told(&put(0)), ["codex: x y", "claudeAgent: a | b c"]);
+        let order: Vec<_> = flat(&put(0)).into_iter().map(|one| (one.instance_id, one.model)).collect();
+        let wanted = [("x", "usual"), ("y", "usual"), ("a", "m")];
+        assert_eq!(order, wanted.map(|(id, model)| (id.to_owned(), model.to_owned())));
+        assert!(put(1) == now && put(2) == now);
+
         let heights = [40.0, 100.0, 20.0];
         let slots: Vec<_> =
             [-10.0, 19.0, 21.0, 89.0, 91.0, 149.0, 151.0, 900.0].map(|top| slot_at(&heights, top)).into();
@@ -839,12 +867,12 @@ mod tests {
 
     #[test]
     fn a_drag_is_saved_once_when_it_is_let_go() {
-        // The head of Codex to 34, `x`, the line, `y`, and the room to 134. Then Claude: `a` from 168, `b` from 200.
+        // The head of Codex to 40, `x`, the line, `y`, and the room to 148. Then Claude: `a` from 188, `b` from 220.
         let (mut app, mut wire) = window(json!([choice("x", "m"), choice("a", "m"), choice("b", "m")]));
         let mut time = 0.0;
-        take(&mut app, &mut time, Page::Settings, at(216.0), at(180.0));
+        take(&mut app, &mut time, Page::Settings, at(236.0), at(200.0));
         assert!(app.order.is_dragging() && is_quiet(&mut wire));
-        draw(&mut app, &mut time, Page::Settings, vec![button(at(180.0), false)]);
+        draw(&mut app, &mut time, Page::Settings, vec![button(at(200.0), false)]);
         assert!(!app.order.is_dragging());
         let (id, payload) = wire.asked("server.updateSettings");
         let wanted = json!([choice("x", "m"), choice("b", "m"), choice("a", "m")]);
@@ -864,6 +892,54 @@ mod tests {
         assert_eq!(ids(&app), ["a", "b", "x"]);
     }
 
+    #[test]
+    fn a_provider_with_nobody_in_the_order_can_be_dragged_to_the_top() {
+        // The head of Claude to 40, `a`, the line, `b`, `c`, and the room to 180. Then the head of Codex.
+        let (mut app, mut wire) = window(json!([choice("a", "m")]));
+        let mut time = 0.0;
+        take(&mut app, &mut time, Page::Settings, at(200.0), at(10.0));
+        draw(&mut app, &mut time, Page::Settings, vec![button(at(10.0), false)]);
+        wire.asked("server.updateSettings");
+        assert_eq!(ids(&app), ["x", "y", "a"]);
+        // Down it has nowhere to go.
+        let (mut app, mut wire) = window(json!([choice("a", "m")]));
+        let mut time = 0.0;
+        take(&mut app, &mut time, Page::Settings, at(200.0), at(400.0));
+        draw(&mut app, &mut time, Page::Settings, vec![button(at(400.0), false)]);
+        assert!(!app.order.is_dragging() && is_quiet(&mut wire) && ids(&app) == ["a"]);
+    }
+
+    #[test]
+    fn the_mouse_is_a_hand_that_closes_when_it_takes_something() {
+        let (mut app, _wire) = window(json!([choice("a", "m"), choice("b", "m")]));
+        let ctx = app.ctx.clone();
+        let mut time = 0.0;
+        let mut icon = |events: Vec<Event>| {
+            time += 0.3;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(700.0, 700.0));
+            let input = RawInput { screen_rect: Some(screen), time: Some(time), events, ..RawInput::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                theme::install(ui.ctx());
+                app.order_list(ui, Page::Settings, 0.0, 600.0, 0.0);
+            });
+            output.textures_delta.clear();
+            output.platform_output.cursor_icon
+        };
+        icon(Vec::new());
+        // The head of the provider, and then an account in it.
+        for place in [at(20.0), at(56.0)] {
+            icon(vec![Event::PointerMoved(place)]);
+            assert_eq!(icon(Vec::new()), CursorIcon::Grab);
+            icon(vec![button(place, true)]);
+            assert_eq!(icon(Vec::new()), CursorIcon::Grabbing);
+            icon(vec![Event::PointerMoved(place + vec2(0.0, 12.0))]);
+            assert_eq!(icon(Vec::new()), CursorIcon::Grabbing);
+            icon(vec![Event::PointerMoved(place)]);
+            icon(vec![button(place, false)]);
+            assert_eq!(icon(Vec::new()), CursorIcon::Grab);
+        }
+    }
+
     fn one(id: &str) -> One {
         One { key: id.into(), id: id.into(), choice: None }
     }
@@ -873,8 +949,8 @@ mod tests {
         let (mut app, mut wire) = window(json!([choice("a", "m"), choice("b", "m")]));
         let mut time = 0.0;
         let page = Page::Settings;
-        // `a` from 34 and `b` from 66.
-        take(&mut app, &mut time, page, at(50.0), at(90.0));
+        // `a` from 40 and `b` from 72.
+        take(&mut app, &mut time, page, at(56.0), at(96.0));
         let escape = Event::Key {
             key: Key::Escape,
             physical_key: None,
@@ -883,32 +959,32 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         draw(&mut app, &mut time, page, vec![escape]);
-        draw(&mut app, &mut time, page, vec![Event::PointerMoved(at(95.0))]);
-        draw(&mut app, &mut time, page, vec![button(at(95.0), false)]);
+        draw(&mut app, &mut time, page, vec![Event::PointerMoved(at(101.0))]);
+        draw(&mut app, &mut time, page, vec![button(at(101.0), false)]);
         assert!(!app.order.is_dragging() && is_quiet(&mut wire));
 
         // The cross at the end of the row takes no drag.
-        let cross = pos2(600.0 - 20.0, 50.0);
+        let cross = pos2(600.0 - SIDE - 20.0, 56.0);
         take(&mut app, &mut time, page, cross, cross + vec2(0.0, 40.0));
         assert!(!app.order.is_dragging());
         draw(&mut app, &mut time, page, vec![button(cross + vec2(0.0, 40.0), false)]);
         assert!(is_quiet(&mut wire));
 
         // Another account goes away and new limits come while `b` is dragged up.
-        take(&mut app, &mut time, page, at(82.0), at(40.0));
+        take(&mut app, &mut time, page, at(88.0), at(46.0));
         app.config.providers[2]["usageLimits"]["windows"][0]["usedPercent"] = json!(90);
         app.config.settings["accountPriority"] = json!([choice("c", "m"), choice("a", "m"), choice("b", "m")]);
         draw(&mut app, &mut time, page, Vec::new());
-        draw(&mut app, &mut time, page, vec![button(at(40.0), false)]);
+        draw(&mut app, &mut time, page, vec![button(at(46.0), false)]);
         assert_eq!(ids(&app), ["b", "c", "a"]);
         wire.asked("server.updateSettings");
         // What is dragged goes away itself.
-        take(&mut app, &mut time, page, at(50.0), at(90.0));
+        take(&mut app, &mut time, page, at(56.0), at(96.0));
         app.config.settings["accountPriority"] = json!([choice("c", "m"), choice("a", "m")]);
         app.config.providers.retain(|it| it["instanceId"] != "b");
         app.order.sent = None;
         draw(&mut app, &mut time, page, Vec::new());
-        draw(&mut app, &mut time, page, vec![button(at(90.0), false)]);
+        draw(&mut app, &mut time, page, vec![button(at(96.0), false)]);
         assert!(ids(&app) == ["c", "a"] && is_quiet(&mut wire));
     }
 
@@ -920,9 +996,9 @@ mod tests {
         let page = Page::Settings;
         let press =
             |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::ALT };
-        // Nobody is in the order: the line is the first row of Codex, from 34, and `x` stands from 62.
+        // Nobody is in the order: the line is the first row of Codex, from 40, and `x` stands from 68.
         for events in
-            [vec![], vec![Event::PointerMoved(at(78.0))], vec![button(at(78.0), true)], vec![button(at(78.0), false)]]
+            [vec![], vec![Event::PointerMoved(at(84.0))], vec![button(at(84.0), true)], vec![button(at(84.0), false)]]
         {
             draw(&mut app, &mut time, page, events);
         }
@@ -948,9 +1024,9 @@ mod tests {
     fn chats_follow_the_order_that_was_dragged() {
         let (mut app, mut wire) = window(json!([choice("a", "usual"), choice("b", "usual"), choice("c", "usual")]));
         let mut time = 0.0;
-        // `c` from 98 to the top.
-        take(&mut app, &mut time, Page::Settings, at(114.0), at(40.0));
-        draw(&mut app, &mut time, Page::Settings, vec![button(at(40.0), false)]);
+        // `c` from 104 to the top.
+        take(&mut app, &mut time, Page::Settings, at(120.0), at(46.0));
+        draw(&mut app, &mut time, Page::Settings, vec![button(at(46.0), false)]);
         let (_, payload) = wire.asked("server.updateSettings");
         let settings = payload["patch"].clone();
         let mut providers = app.config.providers.clone();

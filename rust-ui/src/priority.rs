@@ -10,7 +10,7 @@ use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-const ABOUT: &str = "When an account has 5% usage left or runs out, its chats move to the first account here, from top to bottom, that still has some. New chats skip those accounts. Drag an account or a whole provider to its place.";
+const ABOUT: &str = "When an account has 5% usage left or runs out, its chats move to the first account here, from top to bottom, that still has some. New chats skip those accounts. Drag the provider you like best to the top, and the accounts inside it into their order.";
 
 /// A button that opens a list, ending at `right`.
 fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> (Response, Rect) {
@@ -80,9 +80,10 @@ impl App {
             let look = xs(tint(MUTED, shown)).size(12.0, 18.0);
             look.within(&painter, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
         }
-        y = self.order_list(ui, Page::Settings, left + 8.0, width - 16.0, y + 10.0 + 22.0 * shown);
+        y += 12.0 + 22.0 * shown;
         painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::PANEL));
-        y
+        // Each provider is a box of its own below it.
+        self.order_list(ui, Page::Settings, left, width, y + 8.0)
     }
 
     /// An account in it, with the model and the effort that it takes over with.
