@@ -221,6 +221,13 @@ impl Thread {
         matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
     }
 
+    /// Whether it can go on in another project: not while it works or asks something, and not when it
+    /// belongs to another thread.
+    pub fn can_move(&self) -> bool {
+        let helps = self.lineage.side_chat || self.lineage.relationship_to_parent.as_deref() == Some("subagent");
+        !helps && self.archived_at.is_none() && self.asks().is_none() && !self.is_running()
+    }
+
     /// Only a result that stands there can be marked, and a stopped reply is none.
     pub fn can_be_unread(&self) -> bool {
         let stopped = matches!(self.status.as_str(), "interrupted" | "cancelled");

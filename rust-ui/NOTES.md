@@ -176,6 +176,10 @@ deleted. The tool above was written after that; it refuses to start when it find
 
 ## Known differences in what is done
 
+- 25 December: "Move to project..." in the menu of a thread and in the command palette. `rust/src/core/moves.rs` changes only
+  the record of the thread: no file is moved or deleted, and a worktree stays where it is. Codex goes on in its conversation.
+  Claude keeps conversations by folder, so in the new one it reads what was said, as after a change of agent.
+
 [WISHES.md](WISHES.md) goes through all that the owner asked for, one by one.
 
 - No microphone. The web app shows one only with a server that can turn speech into text.

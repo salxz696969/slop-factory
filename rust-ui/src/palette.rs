@@ -43,6 +43,8 @@ enum Run {
     Hit(Hit),
     AddProject,
     NewProject,
+    /// The thread and the project it goes to.
+    Move(String, String),
 }
 
 /// A list behind an entry of the first one.
@@ -50,6 +52,8 @@ enum Run {
 enum Inside {
     Projects,
     Copy,
+    /// Where a thread can go.
+    Move,
 }
 
 enum Sign {
@@ -109,6 +113,8 @@ pub struct Palette {
     pub open: bool,
     pub text: String,
     inside: Option<Inside>,
+    /// The thread that gets another project, when it is not the open one.
+    moves: Option<String>,
     /// What was typed before the list behind an entry opened.
     before: String,
     place: usize,
@@ -187,6 +193,10 @@ impl App {
             add(icons::REFRESH_CW, "Regenerate title", "", "", Run::Regenerate);
             if thread.can_be_unread() {
                 add(icons::MAIL_OPEN, "Mark unread", "", "", Run::MarkUnread);
+            }
+            if thread.can_move() {
+                let words = "move thread project folder workspace change";
+                add(icons::FOLDER, "Move to project...", "", words, Run::Inside(Inside::Move));
             }
             add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));
             add(icons::TRASH_2, "Delete", "", "", Run::Delete);
@@ -274,6 +284,60 @@ impl App {
         all
     }
 
+    /// The list of the projects for one thread, from its menu.
+    pub fn choose_project_for(&mut self, thread: &str) {
+        self.open_palette();
+        self.palette.moves = Some(thread.to_owned());
+        self.step_inside(Inside::Move);
+    }
+
+    /// Where a thread can go: not where it is, but out of a worktree into the folder of its project.
+    fn places_to_move(&self) -> Vec<Command> {
+        let id = self.palette.moves.as_ref().or(self.open.as_ref());
+        let Some(thread) = id.and_then(|id| self.shell.threads.get(id)) else { return Vec::new() };
+        let fits = |project: &str| project != thread.project_id || thread.worktree_path.is_some();
+        let run = |project: &str| Run::Move(thread.id.clone(), project.to_owned());
+        let mut ids: Vec<&str> = self.shell.projects.iter().map(|project| project.id.as_str()).collect();
+        ids.retain(|id| {
+            !self.is_laptop(id) && fits(id) && self.shell.project(id).is_some_and(|it| it.archived_at.is_none())
+        });
+        let mut all: Vec<_> = ids.into_iter().filter_map(|id| self.project_command(id, run(id))).collect();
+        if let Some(laptop) = self.laptop.as_deref().filter(|laptop| *laptop != thread.project_id) {
+            let words = "my laptop computer no project without project";
+            all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), "My laptop", run(laptop)) });
+        }
+        all
+    }
+
+    /// The thread goes on in another project. The server changes no file for that.
+    pub fn move_thread(&mut self, thread: String, project: &str, title: String) {
+        let target = match self.is_laptop(project) {
+            true => json!({ "type": "scratch" }),
+            false => json!({ "type": "project", "projectId": project }),
+        };
+        let payload = json!({ "threadId": thread, "target": target });
+        self.ask("threads.moveWorkspace", payload, Topic::Moved { thread, title });
+    }
+
+    pub fn hear_moved(&mut self, id: &str, title: &str, outcome: Result<Value, String>) {
+        let answer = match outcome {
+            Ok(answer) => answer,
+            Err(problem) => return self.say(format!("The thread was not moved. {problem}")),
+        };
+        // The tab it was in shows something else the next time.
+        self.stored.open.retain(|_, open| open != id);
+        // The list can come a moment later than this answer.
+        let project = answer["projectId"].as_str().unwrap_or_default().to_owned();
+        let own = answer["cwd"].as_str().filter(|_| self.is_laptop(&project)).map(str::to_owned);
+        if let Some(thread) = self.shell.threads.get_mut(id) {
+            (thread.project_id, thread.worktree_path, thread.branch) = (project, own, None);
+        }
+        if self.open.as_deref() == Some(id) {
+            self.go_to_thread(id);
+        }
+        self.say(format!("The thread is in \"{title}\" now."));
+    }
+
     fn thread_command(&self, thread: &Thread) -> Command {
         let sign = Sign::Icon(icons::MESSAGE_SQUARE);
         let below = Below::Thread;
@@ -296,6 +360,7 @@ impl App {
             let (name, commands) = match inside {
                 Inside::Projects => ("Projects", self.places_for_a_thread()),
                 Inside::Copy => ("Copy other", self.copies()),
+                Inside::Move => ("Move to project", self.places_to_move()),
             };
             return vec![(name, ranked(commands).into_iter().map(|(_, it)| it).collect())];
         }
@@ -362,7 +427,8 @@ impl App {
     /// Goes back to the first list, with what was typed there.
     fn step_out(&mut self) {
         self.palette.text = std::mem::take(&mut self.palette.before);
-        (self.palette.inside, self.palette.place, self.palette.fresh) = (None, 0, true);
+        (self.palette.inside, self.palette.moves) = (None, None);
+        (self.palette.place, self.palette.fresh) = (0, true);
     }
 
     pub fn palette_window(&mut self, ui: &mut Ui) {
@@ -633,6 +699,10 @@ impl App {
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
             Run::NewProject => self.open_new_project(),
+            Run::Move(id, project) => {
+                let title = self.project_name(&project);
+                self.question = Some(Question::MoveThread { id, project, title });
+            }
             Run::Thread(id) => self.go_to_thread(&id),
             Run::Hit(hit) => {
                 let query = self.palette.messages.query.clone();
@@ -903,6 +973,33 @@ mod tests {
         assert_eq!(names(&app), ["# Projects", "q"]);
         app.step_out();
         assert_eq!((app.palette.text.as_str(), app.palette.inside), ("in...", None));
+    }
+
+    #[test]
+    fn a_thread_moves_to_another_project_and_its_tab_follows() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.stored.set_draft("a", "not sent yet".into());
+        app.open_palette();
+        assert!(names(&app).contains(&"Move to project...".to_owned()));
+        app.choose_project_for("a");
+        assert_eq!(names(&app), ["# Move to project", "q"]);
+        app.move_thread("a".into(), "q", "q".into());
+        let (id, asked) = wire.asked("threads.moveWorkspace");
+        assert_eq!(asked, json!({ "threadId": "a", "target": { "type": "project", "projectId": "q" } }));
+        app.finish(id, Err("Finish or stop the thread's current work before moving it.".into()));
+        assert_eq!((app.shell.threads["a"].project_id.as_str(), app.project_id().as_deref()), ("p", Some("p")));
+        app.move_thread("a".into(), "q", "q".into());
+        let (id, _) = wire.asked("threads.moveWorkspace");
+        app.finish(id, Ok(json!({ "projectId": "q", "cwd": "/q" })));
+        assert_eq!((app.shell.threads["a"].project_id.as_str(), app.project_id().as_deref()), ("q", Some("q")));
+        assert_eq!((app.open.as_deref(), app.stored.draft("a")), (Some("a"), "not sent yet"));
+        // The tab of the old project does not lead to it any more.
+        app.show_project(Some("p".into()));
+        assert_ne!(app.open.as_deref(), Some("a"));
+        // Not while it works.
+        app.shell.threads.get_mut("a").unwrap().status = "running".into();
+        app.shell.threads.get_mut("a").unwrap().activity_run_status = Some("running".into());
+        assert!(!app.shell.threads["a"].can_move());
     }
 
     #[test]

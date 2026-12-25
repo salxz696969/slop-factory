@@ -22,7 +22,7 @@ seen in both apps side by side before and after, unless it says something else.
 - **M8. Renaming breaks the list. State:** done.
 - **M9. The command palette has less. State:** done: the same actions as in today's app, the lists behind "New thread in..."
   and "Copy other", the threads used last, and Ctrl+Shift+F to search in the files. What only this window had is gone.
-  "Move to project…" is missing, because the Rust server cannot do it. "Go to file" does what Ctrl+P does.
+  "Go to file" does what Ctrl+P does.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there; the settings have it. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
@@ -32,7 +32,7 @@ seen in both apps side by side before and after, unless it says something else.
 - **M12. The map of a long thread knows only what is loaded. State:** not a difference here. In "A long talk", opened for
   the first time, today's app also shows 10 marks for the newest turns, and more after scrolling up.
 - **M13. The thread menus have less. State:** done, in the list and behind the title. "New thread on main" starts in the
-  folder of that thread, also when it is a worktree. "Move to project…" is missing, because the Rust server cannot do it.
+  folder of that thread, also when it is a worktree.
 - **M14. The menu of what to compare has less. State:** done: "Latest turn" and "Turn", with the commits behind "Commits", also when there are none.
 - **M15. The message box shows Markdown as typed. State:** done: titles, lists, tasks, quotes, bold, slanted and struck words,
   and code in its colors. The signs around words show while the cursor is there. Shift+Enter goes on with a list, and Enter

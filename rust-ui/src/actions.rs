@@ -35,6 +35,12 @@ pub enum Question {
         title: String,
     },
     DeleteLog,
+    /// A thread that goes on in another project, and the name of that.
+    MoveThread {
+        id: String,
+        project: String,
+        title: String,
+    },
     /// The account and its name on its computer.
     SignOut {
         id: String,
@@ -167,6 +173,9 @@ impl App {
             let command = json!({ "type": "thread.metadata.update", "threadId": id, "regenerateTitle": true });
             self.command("The title was not made again", command);
         }
+        if thread.can_move() && choice(ui, "Move to project…", TEXT).clicked() {
+            self.choose_project_for(id);
+        }
         divider(ui);
         if choice(ui, "Copy link", TEXT).clicked() {
             ui.copy_text(self.thread_link(id));
@@ -281,6 +290,11 @@ impl App {
                 "This removes every month, not only what is shown here. Your ideas stay.",
                 "Confirm",
             ),
+            Question::MoveThread { title, .. } => (
+                format!("Move thread to \"{title}\"?"),
+                "The conversation stays with the thread. Files stay in their current folder.",
+                "Move",
+            ),
             Question::SignOut { title, .. } => (
                 format!("Sign out of {title}?"),
                 "This stops running threads that share this sign-in. Thread history is kept.",
@@ -296,8 +310,9 @@ impl App {
                 "Confirm",
             ),
         };
-        // Nothing is lost by a sign-out.
-        let color = if matches!(question, Question::SignOut { .. }) { theme::PRIMARY } else { theme::ERROR };
+        // Nothing is lost by these.
+        let harmless = matches!(question, Question::SignOut { .. } | Question::MoveThread { .. });
+        let color = if harmless { theme::PRIMARY } else { theme::ERROR };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
@@ -337,6 +352,7 @@ impl App {
                 Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
                 Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
                 Some(Question::DeleteLog) => self.delete_log(),
+                Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
                 Some(Question::SignOut { id, .. }) => self.sign_out(&id),
                 Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
                 None => {}

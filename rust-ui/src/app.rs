@@ -131,6 +131,11 @@ pub enum Topic {
     Contents(u64),
     /// The agents of a thread, to end them.
     Sessions(String),
+    /// A thread that goes to another project, and the name of that.
+    Moved {
+        thread: String,
+        title: String,
+    },
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -960,6 +965,7 @@ impl App {
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
+            (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
             (Some(Topic::Side { id, parent, unsent, files, model }), outcome) => match outcome {
