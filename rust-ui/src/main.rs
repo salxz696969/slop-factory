@@ -56,6 +56,7 @@ mod pictures;
 mod priority;
 mod project_icons;
 mod replies;
+mod resets;
 mod review;
 mod rich;
 mod rows;

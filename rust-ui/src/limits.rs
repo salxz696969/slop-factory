@@ -192,7 +192,7 @@ impl App {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
                 let plan = provider["auth"]["label"].as_str().unwrap_or_default().trim_end_matches(" Subscription");
                 let driver = provider["driver"].as_str().unwrap_or_default();
-                accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings));
+                accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings, provider.clone()));
             } else if limits["unavailable"]["reason"] != "unsupported" || limits["unavailable"]["message"].is_string() {
                 notices.push(format!("{name}: {}", notice(limits)));
             }
@@ -210,8 +210,10 @@ impl App {
             let button = square(left + width - 28.0, y, 28.0);
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, MUTED).clicked();
             y += 40.0;
-            for (name, driver, plan, readings) in &accounts {
-                let card = Rect::from_min_size(pos2(left, y), vec2(width, 146.0));
+            for (name, driver, plan, readings, provider) in &accounts {
+                let more = self.resets_height(provider);
+                let high = 146.0 + if more > 0.0 { more + 6.0 } else { 0.0 };
+                let card = Rect::from_min_size(pos2(left, y), vec2(width, high));
                 theme::fill(&painter, card, 12.0, theme::PANEL);
                 let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
                 icon.brand_or_icon(&painter, card.min + vec2(28.0, 30.0), 16.0, tone);
@@ -235,7 +237,11 @@ impl App {
                         xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
                     }
                 }
-                y += 158.0;
+                if more > 0.0 {
+                    let place = Rect::from_min_max(card.min + vec2(20.0, 138.0), card.max - vec2(20.0, 8.0));
+                    self.resets(ui, place, provider);
+                }
+                y += high + 12.0;
             }
             if accounts.is_empty() && notices.is_empty() {
                 let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);

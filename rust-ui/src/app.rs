@@ -136,6 +136,8 @@ pub enum Topic {
         thread: String,
         title: String,
     },
+    /// A saved reset of this account that is spent.
+    ResetUsed(String),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -452,6 +454,7 @@ pub struct App {
     pub chosen_folder: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
+    pub resets: crate::resets::Uses,
     pub new_account: Option<crate::new_account::NewAccount>,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
@@ -582,6 +585,7 @@ impl App {
             chosen_folder: None,
             machine: Default::default(),
             sign_ins: Default::default(),
+            resets: Default::default(),
             new_account: None,
             seen_notes: HashSet::new(),
             clones: Vec::new(),
@@ -957,6 +961,7 @@ impl App {
             }
             (Some(Topic::Access { thread, mode }), outcome) => self.hear_access(&thread, &mode, outcome),
             (Some(Topic::Answered { thread, request }), outcome) => self.hear_answered(thread, request, outcome),
+            (Some(Topic::ResetUsed(id)), outcome) => self.hear_reset(id, outcome),
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),
                 Err(problem) => {
