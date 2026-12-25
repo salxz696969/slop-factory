@@ -87,6 +87,20 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Rust:** a new tab with the file only. For the next one, go back to the tab Files. There is one button, for text or page.
 - **Where:** `viewers.rs`, the view of a file.
 
+### S10. Ctrl+Tab does not go back to the last thread
+
+- **Steps:** open three threads one after another, then hold Ctrl and press Tab.
+- **Today:** a list of the threads of the group, the last visited first. Each Tab goes one further, and letting go of Ctrl opens the marked one. So one Ctrl+Tab goes to the thread that was open before.
+- **Rust:** it opens the next row below in the list at once, whatever was open before. Each Tab opens another thread, which also counts it as read.
+- **Where:** `shortcuts.rs`, `thread.next` and `neighbour`. The original is `components/recentThreads/`.
+
+### S11. A click on Archive leaves the open thread
+
+- **Steps:** with a thread open, click "Archive" in the list.
+- **Today:** the click opens the group so that one can look into it, and the open thread stays (`Sidebar.tsx`: "Looking in Archive must not leave the open thread").
+- **Rust:** its first thread opens instead, and the group stays closed around it. Only the arrow and a double click open the group.
+- **Where:** `sidebar.rs`, `group`: the click on the head.
+
 ## Medium
 
 ### M1. A clicked answer to a question waits for Submit
@@ -265,7 +279,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 
 ## The same in both
 
-Looked at side by side, with only the differences above: the four groups, their colors, numbers and rows, also with the open thread in each group; My laptop; tabs and the color of a project; hiding the list; a live answer and "Worked for" with its steps; approving and its menu; the menu of a project tab and of +; choosing folder and branch; effort; searching in the list and in all messages; "Edit from here" with its question; answering one reply; tables, quotes and colored code; a pasted picture; the terminal with split, stacked and several ones; changes, comments on lines and the full width; the page Ideas and the idea box; a second window; a draft that is still there after starting again.
+Looked at side by side, with only the differences above: the four groups, their colors, numbers and rows, with a thread open; My laptop; tabs and the color of a project; hiding the list; a live answer and "Worked for" with its steps; approving and its menu; the menu of a project tab and of +; choosing folder and branch; effort; searching in the list and in all messages; "Edit from here" with its question; answering one reply; tables, quotes and colored code; a pasted picture; the terminal with split, stacked and several ones; changes, comments on lines and the full width; the page Ideas and the idea box; a second window; a draft that is still there after starting again.
 
 ## Not compared
 
