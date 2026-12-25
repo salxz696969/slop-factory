@@ -21,6 +21,8 @@ pub struct Account {
     pub shared: Option<PathBuf>,
     pub arguments: Vec<String>,
     pub custom_models: Vec<Value>,
+    /// After how many tokens Claude summarizes, when the person set that for the account.
+    pub context: Option<i64>,
     environment: Vec<(String, Option<String>)>,
 }
 
@@ -85,6 +87,7 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
         home,
         shared,
         arguments,
+        context: words("autoCompactWindow").and_then(|window| window.parse().ok()),
         custom_models: config["customModels"]
             .as_array()
             .cloned()

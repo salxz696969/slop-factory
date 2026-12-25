@@ -11,6 +11,7 @@ mod claude_end;
 mod clones;
 mod codex;
 mod commands;
+mod context_size;
 pub mod events;
 mod feedback;
 mod find;

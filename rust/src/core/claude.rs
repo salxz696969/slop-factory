@@ -8,8 +8,8 @@ use super::models;
 use super::program::{self, Output, Program};
 use super::runs::{self, End, Plan, text};
 use super::streaming::{self, Mode, Writing};
-use super::turn::{Asked, Item, Turn, failure, merge};
-use super::{ids, prompt, store};
+use super::turn::{Asked, Item, Turn, failure, merge, merge_deep};
+use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
@@ -35,6 +35,8 @@ struct Launch {
     effort: Option<String>,
     mode: &'static str,
     cwd: String,
+    /// Where it summarizes instead, when the person chose that.
+    limit: Option<i64>,
     /// More for `--settings`, such as the fast mode.
     settings: Value,
     account: Account,
@@ -76,6 +78,8 @@ struct State {
 struct Active {
     /// How much the model remembers.
     window: i64,
+    /// Where it summarizes before that is full.
+    limit: Option<i64>,
     turn: Turn,
     mode: Mode,
     message: String,
@@ -126,14 +130,6 @@ fn option<'a>(plan: &'a Plan, name: &str) -> Option<&'a Value> {
 fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
     let account = accounts::find(app, &plan.turn.instance).ok_or(accounts::GONE)?;
     let program = account.program()?;
-    let settings = app.settings.get();
-    let config = &settings["providerInstances"][&account.id]["config"];
-    let of = |name: &str| {
-        config[name]
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    };
     let mode = match (
         text(&plan.thread, "interactionMode"),
         text(&plan.thread, "runtimeMode"),
@@ -149,13 +145,18 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
     settings["showThinkingSummaries"] = json!(true);
     let choice = models::choice(&plan.run["modelSelection"]);
     merge(&mut settings, &choice.settings);
-    if let Some(window) = of("autoCompactWindow").and_then(|window| window.parse::<i64>().ok()) {
-        settings["autoCompactWindow"] = json!(window);
+    let limit = choice.limit.or(account.context);
+    if let Some(limit) = limit {
+        settings["autoCompactWindow"] = json!(limit);
+        // Claude Code ranks this variable above the setting.
+        let environment = json!({ "CLAUDE_CODE_AUTO_COMPACT_WINDOW": limit.to_string() });
+        merge_deep(&mut settings, &json!({ "env": environment }));
     }
     Ok(Launch {
         program,
         model: choice.model,
         window: choice.window,
+        limit,
         effort: choice.effort,
         mode,
         cwd: plan.turn.cwd.clone(),
@@ -345,11 +346,7 @@ impl Session {
         let meta = plan.turn.run_meta();
         events.extend(before.earlier.delivered(&self.native, "inline", &meta));
         runs::store_running(app, plan, &self.native, events).await?;
-        state.turn = Some(Active::new(
-            plan.turn.clone(),
-            Mode::of(app),
-            self.launch.window,
-        ));
+        state.turn = Some(Active::new(plan.turn.clone(), Mode::of(app), &self.launch));
         state.stopping = false;
         if !self.program.send(&user_message(&content)) {
             return Err("Claude Code ended before it got the message.".into());
@@ -649,7 +646,7 @@ impl Session {
                 return Ok(());
             };
             let turn = runs::wake(app, &last).await?;
-            state.turn = Some(Active::new(turn, Mode::of(app), self.launch.window));
+            state.turn = Some(Active::new(turn, Mode::of(app), &self.launch));
         }
         if message["type"] == "result" {
             return self.over(app, &mut state, message).await;
@@ -1126,10 +1123,11 @@ impl Active {
         events
     }
 
-    fn new(turn: Turn, mode: Mode, window: Option<i64>) -> Self {
+    fn new(turn: Turn, mode: Mode, launch: &Launch) -> Self {
         Active {
             // Every model that the list does not know has at least this much.
-            window: window.unwrap_or(200_000),
+            window: launch.window.unwrap_or(200_000),
+            limit: launch.limit,
             turn,
             mode,
             message: String::new(),
@@ -1266,6 +1264,9 @@ impl Active {
             "reasoningOutputTokens": 0,
             "updatedAt": time::now(),
         });
+        if let Some(limit) = self.limit.filter(|limit| *limit < self.window) {
+            self.usage["autoCompactThreshold"] = json!(limit - context_size::RESERVE);
+        }
         let mut fields = json!({ "tokenUsage": self.usage });
         if let Some(model) = &self.model {
             fields["model"] = json!(model);

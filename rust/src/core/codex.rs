@@ -9,7 +9,7 @@ use super::questions;
 use super::runs::{self, End, Plan, text};
 use super::streaming::{self, Mode, Writing};
 use super::turn::{Asked, Item, Turn, failure, merge};
-use super::{ids, prompt, store};
+use super::{context_size, ids, prompt, store};
 use crate::App;
 use crate::db::Failure;
 use crate::extra::agent_tools::credentials::Credentials;
@@ -43,6 +43,8 @@ struct Shared {
     answers: Lock<HashMap<i64, oneshot::Sender<Result<Value, String>>>>,
     /// Where the messages of each conversation go.
     conversations: Lock<HashMap<String, mpsc::UnboundedSender<Heard>>>,
+    /// Who waits until Codex has put a conversation away.
+    closings: Lock<HashMap<String, oneshot::Sender<()>>>,
     gone: AtomicBool,
     /// Since when no thread uses it.
     unused: Lock<Option<Instant>>,
@@ -54,6 +56,11 @@ struct Shared {
 struct Launch {
     program: PathBuf,
     account: Account,
+}
+
+/// The size of the context that the person chose for the thread.
+fn chosen_size(shared: &Shared, plan: &Plan) -> Option<i64> {
+    context_size::for_codex(&shared.launch.account, &plan.run["modelSelection"])
 }
 
 enum Heard {
@@ -140,6 +147,7 @@ impl Shared {
             next: AtomicI64::new(1),
             answers: Lock::default(),
             conversations: Lock::default(),
+            closings: Lock::default(),
             gone: AtomicBool::new(false),
             unused: Lock::default(),
             limits: Lock::default(),
@@ -204,6 +212,11 @@ impl Shared {
         let thread = params["threadId"]
             .as_str()
             .or_else(|| params["thread"]["id"].as_str());
+        if message["method"] == "thread/closed"
+            && let Some(waiting) = thread.and_then(|thread| held(&self.closings).remove(thread))
+        {
+            let _ = waiting.send(());
+        }
         let conversation = thread.and_then(|thread| held(&self.conversations).get(thread).cloned());
         let (is_request, id) = (!message["id"].is_null(), message["id"].clone());
         let sent = conversation
@@ -284,6 +297,8 @@ impl Drop for Forget<'_> {
 pub struct Conversation {
     shared: Arc<Shared>,
     native: String,
+    /// Codex takes this only when it opens the conversation.
+    context: Option<i64>,
     credential: String,
     state: Mutex<State>,
     ends: watch::Sender<u64>,
@@ -396,12 +411,17 @@ pub async fn begin(
     known: Option<Arc<Conversation>>,
 ) -> Result<Arc<Conversation>, Failure> {
     let shared = programs.get(app, &plan.turn.instance).await?;
+    let context = chosen_size(&shared, plan);
     if let Some(known) = known {
         if Arc::ptr_eq(&known.shared, &shared) && plan.native_thread() == Some(&known.native) {
-            known.turn(app, plan, None).await?;
-            return Ok(known);
+            if known.context == context {
+                known.turn(app, plan, None).await?;
+                return Ok(known);
+            }
+            known.put_away().await;
+        } else {
+            known.close().await;
         }
-        known.close().await;
     }
     let project = plan.thread["projectId"].as_str().unwrap_or_default();
     let browser = crate::previews::is_allowed(app, project);
@@ -409,7 +429,7 @@ pub async fn begin(
         app.shared::<Credentials>()
             .issue(&plan.turn.thread, &plan.turn.instance, false, browser);
     let model = &plan.run["modelSelection"]["model"];
-    let params = json!({
+    let mut params = json!({
         "cwd": plan.turn.cwd,
         "model": model,
         "config": {
@@ -425,6 +445,10 @@ pub async fn begin(
             },
         },
     });
+    if let Some(context) = context {
+        // It summarizes at nine tenths of this by itself.
+        params["config"]["model_context_window"] = json!(context);
+    }
     let mut opened = None;
     if let Some(native) = plan.native_thread().filter(|_| plan.earlier_turns) {
         let mut params = params.clone();
@@ -464,7 +488,6 @@ pub async fn begin(
     let opened = match opened {
         Some(opened) => opened,
         None => {
-            let mut params = params;
             params["threadSource"] = json!("user");
             shared.ask("thread/start", &params).await?
         }
@@ -482,6 +505,7 @@ pub async fn begin(
     let conversation = Arc::new(Conversation {
         shared,
         native,
+        context,
         credential: issued.session_id,
         state: Mutex::new(State {
             session: record.clone(),
@@ -1157,19 +1181,34 @@ impl Conversation {
     }
 
     /// Leaves the conversation. The program goes on for other threads.
+    /// Ends it so that it can be opened again with other settings. Before Codex has put it away it
+    /// refuses that, or opens it as it was.
+    async fn put_away(&self) {
+        let (tell, closed) = oneshot::channel();
+        held(&self.shared.closings).insert(self.native.clone(), tell);
+        if self.leave().await == Some("unsubscribed".into()) {
+            let _ = tokio::time::timeout(Duration::from_secs(10), closed).await;
+        }
+        held(&self.shared.closings).remove(&self.native);
+    }
+
     pub async fn close(&self) {
+        self.leave().await;
+    }
+
+    /// Codex may put it away. Gives what it says to that.
+    async fn leave(&self) -> Option<Value> {
         if self.state.lock().await.turn.is_some() {
             self.stop().await;
         }
         held(&self.shared.conversations).remove(&self.native);
-        if !self.shared.gone.load(Ordering::Acquire) {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(5),
-                self.shared
-                    .ask("thread/unsubscribe", &json!({ "threadId": self.native })),
-            )
-            .await;
+        if self.shared.gone.load(Ordering::Acquire) {
+            return None;
         }
+        let limit = Duration::from_secs(5);
+        let params = json!({ "threadId": self.native });
+        let left = self.shared.ask_within("thread/unsubscribe", &params, limit);
+        Some(left.await.ok()?["status"].clone())
     }
 }
 

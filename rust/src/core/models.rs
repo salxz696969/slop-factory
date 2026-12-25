@@ -2,6 +2,7 @@
 //! with; what a choice of model and options means for Claude; and which versions of both work here.
 
 use super::accounts::{CLAUDE, CODEX};
+use super::context_size;
 use crate::config::VERSION;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -201,6 +202,24 @@ pub fn too_new(version: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
+/// The usual size of what a model remembers and all that it offers, in tokens.
+pub fn windows(name: &str) -> Option<(i64, Vec<i64>)> {
+    let model = known_model(name)?;
+    let profile = &manifest()["profiles"][model["profile"].as_str()?];
+    let adapter = &profile["adapter"]["claudeCode"];
+    if let Some(size) = adapter["fixedContextWindowTokens"].as_i64() {
+        return Some((size, vec![size]));
+    }
+    let all = adapter["contextWindowTokens"].as_object()?;
+    let options = profile["capabilities"]["optionDescriptors"].as_array()?;
+    let option = options.iter().find(|one| one["id"] == "contextWindow")?;
+    let usual = option["options"].as_array()?.iter();
+    let usual = usual.clone().find(|size| size["isDefault"] == true)?["id"].as_str()?;
+    let mut sizes: Vec<i64> = all.values().filter_map(Value::as_i64).collect();
+    sizes.sort_unstable();
+    Some((all.get(usual)?.as_i64()?, sizes))
+}
+
 /// What a choice of model and options means for the program.
 pub struct Choice {
     pub model: String,
@@ -208,6 +227,8 @@ pub struct Choice {
     pub settings: Value,
     /// How much the model remembers, when the list says so.
     pub window: Option<i64>,
+    /// The size that the person chose, if it is smaller than that.
+    pub limit: Option<i64>,
 }
 
 pub fn choice(selection: &Value) -> Choice {
@@ -250,8 +271,17 @@ pub fn choice(selection: &Value) -> Choice {
     {
         settings["ultracode"] = on.clone();
     }
-    let size = option("contextWindow")
-        .and_then(Value::as_str)
+    // A number of the person takes the smallest kind of the model that has room for it.
+    let limit = context_size::for_claude(selection);
+    let kinds = adapter["contextWindowTokens"].as_object();
+    let roomy = limit.and_then(|limit| {
+        let sizes = kinds?
+            .iter()
+            .filter_map(|(id, size)| Some((size.as_i64()?, id.as_str())));
+        Some(sizes.filter(|(size, _)| *size >= limit).min()?.1)
+    });
+    let size = roomy
+        .or_else(|| option("contextWindow").and_then(Value::as_str))
         .or_else(|| usual("contextWindow"))
         .unwrap_or_default();
     let slug = known
@@ -260,13 +290,15 @@ pub fn choice(selection: &Value) -> Choice {
     let suffix = adapter["modelSuffixes"]["contextWindow"][size]
         .as_str()
         .unwrap_or_default();
+    let window = adapter["fixedContextWindowTokens"]
+        .as_i64()
+        .or(adapter["contextWindowTokens"][size].as_i64());
     Choice {
         model: format!("{slug}{suffix}"),
         effort: effort.map(str::to_owned),
         settings,
-        window: adapter["fixedContextWindowTokens"]
-            .as_i64()
-            .or(adapter["contextWindowTokens"][size].as_i64()),
+        window,
+        limit,
     }
 }
 
@@ -309,6 +341,19 @@ mod tests {
         assert_eq!(
             (own.model.as_str(), own.effort, own.window),
             ("my-model", None, None)
+        );
+        let sized = |limit: &str| {
+            let options = json!([{ "id": "contextLimit", "value": limit }]);
+            choice(&json!({ "model": "claude-sonnet-4-6", "options": options }))
+        };
+        let (small, large) = (sized("150000"), sized("300000"));
+        assert_eq!(
+            (&*small.model, small.limit),
+            ("claude-sonnet-4-6", Some(150_000))
+        );
+        assert_eq!(
+            (&*large.model, large.limit),
+            ("claude-sonnet-4-6[1m]", Some(300_000))
         );
     }
 

@@ -2,6 +2,7 @@
 //! models they offer. The other agents of the original are not here, so they are not listed.
 
 use super::accounts::{self, Account};
+use super::context_size;
 use super::limits;
 use super::models;
 use super::program::{self, Output, Program};
@@ -305,7 +306,7 @@ async fn look(app: &App, account: &Account) -> Value {
         "status": "disabled",
         "auth": { "status": "unknown" },
         "checkedAt": time::now(),
-        "models": models_of(account, None, &[]),
+        "models": models_of(account, None, &[], None),
         "slashCommands": [{ "name": "compact", "description": "Summarize the conversation and reduce context usage" }],
         "skills": [],
     });
@@ -362,7 +363,12 @@ async fn look(app: &App, account: &Account) -> Value {
 }
 
 /// The models an account offers, with the person's own at the end.
-fn models_of(account: &Account, version: Option<&str>, listed: &[Value]) -> Vec<Value> {
+fn models_of(
+    account: &Account,
+    version: Option<&str>,
+    listed: &[Value],
+    own: Option<i64>,
+) -> Vec<Value> {
     let mut models = if account.driver == accounts::CLAUDE {
         models::list(version)
     } else {
@@ -377,6 +383,7 @@ fn models_of(account: &Account, version: Option<&str>, listed: &[Value]) -> Vec<
             );
         }
     }
+    context_size::describe(account, version, own, &mut models);
     models
 }
 
@@ -488,7 +495,7 @@ async fn claude(
         commands.insert(0, json!({ "name": "compact", "description": "Summarize the conversation and reduce context usage" }));
     }
     let mut out = json!({
-        "models": models_of(account, version.as_deref(), &[]),
+        "models": models_of(account, version.as_deref(), &[], account.context),
         "version": version,
         "status": if signed_in { "ready" } else { "error" },
         "auth": if signed_in {
@@ -664,12 +671,12 @@ fn codex_model(model: &Value) -> Value {
 const QUICK: Duration = Duration::from_secs(4);
 
 /// The limits of the plan, and the plan and the workspace that they belong to. No limits when it works
-/// with another service.
+/// with another service. The last one is the size of the context from the settings of Codex.
 async fn codex_limits(
     running: &Program,
     output: &mut Output,
     who: &Value,
-) -> (Value, Option<String>, Option<String>) {
+) -> (Value, Option<String>, Option<String>, Option<i64>) {
     let mut ask = async |id: i64, method: &str, params: Value| {
         running.send(&json!({ "id": id, "method": method, "params": params }));
         let answer = wait_for(output, |message| message["id"] == id);
@@ -677,14 +684,18 @@ async fn codex_limits(
     };
     let config = ask(4, "config/read", json!({ "includeLayers": false })).await;
     let config = config.filter(|answer| answer["error"].is_null());
+    let own = config
+        .as_ref()
+        .and_then(|config| config["result"]["config"]["model_context_window"].as_i64());
     if !config.is_some_and(|config| limits::uses_plan(who, &config["result"]["config"])) {
-        return (limits::unavailable("unsupported", None), None, None);
+        return (limits::unavailable("unsupported", None), None, None, own);
     }
     let failed = |message: &str| {
         (
             limits::unavailable("probeFailed", Some(message)),
             None,
             None,
+            own,
         )
     };
     match ask(5, "account/rateLimits/read", Value::Null).await {
@@ -699,7 +710,7 @@ async fn codex_limits(
             let plan = plan.filter(|plan| *plan != "unknown").map(str::to_owned);
             let workspace = answer["accountId"].as_str().map(str::trim);
             let workspace = workspace.filter(|id| !id.is_empty()).map(str::to_owned);
-            (limits::of_codex(answer), plan, workspace)
+            (limits::of_codex(answer), plan, workspace, own)
         }
     }
 }
@@ -726,7 +737,7 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     }
     .await;
     running.kill().await;
-    let (who, models, (limits, plan, workspace)) = looked?;
+    let (who, models, (limits, plan, workspace, own)) = looked?;
     let who = &who["result"];
     let signed_in = who["account"].is_object() || who["requiresOpenaiAuth"] == false;
     let mut models: Vec<Value> = models["result"]["data"]
@@ -749,7 +760,7 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let mut out = json!({
         "version": version,
         "status": if signed_in { "ready" } else { "error" },
-        "models": models_of(account, None, &models),
+        "models": models_of(account, None, &models, own),
         "auth": { "status": if signed_in { "authenticated" } else { "unauthenticated" } },
         "updateRequiredModels": newer,
     });
