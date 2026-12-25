@@ -115,6 +115,8 @@ pub struct Stored {
     pub split_changes: bool,
     /// Long lines of changes go on beyond the edge instead of in the next row.
     pub long_lines: bool,
+    /// Markdown files open as pages instead of their text.
+    pub markdown_pages: bool,
     /// Text that was typed and not sent, by thread.
     pub drafts: BTreeMap<String, String>,
     /// The reply that the next message of a thread answers.
@@ -175,6 +177,7 @@ impl Stored {
             chat_width: self.chat_width,
             split_changes: self.split_changes,
             long_lines: self.long_lines,
+            markdown_pages: self.markdown_pages,
             bar_colors: self.bar_colors.clone(),
             browser: self.browser.for_another(),
             folder: self.folder.clone(),

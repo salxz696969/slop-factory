@@ -65,7 +65,7 @@ fn pick(path: &str, entries: &Value) -> Option<String> {
 }
 
 /// The path inside this folder, or nothing if it leads out of it.
-fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
+pub fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
     let folder = folder.replace('\\', "/");
     let folder = folder.trim_end_matches('/');
     let path = match path.strip_prefix("~/") {

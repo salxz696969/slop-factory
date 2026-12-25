@@ -24,7 +24,7 @@ const LINE: f32 = 20.0;
 
 /// A file as the person changes it, with line feeds only.
 pub struct Edit {
-    text: String,
+    pub text: String,
     /// What the file held when it was read or saved last.
     saved: String,
     windows_lines: bool,

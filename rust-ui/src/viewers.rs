@@ -89,6 +89,7 @@ pub struct Viewers {
     pub folder: String,
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
+    /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
     open_changes: BTreeSet<String>,
@@ -680,32 +681,25 @@ impl App {
             return;
         }
         let markdown = is_markdown(path);
-        let as_source = self.viewers.as_source.contains(path);
+        let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
         if markdown {
-            let (icon, name) =
-                if as_source { (icons::EYE, "Show as a page") } else { (icons::FILE_TEXT, "Show the source") };
-            if icon_button(ui, square(area.right() - 36.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked()
-                && !self.viewers.as_source.remove(path)
-            {
-                self.viewers.as_source.insert(path.to_owned());
+            let (icon, name) = if as_source {
+                (icons::EYE, "Show rendered markdown")
+            } else {
+                (icons::CODE_XML, "Show markdown source")
+            };
+            if icon_button(ui, square(area.right() - 36.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+                self.viewers.as_source.remove(path);
+                self.stored.markdown_pages = as_source;
             }
         }
-        if (!markdown || as_source)
-            && self.edit_view(ui, area.with_max_x(area.right() - if markdown { 28.0 } else { 0.0 }), path)
-        {
+        if markdown && !as_source {
+            return self.markdown_page(ui, body, path);
+        }
+        if self.edit_view(ui, area.with_max_x(area.right() - if markdown { 28.0 } else { 0.0 }), path) {
             return;
         }
         match self.viewers.files.get(path) {
-            Some(Content::Code { text, .. }) if markdown && !as_source => {
-                let width = (body.width() - 48.0).min(760.0);
-                let document = self.viewers.documents.entry(path.to_owned()).or_default();
-                document.update(&painter, text, width);
-                let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                egui::ScrollArea::vertical().id_salt(("page", path)).auto_shrink(false).show(&mut inside, |ui| {
-                    let (space, _) = ui.allocate_exact_size(vec2(width + 24.0, document.height + 48.0), Sense::hover());
-                    document.show(ui, space.min + vec2(24.0, 12.0), ui.scope_id().with(path));
-                });
-            }
             Some(Content::Code { text, lines, colors, cut }) => {
                 let base = sm(TEXT).size(13.0, CODE_LINE).mono();
                 let digits = lines.len().to_string().len().max(2) as f32 * 7.8;
@@ -736,6 +730,63 @@ impl App {
             Some(Content::Problem(problem)) => middle_words(ui, body, problem),
             Some(Content::Loading) | None => middle_words(ui, body, "Loading…"),
         }
+    }
+
+    /// A Markdown file as it is meant to look, with its pictures out of the project.
+    fn markdown_page(&mut self, ui: &mut Ui, body: Rect, path: &str) {
+        // Also what was typed and is not saved yet.
+        let typed = self.edits.get(&crate::edit::place_of(&self.view_folder(), path)).map(|edit| edit.text.clone());
+        let text = match (typed, self.viewers.files.get(path)) {
+            (Some(typed), _) => typed,
+            (None, Some(Content::Code { text, .. })) => text.clone(),
+            (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
+            _ => return middle_words(ui, body, "Loading…"),
+        };
+        let folder = path.rsplit_once('/').map(|(folder, _)| format!("{folder}/")).unwrap_or_default();
+        // Pictures from the web would tell their server that this was read.
+        let keys: HashMap<String, String> = Document::pictures_in(&text)
+            .into_iter()
+            .filter(|address| !address.contains(':'))
+            .filter_map(|address| {
+                let name = crate::links::file_of(&address).map_or(address.clone(), |(name, _)| name);
+                let named = if name.starts_with('/') { name } else { format!("{folder}{name}") };
+                let file = crate::links::inside(&self.view_folder(), &self.config.home, &named)?;
+                is_picture(&file).then_some((address, file))
+            })
+            .collect();
+        let mut sizes = HashMap::new();
+        for (address, file) in &keys {
+            let key = self.picture_key(file);
+            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": file });
+            self.load_picture(key.clone(), resource);
+            if let Some(Picture::Ready(texture)) = self.pictures.get(&key) {
+                sizes.insert(address.clone(), texture.resolution_vec2());
+            }
+        }
+        let width = (body.width() - 48.0).min(848.0);
+        let left = ((body.width() - 48.0 - width) / 2.0).max(0.0) + 24.0;
+        let mut document = self.viewers.documents.remove(path).unwrap_or_default();
+        document.know_pictures(sizes);
+        document.update(ui.painter(), &text, width);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical().id_salt(("page", path)).auto_shrink(false).show(&mut inside, |ui| {
+            let (space, _) = ui.allocate_exact_size(vec2(left + width, document.height + 48.0), Sense::hover());
+            let at = space.min + vec2(left, 20.0);
+            document.show(ui, at, ui.scope_id().with(path));
+            for (rect, address) in document.pictures(at) {
+                let key = keys.get(address).map(|file| self.picture_key(file)).unwrap_or_default();
+                let Some(Picture::Ready(texture)) = self.pictures.get(&key) else { continue };
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                let image = egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE);
+                ui.painter().add(image.with_texture(texture.id(), whole));
+                theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
+                let response = ui.interact(rect, ui.scope_id().with(("picture", address)), Sense::click());
+                if response.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                    self.enlarged = Some((key, false));
+                }
+            }
+        });
+        self.viewers.documents.insert(path.to_owned(), document);
     }
 
     fn change_list(&mut self, ui: &mut Ui, area: Rect) {
@@ -1067,6 +1118,35 @@ pub fn border(ui: &Ui, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_markdown_file_opens_as_text_and_its_page_shows_pictures_of_the_project() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.open_view(View::File("docs/a.md".into()));
+        let (id, _) = wire.asked("projects.readFile");
+        let text = "![One](one.png)\n\n![Two](../two.png) ![Web](https://a.b/c.png) ![Out](../../out.png)";
+        app.finish(id, Ok(json!({ "contents": text })));
+        let draw = |app: &mut App| {
+            let ctx = app.ctx.clone();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                ..Default::default()
+            };
+            let body = Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0));
+            let mut picture = ctx.run_ui(input, |ui| app.file_view(ui, body, "docs/a.md"));
+            picture.textures_delta.clear();
+        };
+        crate::theme::install(&app.ctx);
+        draw(&mut app);
+        assert!(app.viewers.documents.is_empty() && app.edits.contains_key("/p\0docs/a.md"));
+        app.stored.markdown_pages = true;
+        draw(&mut app);
+        let mut asked = [wire.asked("assets.createUrl").1, wire.asked("assets.createUrl").1]
+            .map(|payload| payload["resource"]["path"].as_str().unwrap().to_owned());
+        asked.sort();
+        assert_eq!(asked, ["docs/one.png", "two.png"]);
+        assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+    }
 
     #[test]
     fn closing_all_views_gives_the_memory_of_their_pictures_back() {

@@ -26,7 +26,9 @@ seen in both apps side by side before and after, unless it says something else.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
-- **M11. A Markdown file opens as a page. State:** taken by cloud/rust-full-medium-2.
+- **M11. A Markdown file opens as a page. State:** done: it opens as text to change, and the eye shows the page, which stays
+  chosen for all of them. Pictures of the project that stand in a line of their own are shown, and a click makes one large.
+  Beside words, and from the web, they stay links.
 - **M12. The map of a long thread knows only what is loaded. State:** taken by cloud/rust-full-medium-2 to check it again. Before: not a difference here. In "A long talk", opened for
   the first time, today's app also shows 10 marks for the newest turns, and more after scrolling up.
 - **M13. The thread menus have less. State:** taken by cloud/rust-full-medium-2 to check it again. Before: done, in the list and behind the title. "New thread on main" starts in the
