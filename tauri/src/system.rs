@@ -21,6 +21,27 @@ pub fn say(message: &str) {
     }
 }
 
+/// Shows a file in the Explorer, chosen in its folder.
+#[cfg(windows)]
+pub fn reveal(file: &std::path::Path) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+    // The name of a file has no quotes on Windows.
+    let choose = HSTRING::from(format!("/select,\"{}\"", file.display()));
+    // SAFETY: the texts live until the call returns.
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("explorer.exe"),
+            &choose,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+}
+
 /// Only addresses for the browser, as in the Electron version: any other kind starts a program, and
 /// a file that the app shows can ask for one without a click.
 pub fn open(url: &Url) {

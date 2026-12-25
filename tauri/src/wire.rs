@@ -105,7 +105,17 @@ pub enum Nav {
         title: String,
         code: i32,
         description: String,
+        /// It was a file and not a page.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        download: Option<Download>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Download {
+    pub id: String,
+    pub file_name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -156,6 +166,12 @@ pub enum Told<'a> {
     /// A page that was opened by another one closed itself.
     Closed {
         tab: &'a str,
+    },
+    /// A file that a page sent is in the downloads, or did not get there.
+    Downloaded {
+        tab: &'a str,
+        file: &'a str,
+        saved: bool,
     },
     Found {
         tab: &'a str,

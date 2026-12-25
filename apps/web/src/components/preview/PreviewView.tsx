@@ -127,7 +127,8 @@ function ServerTabFileNotShown(props: {
       url={props.url}
       fileName={props.download.fileName}
       downloadUrl={
-        access
+        // The Tauri version has put it in the downloads.
+        access && !tauriPreview
           ? previewStreamDownloadUrl(
               { access, threadId: props.threadRef.threadId, tabId: props.tabId },
               props.download.id,

@@ -44,6 +44,12 @@ type Told =
     }
   | { readonly type: "closed"; readonly tab: string }
   | {
+      readonly type: "downloaded";
+      readonly tab: string;
+      readonly file: string;
+      readonly saved: boolean;
+    }
+  | {
       readonly type: "found";
       readonly tab: string;
       readonly active: number;
@@ -113,6 +119,7 @@ const linkListeners = new Set<(event: DesktopPreviewOpenLinkEvent) => void>();
 const focusListeners = new Set<(tabId: string) => void>();
 const findListeners = new Set<Parameters<DesktopPreviewBridge["onFindResult"]>[0]>();
 const popupListeners = new Set<(event: PagePopupEvent) => void>();
+const downloadListeners = new Set<(event: PageDownloadEvent) => void>();
 const closeListeners = new Set<(tabId: string) => void>();
 /** Popups whose page is there, for tabs that are still being made. */
 const popups = new Map<string, { readonly popup: number; readonly profile: string }>();
@@ -122,6 +129,12 @@ export interface PagePopupEvent {
   readonly openerTabId: string;
   readonly url: string;
   readonly popup: number;
+}
+
+/** A file that a page sent is in the person's downloads, or could not be saved. */
+export interface PageDownloadEvent {
+  readonly file: string;
+  readonly saved: boolean;
 }
 
 /** What a menu over a page does with it, once the shell has answered. */
@@ -185,6 +198,9 @@ function hear(told: Told): void {
     case "closed":
       for (const listener of closeListeners) listener(told.tab);
       return;
+    case "downloaded":
+      for (const listener of downloadListeners) listener(told);
+      return;
     case "found":
       for (const listener of findListeners) {
         listener({ tabId: told.tab, activeMatchOrdinal: told.active, matches: told.matches });
@@ -237,6 +253,19 @@ export async function setAppKeys(keys: readonly string[]): Promise<void> {
 export function onPagePopup(listener: (event: PagePopupEvent) => void): () => void {
   popupListeners.add(listener);
   return () => popupListeners.delete(listener);
+}
+
+export function onPageDownload(listener: (event: PageDownloadEvent) => void): () => void {
+  downloadListeners.add(listener);
+  return () => downloadListeners.delete(listener);
+}
+
+/** The file that a tab got in place of a page, which the shell adds to its state. */
+export function pageDownload(
+  status: DesktopPreviewTabState["navStatus"],
+): { readonly id: string; readonly fileName: string } | undefined {
+  return (status as { readonly download?: { readonly id: string; readonly fileName: string } })
+    .download;
 }
 
 /** A page that another page opened has closed itself. */

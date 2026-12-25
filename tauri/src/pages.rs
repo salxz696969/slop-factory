@@ -7,10 +7,12 @@
 //! so no call to it may happen while `HOST` is borrowed: take what is needed out of it first.
 
 use crate::Shell;
+use crate::downloads;
 use crate::rules::{self, Held};
-use crate::wire::{Action, Data, Nav, Place, State, Told, tell};
+use crate::wire::{Action, Data, Download, Nav, Place, State, Told, tell};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tauri::{AppHandle, Manager};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -73,6 +75,15 @@ struct Page {
     state: State,
     /// The navigation that counts. An older one can still report its end.
     navigation: u64,
+    /// An address that the empty tab went to and that is a file. The tab waits for its end.
+    awaited: Option<String>,
+    files: Vec<GrowingFile>,
+}
+
+struct GrowingFile {
+    number: u64,
+    operation: ICoreWebView2DownloadOperation,
+    part: PathBuf,
 }
 
 /// What needs WebView2, and hears when it did not start.
@@ -92,6 +103,7 @@ struct Host {
     environment: Environment,
     pages: HashMap<Key, Page>,
     popups: u32,
+    files: u64,
     /// The keys of the app that can be changed, for example `ctrl+shift+s`.
     keys: HashSet<String>,
 }
@@ -480,6 +492,8 @@ fn open(
         waiting_focus: false,
         place: Place::default(),
         navigation: 0,
+        awaited: None,
+        files: Vec::new(),
     };
     let state = page.state.clone();
     HOST.with_borrow_mut(|host| host.pages.insert(key.clone(), page));
@@ -551,6 +565,8 @@ fn give_up(app: &AppHandle, key: &Key, reason: &str) {
 fn make_environment(app: &AppHandle) -> Result<()> {
     let shell = app.state::<Shell>();
     let folder = shell.options.data_dir.join("browser");
+    // Unfinished files of an earlier run.
+    let _ = std::fs::remove_dir_all(downloads::folder(&shell.options.data_dir));
     let options = CoreWebView2EnvironmentOptions::default();
     // The app has the port itself. SmartScreen stays on here, because these pages are strangers.
     let port = shell.options.debug_port.map(|port| port + 1);
@@ -651,6 +667,8 @@ fn make_popup(
         waiting_focus: false,
         place: Place::default(),
         navigation: 0,
+        awaited: None,
+        files: Vec::new(),
     };
     HOST.with_borrow_mut(|host| host.pages.insert(key.clone(), page));
     let asked = Asked {
@@ -843,6 +861,7 @@ fn fail(app: &AppHandle, key: &Key, code: i32, description: &str) {
             title,
             code,
             description,
+            download: None,
         };
     });
 }
@@ -864,6 +883,178 @@ fn reason(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> (i32, &'static str) {
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => (-202, "ERR_CERT_INVALID"),
         _ => (-2, "ERR_FAILED"),
     }
+}
+
+/// Keeps the files a page sends away from the bar and the folder of WebView2, and follows them.
+///
+/// # Safety
+/// Only on the thread that made the page.
+unsafe fn follow_files(app: &AppHandle, name: &Name, webview: &ICoreWebView2) -> Result<()> {
+    let folder = downloads::folder(&app.state::<Shell>().options.data_dir);
+    let (app, name) = (app.clone(), name.clone());
+    let starting = DownloadStartingEventHandler::create(Box::new(move |webview, arguments| {
+        let (Some(webview), Some(arguments)) = (webview, arguments) else {
+            return Ok(());
+        };
+        let key = name.borrow().clone();
+        // SAFETY: the arguments live as long as the event, on the thread of the page.
+        unsafe {
+            arguments.SetHandled(true)?;
+            let operation = arguments.DownloadOperation()?;
+            let url = text(|out| operation.Uri(out));
+            let wanted = PathBuf::from(text(|out| arguments.ResultFilePath(out)));
+            let mut size = -1;
+            operation.TotalBytesToReceive(&mut size)?;
+            if matches!(text(|out| webview.Source(out)).as_str(), "" | "about:blank") {
+                with(&key, |page| page.awaited = Some(url.clone()));
+                let title = String::new();
+                update(&app, &key, |state| {
+                    state.nav_status = Nav::Loading {
+                        url: url.clone(),
+                        title,
+                    }
+                });
+            }
+            let number = HOST.with_borrow_mut(|host| {
+                host.files += 1;
+                host.files
+            });
+            let part = downloads::part(&folder, number, &wanted);
+            let taken = with(&key, |page| {
+                let fits =
+                    page.files.len() < downloads::MOST_FILES && size <= downloads::MOST_BYTES;
+                if fits {
+                    page.files.push(GrowingFile {
+                        number,
+                        operation: operation.clone(),
+                        part: part.clone(),
+                    });
+                }
+                fits
+            });
+            let ready = taken == Some(true)
+                && std::fs::create_dir_all(&folder).is_ok()
+                && follow_file(
+                    &app,
+                    &operation,
+                    number,
+                    part.clone(),
+                    url.clone(),
+                    wanted.clone(),
+                )
+                .and_then(|()| arguments.SetResultFilePath(&HSTRING::from(part.as_path())))
+                .is_ok();
+            if !ready {
+                arguments.SetCancel(true)?;
+                file_ended(&app, &key, &url, &wanted, number, false);
+            }
+            Ok(())
+        }
+    }));
+    unsafe {
+        webview
+            .cast::<ICoreWebView2_4>()?
+            .add_DownloadStarting(&starting, &mut 0)
+    }
+}
+
+/// # Safety
+/// Only on the thread of the page that sends the file.
+unsafe fn follow_file(
+    app: &AppHandle,
+    operation: &ICoreWebView2DownloadOperation,
+    number: u64,
+    part: PathBuf,
+    url: String,
+    wanted: PathBuf,
+) -> Result<()> {
+    let grown = BytesReceivedChangedEventHandler::create(Box::new(move |operation, _| {
+        let Some(operation) = operation else {
+            return Ok(());
+        };
+        let mut size = 0;
+        // SAFETY: called on the thread of the page.
+        unsafe {
+            operation.BytesReceived(&mut size)?;
+            if size > downloads::MOST_BYTES {
+                operation.Cancel()?;
+            }
+        }
+        Ok(())
+    }));
+    let app = app.clone();
+    let changed = StateChangedEventHandler::create(Box::new(move |operation, _| {
+        let Some(operation) = operation else {
+            return Ok(());
+        };
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+        // SAFETY: called on the thread of the page.
+        unsafe { operation.State(&mut state)? };
+        if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+            return Ok(());
+        }
+        // Nobody waits for the file of a closed tab.
+        let whole = state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED && owner(number).is_some();
+        let (app, part, url, wanted) = (app.clone(), part.clone(), url.clone(), wanted.clone());
+        // To another drive it can take a while.
+        std::thread::spawn(move || {
+            let kept = if whole {
+                downloads::keep(&part, &wanted).ok()
+            } else {
+                None
+            };
+            match &kept {
+                Some(file) => crate::system::reveal(file),
+                None => drop(std::fs::remove_file(&part)),
+            }
+            let (told, saved) = (app.clone(), kept.is_some());
+            let file = kept.unwrap_or(wanted);
+            let _ = app.run_on_main_thread(move || {
+                if let Some(key) = owner(number) {
+                    file_ended(&told, &key, &url, &file, number, saved);
+                }
+            });
+        });
+        Ok(())
+    }));
+    unsafe {
+        operation.add_BytesReceivedChanged(&grown, &mut 0)?;
+        operation.add_StateChanged(&changed, &mut 0)
+    }
+}
+
+/// The page that a file belongs to, until that ended.
+fn owner(number: u64) -> Option<Key> {
+    HOST.with_borrow(|host| {
+        let mut pages = host.pages.iter();
+        let owner = pages.find(|(_, page)| page.files.iter().any(|file| file.number == number));
+        owner.map(|(key, _)| key.clone())
+    })
+}
+
+/// Tells what became of a file. A tab that has nothing else to show says it as well.
+fn file_ended(app: &AppHandle, key: &Key, url: &str, file: &Path, number: u64, saved: bool) {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let waited = with(key, |page| {
+        page.files.retain(|file| file.number != number);
+        page.awaited.take_if(|awaited| awaited == url).is_some()
+    });
+    if waited == Some(true) {
+        update(app, key, |state| {
+            state.nav_status = Nav::LoadFailed {
+                url: url.to_owned(),
+                title: String::new(),
+                code: -3,
+                description: "ERR_ABORTED".to_owned(),
+                download: saved.then(|| Download {
+                    id: number.to_string(),
+                    file_name: name.to_string(),
+                }),
+            };
+        });
+    }
+    let (tab, file) = (key.1.as_str(), name.as_ref());
+    tell(app, &key.0, &Told::Downloaded { tab, file, saved });
 }
 
 fn found(app: &AppHandle, key: &Key, find: Option<&ICoreWebView2Find>) {
@@ -922,6 +1113,9 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
         ..
     } = live;
     unsafe {
+        refuse_programs(webview)?;
+        follow_files(app, name, webview)?;
+
         let (app, name) = for_each();
         let starting = NavigationStartingEventHandler::create(Box::new(move |_, arguments| {
             let key = name.borrow().clone();
@@ -934,7 +1128,10 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
             }
             let mut navigation = 0;
             arguments.NavigationId(&mut navigation)?;
-            with(&key, |page| page.navigation = navigation);
+            with(&key, |page| {
+                page.navigation = navigation;
+                page.awaited = None;
+            });
             update(&app, &key, |state| {
                 state.nav_status = Nav::Loading {
                     url,
@@ -968,7 +1165,9 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
                 };
                 let mut navigation = 0;
                 arguments.NavigationId(&mut navigation)?;
-                if with(&key, |page| page.navigation) != Some(navigation) {
+                let counts =
+                    |page: &mut Page| page.navigation == navigation && page.awaited.is_none();
+                if with(&key, counts) != Some(true) {
                     return Ok(());
                 }
                 let mut answer = 0;
@@ -1133,8 +1332,6 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
             arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)
         }));
         webview.add_PermissionRequested(&permission, &mut token)?;
-
-        refuse_programs(webview)?;
 
         let (app, name) = for_each();
         let maker = live.environment.clone();
@@ -1419,6 +1616,10 @@ fn close(key: &Key) {
     };
     // SAFETY: nobody else has the page any more. The frame may be gone with its window.
     unsafe {
+        for file in page.files {
+            let _ = file.operation.Cancel();
+            let _ = std::fs::remove_file(file.part);
+        }
         if let Some(live) = page.live {
             let _ = live.controller.Close();
         }

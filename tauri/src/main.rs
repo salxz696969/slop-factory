@@ -4,6 +4,7 @@
 // Only WebView2 uses all of it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod downloads;
 mod options;
 #[cfg(windows)]
 mod pages;

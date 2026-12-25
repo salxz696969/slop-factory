@@ -7,6 +7,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
 } from "@t3tools/contracts";
 import { isWebUrl } from "@t3tools/shared/url";
+import { getMessages, msg } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
@@ -25,6 +26,7 @@ import {
   useActivePreviewSessions,
 } from "~/previewStateStore";
 import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import { toastManager } from "~/components/ui/toast";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { readPreviewTunnelUrl } from "~/state/previewTunnel";
@@ -42,6 +44,8 @@ import {
   adoptPopup,
   dropPopup,
   onPageClosed,
+  onPageDownload,
+  type PageDownloadEvent,
   onPagePopup,
   type PagePopupEvent,
   tauriPreview,
@@ -160,6 +164,15 @@ function closePopup(runtimeTabId: string): void {
   });
 }
 
+async function tellDownload({ file, saved }: PageDownloadEvent): Promise<void> {
+  const m = await getMessages();
+  toastManager.add(
+    saved
+      ? { type: "info", title: m(msg`Downloaded ${{ fileName: file }}`) }
+      : { type: "error", title: m(msg`Could not download ${{ fileName: file }}`) },
+  );
+}
+
 /** App-lifetime listeners for the desktop preview bridge: annotation theme, agent pointer, links. */
 export function startElectronBrowserHost(): () => void {
   const preview = window.desktopBridge?.preview ?? tauriPreview;
@@ -172,6 +185,7 @@ export function startElectronBrowserHost(): () => void {
     preview.onOpenLink(openLinkInPreview),
     onPagePopup((event) => void openPopupInPreview(event)),
     onPageClosed(closePopup),
+    onPageDownload((event) => void tellDownload(event)),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
       void readPreviewTunnelUrl(environmentId).then((url) =>
         preview.resolveTunnelAccess(requestId, url),

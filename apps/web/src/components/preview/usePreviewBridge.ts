@@ -15,6 +15,7 @@ import { applyPreviewDesktopState, type DesktopPreviewOverlay } from "~/previewS
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { pageDownload } from "~/browser/tauriPages";
 import { previewBridge } from "./previewBridge";
 
 function originOf(url: string): string | null {
@@ -129,14 +130,17 @@ function projectDesktopNavStatus(
   switch (status.kind) {
     case "Idle":
       return { _tag: "Idle" };
-    case "LoadFailed":
+    case "LoadFailed": {
+      const download = pageDownload(status);
       return {
         _tag: "LoadFailed",
         url: status.url,
         title: status.title,
         code: status.code,
         description: status.description,
+        ...(download ? { download } : {}),
       };
+    }
     default:
       return { _tag: status.kind, url: status.url, title: status.title };
   }
