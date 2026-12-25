@@ -335,10 +335,14 @@ pub async fn change(
         }
         input["workspaceRoot"] = json!(crate::paths::plain(path));
     }
+    let removed = (input["type"] == "project.delete").then(|| text(&input, "projectId").to_owned());
     match app.db.write(move |tx| decide(tx, &input)).await? {
         Ok((mut project, then)) => {
             for (thread, then) in then {
                 commands::carry_out(app, &thread, then).await;
+            }
+            if let Some(id) = removed {
+                super::clones::forget(app, &id).await;
             }
             if let Some(project) = project.as_object_mut() {
                 project.remove("hasCustomTitle");

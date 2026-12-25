@@ -428,6 +428,14 @@ async fn cancel(app: &App, id: &str) -> bool {
     true
 }
 
+/// Its project was removed, so nobody waits for the clone. Half of a repository does not stay behind.
+pub async fn forget(app: &App, id: &str) {
+    let clones = app.shared::<Clones>();
+    cancel(app, id).await;
+    clones.all().retain(|clone| clone.shown["projectId"] != id);
+    clones.tell();
+}
+
 async fn retry(call: Call) -> Outcome {
     let clones = call.app.shared::<Clones>();
     let id = call.text("projectId");

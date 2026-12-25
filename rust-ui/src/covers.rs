@@ -6,10 +6,11 @@ use eframe::egui::{self, Color32, Id, LayerId, Order, Rect, Shape, emath::TSTran
 
 /// Layers that are painted on without egui knowing them as windows. Menus, dialogs and hints of egui are
 /// found by themselves; a new `layer_painter` that can lie over the views belongs in here.
-const LOOSE: [(Order, &str); 6] = [
+const LOOSE: [(Order, &str); 7] = [
     (Order::Middle, "find"),
     (Order::Middle, "over the page"),
     (Order::Foreground, "notice"),
+    (Order::Foreground, "clones"),
     (Order::Foreground, "menu"),
     (Order::Tooltip, "drop"),
     (Order::Tooltip, "turn preview"),

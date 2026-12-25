@@ -42,6 +42,7 @@ enum Run {
     /// A thread where these words were said in this message.
     Hit(Hit),
     AddProject,
+    NewProject,
 }
 
 /// A list behind an entry of the first one.
@@ -200,6 +201,10 @@ impl App {
             words,
             Run::Keys("projectSearch.toggle"),
         );
+        if !self.config.new_projects.is_empty() {
+            let words = "new project create project empty repository repo git init";
+            add(icons::FOLDER_GIT_2, "New project", "", words, Run::NewProject);
+        }
         let words = "add project folder directory browse clone remote repository repo git url environment";
         add(icons::FOLDER_PLUS, "Add project", "", words, Run::AddProject);
         let words = "usage use tokens cost spend limits stats analytics";
@@ -627,6 +632,7 @@ impl App {
             Run::Idea => self.open_idea_box(),
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
+            Run::NewProject => self.open_new_project(),
             Run::Thread(id) => self.go_to_thread(&id),
             Run::Hit(hit) => {
                 let query = self.palette.messages.query.clone();
@@ -793,7 +799,7 @@ pub fn foot(ui: &Ui, rect: Rect, back: &str, enter: &str, escape: &str) {
     theme::rule(painter, rect.left(), rect.right(), top, theme::BORDER);
     let mut x = key_cap(ui, pos2(rect.left() + 16.0, top + 10.0), "↑", TEXT) + 4.0;
     for (key, words) in [("↓", "Navigate"), ("Enter", enter), (back, "Back"), ("Esc", escape)] {
-        if key.is_empty() {
+        if key.is_empty() || words.is_empty() {
             continue;
         }
         x = key_cap(ui, pos2(x, top + 10.0), key, TEXT) + 4.0;

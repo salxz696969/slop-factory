@@ -22,7 +22,7 @@ seen in both apps side by side before and after, unless it says something else.
 - **M8. Renaming breaks the list. State:** done.
 - **M9. The command palette has less. State:** done: the same actions as in today's app, the lists behind "New thread in..."
   and "Copy other", the threads used last, and Ctrl+Shift+F to search in the files. What only this window had is gone.
-  "Move to project…" and "New project" are missing, because the Rust server cannot do them. "Go to file" does what Ctrl+P does.
+  "Move to project…" is missing, because the Rust server cannot do it. "Go to file" does what Ctrl+P does.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
@@ -46,7 +46,10 @@ seen in both apps side by side before and after, unless it says something else.
   chat again once something is typed there.
 - **M20. The buttons of a narrow message box lie over each other. State:** done. The access becomes its icon first, then
   the name of the model gets short, as in today's app, and at the end the circle goes.
-- **M21. Adding a project only takes a folder. State:** taken by cloud/rust-full-medium-2.
+- **M21. Adding a project only takes a folder. State:** done: "New project" from a name, "Local folder" and "Git URL" with
+  the folder to clone into. The Rust server clones and makes new projects now, too. How far a clone is stands on a card at
+  the upper right, with Cancel, Retry, Remove project and Open project. A repository on GitHub was not tried, because the
+  cloud has no network for it. Missing: the choice to publish a new project, and trying SSH when HTTPS is refused.
 - **M22. Settings has less. State:** taken by cloud/rust-full-medium-2.
 
 Also seen in the list on the left, and done:

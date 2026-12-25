@@ -341,6 +341,7 @@ pub mod icons {
         MINUS '\u{e11c}'
         ROTATE_CCW '\u{e148}'
         HISTORY '\u{e1f5}'
+        CORNER_LEFT_UP '\u{e0a4}'
         CODE_XML '\u{e206}'
         FILE_SEARCH '\u{e0cb}'
         HASH '\u{e0ef}'

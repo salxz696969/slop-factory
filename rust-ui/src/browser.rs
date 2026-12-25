@@ -1171,11 +1171,7 @@ mod tests {
                 |app| app.palette.contents.as_ref().map(|contents| contents.text().to_owned()).unwrap_or_default(),
             ),
             ("idea", |app| app.open_idea_box(), |app| app.idea.text.clone()),
-            (
-                "folder",
-                |app| app.open_add_project(),
-                |app| app.new_project.as_ref().unwrap().path.trim_matches('/').to_owned(),
-            ),
+            ("folder", |app| app.open_add_project(), |app| app.new_project.as_ref().unwrap().text.clone()),
             (
                 "name of a thread",
                 |app| app.rename_open(),

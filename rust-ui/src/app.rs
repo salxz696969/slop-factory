@@ -102,6 +102,8 @@ pub enum Topic {
     PageOffered(String),
     /// What a tab of the browser shows now.
     PageReported(String),
+    /// The copies of repositories that are being made.
+    Clones,
     /// What happens to the tabs of the browser elsewhere.
     PageEvents,
     /// What agents want from the pages of this window.
@@ -205,6 +207,7 @@ impl Topic {
                 | Topic::TerminalList
                 | Topic::Thread(_)
                 | Topic::Terminal(..)
+                | Topic::Clones
                 | Topic::PageEvents
                 | Topic::PageQuestions
         )
@@ -251,6 +254,8 @@ pub struct Config {
     pub settings: Value,
     /// The home folder of the computer the server runs on.
     pub home: String,
+    /// Where new projects go that have only a name. Empty when the server makes none.
+    pub new_projects: String,
     /// The name of the computer the server runs on.
     pub machine: String,
     /// The id of the server, which links to its threads carry.
@@ -406,6 +411,10 @@ pub struct App {
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
+    /// The copies of repositories that are being made, as the server tells them.
+    pub clones: Vec<Value>,
+    /// The ones whose card the person closed: the project and when it began.
+    pub clones_seen: HashSet<(String, String)>,
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
@@ -521,6 +530,8 @@ impl App {
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
+            clones: Vec::new(),
+            clones_seen: HashSet::new(),
             log: Log::default(),
             area: Area::default(),
             renaming: None,
@@ -723,6 +734,9 @@ impl App {
         self.bring_unsent();
         self.attachments.lost.clear();
         self.follow_page_questions();
+        if !self.is_side {
+            self.follow_clones();
+        }
         self.fetch_restoring();
     }
 
@@ -781,6 +795,7 @@ impl App {
                 self.hear_terminal(&owner, &terminal, &values);
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
+            Some(Topic::Clones) => values.iter().for_each(|value| self.hear_clones(value)),
             Some(Topic::PageEvents) => values.iter().for_each(|value| self.hear_page_event(value)),
             Some(Topic::PageQuestions) => values.iter().for_each(|value| self.hear_page_question(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
@@ -806,6 +821,7 @@ impl App {
                 self.config.environment = environment.to_owned();
                 self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
+                self.config.new_projects = config["newProjectsRoot"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
                 }
@@ -863,16 +879,7 @@ impl App {
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
-            (Some(Topic::NewProject { id, page }), outcome) => match outcome {
-                // The person went on somewhere else, so it only gets its tab.
-                Ok(_) if self.draft_key() != page => {
-                    if !self.stored.tabs.contains(&id) {
-                        self.stored.tabs.push(id);
-                    }
-                }
-                Ok(_) => self.show_project(Some(id)),
-                Err(problem) => self.say(format!("The project was not added. {problem}")),
-            },
+            (Some(Topic::NewProject { id, page }), outcome) => self.hear_new_project(id, &page, outcome),
             (Some(Topic::Sent { draft, unsent, launch, stays }), outcome) => {
                 self.message_sent(&draft, unsent, launch, stays, outcome);
             }
@@ -1482,6 +1489,7 @@ impl App {
         if self.terminals.shown {
             self.terminal_strip(ui, strip);
         }
+        self.clone_cards(ui, content);
         self.show_notice(ui, content);
         self.find_bar(ui, content);
         self.sheet_window(ui);

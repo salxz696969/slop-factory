@@ -42,7 +42,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | ----------------------------------- | ---------------- | --------------------------------------------------------------------------- | ------- | ----------- |
 | `projects.mutate`                   | web, phone       | The action fails with a message when adding, changing or removing a project | app     | missing     |
 | `projects.ensureScratch`            | web, phone       | "My laptop" does not open                                                   | app     | missing     |
-| `projects.createNew`                | phone            | Nothing: no screen asks for it                                              | app     | missing     |
+| `projects.createNew`                | phone            | Nothing: no screen asks for it                                              | app     | done        |
 | `projects.createFromThread`         | web              | The action fails with a message in the thread menu                          | extra   | missing     |
 | `threads.moveWorkspace`             | web, phone       | The action fails with a message when moving a thread to another folder      | extra   | missing     |
 | `projects.listEntries`              | web, phone       | The file viewer is empty                                                    | tools   | done before |
@@ -239,23 +239,23 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 
 ## Projects from GitHub
 
-| Method                            | Needed by        | Without it the web app shows                                   | Session | State          |
-| --------------------------------- | ---------------- | -------------------------------------------------------------- | ------- | -------------- |
-| `subscribeProjectClones`          | web, phone       | No progress of a clone                                         | extra   | answers "none" |
-| `projectClone.start`              | web, phone       | The action fails with a message when a repository is cloned    | extra   | missing        |
-| `projectClone.cancel`             | web, phone       | The action fails with a message                                | extra   | missing        |
-| `projectClone.retry`              | web, phone       | The action fails with a message                                | extra   | missing        |
-| `sourceControl.publishRepository` | web, phone       | The action fails with a message on "Publish"                   | extra   | missing        |
-| `sourceControl.appAccess`         | web, phone       | No hint when GitHub lacks access                               | extra   | missing        |
-| `sourceControl.starred`           | web              | The question for a GitHub star never shows                     | nobody  | missing        |
-| `sourceControl.star`              | web              | The question for a GitHub star never shows                     | nobody  | missing        |
-| `sourceControl.lookupRepository`  | web, phone       | A typed repository is not checked before cloning               | extra   | missing        |
-| `server.discoverSourceControl`    | web, phone       | Cloning from GitHub is not offered                             | extra   | missing        |
-| `sourceControl.publishHost`       | nothing any more | Nothing: no screen asks for it                                 | extra   | missing        |
-| `sourceControl.signInStart`       | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing        |
-| `sourceControl.signInWait`        | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing        |
-| `sourceControl.signInCancel`      | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing        |
-| `sourceControl.cloneRepository`   | nothing any more | Nothing: no screen asks for it; replaced by projectClone.start | nobody  | missing        |
+| Method                            | Needed by        | Without it the web app shows                                   | Session | State   |
+| --------------------------------- | ---------------- | -------------------------------------------------------------- | ------- | ------- |
+| `subscribeProjectClones`          | web, phone       | No progress of a clone                                         | extra   | done    |
+| `projectClone.start`              | web, phone       | The action fails with a message when a repository is cloned    | extra   | done    |
+| `projectClone.cancel`             | web, phone       | The action fails with a message                                | extra   | done    |
+| `projectClone.retry`              | web, phone       | The action fails with a message                                | extra   | done    |
+| `sourceControl.publishRepository` | web, phone       | The action fails with a message on "Publish"                   | extra   | missing |
+| `sourceControl.appAccess`         | web, phone       | No hint when GitHub lacks access                               | extra   | missing |
+| `sourceControl.starred`           | web              | The question for a GitHub star never shows                     | nobody  | missing |
+| `sourceControl.star`              | web              | The question for a GitHub star never shows                     | nobody  | missing |
+| `sourceControl.lookupRepository`  | web, phone       | A typed repository is not checked before cloning               | extra   | missing |
+| `server.discoverSourceControl`    | web, phone       | Cloning from GitHub is not offered                             | extra   | missing |
+| `sourceControl.publishHost`       | nothing any more | Nothing: no screen asks for it                                 | extra   | missing |
+| `sourceControl.signInStart`       | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing |
+| `sourceControl.signInWait`        | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing |
+| `sourceControl.signInCancel`      | phone            | GitHub sign-in is on a hidden page                             | nobody  | missing |
+| `sourceControl.cloneRepository`   | nothing any more | Nothing: no screen asks for it; replaced by projectClone.start | nobody  | missing |
 
 ## Not planned
 
