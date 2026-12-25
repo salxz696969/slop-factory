@@ -135,7 +135,7 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("chooses an unused identity for another account without replacing configured instances", async () => {
+  it("gives an added Codex account an unused identity and its own sign-in folder without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
       providerInstances: { codex_2: { driver: "codex", enabled: false } },
@@ -151,7 +151,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "codex",
         enabled: true,
         displayName: "Codex",
-        config: { setupMode: "existing" },
+        config: { setupMode: "existing", shadowHomePath: "~/.codex-codex_3" },
       },
     });
   });

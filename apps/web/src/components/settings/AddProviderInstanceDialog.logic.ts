@@ -52,17 +52,32 @@ export function updateProviderIdentityDraft(
   };
 }
 
+const SIGN_IN_FOLDERS = new Map([
+  ["claudeAgent", { key: "homePath", folderKeys: ["homePath"], prefix: "~/.claude-" }],
+  // A shadow home keeps only the sign-in separate, so threads can continue on either account.
+  [
+    "codex",
+    { key: "shadowHomePath", folderKeys: ["homePath", "shadowHomePath"], prefix: "~/.codex-" },
+  ],
+]);
+
 /**
- * Claude keeps one sign-in per config folder. The first account owns ~/.claude, so an added one
- * without its own folder would replace that sign-in.
+ * Claude and Codex keep one sign-in per folder. The first account owns the default folder, so an
+ * added one without its own would replace that sign-in.
  */
-export function withOwnClaudeHome(
+export function withOwnSignInFolder(
+  driver: string,
   config: Readonly<Record<string, unknown>>,
   instanceId: string,
-): Record<string, unknown> {
-  return typeof config.homePath === "string" && config.homePath.trim().length > 0
-    ? { ...config }
-    : { ...config, homePath: `~/.claude-${instanceId}` };
+  lockedKeys?: ReadonlySet<string>,
+): Readonly<Record<string, unknown>> {
+  const folder = SIGN_IN_FOLDERS.get(driver);
+  if (folder === undefined) return config;
+  const chosen = folder.folderKeys.some((key) => {
+    const value = config[key];
+    return lockedKeys?.has(key) || (typeof value === "string" && value.trim().length > 0);
+  });
+  return chosen ? config : { ...config, [folder.key]: `${folder.prefix}${instanceId}` };
 }
 
 export function isConfiguredAcpRegistryAgent(
