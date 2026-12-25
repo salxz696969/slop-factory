@@ -9,6 +9,9 @@ use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
+/// So long threads can come back from Archive with one key.
+const UNDO_TIME: i64 = 5_000;
+
 /// The name of a thread while the person changes it in the list.
 pub struct Renaming {
     pub thread: String,
@@ -37,6 +40,39 @@ fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
 fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
     theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+}
+
+/// The threads that were moved to Archive last, which can come back for some seconds.
+#[derive(Default)]
+pub struct Undo {
+    threads: Vec<String>,
+    since: i64,
+    /// The next Ctrl+Z is for them, also while the message box has the keyboard. Another key ends that.
+    pub has_key: bool,
+}
+
+impl Undo {
+    fn add(&mut self, id: &str, now: i64) {
+        self.threads.push(id.to_owned());
+        (self.since, self.has_key) = (now, true);
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.threads.retain(|known| known != id);
+    }
+
+    fn take(&mut self) -> Vec<String> {
+        self.has_key = false;
+        std::mem::take(&mut self.threads)
+    }
+
+    /// How many threads can come back now.
+    pub fn count(&mut self, now: i64) -> usize {
+        if now - self.since > UNDO_TIME {
+            self.take();
+        }
+        self.threads.len()
+    }
 }
 
 impl App {
@@ -85,14 +121,16 @@ impl App {
     /// The field for a new name in the row of its thread. Gives whether it is there.
     pub fn rename_field(&mut self, ui: &mut Ui, row: Rect, thread: &str) -> bool {
         let Some(renaming) = self.renaming.as_mut().filter(|renaming| renaming.thread == thread) else { return false };
-        let rect = Rect::from_min_size(row.min + vec2(6.0, 7.0), vec2(row.width() - 12.0, 22.0));
+        let rect = Rect::from_min_size(row.min + vec2(9.0, 7.0), vec2(row.width() - 25.0, 22.0));
         theme::fill(ui.painter(), rect, 4.0, theme::SURFACE);
         theme::outline(ui.painter(), rect, 4.0, TEXT);
         let edit = egui::TextEdit::singleline(&mut renaming.text)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).format().font_id);
-        let response = ui.put(rect.shrink2(vec2(4.0, 2.0)), edit);
+        // The row has its place already, so the field must not move that of the groups below.
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 2.0))));
+        let response = inside.add_sized(rect.shrink2(vec2(4.0, 2.0)).size(), edit);
         if !renaming.started {
             renaming.started = true;
             response.request_focus();
@@ -196,19 +234,15 @@ impl App {
             self.set_settled(&thread.id, false);
             return;
         }
-        let next = self.neighbour(1);
-        if !self.set_settled(&thread.id, true) {
-            return;
-        }
-        if let Some(next) = next.filter(|next| *next != thread.id) {
-            self.show_thread(&next);
-        }
+        self.set_settled(&thread.id, true);
     }
 
     /// Moves a thread to Archive or out of it. Gives whether that is under way.
     pub fn set_settled(&mut self, id: &str, settled: bool) -> bool {
         let command = |kind: &str| json!({ "type": kind, "threadId": id });
+        self.undo.forget(id);
         if !settled {
+            self.stopping.retain(|(waiting, _)| waiting != id);
             let mut command = command("thread.unsettle");
             command["reason"] = "user".into();
             self.command("The thread could not be moved", command);
@@ -227,7 +261,17 @@ impl App {
             }
             _ => self.command("The thread could not be moved", command("thread.settle")),
         }
+        self.undo.add(id, self.now);
         true
+    }
+
+    /// Brings the threads back that were moved to Archive a moment ago. Gives whether there were any.
+    pub fn undo_settled(&mut self) -> bool {
+        let threads = self.undo.take();
+        for id in &threads {
+            self.set_settled(id, false);
+        }
+        !threads.is_empty()
     }
 
     /// Moves the threads to Archive that had to stop first.

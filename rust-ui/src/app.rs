@@ -1,6 +1,6 @@
 //! The state of the window, and what connects its parts to the server.
 
-use crate::actions::{Question, Renaming};
+use crate::actions::{Question, Renaming, Undo};
 use crate::attach::Attachments;
 use crate::branches::Branches;
 use crate::client::{self, Client, Event};
@@ -363,6 +363,7 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    pub undo: Undo,
     pub question: Option<Question>,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
@@ -462,6 +463,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            undo: Undo::default(),
             question: None,
             notice: None,
             stored,
@@ -967,7 +969,13 @@ impl App {
     pub fn show_draft(&mut self) {
         self.choosing = false;
         self.put_views_away(None);
+        let model = self.open.is_some().then(|| self.chosen_model());
         self.open = None;
+        // What was typed there keeps what was chosen for it.
+        if let Some(model) = model.filter(|_| !self.has_text() && !self.has_files()) {
+            let model = self.set_model().is_none().then_some(model);
+            self.composer.start_over(&self.draft_key(), model);
+        }
         self.conversation = Conversation::default();
         self.timeline = Timeline::default();
         self.find = None;
@@ -1412,13 +1420,50 @@ mod tests {
         let (mut app, mut wire) = window();
         app.show_draft();
         let model = ModelSelection { instance_id: "i".into(), model: "m".into(), options: None };
-        app.composer.put_choices("new:p", Some(model), None);
+        app.composer.put_choices("new:p", Some(model), None, None);
         app.stored.set_draft("new:p", "start".into());
         app.send(false);
         let (id, _) = wire.asked("orchestration.launchThread");
         app.show_thread("b");
         app.finish(id, Ok(json!({ "threadId": "a" })));
         assert_eq!(app.open.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_new_thread_starts_with_the_model_of_the_open_one_and_the_usual_access() {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        assert_eq!(app.chosen_model().model, "m");
+        app.change_mode("approval-required");
+        app.stored.set_draft("new:p", "start".into());
+        app.send(false);
+        let (id, sent) = wire.asked("orchestration.launchThread");
+        assert_eq!(sent["runtimeMode"], "approval-required");
+        assert_eq!(app.chosen_mode(), "full-access");
+        // What could not be sent has its access again.
+        app.finish(id, failed());
+        assert_eq!(app.chosen_mode(), "approval-required");
+        // Words that were typed keep what was chosen for them, and an empty page starts over.
+        app.show_thread("b");
+        app.show_draft();
+        assert_eq!(app.chosen_mode(), "approval-required");
+        app.stored.set_draft("new:p", String::new());
+        app.show_thread("b");
+        app.show_draft();
+        assert_eq!(app.chosen_mode(), "full-access");
+    }
+
+    #[test]
+    fn a_thread_comes_back_from_the_archive() {
+        let (mut app, mut wire) = window();
+        app.settle_open();
+        assert_eq!(app.open.as_deref(), Some("a"));
+        assert_eq!(wire.command().1["type"], "thread.settle");
+        assert!(app.undo_settled());
+        assert_eq!(wire.command().1["type"], "thread.unsettle");
+        assert!(!app.undo_settled());
+        app.settle_open();
+        assert_eq!(app.undo.count(app.now + 6_000), 0);
     }
 
     #[test]
