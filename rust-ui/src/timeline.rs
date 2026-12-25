@@ -20,6 +20,8 @@ use std::sync::mpsc;
 pub const COLUMN: f32 = 736.0;
 /// The space below the last row.
 const END: f32 = 43.0;
+/// Less while a reply is written, which has no buttons below it yet.
+const LIVE_END: f32 = 32.0;
 
 /// What the names of pictures in messages begin with, apart from those of files.
 const ATTACHED: &str = "attachment:";
@@ -103,6 +105,8 @@ pub struct Timeline {
     older: Option<Older>,
     /// When the server could not give older messages. It is asked again after the person did something.
     pub older_failed: Option<i64>,
+    /// The space below the last row.
+    end: f32,
     /// How far the person scrolled and how high everything was in the last picture.
     offset: f32,
     total: f32,
@@ -371,12 +375,11 @@ fn work(open: &Conversation, entries: &[usize], opened: &HashSet<String>, inset:
     while at < entries.len() {
         let place = entries[at];
         let item = &open.items[place];
-        if is_tool(item) {
-            let mut end = at + 1;
-            while end < entries.len() && is_tool(&open.items[entries[end]]) {
-                end += 1;
-            }
-            let calls = &entries[at..end];
+        let is_work = |place: &&usize| is_tool(&open.items[**place]) || open.items[**place].kind == "reasoning";
+        let calls = &entries[at..at + entries[at..].iter().take_while(is_work).count()];
+        // Thoughts between the calls belong to them, as in the web app. Without a call they stand alone.
+        if calls.iter().any(|place| is_tool(&open.items[*place])) {
+            let end = at + calls.len();
             at = end;
             // The last call of a running reply stands alone, so that it can be followed.
             let running = calls.iter().rposition(|place| open.items[*place].is_running());
@@ -479,7 +482,7 @@ fn describe(item: &Item, root: &str) -> (Icon, String) {
             (icon, status(text))
         }
         "subagent" => (icons::BOT, if title.is_empty() { "Subagent".into() } else { title }),
-        "reasoning" => (icons::CLOCK, first_line(&item.text)),
+        "reasoning" => (icons::CLOCK, item.text.replace("**", "").split_whitespace().collect::<Vec<_>>().join(" ")),
         "todo_list" => {
             let steps = item.more.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
             let done = steps.iter().filter(|step| step["status"] == "completed").count();
@@ -522,7 +525,7 @@ fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
         let item = &open.items[*place];
         let mut one = item.id.clone();
         let action = match item.kind.as_str() {
-            "approval_request" => continue,
+            "approval_request" | "reasoning" => continue,
             "command_execution" => "command",
             "file_change" => {
                 one = item.field("fileName").to_owned();
@@ -600,6 +603,7 @@ fn space(before: Option<&Row>, row: &Row) -> f32 {
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
+        (Row::Person(_), row) if is_work(row) => 16.25,
         (Row::Person(_), _) | (_, Row::Person(_)) => 18.25,
         (Row::Fold { .. } | Row::Live { .. }, row) if is_work(row) => 6.72,
         (Row::Fold { .. } | Row::Live { .. }, _) => 8.25,
@@ -671,6 +675,7 @@ impl App {
             false => self.timeline.opened.remove(ALL_FOLDS),
         };
         let rows = rows(&self.conversation, &self.timeline.opened);
+        self.timeline.end = if matches!(rows.last(), Some(Row::Text(_))) { LIVE_END } else { END };
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
         let whole = area.with_max_y(area.bottom() + below);
@@ -738,7 +743,10 @@ impl App {
                 y += height;
             }
             self.timeline.near = near;
-            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + END + below)), Sense::hover());
+            ui.allocate_rect(
+                Rect::from_min_max(pos2(left, top), pos2(left + width, y + self.timeline.end + below)),
+                Sense::hover(),
+            );
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         if self.conversation.loaded {
@@ -746,7 +754,7 @@ impl App {
             self.keep_place(&rows, &sizes, area.height());
         }
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
-        if total + END - self.timeline.seen.1 > 40.0 {
+        if total + self.timeline.end - self.timeline.seen.1 > 40.0 {
             self.scroll_to_end(&mut inside, area);
         }
         // It may be further up, in a part that is still to be loaded.
@@ -825,7 +833,7 @@ impl App {
                 (None, None, Some(_)) if grew => self.timeline.offset + total - known,
                 (None, None, Some(_)) => self.timeline.offset,
             };
-            let offset = offset.min(total + END - high).max(0.0);
+            let offset = offset.min(total + self.timeline.end - high).max(0.0);
             let mut changed = false;
             let mut y = 0.0;
             for (place, row) in rows.iter().enumerate() {
@@ -896,7 +904,7 @@ impl App {
     fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], high: f32) {
         let offset = self.timeline.offset;
         let holds = std::mem::take(&mut self.timeline.holds);
-        let at_end = !holds && offset >= self.timeline.total + END - high - 1.0;
+        let at_end = !holds && offset >= self.timeline.total + self.timeline.end - high - 1.0;
         if at_end {
             self.timeline.place = None;
             return;
@@ -1623,8 +1631,12 @@ mod tests {
         assert_eq!(closed[2..], [Row::Text(5), Row::Foot { item: 5, stopped: false }]);
         opened.insert("r".into());
         let all = rows(&open, &opened);
-        assert_eq!(all[2], Row::Entry { item: 2, inset: false });
-        assert!(matches!(&all[3], Row::Group { items, .. } if items == &[3, 4]));
+        // The thought before the calls is a part of them, and shows with them.
+        assert!(matches!(&all[2], Row::Group { items, open: false, .. } if items == &[2, 3, 4]));
+        assert_eq!(all[3], Row::Text(5));
+        opened.insert("group:i2".into());
+        let all = rows(&open, &opened);
+        assert_eq!(all[3..6], [2, 3, 4].map(|item| Row::Entry { item, inset: true }));
     }
 
     #[test]
@@ -1684,7 +1696,7 @@ mod tests {
     fn running_work_stays_open() {
         let all = rows(&tools("running"), &HashSet::new());
         assert!(matches!(all[1], Row::Live { .. }));
-        assert_eq!((all.len(), all.last()), (6, Some(&Row::Thinking)));
+        assert_eq!((all.len(), all.last()), (5, Some(&Row::Thinking)));
         let kinds = [("user_message", json!({ "text": "go" })), ("command_execution", json!({ "status": "running" }))];
         assert!(!rows(&conversation("running", &kinds), &HashSet::new()).contains(&Row::Thinking));
     }
@@ -1692,7 +1704,7 @@ mod tests {
     #[test]
     fn work_is_told_in_the_words_of_the_web_app() {
         let open = tools("completed");
-        assert_eq!(summary(&open, &[3, 4]).1, "Ran 1 command and changed 1 file");
+        assert_eq!(summary(&open, &[2, 3, 4]).1, "Ran 1 command and changed 1 file");
         assert_eq!(describe(&open.items[4], "/w/app").1, "Created app/a.txt");
         assert_eq!(describe(&open.items[3], "").1, "Run a command");
         assert_eq!(short_path("C:\\w\\app\\src\\x.rs", "C:\\w\\app\\"), "app/src/x.rs");

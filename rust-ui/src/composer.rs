@@ -890,6 +890,9 @@ impl App {
         let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
         let lines = words.rows.len() as f32 * 22.75;
         let height = if is_small { SMALL_QUESTION } else { 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0 };
+        // It opens and closes out of the box, which lies over its lower part.
+        let id = ui.scope_id().with(("question panel", &request.id));
+        let height = crate::motion::toward(ui.ctx(), id, height, crate::motion::FOLD);
         let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
         theme::fill(&painter, panel, 16.0, rgb(0x232323));
         theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));

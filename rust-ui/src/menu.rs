@@ -234,8 +234,7 @@ impl App {
                 if crate::side::COMMANDS.iter().any(|(own, _)| *own == name) {
                     continue;
                 }
-                let hint = text(&command["input"]["hint"]);
-                let about = [text(&command["description"]), hint].join("  ");
+                let about = text(&command["description"]);
                 all.push(Choice { text: format!("/{name} "), name: format!("/{name}"), about, folder: false });
             }
         }
@@ -355,7 +354,9 @@ impl App {
         self.run_bar(ui, frame);
         let word = self.menu.word.clone()?;
         let shown = self.menu.choices.len().min(MOST_ROWS);
-        let height = if shown == 0 { 40.0 } else { shown as f32 * ROW + 16.0 };
+        let more = self.menu.choices.len() > MOST_ROWS;
+        // The next row looks out below when there are more.
+        let height = if shown == 0 { 40.0 } else { (shown as f32 * ROW + 16.0) + if more { 20.0 } else { 0.0 } };
         // It grows out of the box, so it has no lower edge of its own.
         let panel = Rect::from_min_max(frame.min + vec2(INSET, -height), pos2(frame.right() - INSET, frame.top()));
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("menu"));
@@ -377,7 +378,7 @@ impl App {
         }
         let first = (self.menu.place + 1).saturating_sub(MOST_ROWS);
         let mut chosen = None;
-        for (line, place) in (first..first + shown).enumerate() {
+        for (line, place) in (first..first + shown + usize::from(more)).enumerate() {
             let Some(choice) = self.menu.choices.get(place) else { break };
             let row = Rect::from_min_size(
                 pos2(panel.left() + 8.0, panel.top() + 8.0 + line as f32 * ROW),
@@ -395,11 +396,16 @@ impl App {
                 Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, MUTED),
                 Kind::Path => crate::file_icons::draw(&painter, at, 16.0, &choice.name),
                 Kind::Skill => icons::PUZZLE.at(&painter, at, 16.0, MUTED),
-                Kind::Command => icons::SQUARE_TERMINAL.at(&painter, at, 16.0, MUTED),
+                // The slash says enough.
+                Kind::Command => {}
             }
-            let name =
-                xs(TEXT).weight(500.0).within(&painter, row.min + vec2(32.0, 6.0), &choice.name, row.width() * 0.45);
-            xs(MUTED).within(&painter, row.min + vec2(40.0 + name, 6.0), &choice.about, row.width() - 48.0 - name);
+            let left = if word.kind == Kind::Command { 8.0 } else { 32.0 };
+            let faint = if line == shown { 0.5 } else { 1.0 };
+            let look = xs(tint(TEXT, faint)).weight(500.0);
+            let name = look.within(&painter, row.min + vec2(left, 6.0), &choice.name, row.width() * 0.45);
+            let after = left + 8.0 + name;
+            let about = xs(tint(MUTED, faint));
+            about.within(&painter, row.min + vec2(after, 6.0), &choice.about, row.width() - 8.0 - after);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(place);
             }
