@@ -49,6 +49,8 @@ impl View {
 pub struct Entry {
     pub path: String,
     pub folder: bool,
+    /// Git leaves it out, so opening all folders does too.
+    pub ignored: bool,
 }
 
 enum Content {
@@ -86,6 +88,8 @@ pub struct Viewers {
     away: bool,
     pub folders: BTreeMap<String, Option<Vec<Entry>>>,
     pub open_folders: BTreeSet<String>,
+    /// Folders open as soon as they are known.
+    pub expand_all: bool,
     pub search: String,
     pub searched: String,
     pub found: Vec<Entry>,
@@ -299,7 +303,10 @@ impl App {
             self.viewers.tabs.len() - 1
         });
         match view {
-            View::Files => self.list_folder(""),
+            View::Files => {
+                self.list_folder("");
+                self.viewers.find_file = true;
+            }
             View::Changes => self.load_changes(),
             View::File(path) => {
                 if path.len() <= 400 {
@@ -429,6 +436,7 @@ impl App {
                 .map(|entry| Entry {
                     path: entry["path"].as_str().unwrap_or_default().to_owned(),
                     folder: entry["kind"] == "directory",
+                    ignored: entry["ignored"] == true,
                 })
                 .collect();
             entries.sort_by_key(|entry| (!entry.folder, entry.path.to_lowercase()));
@@ -436,7 +444,10 @@ impl App {
         };
         match outcome {
             Ok(answer) => {
-                self.viewers.folders.insert(path, Some(entries(&answer)));
+                self.viewers.folders.insert(path.clone(), Some(entries(&answer)));
+                if self.viewers.expand_all {
+                    self.open_folders_in(&path);
+                }
             }
             Err(problem) => {
                 self.viewers.folders.insert(path, Some(Vec::new()));
@@ -452,7 +463,7 @@ impl App {
         let answer = outcome.unwrap_or_default();
         let found = answer["entries"].as_array().into_iter().flatten().filter(|entry| entry["kind"] != "directory");
         let path = |entry: &Value| entry["path"].as_str().unwrap_or_default().to_owned();
-        self.viewers.found = found.map(|entry| Entry { path: path(entry), folder: false }).collect();
+        self.viewers.found = found.map(|entry| Entry { path: path(entry), folder: false, ignored: false }).collect();
     }
 
     pub fn hear_file(&mut self, path: String, outcome: Result<Value, String>) {

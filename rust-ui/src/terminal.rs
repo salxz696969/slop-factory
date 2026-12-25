@@ -160,6 +160,16 @@ impl Terminal {
         }
     }
 
+    /// How many lines can be scrolled back to. The reader only tells by going there.
+    fn lines_above(&mut self) -> usize {
+        let screen = self.parser.screen_mut();
+        let now = screen.scrollback();
+        screen.set_scrollback(usize::MAX);
+        let all = screen.scrollback();
+        screen.set_scrollback(now);
+        all
+    }
+
     fn selected_text(&self) -> Option<String> {
         let (from, to) = self.selection.map(|(a, b)| (a.min(b), a.max(b)))?;
         let text = self.parser.screen().contents_between(from.0, from.1, to.0, to.1 + 1);
@@ -685,6 +695,7 @@ impl App {
         if focused {
             write.push_str(&typed(ui, id, terminal));
         }
+        scroll_bar(ui, area, id, terminal);
         paint(ui, inner, cell, terminal, focused);
         let cursor = terminal.parser.screen().cursor_position();
         if focused {
@@ -709,6 +720,29 @@ impl App {
             self.write_terminal(owner, &id, &write);
         }
     }
+}
+
+/// The bar at the right edge, which is there while something is above or below the screen.
+fn scroll_bar(ui: &Ui, area: Rect, id: egui::Id, terminal: &mut Terminal) {
+    let above = terminal.lines_above();
+    if above == 0 {
+        return;
+    }
+    let lane = area.with_min_x(area.right() - 8.0).shrink2(vec2(0.0, 2.0));
+    let shown = f32::from(terminal.size.1);
+    let high = (lane.height() * shown / (shown + above as f32)).max(24.0).min(lane.height());
+    let way = lane.height() - high;
+    let response = ui.interact(lane, id.with("scroll bar"), Sense::click_and_drag());
+    if let Some(pointer) = response.interact_pointer_pos().filter(|_| way > 0.0) {
+        let share = ((pointer.y - lane.top() - high / 2.0) / way).clamp(0.0, 1.0);
+        terminal.parser.screen_mut().set_scrollback(((1.0 - share) * above as f32).round() as usize);
+        terminal.selection = None;
+    }
+    let back = terminal.parser.screen().scrollback() as f32 / above as f32;
+    let top = lane.top() + way * (1.0 - back);
+    let bar = Rect::from_min_size(pos2(lane.left() + 1.0, top), vec2(6.0, high));
+    let lit = response.hovered() || response.dragged();
+    theme::fill(ui.painter(), bar, 3.0, tint(Color32::WHITE, if lit { 0.45 } else { 0.36 }));
 }
 
 /// What the person typed since the last picture, in the form the shell reads.
@@ -941,5 +975,11 @@ mod tests {
         assert_eq!(terminal.parser.screen().contents().trim(), "old\nred");
         terminal.selection = Some(((1, 0), (1, 2)));
         assert_eq!(terminal.selected_text().as_deref(), Some("red"));
+        assert_eq!(terminal.lines_above(), 0);
+        terminal.apply(&json!({ "type": "output", "data": "\r\n".repeat(60) }));
+        terminal.parser.screen_mut().set_scrollback(5);
+        let above = terminal.lines_above();
+        assert!(above > 20, "{above}");
+        assert_eq!(terminal.parser.screen().scrollback(), 5, "looking does not scroll");
     }
 }

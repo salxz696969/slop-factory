@@ -14,6 +14,8 @@ const ROW: f32 = 24.0;
 const USUAL: f32 = 256.0;
 const LEAST: f32 = 160.0;
 const MOST: f32 = 560.0;
+/// A link to a folder above itself would open without an end.
+const DEEPEST: usize = 24;
 /// A file keeps at least this much room beside the tree.
 const FILE: f32 = 256.0;
 
@@ -54,6 +56,26 @@ impl App {
                 self.list_folder(&path[..end]);
             }
         }
+    }
+
+    /// Opens what is in a folder, except what Git leaves out, which can be a hundred thousand files.
+    pub fn open_folders_in(&mut self, folder: &str) {
+        let Some(Some(entries)) = self.viewers.folders.get(folder) else { return };
+        let inside = entries.iter().filter(|entry| entry.folder && !entry.ignored);
+        let inside: Vec<String> = inside.map(|entry| entry.path.clone()).collect();
+        for path in inside.into_iter().filter(|path| path.matches('/').count() < DEEPEST) {
+            self.viewers.open_folders.insert(path.clone());
+            match self.viewers.folders.get(&path) {
+                Some(Some(_)) => self.open_folders_in(&path),
+                Some(None) => {}
+                None => self.list_folder(&path),
+            }
+        }
+    }
+
+    fn all_folders_open(&self) -> bool {
+        let known = self.viewers.folders.values().flatten().flatten().filter(|entry| entry.folder && !entry.ignored);
+        known.clone().next().is_some() && known.into_iter().all(|it| self.viewers.open_folders.contains(&it.path))
     }
 
     /// Draws the tree at the right of a file unless it is hidden. Gives the room for the file.
@@ -135,7 +157,24 @@ impl App {
         if icon_button(ui, refresh, "Read the files again", icons::REFRESH_CW, 14.0, MUTED).clicked() {
             self.refresh_views();
         }
-        let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(area.right() - 8.0, area.top() + 31.5));
+        let mut end = area.right() - 8.0;
+        if self.viewers.folders.get("").is_some_and(|all| all.iter().flatten().any(|entry| entry.folder)) {
+            let open = self.viewers.expand_all || self.all_folders_open();
+            let (icon, name) = match open {
+                true => (icons::CHEVRONS_DOWN_UP, "Collapse all folders"),
+                false => (icons::CHEVRONS_UP_DOWN, "Expand all folders"),
+            };
+            let place = square(end - 24.0, area.top() + 5.5, 24.0);
+            if icon_button(ui, place, name, icon, 14.0, MUTED).on_hover_text(name).clicked() {
+                self.viewers.expand_all = !open;
+                match open {
+                    true => self.viewers.open_folders.clear(),
+                    false => self.open_folders_in(""),
+                }
+            }
+            end -= 28.0;
+        }
+        let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(end, area.top() + 31.5));
         let edit = egui::TextEdit::singleline(&mut self.viewers.search)
             .id(field_id(ui, "files"))
             .frame(egui::Frame::NONE)
@@ -144,7 +183,12 @@ impl App {
         let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
         if std::mem::take(&mut self.viewers.find_file) {
             edit.request_focus();
-            self.viewers.search.clear();
+            let end = egui::text::CCursor::new(self.viewers.search.chars().count());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit.id) {
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), edit.id);
+            }
         }
         let first = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         let first = self.viewers.found.first().filter(|_| first && self.viewers.search.trim() == self.viewers.searched);

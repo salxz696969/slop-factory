@@ -31,6 +31,8 @@ fn picture_key(file: &Value) -> String {
 
 /// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
+/// But only when opening it shows at least twice as much.
+const FOLDS: f32 = 352.0;
 /// The answered reply at the top of a message, with the space below it.
 const QUOTE: f32 = 42.4;
 
@@ -113,6 +115,8 @@ pub struct Timeline {
     to_end: bool,
     /// The row that stays where it is, or none while the end is on the screen.
     pub place: Option<Place>,
+    /// The first row on the screen, also at the end.
+    top: Option<Place>,
     /// The conversation was drawn, so its place is known.
     placed: bool,
     /// Rows that could not be drawn, each with the version of its text. They are shown as plain text.
@@ -843,7 +847,10 @@ impl App {
             return *known;
         }
         let height = match row {
-            Row::Person(_) => guess(&entry.text, width * 0.8 - 24.0).min(LONG) + 52.0 + self.media(item, width).1,
+            Row::Person(_) => {
+                let text = guess(&entry.text, width * 0.8 - 24.0);
+                (if text >= FOLDS { LONG } else { text }) + 52.0 + self.media(item, width).1
+            }
             Row::Text(_) => guess(&entry.text, width - 8.0),
             _ => 100.0,
         };
@@ -878,16 +885,18 @@ impl App {
     /// Notes the first row on the screen, so that it stays there. At the end the end stays instead.
     fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], high: f32) {
         let offset = self.timeline.offset;
-        if offset >= self.timeline.total + END - high - 1.0 {
+        let at_end = offset >= self.timeline.total + END - high - 1.0;
+        if at_end {
             self.timeline.place = None;
-            return;
         }
         let mut y = 0.0;
         for (row, (gap, height)) in rows.iter().zip(sizes) {
             y += gap;
             if y + height > offset {
                 let (kind, name) = row.name(&self.conversation.items);
-                self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset });
+                let top = Place { row: (kind, name.to_owned()), down: y - offset };
+                self.timeline.place = (!at_end).then(|| top.clone());
+                self.timeline.top = Some(top);
                 return;
             }
             y += height;
@@ -1018,7 +1027,7 @@ impl App {
                 let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
                 let opened = self.timeline.opened.contains(&self.conversation.items[*item].id);
-                let shown = if text > LONG && !opened { LONG } else { text };
+                let shown = if text >= FOLDS && !opened { LONG } else { text };
                 let media = self.media(*item, width).1;
                 if media > 0.0 && self.conversation.items[*item].text.trim().is_empty() {
                     return media + 28.0;
@@ -1299,6 +1308,10 @@ impl App {
         if !self.timeline.opened.remove(key) {
             self.timeline.opened.insert(key.to_owned());
         }
+        // What was clicked stays under the mouse, also at the end of the conversation.
+        if self.timeline.place.is_none() {
+            self.timeline.place = self.timeline.top.clone();
+        }
     }
 
     fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32) {
@@ -1380,7 +1393,7 @@ impl App {
         let painter = ui.painter().clone();
         let Some((.., document)) = self.timeline.documents.get(&id) else { return };
         let opened = self.timeline.opened.contains(&id);
-        let long = document.height > LONG;
+        let long = document.height >= FOLDS;
         let height = if long && !opened { LONG } else { document.height };
         let quote = split_reference(&entry.text).0.map(str::to_owned);
         let words = quote.as_ref().map(|label| (sm(MUTED).lay(&painter, label, most - 20.0).size().x + 20.0).ceil());

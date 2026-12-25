@@ -260,6 +260,7 @@ pub mod icons {
         MESSAGE_SQUARE '\u{e117}'
         MAXIMIZE_2 '\u{e113}'
         CHEVRONS_UP_DOWN '\u{e211}'
+        CHEVRONS_DOWN_UP '\u{e228}'
         FILES '\u{e0cf}'
         LINK '\u{e102}'
         TEXT_SEARCH '\u{e5ad}'

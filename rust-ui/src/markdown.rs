@@ -838,17 +838,17 @@ impl<'a> Builder<'a> {
         // Each column gets its share of the width by the widest text in it.
         let last = columns.len().saturating_sub(1);
         let pads = |column: usize| (if column == 0 { 0.0 } else { 12.0 }, 12.0);
-        let mut wide = vec![0.0f32; columns.len()];
+        let (mut wide, mut least) = (vec![0.0f32; columns.len()], vec![0.0f32; columns.len()]);
         for row in &rows {
             for (column, words) in row.iter().enumerate().take(columns.len()) {
-                let text = self.painter.layout_job(words.job.clone()).size().x;
+                let text = self.painter.layout_job(words.job.clone());
                 let (before, after) = pads(column);
-                wide[column] = wide[column].max(text + before + after);
+                wide[column] = wide[column].max(text.size().x + before + after);
+                least[column] = least[column].max(longest_word(&text) + before + after + 1.0);
             }
         }
         let whole = self.room(left);
-        let total: f32 = wide.iter().sum::<f32>().max(1.0);
-        wide.iter_mut().for_each(|width| *width *= whole / total);
+        let wide = shares(whole, &wide, &least);
         let copied = rows.iter().map(|row| {
             let cells: Vec<_> = row.iter().map(|words| words.job.text.as_str()).collect();
             cells.join("\t")
@@ -880,6 +880,52 @@ impl<'a> Builder<'a> {
         }
         self.parts.push(Part::Copy { at: vec2(self.width - 20.0, self.top + 2.5), text: copied.join("\n") });
         self.top += 26.5;
+    }
+}
+
+fn longest_word(galley: &Galley) -> f32 {
+    let mut longest = 0.0f32;
+    for row in &galley.rows {
+        let mut start = None;
+        for glyph in &row.glyphs {
+            if glyph.chr.is_whitespace() {
+                start = None;
+                continue;
+            }
+            longest = longest.max(glyph.max_x() - *start.get_or_insert(glyph.pos.x));
+        }
+    }
+    longest
+}
+
+/// The width of each column: its share by the widest text in it, but at least its longest word. Where
+/// there is no room for that, the columns with the longest words give way.
+fn shares(whole: f32, wide: &[f32], least: &[f32]) -> Vec<f32> {
+    let mut widths = vec![0.0; wide.len()];
+    let mut open: Vec<usize> = (0..wide.len()).collect();
+    let mut room = whole;
+    if least.iter().sum::<f32>() > whole {
+        open.sort_by(|a, b| least[*a].total_cmp(&least[*b]));
+        for (place, column) in open.iter().enumerate() {
+            widths[*column] = least[*column].min(room / (open.len() - place) as f32);
+            room -= widths[*column];
+        }
+        return widths;
+    }
+    loop {
+        let total: f32 = open.iter().map(|column| wide[*column]).sum::<f32>().max(1.0);
+        let part = room / total;
+        let (narrow, others): (Vec<_>, Vec<_>) =
+            open.iter().partition(|column| wide[**column] * part < least[**column]);
+        if narrow.is_empty() {
+            others.iter().for_each(|column: &usize| widths[*column] = wide[*column] * part);
+            return widths;
+        }
+        for column in narrow {
+            widths[column] = least[column];
+            room -= least[column];
+        }
+        open = others;
     }
 }
 
@@ -982,6 +1028,24 @@ pub mod tests {
             words("**https://a.dev/a_b&c=1.** `www.a.b` [www.x.y](https://b.dev)"),
             ["https://a.dev/a_b&c=1", "https://b.dev"]
         );
+    }
+
+    #[test]
+    fn a_narrow_column_keeps_its_longest_word_whole() {
+        let near = |given: Vec<f32>, wanted: &[f32]| {
+            assert!(given.iter().zip(wanted).all(|(one, other)| (one - other).abs() < 0.01), "{given:?}");
+        };
+        near(shares(100.0, &[10.0, 30.0], &[5.0, 5.0]), &[25.0, 75.0]);
+        near(shares(100.0, &[10.0, 990.0], &[20.0, 30.0]), &[20.0, 80.0]);
+        near(shares(100.0, &[10.0, 10.0, 980.0], &[20.0, 20.0, 500.0]), &[20.0, 20.0, 60.0]);
+        let long = "a long text about it ".repeat(20);
+        let document = laid_out(&format!("| Finding | About |\n| --- | --- |\n| 1 | {long} |"));
+        let words = document.blocks.iter().flat_map(|block| &block.parts).filter_map(|part| match part {
+            Part::Text { galley, .. } => Some(galley),
+            _ => None,
+        });
+        let heading = words.into_iter().find(|galley| galley.text() == "Finding").expect("the heading");
+        assert_eq!(heading.rows.len(), 1);
     }
 
     #[test]
