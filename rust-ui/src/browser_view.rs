@@ -9,7 +9,9 @@ use crate::composer::{button, take_shortcut};
 use crate::covers;
 use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
-use crate::theme::{self, BORDER, CONTROL, ERROR_TEXT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
+#[cfg(not(windows))]
+use crate::theme::rgb;
+use crate::theme::{self, BORDER, CONTROL, ERROR_TEXT, Icon, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
 use crate::webview::Action;
