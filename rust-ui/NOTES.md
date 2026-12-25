@@ -141,6 +141,13 @@ Positions, sizes and colors were read out of the running web app at 1440 x 900 w
 `getBoundingClientRect` and `getComputedStyle`, not guessed from the class names. Do the same for each
 new screen, then put both screenshots side by side.
 
+## Gray, not black with a border
+
+The owner does not want black things with a thin border on the black page. `theme.rs` has the grays: `SHEET` for the large
+pages, `PANEL` for menus, dialogs, notices, cards and code, `CONTROL` for buttons and fields, `ACTIVE` for the chosen part of
+one. Use `theme::float` for what lies over other things and `theme::frame` for popups. A border only says something: keyboard,
+error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+
 ## Trying agents in the cloud: only through `tools/clean-room.sh`
 
 Start every server for a test with `rust-ui/tools/clean-room.sh <work folder> <command>`. A changed

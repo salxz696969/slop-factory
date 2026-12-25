@@ -909,6 +909,7 @@ impl App {
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
+        ui.painter().add(theme::SHADOW.as_shape(place, 12));
         theme::fill(ui.painter(), place, 12.0, theme::control(response.hovered()));
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
