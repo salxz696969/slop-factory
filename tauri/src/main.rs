@@ -18,7 +18,7 @@ mod wire;
 
 use options::{Options, Overlay};
 use server::Server;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,6 +37,8 @@ struct Shell {
     server: Mutex<Server>,
     /// The next number for the name of a window.
     windows: AtomicUsize,
+    /// The thread window that an app window may open next.
+    next_thread: Mutex<HashMap<String, String>>,
 }
 
 impl Shell {
@@ -111,9 +113,12 @@ async fn clear_profile(
 /// The app starts to listen. Pages that a reload of the app left behind go away.
 #[tauri::command]
 fn pages_ready(window: WebviewWindow) -> Result<Overlay, String> {
-    let label = window.label().to_owned();
+    let (app, label) = (window.app_handle().clone(), window.label().to_owned());
     window
-        .run_on_main_thread(move || pages::close_all(&label))
+        .run_on_main_thread(move || {
+            pages::close_all(&label);
+            close_threads(&app, &label);
+        })
         .map_err(|error| error.to_string())?;
     Ok(window.state::<Shell>().options.overlay)
 }
@@ -124,6 +129,92 @@ fn page_keys(window: WebviewWindow, keys: HashSet<String>) -> Result<(), String>
     window
         .run_on_main_thread(move || pages::set_keys(keys))
         .map_err(|error| error.to_string())
+}
+
+/// A thread in a window of its own is an empty page that the app draws into, so it belongs to the
+/// window of the app that opened it.
+fn thread_label(owner: &str, name: &str) -> String {
+    format!("thread/{owner}/{name}")
+}
+
+fn close_threads(app: &AppHandle, owner: &str) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(&thread_label(owner, "")) {
+            let _ = window.destroy();
+        }
+    }
+}
+
+/// Allows, shows or closes the window of a thread. Without a name it is about the asking window.
+#[tauri::command]
+fn thread_window(
+    window: WebviewWindow,
+    name: Option<String>,
+    action: wire::WindowAction,
+) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let label = name.map(|name| thread_label(window.label(), &name));
+    let meant = match &label {
+        Some(label) => app.get_webview_window(label),
+        None => Some(window.clone()),
+    };
+    match (action, meant, label) {
+        (wire::WindowAction::Allow, None, Some(label)) => {
+            let shell = window.state::<Shell>();
+            let mut next = shell
+                .next_thread
+                .lock()
+                .map_err(|error| error.to_string())?;
+            next.insert(window.label().to_owned(), label);
+            Ok(())
+        }
+        (wire::WindowAction::Reveal, Some(meant), _) => meant
+            .unminimize()
+            .and_then(|()| meant.set_focus())
+            .map_err(|error| error.to_string()),
+        (wire::WindowAction::Close, Some(meant), Some(_)) => {
+            meant.destroy().map_err(|error| error.to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The empty window for a thread. It has no address of its own and none of the commands.
+fn open_thread(
+    app: &AppHandle,
+    label: &str,
+    features: NewWindowFeatures,
+) -> tauri::Result<WebviewWindow> {
+    let empty: Url = "about:blank"
+        .parse()
+        .map_err(|_| tauri::Error::WebviewNotFound)?;
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(empty))
+        .window_features(features)
+        .title("Slop Factory")
+        .inner_size(1080.0, 800.0)
+        .min_inner_size(480.0, 360.0)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(BACKGROUND)
+        .devtools(false)
+        .disable_drag_drop_handler()
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_new_window(|url, _| {
+            system::open(&url);
+            NewWindowResponse::Deny
+        })
+        .on_navigation(|url| {
+            let stays = url.as_str() == "about:blank";
+            if !stays {
+                system::open(url);
+            }
+            stays
+        })
+        .build()?;
+    #[cfg(windows)]
+    window.with_webview(|webview| pages::keep_programs_shut(&webview.controller()))?;
+    Ok(window)
 }
 
 /// Only the app itself, on its own port, in its own windows. The panel's web pages are made without
@@ -138,16 +229,26 @@ fn capability(origin: &str) -> CapabilityBuilder {
         .permission("allow-page-picture")
         .permission("allow-clear-profile")
         .permission("allow-pages-ready")
+        .permission("allow-thread-window")
 }
 
 /// Another window like this one, or the system's browser for everything that is not the app.
 fn new_window(
     app: &AppHandle,
+    owner: &str,
     url: &Url,
-    features: &NewWindowFeatures,
+    features: NewWindowFeatures,
 ) -> NewWindowResponse<tauri::Wry> {
     let shell = app.state::<Shell>();
-    if shell.is_own(url) && url.path() == "/" {
+    if url.as_str() == "about:blank" {
+        let next = shell.next_thread.lock().map(|mut next| next.remove(owner));
+        if let Ok(Some(label)) = next {
+            match open_thread(app, &label, features) {
+                Ok(window) => return NewWindowResponse::Create { window },
+                Err(error) => eprintln!("The window of a thread could not be opened: {error}"),
+            }
+        }
+    } else if shell.is_own(url) && url.path() == "/" {
         let (app, url, size) = (app.clone(), url.clone(), features.size());
         // Making a window waits for the one that asks, so it cannot happen in here.
         std::thread::spawn(move || {
@@ -175,7 +276,7 @@ fn open_window(
         None => WebviewUrl::App(PathBuf::from("index.html")),
     };
     let (width, height) = size.unwrap_or((1440.0, 900.0));
-    let (asked, going) = (app.clone(), app.clone());
+    let (asked, going, owner) = (app.clone(), app.clone(), label.clone());
     let window = WebviewWindowBuilder::new(app, label, page)
         .title("Slop Factory")
         .inner_size(width, height)
@@ -190,7 +291,7 @@ fn open_window(
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
         })
-        .on_new_window(move |url, features| new_window(&asked, &url, &features))
+        .on_new_window(move |url, features| new_window(&asked, &owner, &url, features))
         .on_navigation(move |url| {
             let start =
                 matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost");
@@ -260,6 +361,7 @@ fn run() -> Result<(), String> {
         options,
         server: Mutex::new(server),
         windows: AtomicUsize::new(1),
+        next_thread: Mutex::default(),
     };
     let origin = shell.origin();
     let app = tauri::Builder::default()
@@ -269,7 +371,8 @@ fn run() -> Result<(), String> {
             page_keys,
             page_picture,
             clear_profile,
-            pages_ready
+            pages_ready,
+            thread_window
         ])
         .setup(move |app| {
             app.add_capability(capability(&origin))?;
@@ -295,7 +398,14 @@ fn run() -> Result<(), String> {
             WindowEvent::Moved(_) => pages::moved(&label),
             // Windows gives a minimized window no size at all.
             WindowEvent::Resized(size) => pages::minimized(&label, size.width == 0),
-            WindowEvent::Destroyed => pages::close_all(&label),
+            WindowEvent::Destroyed => {
+                pages::close_all(&label);
+                close_threads(app, &label);
+                let thread = label.strip_prefix("thread/");
+                if let Some((owner, name)) = thread.and_then(|thread| thread.split_once('/')) {
+                    wire::tell(app, owner, &wire::Told::WindowClosed { name });
+                }
+            }
             _ => {}
         },
         RunEvent::Exit => {
@@ -361,6 +471,7 @@ mod tests {
             "page_picture",
             "clear_profile",
             "pages_ready",
+            "thread_window",
         ] {
             assert!(answers(&own, command, "http://127.0.0.1:14173/a?b"));
             assert!(!answers(&other, command, "http://127.0.0.1:14173/"));

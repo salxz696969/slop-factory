@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { trackPenPresses } from "./lib/pressPointer";
+import { askTauriWindow, inTauri, onTauriWindowClosed } from "./tauriWindow";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -46,7 +47,7 @@ export interface ThreadPopoutCitation {
   readonly activation: string;
 }
 
-export const threadPopoutsSupported = isElectron;
+export const threadPopoutsSupported = isElectron || inTauri;
 
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
@@ -124,8 +125,17 @@ export function focusedClipboard(): Clipboard {
  */
 export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   const popout = findThreadPopout(threadRef);
-  if (popout) void window.desktopBridge?.revealThreadPopout(popout.name);
+  if (popout) {
+    void window.desktopBridge?.revealThreadPopout(popout.name);
+    void askTauriWindow("reveal", popout.name);
+  }
   return popout !== undefined;
+}
+
+/** Brings the main window to the front. */
+export function revealMainWindow(): void {
+  void window.desktopBridge?.revealWindow();
+  void askTauriWindow("reveal");
 }
 
 interface WindowControlsOverlay extends EventTarget {
@@ -285,9 +295,12 @@ export async function openThreadPopout(
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
+    await askTauriWindow("allow", name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
+    // `close` would only take the page out of the window there.
+    if (inTauri) child.close = () => void askTauriWindow("close", name);
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
@@ -341,6 +354,11 @@ export async function openThreadPopout(
     cancelPendingOpens.delete(cancel);
   }
 }
+
+onTauriWindowClosed((name) => {
+  const popout = useThreadPopoutStore.getState().popouts.find((open) => open.name === name);
+  if (popout) closeThreadPopout(popout.threadRef);
+});
 
 /** Closes every pop-out. Nothing draws into them once the part of the app that does is gone. */
 export function closeAllThreadPopouts(): void {

@@ -29,6 +29,7 @@ import {
 import {
   closeAllThreadPopouts,
   closeThreadPopout,
+  revealMainWindow,
   revealThreadPopout,
   useThreadPopoutStore,
   type ThreadPopout,
@@ -56,7 +57,7 @@ function createPopoutRouter(router: AppRouter): AppRouter {
       .getState()
       .popouts.find((popout) => isThreadRoutePathname(location.pathname, popout.threadRef));
     if (target === undefined) {
-      void window.desktopBridge?.revealWindow();
+      revealMainWindow();
       return router.navigate(options);
     }
     revealThreadPopout(target.threadRef);
@@ -85,7 +86,7 @@ function startPopoutWindow(view: Window): () => void {
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
       if (!runMainWindowCommand(command, event)) return false;
-      void window.desktopBridge?.revealWindow();
+      revealMainWindow();
     };
   }
   // The main window's handler acts on the thread of its route. This window's panel hears the

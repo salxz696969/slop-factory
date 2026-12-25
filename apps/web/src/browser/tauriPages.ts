@@ -8,6 +8,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
 } from "@t3tools/contracts";
 
+import { hearTauriWindowClosed } from "../tauriWindow";
 import type { BrowserSurfaceRect } from "./browserSurfaceStore";
 import { pressAppKey } from "./tauriFocus";
 
@@ -43,6 +44,7 @@ type Told =
       readonly popup: number | null;
     }
   | { readonly type: "closed"; readonly tab: string }
+  | { readonly type: "windowClosed"; readonly name: string }
   | {
       readonly type: "downloaded";
       readonly tab: string;
@@ -197,6 +199,9 @@ function hear(told: Told): void {
       return;
     case "closed":
       for (const listener of closeListeners) listener(told.tab);
+      return;
+    case "windowClosed":
+      hearTauriWindowClosed(told.name);
       return;
     case "downloaded":
       for (const listener of downloadListeners) listener(told);

@@ -258,6 +258,86 @@ const checks = {
     await until("an app without pages", () => shell.pages.size === 0);
     await until("the same page", () => shell.shown()?.[1].url === url);
   },
+  async aThreadGetsAWindowOfItsOwn() {
+    const thread = app.locator("[data-thread-item]").first();
+    const open = async () => {
+      await thread.click({ button: "right" });
+      const [child] = await Promise.all([
+        app.waitForEvent("popup"),
+        app.getByRole("menuitem", { name: /window/i }).click(),
+      ]);
+      const [{ name, action }] = shell.asked
+        .filter(({ command }) => command === "thread_window")
+        .slice(-1);
+      NodeAssert.equal(action, "allow");
+      shell.threads.set(name, child);
+      await until("the chat", () => child.getByText("Hello").first().isVisible());
+      return { name, child };
+    };
+    const first = await open();
+    if (pictures) await first.child.screenshot({ path: NodePath.join(pictures, "thread.png") });
+    await app.getByRole("button", { name: "Show window" }).click();
+    await until("a shown window", () =>
+      shell.asked.some(({ name, action }) => action === "reveal" && name === first.name),
+    );
+    // The app closes it, and the shell does what a page cannot do itself there.
+    await app.getByRole("button", { name: "Bring back here" }).first().click();
+    await until("a closed window", () => first.child.isClosed());
+    // The person closes it.
+    const second = await open();
+    await tell(app, { type: "windowClosed", name: second.name });
+    await until("the thread here again", () => app.getByText("Hello").first().isVisible());
+  },
+  async devicePreviewsKeepTheirWidth() {
+    const setting = { _tag: "freeform", width: 2560, height: 800 };
+    await app.evaluate((viewport) => {
+      const key = "t3code:client-settings:v1";
+      const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({ ...settings, browserDefaultViewport: viewport }));
+    }, setting);
+    await app.reload();
+    await until("an app without pages", () => shell.pages.size === 0);
+    await until("the page", () => shell.shown());
+    const [opener] = shell.shown();
+    await tell(app, { type: "link", tab: opener, url: `${strange}/wide`, popup: null });
+    await until("the wide page", () => shell.shown()?.[1].url.endsWith("/wide"));
+    await until("its place", () => place()?.scale < 1);
+    const { area, page, scale } = place();
+    NodeAssert.equal(Math.round(page.width / scale), setting.width);
+    NodeAssert.deepEqual(area, page);
+    await picture("wide");
+  },
+  async filesOfAPageAreAnnounced() {
+    await tell(app, { type: "downloaded", tab: tab(), file: "report.pdf", saved: true });
+    await tell(app, { type: "downloaded", tab: tab(), file: "big.iso", saved: false });
+    await until(
+      "both",
+      async () =>
+        (await app.getByText("Downloaded report.pdf").count()) &&
+        (await app.getByText("Could not download big.iso").count()),
+    );
+    const [key] = shell.shown();
+    const download = { id: "1", fileName: "x.zip" };
+    const failed = { url: `${strange}/x.zip`, title: "", code: -3, description: "ERR_ABORTED" };
+    const state = { canGoBack: false, canGoForward: false, audioMuted: false, audible: false };
+    await tell(app, {
+      type: "state",
+      tab: key,
+      state: { ...state, zoomFactor: 1, navStatus: { kind: "LoadFailed", ...failed, download } },
+    });
+    await until("the name of the file", () => app.getByText("was downloaded instead").count());
+    NodeAssert.equal(await app.getByRole("link", { name: "Download" }).count(), 0);
+  },
+  async clearsTheProfileThatIsOpen() {
+    await app.getByLabel("Preview menu").click();
+    await app.getByRole("menuitem", { name: "Clear cookies" }).click();
+    await until("the request", () =>
+      shell.asked.some(
+        ({ command, profile, incognito, what }) =>
+          command === "clear_profile" && profile === "default" && !incognito && what === "cookies",
+      ),
+    );
+  },
   async anotherWindowHasItsOwnPages() {
     const other = await shell.context.newPage();
     const start = shell.asked.length;

@@ -142,6 +142,11 @@ export async function openShell({ server, overlay = "holes", scale = 1.25, headl
       await new Promise((resolve) => setTimeout(resolve, 120));
       return PICTURE;
     }
+    if (command === "clear_profile") return;
+    if (command === "thread_window") {
+      if (payload.action === "close") await shell.threads.get(payload.name)?.close();
+      return;
+    }
     const { tab, action } = payload;
     const visit = (url) => {
       const page = pages.get(tab);
@@ -202,6 +207,8 @@ export async function openShell({ server, overlay = "holes", scale = 1.25, headl
     asked,
     pages,
     keys: [],
+    /** The windows of threads by name, which a check puts here. */
+    threads: new Map(),
     tell,
     /** What the app asked of pages, without the places. */
     actions: (kind) =>

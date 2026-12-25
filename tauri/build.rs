@@ -6,6 +6,7 @@ fn main() {
         "page_picture",
         "clear_profile",
         "pages_ready",
+        "thread_window",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
     tauri_build::try_build(attributes).expect("tauri.conf.json or the icon is not right");

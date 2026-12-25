@@ -80,6 +80,16 @@ pub enum Action {
     Close,
 }
 
+/// What the app asks of its windows.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowAction {
+    /// The next empty window that the app opens belongs to this thread.
+    Allow,
+    Reveal,
+    Close,
+}
+
 /// What a profile can forget.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +182,10 @@ pub enum Told<'a> {
         tab: &'a str,
         file: &'a str,
         saved: bool,
+    },
+    /// The window of a thread is gone.
+    WindowClosed {
+        name: &'a str,
     },
     Found {
         tab: &'a str,
