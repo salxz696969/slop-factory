@@ -169,10 +169,11 @@ impl App {
                 self.stored.records.insert(id, record);
             }
         }
-        let draft = self.stored.drafts.entry(thread.to_owned()).or_default();
-        *draft = if draft.trim().is_empty() { words.to_owned() } else { format!("{words}\n\n{draft}") };
+        let draft = self.stored.draft(thread);
+        let both = if draft.trim().is_empty() { words.to_owned() } else { format!("{words}\n\n{draft}") };
+        self.stored.set_draft(thread, both);
         for file in files {
-            self.bring_back(thread, &file);
+            self.bring_back(thread, file);
         }
         self.composer.focus = true;
     }

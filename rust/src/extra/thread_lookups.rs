@@ -163,6 +163,66 @@ fn older_settled(connection: &Connection, asked: &Older) -> Result<String, Failu
     ))
 }
 
+/// How many threads a search finds by their names.
+const NAMED: usize = 15;
+
+/// Rows for a search among the threads that the list leaves out: those whose name, branch or project
+/// has every word, and those with one of the messages that were found.
+pub fn older_found(
+    connection: &Connection,
+    query: &str,
+    before: &str,
+    projects: &Value,
+    with_messages: &[String],
+) -> Result<(i64, Vec<String>), Failure> {
+    let query = crate::message_search::folded(query);
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let projects = projects.is_array().then(|| projects.to_string());
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT t.thread_id, t.title, json_extract(t.payload_json, '$.branch'),
+           (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id)
+         {OLDER_SETTLED} ORDER BY json_extract(t.payload_json, '$.settledAt') DESC, t.thread_id"
+    ))?;
+    let mut rows = statement.query(rusqlite::params![before, None::<String>, projects])?;
+    let mut named = Vec::new();
+    let mut said = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let title = crate::message_search::folded(&row.get::<_, String>(1)?);
+        let around: [Option<String>; 2] = [row.get(2)?, row.get(3)?];
+        let around =
+            crate::message_search::folded(&around.map(Option::unwrap_or_default).join(" "));
+        let has = |word: &&str| title.contains(*word) || around.contains(*word);
+        if !words.is_empty() && words.iter().all(has) {
+            // The app sorts all it has by its own rules, so this only decides who gets in.
+            let place = if title.starts_with(&query) {
+                0
+            } else if title.contains(&query) {
+                1
+            } else {
+                2
+            };
+            named.push((place, id));
+        } else if with_messages.contains(&id) {
+            said.push(id);
+        }
+    }
+    named.sort_by_key(|(place, _)| *place);
+    let mut threads = Vec::new();
+    let mut left_over = said;
+    for (at, (_, id)) in named.into_iter().enumerate() {
+        if at < NAMED {
+            threads.extend(shell::threads(connection, "AND t.thread_id = ?1", &[&id])?);
+        } else if with_messages.contains(&id) {
+            left_over.push(id);
+        }
+    }
+    for id in &left_over {
+        threads.extend(shell::threads(connection, "AND t.thread_id = ?1", &[id])?);
+    }
+    Ok((thread::snapshot_sequence(connection)?, threads))
+}
+
 /// The threads that work in a folder or below it, archived ones included.
 fn in_worktree(connection: &Connection, folder: &str) -> Result<String, Failure> {
     let mut query = connection.prepare_cached(

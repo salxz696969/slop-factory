@@ -26,6 +26,7 @@
 | `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
+| `usage/`            | The page Usage: `read.rs` transcripts, `cache.rs` what is kept of them, `prices.rs`, `sum.rs`                   |
 | `time.rs`           | Times, random bytes and ids                                                                                     |
 | `schema.sql`        | The empty database of migration 179. Made from the TypeScript server; `home.rs` puts back blanks its lines lose |
 
@@ -97,12 +98,16 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
-- `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
-  said before. `find.rs` is Ctrl+F in a thread.
+- `fork.rs` makes forks and side chats and brings a side chat back. `handoff.rs` writes what an agent has
+  to read of a thread it does not know, and the line in the thread that says so; `prompt.rs` decides when.
+  Codex takes it into its own record (`thread/inject_items`), Claude reads it in front of the message.
+  `find.rs` is Ctrl+F in a thread.
 - `rewind.rs` goes back to an earlier point ("Edit from here"): the files first, then the records. Files go
   back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
 - A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
+- `limits.rs` turns what Claude and Codex say about their plan into what the app shows; `providers.rs` asks
+  them, and hears it while they work.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
   `cmd.exe` would change special characters, and it ends a program with all its children.
 
@@ -114,6 +119,10 @@ with full access. Only Codex: `network`, `propose` for a plan, `refuse` for a tu
 for a command that goes on after a stop, and `deaf` for a message it never reads. Put their full paths in `settings.json`, never only
 the name: a login shell in the cloud finds the real `claude` first. `drive.mjs` holds the same
 conversations on either server and writes down the events, so `diff` shows what is not the same.
+
+With `STANDIN_MEMORY` the stand-in of Claude keeps conversations in files as the real one; `recall` says what
+either agent remembers and `forget` loses it. With `STANDIN_PLAN` in the variables of an account, the stand-ins have a plan with limits.
+`trial/compare/usage.mjs`, `accounts.mjs` and `conversations.mjs` compare both servers without a browser.
 
 **Settings that the app may change** are those with a default in `settings-defaults.json`, except the
 list `NOT_HERE` in `preferences.rs`. That file is `DEFAULT_SERVER_SETTINGS` of `packages/contracts`

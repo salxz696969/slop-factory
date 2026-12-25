@@ -53,6 +53,10 @@ process-wrap = { version = "8", default-features = false, features = [
   "kill-on-drop",
 ] }
 shell-words = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+jiff = "1"
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+indexmap = "2"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", default-features = false, features = ["signal"] }

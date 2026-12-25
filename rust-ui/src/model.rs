@@ -444,6 +444,8 @@ pub struct Conversation {
     pub requests: Vec<Request>,
     /// Messages that have no entry yet, such as those that wait in the queue.
     pub messages: HashMap<String, String>,
+    /// What those messages name by their links.
+    pub records: HashMap<String, Vec<Value>>,
     pub usage: Option<(i64, i64)>,
     pub history: Option<String>,
     /// Snapshots of the folder and the conversation after each turn, and of what they are parts of.
@@ -501,6 +503,7 @@ impl Conversation {
         self.scopes = list(projection["checkpointScopes"].take());
         self.usage = None;
         self.messages.clear();
+        self.records.clear();
         if let Value::Array(messages) = projection["messages"].take() {
             messages.iter().for_each(|message| self.hold(message));
         }
@@ -531,6 +534,10 @@ impl Conversation {
             && let (Some(id), Some(text)) = (message["id"].as_str(), message["text"].as_str())
         {
             self.messages.insert(id.to_owned(), text.to_owned());
+            match message["context"]["records"].as_array() {
+                Some(records) => drop(self.records.insert(id.to_owned(), records.clone())),
+                None => drop(self.records.remove(id)),
+            }
         }
     }
 

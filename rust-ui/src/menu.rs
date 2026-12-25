@@ -59,6 +59,17 @@ pub struct Run {
 #[derive(Default)]
 pub struct Runs(HashMap<String, Run>);
 
+impl Runs {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Ends all commands, and gives them as they were typed with the drafts they came from.
+    pub fn take_all(&mut self) -> Vec<(String, String)> {
+        self.0.drain().map(|(key, run)| (key, format!("!{}", run.command))).collect()
+    }
+}
+
 /// `$5` and `$10k` are money, not skills.
 fn is_money(query: &str) -> bool {
     query.trim_start_matches('.').starts_with(|letter: char| letter.is_ascii_digit())

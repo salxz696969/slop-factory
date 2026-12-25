@@ -1344,6 +1344,34 @@ impl Deciding<'_> {
         Ok(Ok(then))
     }
 
+    /// Whether the first message names the thread, and a model then makes a better title. A fork gets
+    /// a new title too, but not a thread that somebody named on purpose.
+    fn takes_title_of(&self, seed: &str) -> Result<bool, Failure> {
+        let title = text(&self.thread, "title").trim();
+        let of_an_agent = title.rsplit_once(" thread ").is_some_and(|(_, number)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        let chosen = self.thread["titleRenamed"] == true
+            || (self.thread["forkedFrom"].is_null()
+                && self.thread["lineage"]["sideChat"] != true
+                && !title.is_empty()
+                && title != "New thread"
+                && !of_an_agent
+                && title != seed.trim());
+        let said = text(self.command, "text").trim().to_lowercase();
+        let files = self.command["attachments"].as_array();
+        let is_command =
+            matches!(said.as_str(), "/compact" | "/logout") && files.is_none_or(Vec::is_empty);
+        if chosen || is_command {
+            return Ok(false);
+        }
+        Ok(self.tx.query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ?1)",
+            [self.name()],
+            |row| row.get(0),
+        )?)
+    }
+
     fn message(&mut self) -> Result<Decision, Failure> {
         let id = self.name();
         let command = self.command;
@@ -1382,6 +1410,25 @@ impl Deciding<'_> {
         let restart = active.is_some() && (mode == "restart_active" || intent == "restart");
         let steers = mode == "steer_active" || matches!(intent, "auto" | "steer");
         let mut then = Vec::new();
+        if !self.is("lastVisitedAt") {
+            // Seen until now, so that the answer counts as unread.
+            let seen = time::millis(&self.now).map(|now| time::iso(now - 1));
+            self.change(
+                "thread.metadata-updated",
+                &json!({ "lastVisitedAt": seen }),
+                false,
+            );
+        }
+        if let Some(seed) = command["titleSeed"].as_str()
+            && self.takes_title_of(seed)?
+        {
+            let wanted = titles::wanted(self.id, &self.now);
+            let fields = json!({ "title": seed, "titleRegeneration": wanted });
+            self.change("thread.metadata-updated", &fields, true);
+            let kind = json!({ "type": "initial", "messageId": command["messageId"] });
+            titles::ask(self.tx, &id, self.id, &kind)?;
+            then.push(Then::Title(self.id.to_owned()));
+        }
         let mut message = json!({
             "id": command["messageId"], "threadId": id, "role": "user",
             "text": command["text"], "attachments": command["attachments"], "streaming": false,
@@ -1512,9 +1559,20 @@ impl Deciding<'_> {
         if let Some(target) = parked {
             events[0].payload["steerWhenReadyRunId"] = target;
         }
+        let told = if waits {
+            Vec::new()
+        } else {
+            super::handoff::announce(self.tx, &mut events[0].payload, &self.now)?
+        };
         let run = events[0].payload.clone();
         let meta = events[0].meta.clone();
+        if let Some(event) = self.events.iter_mut().rfind(|event| {
+            event.kind == "provider-thread.updated" && event.payload["id"] == conversation.as_str()
+        }) {
+            super::handoff::note(&mut event.payload, &run);
+        }
         self.events.append(&mut events);
+        self.events.extend(told);
         merge(
             &mut message,
             &json!({ "runId": run_id, "nodeId": format!("node:run:{name}") }),

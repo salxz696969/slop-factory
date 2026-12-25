@@ -166,7 +166,8 @@ impl App {
         for id in hidden {
             let Some(mut side) = self.sides.remove(&id) else { continue };
             side.listen();
-            if side.waits() {
+            side.take_commands();
+            if side.waits() || !side.runs.is_empty() {
                 self.sides.insert(id, side);
                 continue;
             }
@@ -175,6 +176,7 @@ impl App {
             for (key, files) in side.attachments.take_all() {
                 self.take_files_over(&key, files);
             }
+            self.fetch_restoring();
         }
     }
 

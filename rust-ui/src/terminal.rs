@@ -239,6 +239,12 @@ pub fn name_of(terminals: &Terminals, id: &str) -> String {
 
 const ACTION: Topic = Topic::Action("The terminal did not get what you typed");
 
+impl Terminals {
+    pub fn forget(&mut self) {
+        self.list.clear();
+    }
+}
+
 impl Default for Terminals {
     fn default() -> Self {
         Terminals {
