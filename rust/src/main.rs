@@ -19,6 +19,7 @@ mod paths;
 mod preferences;
 mod registry;
 mod removals;
+mod reservations;
 mod review;
 mod rpc;
 mod search;

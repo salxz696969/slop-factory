@@ -1135,6 +1135,9 @@ impl Deciding<'_> {
             }
             "thread.model-selection.set" => {
                 let selection = self.asked("modelSelection").clone();
+                if self.is_going_back(&selection)? {
+                    return Ok(Err(rewind::WAIT.to_owned()));
+                }
                 self.select(&selection);
             }
             "provider-session.detach" => {
@@ -1252,6 +1255,14 @@ impl Deciding<'_> {
         self.events = deciding.events;
         self.thread = deciding.thread;
         decision
+    }
+
+    /// Whether a choice means another account while the thread still goes back.
+    fn is_going_back(&self, selection: &Value) -> Result<bool, Failure> {
+        let id = text(&self.thread, "id");
+        Ok(selection.is_object()
+            && selection["instanceId"] != self.thread["modelSelection"]["instanceId"]
+            && rewind::is_pending(self.tx, id, None)?)
     }
 
     /// Chooses a model for what comes next. Another account is another agent.
@@ -1449,6 +1460,9 @@ impl Deciding<'_> {
             );
         }
         if !waits {
+            if self.is_going_back(&selection)? {
+                return Ok(Err(rewind::WAIT.to_owned()));
+            }
             self.select(&selection);
             // A person who writes again wants the rest to go on as well.
             for mut run in queued.drain(..) {

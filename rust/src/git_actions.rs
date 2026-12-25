@@ -875,6 +875,7 @@ async fn remove_folder(app: &App, cwd: &str, asked: &str, force: bool) -> Result
         .await?;
         return Ok(());
     };
+    let _reserved = crate::reservations::alone(&target).await;
     let folder = target.clone();
     let used = app.db.read(move |tx| used_by(tx, &folder)).await?;
     if let Some(used) = used {

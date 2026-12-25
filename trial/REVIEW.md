@@ -1091,6 +1091,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High for the race.
 - **Smallest fix:** Reserve overlapping workspaces exclusively during restoration and make provider startup respect that reservation.
 
+**State:** Fixed. Going back with files, and removing a worktree, now need the folder for themselves, with everything above and inside it; the start of an agent, a commit and a change of branch wait for that (`reservations.rs`, as in the original). Who else works there is looked at after the folder is taken. `standins/check.mjs` tries it with a Git filter that takes seven seconds: the version before loses the file of the other thread.
+
 #### 76. High — A refused commit can corrupt the newly checked-out branch's index
 
 - **Rust:** `rust/src/git_actions.rs:488–515,542–576`
@@ -1106,6 +1108,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High.
 - **Smallest fix:** Record the completed restoration and remaining reference cleanup durably in the same transaction as the rollback events.
 
+**State:** Fixed, and it goes a little further than the original. The record of the work says how far it is: files going back, files back, and, together with the events, which snapshots still have to go. A start only does the rest. When the server stops in the middle of putting files back, the next start does that part again and first keeps the files as they are then in `refs/t3/…/after-stop/…`, so nothing written since is lost. `standins/check.mjs` tries the case of the finding: the version before undoes the edit.
+
 #### 78. High — Rewinding across provider changes leaves discarded conversation history accessible
 
 - **Rust:** `rust/src/core/rewind.rs:76–83,317–325,344–365`
@@ -1114,6 +1118,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High.
 - **Smallest fix:** Verify that the target provider turn belongs to the active provider conversation, following the original admission rule.
 
+**State:** Fixed. The original's rule holds when it is asked and again when it is done, with its words. To the very start of a thread is still allowed, as in the original; there, the conversations of all accounts that did a part of what is taken back begin anew, which the original does only for the one in use. `standins/check.mjs` tries both.
+
 #### 79. Medium — Rewinding a parent removes context from an existing fork
 
 - **Rust:** `rust/src/core/prompt.rs:463–489,502–508`, `rust/src/core/rewind.rs:355–366`
@@ -1121,6 +1127,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Failure:** Fork a conversation containing an important instruction, then rewind its parent before that instruction. The fork still displays the inherited message, but its next agent session omits the message from its context.
 - **Confidence:** High.
 - **Smallest fix:** Construct inherited context using the fork's recorded run IDs.
+
+**State:** Fixed, with the runs that the fork wrote down when it was made. `standins/check.mjs` tries it.
 
 ### User-visible behaviour
 
@@ -1131,6 +1139,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Failure:** Request a rewind in one window and change providers in another. Rust accepts both commands without coordinating them. The pending rewind can fail or complete against the previous provider after the selection changes.
 - **Confidence:** High.
 - **Smallest fix:** Consult the pending rollback effect before accepting provider changes or starting queued work.
+
+**State:** Fixed. While a thread goes back, another account is refused with the words of the original, waiting messages stay where they are, and a new message with the same account starts right after. Before, such a message could also make going back fail. `standins/check.mjs` tries these.
 
 #### 81. Medium — Automatic Codex titles can inherit incompatible Daybreak settings
 

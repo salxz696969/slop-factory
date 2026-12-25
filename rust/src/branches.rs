@@ -121,6 +121,9 @@ pub async fn change<T>(
     if root.is_none() && name != "initRepo" {
         return Err(refused("This folder is not a Git repository."));
     }
+    // Files of this folder may be going back right now.
+    let place = root.as_ref().map_or(folder.as_path(), Path::new);
+    let _beside = crate::reservations::beside(place).await;
     if let (Some(root), false) = (&root, only) {
         match busy(&call.app.db, &folder, Path::new(root)).await {
             Ok(names) if names.is_empty() => {}

@@ -164,6 +164,14 @@ class Thread {
     );
   }
 }
+/** Whether a thread still has to go back to an earlier point. */
+const pending = (thread) =>
+  db
+    .prepare(
+      `SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id = ?
+       AND effect_type = 'provider-thread.rollback' AND status IN ('pending', 'running')`,
+    )
+    .get(thread.id) !== undefined;
 const refused = async (promise, words) => {
   const error = await promise.then(
     () => undefined,
@@ -201,6 +209,20 @@ async function project(name) {
   });
   return { folder, git, projectId };
 }
+/** The snapshots of a thread, the one from before its first turn first. */
+const points = (thread, count) =>
+  until("the snapshots", () => {
+    const all = thread.rows("checkpoints").filter((one) => one.status === "ready");
+    return (
+      all.length === count &&
+      all.toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope).map((one) => ({
+        type: "checkpoint.rollback",
+        scopeId: one.scopeId,
+        checkpointId: one.id,
+      }))
+    );
+  });
+const inWorktree = { workspaceStrategy: { type: "worktree", baseRef: "main" } };
 const both = (check) => async () => {
   await Promise.all([check("claudeAgent"), check("codex")]);
 };
@@ -547,6 +569,116 @@ const checks = {
     await until("the start", () => thread.runs().every((run) => run.status === "rolled_back"));
     NodeAssert.equal(NodeFS.readFileSync(file, "utf8"), "mine");
   }),
+  async anotherAccountForgetsToo() {
+    const { projectId } = await project("two-accounts");
+    const thread = new Thread("claudeAgent", "full-access", projectId);
+    await thread.launch("the number is 41", inWorktree);
+    await thread.finished(1);
+    await thread.say("the secret is 99");
+    await thread.finished(2);
+    thread.model = { instanceId: "codex", model: MODELS.codex };
+    await thread.say("hello");
+    await thread.finished(3);
+    const [start, first] = await points(thread, 4);
+    // The turn to go back to belongs to Claude.
+    await refused(thread.command(first), /belongs to provider thread/);
+    await thread.command(start);
+    await until("the start", () => thread.runs().every((run) => run.status === "rolled_back"));
+    thread.model = { instanceId: "claudeAgent", model: MODELS.claudeAgent };
+    const known = thread.rows("provider_threads");
+    NodeAssert.deepEqual(
+      known.map((one) => one.nativeThreadRef),
+      [null, null],
+    );
+    await until("the end of going back", () => !pending(thread));
+    await thread.say("what now");
+    const runs = await until("the reply", () => {
+      const all = thread.runs();
+      return all.length === 4 && all[3].status === "completed" && all;
+    });
+    NodeAssert.equal(runs[3].providerInstanceId, "claudeAgent");
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+  },
+  async nothingOvertakesGoingBack() {
+    const { projectId } = await project("overtaken");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("the number is 41", inWorktree);
+    await thread.finished(1);
+    await thread.say("the secret is 99");
+    await thread.finished(2);
+    const [, first] = await points(thread, 3);
+    await thread.command(first);
+    const modelSelection = { instanceId: "second", model: MODELS.claudeAgent };
+    const wait = /finish rewinding before changing providers/;
+    await refused(thread.command({ type: "thread.model-selection.set", modelSelection }), wait);
+    await refused(thread.say("hello", { modelSelection }), wait);
+    // With the same account it comes right after.
+    await thread.say("which one");
+    const runs = await until("the reply", () => {
+      const all = thread.runs();
+      return all.length === 3 && all[2].status === "completed" && all;
+    });
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(runs[1].status, "rolled_back");
+    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which one/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+  },
+  async anotherThreadWaitsWhileFilesGoBack() {
+    const { folder, git, projectId } = await project("slow-files");
+    NodeFS.writeFileSync(NodePath.join(folder, ".gitattributes"), "a.txt filter=slow\n");
+    git("add", ".");
+    git("commit", "-qm", "slow");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("hello", inWorktree);
+    await thread.finished(1);
+    const [, first] = await points(thread, 2);
+    const worktreePath = thread.rows("threads")[0].worktreePath;
+    NodeFS.writeFileSync(NodePath.join(worktreePath, "a.txt"), "changed\n");
+    // Longer than a start waits for its snapshot.
+    git("config", "filter.slow.smudge", "sleep 7; cat");
+    git("config", "filter.slow.clean", "cat");
+    await thread.command(first);
+    await sleep(700);
+    const other = new Thread("codex", "full-access", projectId);
+    await other.launch("tools", { workspaceStrategy: { type: "existing_worktree", worktreePath } });
+    await other.finished(1);
+    await until("the end of going back", () => !pending(thread));
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(worktreePath, "a.txt"), "utf8"), "a\n");
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(worktreePath, "standin.txt")), "work was lost");
+  },
+  async forkKeepsWhatItsSourceTookBack() {
+    const thread = new Thread("codex");
+    await thread.launch("hello");
+    await thread.finished(1);
+    await thread.say("the number is 41");
+    await thread.finished(2);
+    const next = new Thread("codex");
+    await client.call("orchestration.dispatchCommand", {
+      type: "thread.fork",
+      commandId: uuid(),
+      sourceThreadId: thread.id,
+      targetThreadId: next.id,
+      sourcePoint: { type: "run", runId: thread.runs()[1].id },
+      title: "a fork",
+      createdBy: "user",
+      creationSource: "web",
+      modelSelection: next.model,
+    });
+    const back = await until("the first snapshot", () =>
+      thread.rows("checkpoints").find((one) => one.ordinalWithinScope === 1),
+    );
+    await thread.command({
+      type: "checkpoint.rollback",
+      scopeId: back.scopeId,
+      checkpointId: back.id,
+      restoreFiles: false,
+    });
+    await until("the way back", () => thread.runs()[1].status === "rolled_back");
+    await next.say("which number");
+    await next.finished(1);
+    NodeAssert.match(next.answers()[0], /the number is 41[^]*which number/);
+  },
   async sharedFoldersGoBackWithoutFiles() {
     const { folder, projectId } = await project("shared");
     const thread = new Thread("codex", "full-access", projectId);
@@ -716,13 +848,48 @@ const checks = {
 };
 
 /** These end the server in the middle of its work, so they run by themselves, after the others. */
-const crash = async () => {
+const crash = async (meanwhile = () => {}) => {
   client.close();
   server.kill("SIGKILL");
   await ended;
+  meanwhile();
   begin();
 };
 const alone = {
+  async goesBackOnlyOnce(connectAgain) {
+    const { git, projectId } = await project("once");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("hello", inWorktree);
+    await thread.finished(1);
+    await thread.say("tools");
+    await thread.finished(2);
+    const [, first] = await points(thread, 3);
+    const refs = () => git("for-each-ref", "--format=%(refname)", "refs/t3").split("\n").length;
+    await thread.command(first);
+    await until("the way back", () => !pending(thread));
+    NodeAssert.equal(refs(), 2);
+    const file = NodePath.join(thread.rows("threads")[0].worktreePath, "a.txt");
+    // As if the server ended after the records were stored and before the work was closed.
+    await crash(() => {
+      const writer = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+      const changed = writer
+        .prepare(
+          `UPDATE orchestration_v2_effect_outbox SET status = 'pending', completed_at = NULL
+           WHERE thread_id = ? AND effect_type = 'provider-thread.rollback'`,
+        )
+        .run(thread.id);
+      writer.close();
+      NodeAssert.equal(changed.changes, 1);
+      const [, kept] = git("for-each-ref", "--format=%(refname)", "refs/t3").split("\n");
+      git("update-ref", kept.replace(/1$/, "2"), "HEAD");
+      NodeFS.writeFileSync(file, "written while it was off\n");
+    });
+    await connectAgain();
+    await until("the end of going back", () => !pending(thread));
+    NodeAssert.equal(NodeFS.readFileSync(file, "utf8"), "written while it was off\n");
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(refs(), 2);
+  },
   async worktreeComesBackAfterACrash(connectAgain) {
     const { git, folder } = await project("cut-short");
     const tree = NodePath.join(work, "cut-short-tree");

@@ -22,6 +22,7 @@
 | `search.rs`         | Finding files by name and by what is in them                                                                    |
 | `git_actions.rs`    | Commit, push, pull, and removing the folder of a worktree                                                       |
 | `removals.rs`       | Removals of worktrees, written down so that a start can go on with them                                         |
+| `reservations.rs`   | Who works in which folder, so that no agent starts while files go back                                          |
 | `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
@@ -96,7 +97,7 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
 - `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
   said before. `find.rs` is Ctrl+F in a thread.
 - `rewind.rs` goes back to an earlier point ("Edit from here"): the files first, then the records. Files go
-  back only when no other thread uses the folder.
+  back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
 - A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
