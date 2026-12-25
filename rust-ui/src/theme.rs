@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
     Stroke, Vec2,
-    epaint::text::VariationCoords,
+    epaint::text::{FontTweak, HintingTarget, VariationCoords},
     pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
 };
@@ -104,8 +104,10 @@ pub fn install(ctx: &egui::Context) {
     add("inter-greek", FontData::from_static(include_bytes!("../assets/inter-greek.ttf")));
     add("inter-cyrillic", FontData::from_static(include_bytes!("../assets/inter-cyrillic.ttf")));
     add("inter-italic", FontData::from_static(include_bytes!("../assets/inter-italic.ttf")));
-    add("brands", FontData::from_static(include_bytes!("../assets/brands.ttf")));
-    add("lucide", FontData::from_static(include_bytes!("../assets/lucide.ttf")));
+    // Icons are pictures in the web app, without the colored edges of ClearType (`patched/epaint/src/lcd.rs`).
+    let icon = FontTweak { hinting_target: HintingTarget::Mono, ..FontTweak::default() };
+    add("brands", FontData::from_static(include_bytes!("../assets/brands.ttf")).tweak(icon.clone()));
+    add("lucide", FontData::from_static(include_bytes!("../assets/lucide.ttf")).tweak(icon));
     let mut mono = Vec::new();
     if let Some(data) = system_mono(false) {
         add("mono", FontData::from_owned(data));

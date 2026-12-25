@@ -148,6 +148,30 @@ pages, `PANEL` for menus, dialogs, notices, cards and code, `CONTROL` for button
 one. Use `theme::float` for what lies over other things and `theme::frame` for popups. A border only says something: keyboard,
 error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
 
+## Motion
+
+`motion.rs` holds every time and curve, taken from the web app, and `rows.rs` the rows of the thread list. A value (`toward`,
+`shows`, `lit`) asks for pictures only until it is there. Menus, dialogs, hints and notices need nothing of their own:
+`motion::layers` runs at the end of each picture, moves what is new and draws what is gone from its last shapes, so nothing in it
+can be clicked. **A new `layer_painter` that should move belongs in `loose()` there.** What a person does must never wait for it.
+
+`trial/look/stage.mjs` opens the web app and this window on one server, takes pictures of both and films the window.
+
+## ClearType
+
+egui has no ClearType, so `patched/epaint` and `patched/egui_glow` are changed copies of 0.38.1, taken in with `[patch.crates-io]`:
+
+- `epaint/src/lcd.rs` is new. `text/font_face.rs` draws letters three times as wide there and `text/glyph_atlas.rs` leaves such
+  texels as they are: coverage of red, green and blue with an alpha of 0, which nothing else in the atlas has.
+- `egui_glow/src/painter.rs` asks for OpenGL 3.3 and blends with `ONE_MINUS_SRC1_COLOR`; `shader/fragment.glsl` says how much each
+  color covers, with the contrast of Skia. When the driver refuses, `lcd::switch(false)` brings gray edges back.
+- `cleartype.rs` asks Windows whether ClearType is on. It counts from the next start. On Linux `SLOP_FACTORY_CLEARTYPE=1` shows it.
+- Icons stay gray, because their fonts name `HintingTarget::Mono` (`theme.rs`).
+
+**For a newer egui:** `diff -r` the copies with 0.38.1 from crates.io, take the new versions, and put those changes in again; the parts
+`[lints]`, `[[bench]]` and `[[example]]` of their `Cargo.toml` go. Then `cargo test cleartype` must still be below 2.6, which
+compares with a picture of Chrome on Windows (`specimen.rs`).
+
 ## Trying agents in the cloud: only through `tools/clean-room.sh`
 
 Start every server for a test with `rust-ui/tools/clean-room.sh <work folder> <command>`. A changed

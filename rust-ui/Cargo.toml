@@ -60,3 +60,8 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = "warn"
+
+# Changed copies that can draw ClearType, see "ClearType" in NOTES.md.
+[patch.crates-io]
+epaint = { path = "patched/epaint" }
+egui_glow = { path = "patched/egui_glow" }

@@ -12,6 +12,7 @@ mod branches;
 mod browser;
 mod browser_view;
 mod chips;
+mod cleartype;
 mod client;
 mod clock;
 mod composer;
@@ -225,6 +226,7 @@ fn show(problem: String) {
 }
 
 fn main() -> std::process::ExitCode {
+    cleartype::follow_system();
     let options = match command() {
         Ok(Command::Window(options)) => options,
         Ok(Command::Import(from, to)) => {

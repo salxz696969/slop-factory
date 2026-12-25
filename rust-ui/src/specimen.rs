@@ -28,6 +28,19 @@ pub fn chrome() -> image::RgbImage {
     image::load_from_memory(include_bytes!("../../trial/look/specimen.png")).unwrap().into_rgb8()
 }
 
+/// The same as in `patched/egui_glow/src/shader/fragment.glsl`.
+fn corrected(cover: f32, light: f32) -> f32 {
+    let (gamma, contrast) = (2.2, 1.0);
+    let below = 1.0 - light;
+    let (linear, linear_below) = (light.powf(gamma), below.powf(gamma));
+    let cover = cover + (1.0 - cover) * contrast * linear_below * cover;
+    if (below - light).abs() < 1.0 / 256.0 {
+        return cover;
+    }
+    let out = (linear * cover + linear_below * (1.0 - cover)).powf(1.0 / gamma);
+    ((out - below) / (light - below)).clamp(0.0, 1.0)
+}
+
 /// The line as our window draws it, on its background, 672 pixels wide.
 fn ours(ctx: &Context, line: &Line) -> image::RgbImage {
     let (_, high, below, look) = *line;
@@ -60,10 +73,15 @@ fn ours(ctx: &Context, line: &Line) -> image::RgbImage {
                     let texel = atlas[(x, y)].to_array();
                     let color = first.color.to_array();
                     let pixel = picture.get_pixel_mut(place.0 as u32, place.1 as u32);
+                    let lcd = texel[3] == 0;
                     for channel in 0..3 {
                         let part = |share: u8| f32::from(share) / 255.0;
-                        let cover = part(texel[3]) * part(color[3]);
-                        let paint = part(texel[channel]) * part(color[channel]);
+                        let texel = |place: usize| match lcd {
+                            true => corrected(part(texel[channel]), part(color[channel])),
+                            false => part(texel[place]),
+                        };
+                        let cover = texel(3) * part(color[3]);
+                        let paint = texel(channel) * part(color[channel]);
                         let below = part(pixel[channel]);
                         pixel[channel] = ((paint + below * (1.0 - cover)) * 255.0).round() as u8;
                     }
@@ -159,4 +177,14 @@ fn specimen() {
             }
         }
     }
+}
+
+/// The colors of ClearType are not lost or weakened by a change here or in `patched/`.
+#[test]
+fn cleartype() {
+    egui::epaint::lcd::switch(true);
+    let (apart, light) = score(|_| {}, std::env::var("SPECIMEN").is_ok());
+    egui::epaint::lcd::switch(false);
+    println!("ClearType: {apart:.3}, light {light:.3}");
+    assert!(apart < 2.6 && (light - 1.0).abs() < 0.02, "{apart} {light}");
 }
