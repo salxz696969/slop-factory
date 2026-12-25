@@ -122,7 +122,7 @@ Missing parts make a program look lighter than it is, so this list is complete a
 - Tools of this app for the agents: starting other threads and looking at the browser. The two that read projects work. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
 - Helper agents shown apart, and stopping one of them.
 - Suggested next messages, summarizing a long conversation by itself, "Account priority", and waiting for a limit to end. The resets that a Claude plan has saved up are not shown, and a saved reset cannot be used.
-- Signing in and out of an account, installing or updating an agent, `/feedback`.
+- Installing or updating an agent.
 - Speech, also reading aloud.
 - Scheduled tasks and workflows.
 - Cloning a repository, publishing one, "Open in editor".

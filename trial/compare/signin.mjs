@@ -61,6 +61,17 @@ const steps = [
   ["codex", "start", { callbackMode: "client" }, "waiting"],
   ["codex", "cancel", {}],
   ["codex", "start", { callbackMode: "server" }, "succeeded"],
+  // It shares all but its sign-in with "codex", which stays signed in.
+  ["apart", "start", { methodId: "apiKey" }, "waiting"],
+  [
+    "apart",
+    "respond",
+    { interactionId: "apiKey", response: { type: "credentials", values: { apiKey: "sk-good" } } },
+    "succeeded",
+  ],
+  ["codex", "cancel", {}],
+  ["apart", "logout", {}],
+  ["codex", "cancel", {}],
   ["refusing", "start", { callbackMode: "client" }, "failed"],
   ["gone", "start", {}],
 ];
@@ -74,7 +85,9 @@ async function play(side) {
     account(side, "claudeAgent", "twin", "claudeAgent"),
     account(side, "codex", "codex"),
     account(side, "codex", "refusing", "refusing", ["STANDIN_NO_DEVICE_CODE"]),
+    account(side, "codex", "apart", "codex"),
   ];
+  accounts.at(-1)[1].config.shadowHomePath = NodePath.join(root, side, "homes", "apart");
   NodeFS.writeFileSync(
     NodePath.join(data, "settings.json"),
     JSON.stringify({ providerInstances: Object.fromEntries(accounts) }),
@@ -98,7 +111,7 @@ async function play(side) {
     const until = async (test) => {
       for (const end = Date.now() + 15000; Date.now() < end && !test();) await sleep(20);
     };
-    await until(() => providers.length >= 4 && providers.every(({ installed }) => installed));
+    await until(() => providers.length >= 5 && providers.every(({ installed }) => installed));
     await sleep(500);
     for (const [instanceId, what, more, phase] of steps.filter(chosen)) {
       const begun = Date.now();
