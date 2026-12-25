@@ -172,3 +172,158 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 ---
 
 No files were changed, no servers were started, and no sign-in or runtime testing was performed. The confidence assessments reflect static source inspection.
+
+## Second review, of the changes from a5cd1254 to f4ecf09e
+
+Findings 21, 23, 24, 26, 27 and 29 were compared with the source once more and hold. What loses typed text or edits comes first: 23 to 28, and 6, 7, 9 and 10 above. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
+
+Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd1254`. Findings are based on source inspection. The TypeScript comparison is at `3d35ecc1`.
+
+### Security
+
+### 21. High — The measurement port exposes authenticated sessions
+
+- **Rust** — `rust-ui/src/status.rs:97`, `:121`, `rust-ui/src/app.rs:824`
+- **Original** — `apps/server/src/auth/http.ts:222`
+- With `--status-port` enabled, any local process can request `/session` and receive the reusable session cookie. Checking the HTTP Host header provides no authentication.
+- **Confidence:** High.
+- **Fix:** Authenticate the measurement client with a private per-run credential.
+
+### 22. Medium — Provider secrets are visible while being entered
+
+- **Rust** — `rust-ui/src/accounts.rs:243`, `:280`, `:299`
+- **Original** — `apps/web/src/components/settings/SecretInput.tsx:22`
+- Entering or replacing an API key displays its characters openly, including during screen sharing.
+- **Confidence:** High.
+- **Fix:** Mask sensitive environment-variable inputs.
+
+### Lost or damaged data
+
+### 23. High — Saving a file can falsely confirm another project's edits
+
+- **Rust** — `rust-ui/src/edit.rs:105–114`, `rust-ui/src/app.rs:625`
+- **Original** — `apps/web/src/components/files/fileSaveSessions.ts:208`
+- Save `README.md` in project A, switch to project B and save its `README.md`. A's delayed confirmation can mark B's pending edit as saved, even if B's write subsequently fails.
+- **Confidence:** High.
+- **Fix:** Associate save responses with the originating workspace, file and save operation.
+
+### 24. High — Closing an edited file can silently discard its changes
+
+- **Rust** — `rust-ui/src/edit.rs:176–179`, `rust-ui/src/viewers.rs:200–220`, `rust-ui/src/app.rs:731`
+- **Original** — `apps/web/src/components/files/fileSaveSessions.ts:293–305`
+- Edit a file, close its last viewer tab and switch threads. The unsaved editor state is discarded. The original flushes pending changes when its editor closes.
+- **Confidence:** High.
+- **Fix:** Save pending edits on close or retain them until successfully written.
+
+### 25. High — Failed sends lose review comments and thread references
+
+- **Rust** — `rust-ui/src/stored.rs:109–110`, `rust-ui/src/composer.rs:450–458`, `:526`
+- **Original** — `apps/web/src/components/chat/chatViewSend.ts:419–425`
+- Send a message containing a review comment. If saving window state occurs before a delayed send failure, the comment record is removed. Retrying restores the text but loses the comment's actual content.
+- **Confidence:** High.
+- **Fix:** Retain context records with the pending send and restore them on failure.
+
+### 26. High — Closing secondary windows loses drafts and their context
+
+- **Rust** — `rust-ui/src/windows.rs:97`, `:143–147`, `rust-ui/src/stored.rs:88–92`
+- **Original** — `apps/web/src/composerDraftStore.ts:3548`
+- Write different drafts for the same thread in two windows. Closing one silently discards its text when the surviving window already has a draft. Review-comment records and reply references are also excluded from the merge.
+- **Confidence:** High.
+- **Fix:** Share draft state across windows or merge complete drafts without overwriting either version.
+
+### 27. High — Side-chat drafts disappear when their pane closes
+
+- **Rust** — `rust-ui/src/side.rs:80–85`, `:127–131`, `rust-ui/src/stored.rs:106`
+- **Original** — `apps/web/src/composerDraftStore.ts:3548`
+- Write an unsent follow-up in an existing side chat and close its pane. Its independent `App` is dropped together with the draft.
+- **Confidence:** High.
+- **Fix:** Store side-chat drafts in the parent application's persistent draft store.
+
+### 28. High — Starting a side chat can discard newer input
+
+- **Rust** — `rust-ui/src/side.rs:54–71`, `rust-ui/src/composer.rs:400–403`
+- **Original** — `apps/web/src/components/chat/useComposerSend.ts:721–787`
+- Send `/side explain this`, then continue typing before the fork completes. The delayed response removes the newer draft. Attachments are omitted, and the model is selected again from whichever thread is currently open.
+- **Confidence:** High.
+- **Fix:** Capture the text, model, attachments and context together when starting the side chat.
+
+### 29. Medium — Side-chat deletion bypasses confirmation
+
+- **Rust** — `rust-ui/src/side.rs:95–96`, `:123–125`
+- **Original** — `apps/web/src/components/chat/SideThreadPane.tsx:224`
+- An accidental click on the side-chat trash icon immediately requests permanent deletion, even when the confirmation setting is enabled.
+- **Confidence:** High.
+- **Fix:** Respect `confirmThreadDelete` before dispatching the deletion.
+
+### User-visible behaviour
+
+### 30. Medium — Project search can show another project's results
+
+- **Rust** — `rust-ui/src/search.rs:114–138`, `:141–149`, `:237–241`
+- **Original** — `packages/client-runtime/src/state/threadSearch.ts:298–315`
+- Search for the same word in projects A and B. A delayed response from A can populate B's search results because responses are matched only by query text.
+- **Confidence:** High.
+- **Fix:** Match search responses against both the query and project ID.
+
+### 31. Medium — Thread links can open a conversation on the wrong environment
+
+- **Rust** — `rust-ui/src/shortcuts.rs:325`, `:362–366`
+- **Original** — `packages/shared/src/threadLinks.ts:283`
+- When two environments contain copies of the same thread ID, a link targeting the other environment opens the local conversation. The environment ID is discarded during parsing.
+- **Confidence:** High.
+- **Fix:** Preserve and validate the environment ID before opening the thread.
+
+### 32. Medium — Reply references can navigate to the wrong message
+
+- **Rust** — `rust-ui/src/replies.rs:280–288`
+- **Original** — `apps/web/src/components/chat/MessagesTimeline.tsx:699–701`
+- If several replies begin with the same words, clicking a quotation opens the nearest matching reply, even when the quotation referred to an earlier one.
+- **Confidence:** High.
+- **Fix:** Navigate using the message ID already stored in the reply's citation.
+
+### Memory, handles and responsiveness
+
+### 33. High — Hidden side chats retain connections and accumulate events
+
+- **Rust** — `rust-ui/src/side.rs:80–85`, `:128`, `:135–136`, `rust-ui/src/viewers.rs:430`
+- **Original** — `apps/web/src/components/chat/SideThreadPane.tsx:149–162`
+- Open a streaming side chat, then switch to another thread or close the entire panel. Its independent connection stays alive, while incoming events accumulate because its drawing function no longer drains them.
+- **Confidence:** High. The amount of growth depends on incoming traffic.
+- **Fix:** Disconnect hidden side-chat clients or share the parent's connection and release inactive subscriptions.
+
+### 34. Medium — Project icons accumulate in memory
+
+- **Rust** — `rust-ui/src/project_icons.rs:128–129`, `:166–192`, `rust-ui/src/pictures.rs:96–108`
+- **Original** — `apps/web/src/components/ProjectFavicon.tsx:120–163`
+- Icons are requested for every eligible project. Removing projects or changing their favicon paths leaves old textures cached until reconnection. Initial loading also starts a worker thread per icon.
+- **Confidence:** High for retention. Peak memory usage is unmeasured.
+- **Fix:** Evict unused icon textures and limit concurrent decoding to visible projects.
+
+### Previous review status
+
+Numbers 1 to 20 are the findings above.
+
+| Finding                                      | Current state                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 1. Access-mode confirmation                  | Open — `composer.rs:978`                                                                    |
+| 2. Cross-thread terminal output              | Open — `terminal.rs:328`                                                                    |
+| 3. Unintended clipboard uploads              | Open — `attach.rs:327–350`                                                                  |
+| 4. Plaintext session credentials             | Open — `stored.rs:12–13`                                                                    |
+| 5. Junction bypass of `.t3` protection       | Open — `main.rs:131`                                                                        |
+| 6. Failed message overwritten by newer draft | Open — `composer.rs:526`                                                                    |
+| 7. Cross-thread queued-message editing       | Open — `composer.rs:419–421`                                                                |
+| 8. Shared question answers                   | Open — `composer.rs:31–33`, `:557–583`                                                      |
+| 9. Failed state writes treated as successful | Open — `stored.rs:115–119`                                                                  |
+| 10. Screenshots lost on restart              | Open — attachment state remains in memory only.                                             |
+| 11. Cross-thread viewer responses            | Open — `app.rs:596–602`                                                                     |
+| 12. Missing full-access mode selector        | Addressed — `composer.rs:945` adds it to the model picker.                                  |
+| 13. Oversized terminal pastes                | Open — `terminal.rs:545–546`                                                                |
+| 14. Stale image and PDF previews             | Open — `viewers.rs:232–257`                                                                 |
+| 15. File links in chat                       | Open — `markdown.rs:169`                                                                    |
+| 16. History loading cannot retry             | Open — `timeline.rs:510`                                                                    |
+| 17. Retained viewers and PDF workers         | Partly fixed — individual PDF tabs release their documents. Inactive viewers remain cached. |
+| 18. Unbounded incoming event queue           | Open — `client.rs:42–43`, `:203–209`                                                        |
+| 19. Off-screen conversation layout           | Open — `timeline.rs:535–543`                                                                |
+| 20. Blocking shutdown request                | Open — `log.rs:171`                                                                         |
+
+Source-only review completed. No files were changed, servers started, accounts accessed or runtime tests performed.
