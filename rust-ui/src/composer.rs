@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
+/// A question that is only one line.
+const SMALL_QUESTION: f32 = 43.5;
 
 const MODES: [(&str, &str, &str, Icon); 4] = [
     ("approval-required", "Supervised", "Ask before commands and file changes.", icons::LOCK),
@@ -52,13 +54,32 @@ pub struct Composer {
 
 impl Composer {
     /// The choices for a new thread that did not start.
-    pub fn put_choices(&mut self, key: &str, model: Option<ModelSelection>, worktree: Option<String>) {
+    pub fn put_choices(
+        &mut self,
+        key: &str,
+        model: Option<ModelSelection>,
+        mode: Option<String>,
+        worktree: Option<String>,
+    ) {
+        if let Some(mode) = mode {
+            self.modes.entry(key.to_owned()).or_insert(mode);
+        }
         if let Some(model) = model {
             self.models.entry(key.to_owned()).or_insert(model);
         }
         if let Some(worktree) = worktree {
             self.worktrees.entry(key.to_owned()).or_insert(worktree);
         }
+    }
+
+    /// A new thread starts with this model, or the usual one, and with the usual access and folder.
+    pub fn start_over(&mut self, key: &str, model: Option<ModelSelection>) {
+        match model {
+            Some(model) => self.models.insert(key.to_owned(), model),
+            None => self.models.remove(key),
+        };
+        self.modes.remove(key);
+        self.worktrees.remove(key);
     }
 }
 
@@ -649,6 +670,7 @@ impl App {
         let stays = self.composer.stays;
         if !stays {
             unsent.model = self.composer.models.remove(&draft);
+            unsent.mode = self.composer.modes.remove(&draft);
         }
         self.log_message(model);
         let topic = Topic::Sent { draft, unsent, launch: true, stays };
@@ -749,6 +771,15 @@ impl App {
         }
     }
 
+    /// Only a question that the agent asked in a message of its own can be left without an answer.
+    fn can_dismiss(&self, request: &Request) -> bool {
+        let mut entries = self.conversation.items.iter().rev();
+        let entry = entries.find(|item| item.request_id.as_ref() == Some(&request.id));
+        let capability = request.more.get("responseCapability");
+        capability.is_some_and(|it| it["type"] == "message")
+            || entry.is_some_and(|item| item.field("responseMode") == "message")
+    }
+
     /// The question above the box, with its options. Gives its height.
     fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request) -> f32 {
         let questions = self.questions(request);
@@ -757,27 +788,53 @@ impl App {
         let place = state.question.min(questions.len().saturating_sub(1));
         state.question = place;
         let Some(question) = questions.get(place).cloned() else { return 0.0 };
+        let is_small = state.small == Some(place);
         let options = question["options"].as_array().cloned().unwrap_or_default();
         let painter = ui.painter().clone();
         let width = frame.width() - 46.0;
         let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
         let lines = words.rows.len() as f32 * 22.75;
-        let height = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
+        let height = if is_small { SMALL_QUESTION } else { 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0 };
         let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
         theme::fill(&painter, panel, 16.0, rgb(0x232323));
         theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));
         let left = panel.left() + 25.0;
-        let mut head = question["header"].as_str().unwrap_or("Question").to_owned();
-        if questions.len() > 1 {
-            head = format!("{head} · {} of {}", place + 1, questions.len());
+        // The whole line opens and closes the question.
+        let line = panel.with_max_y(panel.top() + SMALL_QUESTION);
+        let line = ui.interact(line, ui.scope_id().with("question line"), Sense::click());
+        let mut right = panel.right() - 19.0;
+        if self.can_dismiss(request) {
+            let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
+            let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+            if cross.on_hover_text("Dismiss question without answering").clicked() {
+                let dismiss =
+                    json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
+                self.command("The question was not dismissed", dismiss);
+            }
+            right -= 24.0;
         }
-        xs(MUTED).at(&painter, pos2(left, panel.top() + 13.0), &head);
-        let cross = square(panel.right() - 41.0, panel.top() + 9.0, 24.0);
-        let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
-        if cross.on_hover_text("Dismiss without an answer").clicked() {
-            let dismiss =
-                json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
-            self.command("The question was not dismissed", dismiss);
+        let arrow = if is_small { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
+        let color = if line.hovered() { TEXT } else { MUTED };
+        arrow.draw(&painter, pos2(right - 12.0, panel.top() + 21.0), 14.0, color);
+        right -= 24.0;
+        if questions.len() > 1 {
+            let count = xs(MUTED).lay(&painter, &format!("{}/{}", place + 1, questions.len()), 60.0);
+            right -= count.size().x + 4.0;
+            painter.galley(pos2(right, panel.top() + 13.0), count, MUTED);
+        }
+        let head = question["header"].as_str().unwrap_or("Question");
+        let after = left + xs(MUTED).within(&painter, pos2(left, panel.top() + 13.0), head, width / 2.0);
+        if is_small {
+            let dot = after + 6.0 + xs(MUTED).at(&painter, pos2(after + 6.0, panel.top() + 13.0), "·") + 6.0;
+            let words = question["question"].as_str().unwrap_or_default();
+            xs(tint(TEXT, 0.7)).within(&painter, pos2(dot, panel.top() + 13.0), words, (right - dot - 8.0).max(20.0));
+        }
+        let about = if is_small { "Show the question and its options" } else { "Hide the question and its options" };
+        if line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+            self.stored.answers.entry(key.clone()).or_default().small = (!is_small).then_some(place);
+        }
+        if is_small {
+            return height;
         }
         painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
         let id = text_of(&question["id"]);
@@ -830,6 +887,10 @@ impl App {
                 // An option counts instead of own words, which may be meant for later.
                 if let Some(words) = self.stored.drafts.remove(&key) {
                     self.stored.put_text(&self.draft_key(), &words);
+                }
+                if !many {
+                    // One answer is all there is to choose, so the next question comes, or the agent gets it.
+                    self.answer(&self.draft_key(), request, "");
                 }
             }
         }

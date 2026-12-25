@@ -25,14 +25,22 @@ fn look(group: Group) -> (Icon, Color32) {
 }
 
 impl App {
-    /// The account and model a new thread starts with.
-    pub fn new_model(&self) -> ModelSelection {
+    fn is_usable(&self, choice: &ModelSelection) -> bool {
+        self.config.provider(&choice.instance_id).is_some_and(|provider| provider["enabled"] == true)
+    }
+
+    /// The account and model that the settings of the project or of all want for new threads.
+    pub fn set_model(&self) -> Option<ModelSelection> {
         let project = self.project_id().and_then(|id| self.shell.project(&id)?.default_model_selection.clone());
-        let usable = |choice: &ModelSelection| {
-            self.config.provider(&choice.instance_id).is_some_and(|provider| provider["enabled"] == true)
-        };
-        let latest = self.shell.threads.values().max_by_key(|thread| thread.created_at);
-        project.or_else(|| latest.map(|thread| thread.model_selection.clone())).filter(usable).unwrap_or_else(|| {
+        let usual = || serde_json::from_value(self.config.settings["defaultModelSelection"].clone()).ok();
+        project.or_else(usual).filter(|choice| self.is_usable(choice))
+    }
+
+    /// The account and model a new thread starts with, when no other thread was open before.
+    pub fn new_model(&self) -> ModelSelection {
+        let latest = || self.shell.threads.values().max_by_key(|thread| thread.created_at);
+        let latest = || latest().map(|thread| thread.model_selection.clone()).filter(|choice| self.is_usable(choice));
+        self.set_model().or_else(latest).unwrap_or_else(|| {
             let first = self.config.providers.iter().find(|provider| provider["enabled"] == true);
             let models = first.and_then(|provider| provider["models"].as_array());
             let model =
@@ -70,6 +78,8 @@ impl App {
             }
         }
 
+        self.undo_line(ui, Rect::from_min_max(pos2(114.0, foot + 12.0), pos2(area.right() - 9.0, foot + 36.0)));
+
         let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
@@ -79,6 +89,30 @@ impl App {
             }
             ui.add_space(8.0);
         });
+    }
+
+    /// Says for some seconds that a thread went to Archive, and how it comes back.
+    fn undo_line(&mut self, ui: &mut Ui, line: Rect) {
+        let count = self.undo.count(self.now);
+        if count == 0 {
+            return;
+        }
+        // It goes away without a movement of the mouse.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        let look = xs(MUTED).size(11.0, 16.0);
+        let words = if count == 1 { "Done,".to_owned() } else { format!("{count} done,") };
+        let keys = self.shortcuts.label("thread.undo");
+        let undo = if keys.is_empty() { "Undo".to_owned() } else { format!("{keys} to undo") };
+        let button = xs(TEXT).size(11.0, 16.0).lay(ui.painter(), &undo, line.width());
+        let rect = Rect::from_min_size(pos2(line.right() - button.size().x, line.top() + 4.0), button.size());
+        let words = look.lay(ui.painter(), &words, line.width());
+        let at = pos2(rect.left() - 4.0 - words.size().x, rect.top());
+        ui.painter().galley(at, words, MUTED);
+        ui.painter().galley(rect.min, button, TEXT);
+        let response = ui.interact(rect, ui.scope_id().with("undo"), Sense::click());
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.undo_settled();
+        }
     }
 
     fn groups(&mut self, ui: &mut Ui, project: &str) {
@@ -201,13 +235,13 @@ impl App {
         };
         let width = if unread || hovered { 195.0 } else { 203.0 };
         let width = if hovered && !busy { width - 50.0 } else { width };
-        if self.rename_field(ui, rect, &thread.id) {
-            return;
+        let renames = self.rename_field(ui, rect, &thread.id);
+        if !renames {
+            sm(TEXT).weight(weight).within(&painter, rect.min + vec2(10.0, 8.0), &thread.title, width);
         }
-        sm(TEXT).weight(weight).within(&painter, rect.min + vec2(10.0, 8.0), &thread.title, width);
-        if hovered && !busy {
+        if hovered && !busy && !renames {
             self.row_action(ui, rect, thread);
-        } else if unread {
+        } else if unread && !renames {
             painter.circle_filled(rect.min + vec2(215.0, 18.0), 4.0, color);
         }
 
@@ -217,6 +251,9 @@ impl App {
         x += xs(MUTED).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
         x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
         self.row_status(&painter, pos2(x, line), thread, status);
+        if renames {
+            return;
+        }
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         egui::Popup::context_menu(&response).show(|ui| self.thread_menu(ui, &thread.id));
         if response.clicked() {

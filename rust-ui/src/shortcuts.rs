@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 41] = [
+const USUAL: [(&str, &str, &str); 42] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -41,6 +41,7 @@ const USUAL: [(&str, &str, &str); 41] = [
     ("ctrl+shift+tab", "thread.previous", ""),
     ("ctrl+shift+c", "thread.copyReference", "!terminalFocus"),
     ("ctrl+shift+s", "thread.settle", "!terminalFocus"),
+    ("ctrl+z", "thread.undo", "!terminalFocus && !editableFocus"),
     ("ctrl+alt+p", "thread.pin", "!terminalFocus"),
     ("c", "usage.cost", "usagePageOpen"),
     ("t", "usage.tokens", "usagePageOpen"),
@@ -122,6 +123,12 @@ fn names(key: Key, place: Option<Key>) -> Vec<String> {
     names
 }
 
+/// Keys that are held with another one also come alone.
+fn is_held(key: Key) -> bool {
+    use Key::*;
+    matches!(key, ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight)
+}
+
 fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
     let holds = |part: &str| holds(&when[part], is);
     match when["type"].as_str() {
@@ -190,13 +197,14 @@ impl App {
             });
             keys.collect()
         });
-        for (key, place, modifiers) in pressed {
+        for (key, place, modifiers) in pressed.into_iter().filter(|(key, ..)| !is_held(*key)) {
             let in_box = ui.memory(|memory| memory.has_focus(self.message_box()));
             let typing = ui.ctx().egui_wants_keyboard_input();
+            let undoes = std::mem::take(&mut self.undo.has_key);
             let is = |name: &str| match name {
                 "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
                 "terminalOpen" => self.terminals.shown,
-                "editableFocus" => typing,
+                "editableFocus" => typing && !undoes,
                 "composerFocus" => in_box,
                 "composerEmpty" => !self.has_text(),
                 "turnRunning" => self.ui_busy(),
@@ -271,7 +279,7 @@ impl App {
             "thread.editQueuedMessage" if !self.has_text() => return self.edit_last_waiting(),
             "chat.new" => self.show_draft(),
             "chat.newWithoutProject" => {
-                self.show_project(None);
+                self.stored.active = None;
                 self.show_draft();
             }
             "chat.find" => self.open_find(),
@@ -287,6 +295,7 @@ impl App {
                 None => return false,
             },
             "thread.settle" => self.settle_open(),
+            "thread.undo" => return self.undo_settled(),
             "thread.pin" => self.toggle_pin(),
             "thread.copyReference" => match self.open.clone() {
                 Some(thread) => {
