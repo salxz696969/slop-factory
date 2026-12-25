@@ -1,6 +1,6 @@
 slop-factory.exe for Windows (x86_64)
 
-SHA-256: f4c98c31a5d1e149fdd086000ac93fcad10c39bf9f65b5f7861b73ede79bca40
-Commit:  f10072ab04f7575fcc1128f33370aab891d64719 of cloud/rust-features
+SHA-256: b4501338206f70edf9839dbff5807b8232a3b82e07eebe0610fca0edbbc808f4
+Commit:  d22fdaff1d63046065863d44516c0c1caf1e11ab of cloud/rust-features
 
-New: heads of the thread groups, usage button, account in the bottom bar, gray of side chats, project tabs, + button.
+New: all points of the five groups: saved resets, accounts dragged into order, Alt+C, the floating chat, size of the context window, tips, replies written out, motion in the chat, T3 Code updates.
