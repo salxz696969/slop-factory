@@ -380,7 +380,7 @@ pub struct App {
     pub host: Host,
     host_asked: i64,
     pub memory: crate::memory::Memory,
-    /// The project of the tab "My laptop".
+    /// The project of the tab "Home".
     pub laptop: Option<String>,
     /// The open thread, with the stream it comes from.
     pub open: Option<String>,
@@ -452,6 +452,8 @@ pub struct App {
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
+    /// The folder that is chosen in the dialog of Windows, when it is there.
+    pub chosen_folder: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
     pub new_account: Option<crate::new_account::NewAccount>,
@@ -462,6 +464,7 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    pub tab_drag: Option<crate::bar::TabDrag>,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
@@ -583,6 +586,7 @@ impl App {
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
+            chosen_folder: None,
             machine: Default::default(),
             sign_ins: Default::default(),
             new_account: None,
@@ -592,6 +596,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            tab_drag: None,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
@@ -1041,10 +1046,11 @@ impl App {
     }
 
     pub fn show_project(&mut self, project: Option<String>) {
-        if let Some(project) = &project
-            && !self.stored.tabs.contains(project)
-        {
-            self.stored.tabs.push(project.clone());
+        if let Some(project) = &project {
+            if !self.stored.tabs.contains(project) {
+                self.stored.tabs.push(project.clone());
+            }
+            self.stored.used.insert(project.clone(), self.now);
         }
         self.stored.active = project;
         self.choosing = false;
@@ -1498,6 +1504,7 @@ impl App {
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
+        self.hear_folder_choice();
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
@@ -1521,6 +1528,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.chat_key(ui);
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);

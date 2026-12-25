@@ -22,6 +22,8 @@ const SERVICE: &str = "https://api.anthropic.com";
 const READ_LIMIT: Duration = Duration::from_secs(10);
 const CLAIM_LIMIT: Duration = Duration::from_secs(25);
 const CODEX_LIMIT: Duration = Duration::from_secs(20);
+/// The new look at the limits after a reset.
+const LOOK_LIMIT: Duration = Duration::from_secs(25);
 const LONGEST_ANSWER: u64 = 1024 * 1024;
 
 /// Why nothing was reset.
@@ -55,31 +57,42 @@ const COOLING_DOWN: Refusal = settled("Claude resets are cooling down. Try again
 const UNCONFIRMED: Refusal =
     open("Claude could not confirm the reset. If you are still limited in a moment, try again.");
 const FAILED: Refusal = open("Claude could not redeem the reset.");
+const BUSY: Refusal = settled("A reset is being used for this sign-in already.");
 const CODEX_FAILED: Refusal = open("Codex could not redeem the reset credit.");
 
 type Outcomes = Result<&'static str, Refusal>;
 
-/// By the folder of a sign-in: the request that got no clear answer yet. Who holds it redeems.
+/// The requests that got no clear answer yet, by the credit. Who holds them redeems.
+type Pending = Arc<tokio::sync::Mutex<HashMap<String, String>>>;
+
+/// By the folder of a sign-in, because accounts that share one share its credits.
 #[derive(Default)]
 pub struct Redemptions {
-    all: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<Option<String>>>>>,
+    all: Mutex<HashMap<PathBuf, Pending>>,
 }
 
 impl Redemptions {
     async fn redeem(
         &self,
         folder: &Path,
+        credit: &str,
         consume: impl AsyncFnOnce(String) -> Outcomes,
     ) -> Result<&'static str, &'static str> {
         let one = {
             let mut all = self.all.lock().unwrap_or_else(|held| held.into_inner());
             all.entry(folder.to_owned()).or_default().clone()
         };
-        let mut pending = one.lock().await;
-        let id = pending.get_or_insert_with(time::uuid).clone();
+        // A second click, also in another window, must not wait and then spend the next one.
+        let Ok(mut pending) = one.try_lock() else {
+            return Err(BUSY.words);
+        };
+        let id = pending
+            .entry(credit.to_owned())
+            .or_insert_with(time::uuid)
+            .clone();
         let outcome = consume(id).await;
         if !matches!(&outcome, Err(refusal) if !refusal.settled) {
-            *pending = None;
+            pending.remove(credit);
         }
         outcome.map_err(|refusal| refusal.words)
     }
@@ -383,13 +396,14 @@ async fn consume(app: &App, id: &str, wanted: Option<&str>) -> Result<&'static s
             return Ok("noCredit");
         };
         let place = Place::of(&account);
+        let grant = credit.clone();
         let consume = async |request: String| {
-            let claim = move || claim(SERVICE, &place, &version, &credit, &request);
+            let claim = move || claim(SERVICE, &place, &version, &grant, &request);
             tokio::task::spawn_blocking(claim)
                 .await
                 .unwrap_or(Err(FAILED))
         };
-        redemptions.redeem(&folder, consume).await?
+        redemptions.redeem(&folder, &credit, consume).await?
     } else {
         let consume = async |request: String| {
             let work = signin::ask_codex(
@@ -403,9 +417,11 @@ async fn consume(app: &App, id: &str, wanted: Option<&str>) -> Result<&'static s
             let outcome = known.into_iter().find(|known| answer["outcome"] == *known);
             outcome.ok_or(CODEX_FAILED)
         };
-        redemptions.redeem(&folder, consume).await?
+        redemptions.redeem(&folder, &credit, consume).await?
     };
-    if look_afterwards(app, &account, outcome).await {
+    let look = look_afterwards(app, &account, outcome);
+    let sees = tokio::time::timeout(LOOK_LIMIT, look).await;
+    if sees.unwrap_or(outcome != "reset") {
         return Ok(outcome);
     }
     let name = if is_claude { "Claude" } else { "Codex" };
@@ -662,7 +678,7 @@ mod tests {
                 seen.lock().unwrap().push(id);
                 outcome
             };
-            redemptions.redeem(Path::new(folder), consume).await
+            redemptions.redeem(Path::new(folder), "w", consume).await
         };
         assert_eq!(ask("a", Err(FAILED)).await, Err(FAILED.words));
         assert_eq!(ask("a", Err(UNCONFIRMED)).await, Err(UNCONFIRMED.words));
@@ -676,22 +692,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sign_in_redeems_one_at_a_time() {
-        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+    async fn a_second_click_spends_nothing() {
         let redemptions = Redemptions::default();
-        let (now, most) = (AtomicU32::new(0), AtomicU32::new(0));
-        let consume = async |_| {
-            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+        let seen = Mutex::new(Vec::new());
+        let consume = async |id: String| {
+            seen.lock().unwrap().push(id);
             tokio::time::sleep(Duration::from_millis(20)).await;
-            now.fetch_sub(1, SeqCst);
-            Ok("reset")
+            Err(FAILED)
         };
         let folder = Path::new("a");
-        let (first, second) = tokio::join!(
-            redemptions.redeem(folder, consume),
-            redemptions.redeem(folder, consume)
+        let both = tokio::join!(
+            redemptions.redeem(folder, "w", consume),
+            redemptions.redeem(folder, "w", consume)
         );
-        assert_eq!((first, second), (Ok("reset"), Ok("reset")));
-        assert_eq!(most.load(SeqCst), 1);
+        assert_eq!(both, (Err(FAILED.words), Err(BUSY.words)));
+        // Another credit is another request, and the first one is still the same.
+        for credit in ["f", "w"] {
+            let _ = redemptions.redeem(folder, credit, consume).await;
+        }
+        let seen = seen.lock().unwrap();
+        assert!(seen.len() == 3 && seen[0] == seen[2] && seen[0] != seen[1]);
     }
 }

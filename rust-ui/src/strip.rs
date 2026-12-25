@@ -24,6 +24,14 @@ impl Strip {
         Strip { id, room, before, offset: offset.max(0.0), active }
     }
 
+    /// Scrolls the row in the next picture.
+    pub fn pull(ui: &Ui, name: &str, by: f32) {
+        let id = ui.scope_id().with(name);
+        let (offset, active) = ui.data(|data| data.get_temp::<(f32, Option<usize>)>(id)).unwrap_or_default();
+        ui.data_mut(|data| data.insert_temp(id, (offset + by, active)));
+        ui.ctx().request_repaint();
+    }
+
     /// Where the first tab begins.
     pub fn left(&self) -> f32 {
         self.room.left() - self.offset.round()

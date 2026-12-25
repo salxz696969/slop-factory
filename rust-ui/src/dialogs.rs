@@ -116,6 +116,33 @@ fn folder_name(name: &str) -> String {
     if out.is_empty() { "project".into() } else { out.to_owned() }
 }
 
+/// Windows knows folders with either sign between their parts, and with capital letters or without.
+fn same_folder(one: &str, other: &str) -> bool {
+    let plain = |path: &str| {
+        let path = cut_end(path);
+        let drive = path.as_bytes().get(1) == Some(&b':') || path.starts_with("\\\\");
+        if drive { path.replace('\\', "/").to_lowercase() } else { path.to_owned() }
+    };
+    plain(one) == plain(other)
+}
+
+#[cfg(windows)]
+fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let (wake, start) = (crate::windows::waker(ctx), start.replace('/', "\\"));
+    std::thread::spawn(move || {
+        let chosen = rfd::FileDialog::new().set_title("Open folder").set_directory(start).pick_folder();
+        let _ = send.send(chosen);
+        wake();
+    });
+    receive
+}
+
+#[cfg(not(windows))]
+fn ask_for_folder(_: &egui::Context, _: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
+    std::sync::mpsc::channel().1
+}
+
 impl NewProject {
     fn go(&mut self, step: Step) {
         let text = match &step {
@@ -203,6 +230,41 @@ impl App {
         let mut dialog = NewProject::default();
         dialog.begin();
         self.new_project = Some(dialog);
+    }
+
+    /// The folder dialog of Windows, which begins where the folder of the current project is. A folder that is a
+    /// project already opens that one.
+    pub fn open_folder(&mut self) {
+        let root = self.project_id().and_then(|id| self.root_of(&id)).filter(|_| self.stored.active.is_some());
+        let start = root.and_then(|root| parent(&root)).unwrap_or_else(|| self.config.home.clone());
+        let is_here = ["//127.0.0.1", "//localhost", "//[::1]"].iter().any(|host| self.address.contains(host));
+        if cfg!(windows) && is_here {
+            // A second dialog would lie over the first one.
+            if self.chosen_folder.is_none() {
+                self.chosen_folder = Some(ask_for_folder(&self.ctx, &start));
+            }
+            return;
+        }
+        // The folders of another computer, or without such a dialog, are looked through in the window.
+        let end = slash(&start);
+        let text = if start.is_empty() { "~/".to_owned() } else { format!("{}{end}", cut_end(&start)) };
+        let mut dialog = NewProject { step: Step::Folder, text, ..NewProject::default() };
+        dialog.begin();
+        self.new_project = Some(dialog);
+    }
+
+    pub fn hear_folder_choice(&mut self) {
+        let Some(answer) = self.chosen_folder.as_ref().map(|chosen| chosen.try_recv()) else { return };
+        match answer {
+            Ok(folder) => {
+                self.chosen_folder = None;
+                if let Some(folder) = folder {
+                    self.submit_project(Step::Folder, &folder.to_string_lossy());
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.chosen_folder = None,
+        }
     }
 
     /// The same, at the name of a new project.
@@ -447,7 +509,7 @@ impl App {
             Step::Folder => {
                 let folder = self.whole_path(typed);
                 self.new_project = None;
-                let known = self.shell.projects.iter().find(|project| project.workspace_root == folder);
+                let known = self.shell.projects.iter().find(|project| same_folder(&project.workspace_root, &folder));
                 match known.map(|project| project.id.clone()) {
                     Some(id) => self.show_project(Some(id)),
                     None => self.create_project(&folder),
@@ -695,6 +757,33 @@ mod tests {
         assert_eq!((&asked["title"], &asked["remoteUrl"]), (&json!("tea"), &json!("https://github.com/acme/tea.git")));
         app.finish(id, Ok(json!({ "projectId": "q" })));
         assert_eq!(app.project_id().as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn a_folder_from_the_dialog_opens_its_project_or_becomes_one() {
+        let (mut app, mut wire) = window();
+        let choose = |app: &mut App, folder: Option<&str>| {
+            let (send, receive) = std::sync::mpsc::channel();
+            app.chosen_folder = Some(receive);
+            app.hear_folder_choice();
+            assert!(app.chosen_folder.is_some(), "it waits");
+            send.send(folder.map(Into::into)).unwrap();
+            app.hear_folder_choice();
+            assert!(app.chosen_folder.is_none());
+        };
+        app.close_tab("q");
+        choose(&mut app, Some("/q/"));
+        assert_eq!(app.stored.active.as_deref(), Some("q"));
+        assert_eq!(app.stored.tabs, ["p", "q"]);
+        choose(&mut app, None);
+        choose(&mut app, Some("/work/new"));
+        let (_, asked) = wire.asked("projects.mutate");
+        assert_eq!((&asked["type"], &asked["workspaceRoot"]), (&json!("project.create"), &json!("/work/new")));
+        // Without the dialog of Windows it begins in the folder that holds the current project.
+        app.shell.projects.iter_mut().find(|it| it.id == "q").unwrap().workspace_root = "/home/me/code/q".into();
+        app.open_folder();
+        assert_eq!(app.new_project.as_ref().unwrap().text, "/home/me/code/");
+        assert!(same_folder("D:/Work/Tea", "d:\\work\\tea\\") && !same_folder("/a/B", "/a/b"));
     }
 
     #[test]

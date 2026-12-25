@@ -9,7 +9,7 @@ use crate::limits::time_left;
 use crate::motion::{self, COLORS};
 use crate::pages::Sheet;
 use crate::theme::{MUTED, TEXT, tint, xs};
-use eframe::egui::{CursorIcon, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -116,19 +116,15 @@ impl App {
             y += LINE;
         }
         if self.needs_access(id) {
-            let words = "To see and use its saved resets, allow \"Usage access\" for this account in Settings.";
-            let place = pos2(area.left(), y + 7.0);
-            let end = xs(MUTED).lay(&painter, words, area.width()).size().x;
-            let line = Rect::from_min_size(place, vec2(end, 16.0));
-            let response = ui.interact(line, ui.scope_id().with(("allow access", id)), Sense::click());
-            let color = motion::blend(MUTED, TEXT, motion::lit(ui, &response, response.hovered()));
-            xs(color).within(&painter, place, words, area.width());
-            crate::keyboard::ring(&painter, &response, 4.0);
-            buttons.push(line);
-            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                self.pages.account = Some(id.to_owned());
-                self.open_sheet(Sheet::Settings);
+            // The same as the switch "Usage access" in the settings of the account.
+            let place = Rect::from_min_size(pos2(area.right() - 56.0, y + 2.0), vec2(56.0, 26.0));
+            let words = "Saved resets are not read. Allow usage access, which asks Anthropic with this sign-in.";
+            xs(MUTED).within(&painter, pos2(area.left(), y + 7.0), words, area.width() - 68.0);
+            if button(ui, place, "Allow", &format!("Allow usage access for {id}"), false).clicked() {
+                self.change_account(id, |instance| instance["usageAccess"] = "allowed".into());
+                self.pages.spend.forget();
             }
+            buttons.push(place);
         }
         buttons
     }

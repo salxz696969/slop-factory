@@ -217,7 +217,7 @@ pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
     value(ctx, id, goal, goal, motion)
 }
 
-/// A value that follows the mouse. It goes on from there with `toward`.
+/// A value that is there at once, such as a thing that the mouse holds. `toward` goes on from it afterwards.
 pub fn hold(ctx: &Context, id: Id, value: f32) -> f32 {
     let now = ctx.input(|input| input.time);
     moving(ctx).lock().values.insert(id, (Glide::at(value), now));

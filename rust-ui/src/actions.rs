@@ -359,18 +359,21 @@ impl App {
                 answer = Some(true);
             }
         });
-        match answer {
-            Some(true) => match self.question.take() {
-                Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
-                Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
-                Some(Question::DeleteLog) => self.delete_log(),
-                Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
-                Some(Question::SignOut { id, .. }) => self.sign_out(&id),
-                Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
-                Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
-                None => {}
-            },
-            Some(false) => self.question = None,
+        if let Some(yes) = answer {
+            self.answer_question_of_app(yes);
+        }
+    }
+
+    /// Does what was asked, or leaves it.
+    pub fn answer_question_of_app(&mut self, yes: bool) {
+        match self.question.take().filter(|_| yes) {
+            Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
+            Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
+            Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
+            Some(Question::DeleteLog) => self.delete_log(),
+            Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
+            Some(Question::SignOut { id, .. }) => self.sign_out(&id),
+            Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
             None => {}
         }
     }
@@ -535,6 +538,12 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
+        if self.tab_drag.is_some()
+            && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+            && self.cancel_tab_drag()
+        {
+            return;
+        }
         let covered = self.palette.open
             || self.file_picker.open
             || self.idea.open

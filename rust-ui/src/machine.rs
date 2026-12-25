@@ -64,7 +64,7 @@ pub struct Machine {
     /// The list was asked for and did not come, so it is not asked for again until the page opens again.
     refused: bool,
     closed: bool,
-    link: Option<NewLink>,
+    pub link: Option<NewLink>,
     /// The codes of the links that were made here. The server never says them again.
     codes: HashMap<String, String>,
     copied: Option<String>,

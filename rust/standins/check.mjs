@@ -362,12 +362,11 @@ const checks = {
     });
     NodeAssert.equal(before.resetCredits.availableCount, 2);
     await NodeAssert.rejects(spend(), /Codex could not redeem the reset credit/);
-    // Two windows at once: one repeats the lost request, and the other spends the second reset.
-    const both = await Promise.all([spend(), spend()]);
-    NodeAssert.deepEqual(
-      both.map(({ outcome }) => outcome).sort(),
-      ["alreadyRedeemed", "reset"],
-    );
+    // The next one repeats the lost request. A second window at the same time spends nothing.
+    const both = await Promise.allSettled([spend(), spend()]);
+    const told = both.map((one) => one.value?.outcome ?? /used .* already/.test(one.reason)).sort();
+    NodeAssert.deepEqual(told, ["alreadyRedeemed", true]);
+    NodeAssert.equal((await spend()).outcome, "reset");
     const asked = NodeFS.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     const keys = asked.filter((one) => one.kind === "reset").map((one) => one.value.idempotencyKey);
     NodeAssert.ok(keys.length === 3 && keys[0] === keys[1] && keys[1] !== keys[2]);
