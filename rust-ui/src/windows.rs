@@ -61,8 +61,10 @@ impl Windows {
         let place = ctx.input_for(extra.id, |input| input.viewport().outer_rect.zip(input.viewport().inner_rect));
         let mut other = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
         self.main.change_places(&mut other);
-        self.closed.push((self.main.now, other.stored.as_other()));
         other.leave();
+        // What was typed in a closed window and not sent is still there in the first one.
+        self.main.adopt(&mut other);
+        self.closed.push((self.main.now, other.stored.as_other()));
         if let Some((outer, inner)) = place {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(inner.size()));
@@ -78,10 +80,16 @@ impl Windows {
             return;
         }
         self.restored = true;
+        let files = std::iter::once(&self.main.stored).chain(&self.main.stored.others);
+        let files = files.flat_map(|stored| stored.files.values().flatten());
+        let mut named: Vec<_> = files.map(|file| file.path.clone()).collect();
+        named.extend(self.main.attachments.kept().into_values().flatten().map(|file| file.path));
+        crate::attach::delete_forgotten(&self.main.stored.folder, &named);
         let mut near = ctx.input(|input| input.viewport().outer_rect);
         for mut stored in std::mem::take(&mut self.main.stored.others) {
             stored.sessions.clone_from(&self.main.stored.sessions);
             stored.started = true;
+            stored.folder.clone_from(&self.main.stored.folder);
             let app = App::with(ctx, stored, self.main.address.clone());
             self.open(ctx, app, near);
             near = near.map(|near| near.translate(vec2(32.0, 32.0)));
@@ -104,10 +112,11 @@ impl Windows {
 
 impl eframe::App for Windows {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.note();
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
         }
+        // After the last answers, so that it holds what did not arrive.
+        self.note();
         self.main.leave();
     }
 
@@ -124,7 +133,6 @@ impl eframe::App for Windows {
         let new = std::mem::take(&mut self.main.wanted_windows);
         let mut wanted: Vec<_> = new.into_iter().map(|project| self.main.beside(project)).collect();
         let mut near = ctx.input(|input| input.viewport().outer_rect);
-        let mut closed = Vec::new();
         self.extras.retain(|extra| {
             let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
             let new = std::mem::take(&mut app.wanted_windows);
@@ -134,18 +142,13 @@ impl eframe::App for Windows {
             }
             if app.closed {
                 app.leave();
-                closed.push(app.stored.as_other());
+                // What was typed there and not sent is still there in the first one.
+                self.main.adopt(&mut app);
+                self.closed.push((self.main.now, app.stored.as_other()));
                 return false;
             }
             true
         });
-        // What was typed in a closed window and not sent is still there in the first one.
-        for mut stored in closed {
-            for (thread, text) in std::mem::take(&mut stored.drafts) {
-                self.main.stored.drafts.entry(thread).or_insert(text);
-            }
-            self.closed.push((self.main.now, stored));
-        }
         for app in wanted {
             self.open(&ctx, app, near);
         }

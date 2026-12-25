@@ -1,12 +1,15 @@
 //! Side chats: a question beside a conversation that does not become a part of it. Each is a thread
 //! of its own that began as a copy, shown by a second state of the window that draws only its chat.
 
+use crate::actions::Question;
 use crate::app::{App, Page, Topic, new_id};
 use crate::bar::{icon_button, square};
+use crate::drafts::Unsent;
+use crate::model::ModelSelection;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The commands of this program at the start of a message, with their words in the web app.
 pub const COMMANDS: [(&str, &str); 4] = [
@@ -33,8 +36,15 @@ impl App {
         }
         match name {
             "model" => self.composer.show_models = true,
-            _ if self.is_side => self.say("Side chats cannot start side chats or forks."),
-            _ if self.open.is_none() => self.say("This works after the first message of a thread."),
+            // The words stay in the box, because they went nowhere.
+            _ if self.is_side => {
+                self.say("Side chats cannot start side chats or forks.");
+                return true;
+            }
+            _ if self.open.is_none() => {
+                self.say("This works after the first message of a thread.");
+                return true;
+            }
             "fork" => {
                 let runs = self.conversation.runs.values().filter(|run| run.completed_at.is_some());
                 match runs.max_by_key(|run| run.ordinal).map(|run| run.id.clone()) {
@@ -43,7 +53,7 @@ impl App {
                 }
             }
             _ => {
-                self.start_side(rest);
+                self.start_side();
                 return true;
             }
         }
@@ -51,24 +61,29 @@ impl App {
         true
     }
 
-    fn start_side(&mut self, text: &str) {
-        let id = new_id();
+    /// The words, the files and the model go along at once, so what is typed afterwards is another message.
+    fn start_side(&mut self) {
+        let files = match self.files_to_send() {
+            Ok(files) => files,
+            Err(why) => return self.say(why),
+        };
+        let (id, parent, model) = (new_id(), self.draft_key(), self.chosen_model());
+        let whole = self.stored.draft(&parent).to_owned();
+        let unsent = Box::new(self.take_draft(&parent, &whole));
         let command = json!({
             "type": "thread.fork", "commandId": new_id(), "createdBy": "user", "creationSource": "web",
             "sourceThreadId": self.open, "targetThreadId": id, "sourcePoint": { "type": "latest_stable" },
             "title": "Side chat", "sideChat": true,
         });
         self.log_command("side-chat", None);
-        // The words stay in the box until the side chat is there.
-        let topic = Topic::Side { id, parent: self.draft_key(), text: text.to_owned() };
+        let topic = Topic::Side { id, parent, unsent, files, model };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
-    pub fn side_started(&mut self, id: &str, parent: &str, text: &str) {
-        self.stored.drafts.remove(parent);
-        if !text.is_empty() {
-            let model = self.chosen_model();
-            self.dispatch(id.to_owned(), text.to_owned(), Vec::new(), &model, false);
+    pub fn side_started(&mut self, id: &str, parent: &str, unsent: Unsent, files: Vec<Value>, model: &ModelSelection) {
+        let words = command_in(&unsent.text).map(|(_, words)| words.to_owned()).unwrap_or_default();
+        if !words.is_empty() || !files.is_empty() {
+            self.dispatch(id.to_owned(), Unsent { text: words, ..unsent }, files, model, false);
         }
         if self.open.as_deref() == Some(parent) {
             self.open_view(View::Side(id.to_owned()));
@@ -81,6 +96,9 @@ impl App {
             let mut side = App::with(&self.ctx, self.stored.for_another(None), self.address.clone());
             side.is_side = true;
             side.open = Some(id.to_owned());
+            // What was not sent there is kept here while it is not on the screen.
+            side.stored.copy_unsent(&self.stored, id);
+            side.take_files_over(id, self.attachments.take(id));
             Box::new(side)
         });
         let painter = ui.painter().clone();
@@ -91,7 +109,7 @@ impl App {
         let line = head.top() + 10.0;
         xs(TEXT).weight(500.0).within(&painter, pos2(head.left() + 12.0, line), &title, head.width() - 170.0);
         let place = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
-        let mut done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED).clicked();
+        let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED).clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
         let delete = delete.on_hover_text("Delete side chat").clicked();
         let ready = !side.conversation.runs.is_empty();
@@ -118,16 +136,44 @@ impl App {
         let mut inside =
             ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(head.bottom())).id_salt(("side", id)));
         side.chat_only(&mut inside);
-        // A side chat in which nothing was asked leaves nothing behind.
-        let unused = done && side.conversation.loaded && side.conversation.runs.is_empty();
-        if delete || unused {
-            self.command("The side chat was not deleted", json!({ "type": "thread.delete", "threadId": id }));
-            done = true;
+        // A side chat in which nothing was asked or typed leaves nothing behind.
+        let unused = done
+            && side.conversation.loaded
+            && side.conversation.runs.is_empty()
+            && !(side.has_text() || side.has_files() || side.waits());
+        self.sides.insert(id.to_owned(), side);
+        if delete {
+            self.question = Some(Question::DeleteThread { id: id.to_owned(), title });
         }
-        if !done {
-            self.sides.insert(id.to_owned(), side);
-        } else if let Some(place) = self.viewers.tabs.iter().position(|tab| *tab == View::Side(id.to_owned())) {
+        if unused {
+            self.command("The side chat was not deleted", json!({ "type": "thread.delete", "threadId": id }));
+        }
+        if done {
+            self.close_side(id);
+        }
+    }
+
+    pub fn close_side(&mut self, id: &str) {
+        if let Some(place) = self.viewers.tabs.iter().position(|tab| *tab == View::Side(id.to_owned())) {
             self.close_view(place);
+        }
+    }
+
+    /// Side chats that are not on the screen have no connection. What was not sent in them stays here.
+    pub fn put_sides_away(&mut self, shown: impl Fn(&str) -> bool) {
+        let hidden: Vec<String> = self.sides.keys().filter(|id| !shown(id)).cloned().collect();
+        for id in hidden {
+            let Some(mut side) = self.sides.remove(&id) else { continue };
+            side.listen();
+            if side.waits() {
+                self.sides.insert(id, side);
+                continue;
+            }
+            side.note_unsent();
+            self.stored.copy_unsent(&side.stored, &id);
+            for (key, files) in side.attachments.take_all() {
+                self.take_files_over(&key, files);
+            }
         }
     }
 

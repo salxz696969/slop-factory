@@ -4,7 +4,6 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
-use crate::edit::Edit;
 use crate::file_icons;
 use crate::highlight;
 use crate::markdown::Document;
@@ -77,8 +76,8 @@ pub struct Viewers {
     searched: String,
     found: Vec<Entry>,
     files: HashMap<String, Content>,
-    /// Files that can be changed, by their path.
-    pub edits: HashMap<String, Edit>,
+    /// The folder that all of this was read from.
+    pub folder: String,
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
     as_source: BTreeSet<String>,
@@ -94,6 +93,7 @@ pub struct Viewers {
     /// Lines count as changed where only the space in them is different.
     pub whitespace: bool,
     pub commits: Vec<(String, String)>,
+    /// The number of the last question about changes.
     pub asked_changes: u64,
 }
 
@@ -105,6 +105,29 @@ impl Viewers {
 
     pub fn shown(&self) -> bool {
         !self.tabs.is_empty()
+    }
+
+    /// There are tabs, or a comment that is being written.
+    pub fn is_worth_keeping(&self) -> bool {
+        self.shown() || self.comment.is_some()
+    }
+
+    /// Keeps the tabs and what was chosen in them, and gives the memory of all that was read back.
+    pub fn forget_contents(&mut self) {
+        *self = Viewers {
+            tabs: std::mem::take(&mut self.tabs),
+            active: self.active,
+            closed: std::mem::take(&mut self.closed),
+            full: self.full,
+            open_folders: std::mem::take(&mut self.open_folders),
+            as_source: std::mem::take(&mut self.as_source),
+            open_changes: std::mem::take(&mut self.open_changes),
+            comment: self.comment.take(),
+            compare: std::mem::take(&mut self.compare),
+            base: self.base.take(),
+            whitespace: self.whitespace,
+            ..Viewers::default()
+        };
     }
 }
 
@@ -164,9 +187,28 @@ impl App {
         if !root.is_empty() {
             return root;
         }
-        let project =
-            self.project_id().and_then(|id| self.shell.project(&id).map(|project| project.workspace_root.clone()));
-        project.unwrap_or_default()
+        // Before the conversation is there, the list knows where its thread works.
+        let own = match &self.open {
+            Some(_) => self.open_thread().and_then(|it| it.worktree_path.clone().or(self.root_of(&it.project_id))),
+            None => self.project_id().and_then(|id| self.root_of(&id)),
+        };
+        own.unwrap_or_default()
+    }
+
+    fn root_of(&self, project: &str) -> Option<String> {
+        self.shell.project(project).map(|project| project.workspace_root.clone())
+    }
+
+    /// Reads everything that has a tab again when it is from another folder: another thread came to the
+    /// screen, or this one got a worktree.
+    fn settle_folder(&mut self) {
+        let folder = self.view_folder();
+        if folder.is_empty() || folder == self.viewers.folder || !self.connected {
+            return;
+        }
+        self.viewers.forget_contents();
+        self.viewers.folder = folder;
+        self.refresh_views();
     }
 
     /// Opens a view, or closes it when it is the one on screen.
@@ -179,6 +221,7 @@ impl App {
     }
 
     pub fn open_view(&mut self, view: View) {
+        self.settle_folder();
         let place = self.viewers.tabs.iter().position(|tab| *tab == view);
         self.viewers.active = place.unwrap_or_else(|| {
             self.viewers.tabs.push(view.clone());
@@ -205,10 +248,13 @@ impl App {
         if !matches!(view, View::Side(_)) {
             self.viewers.closed.push(view.clone());
         }
-        match view {
-            View::File(path) => drop(self.viewers.pdfs.remove(&path)),
-            View::Side(thread) => drop(self.sides.remove(&thread)),
-            _ => {}
+        if let View::File(path) = view {
+            self.viewers.pdfs.remove(&path);
+            self.viewers.files.remove(&path);
+            self.viewers.documents.remove(&path);
+            let picture = self.picture_key(&path);
+            self.pictures.forget(&picture);
+            self.save_edits();
         }
         if self.viewers.active >= place {
             self.viewers.active = self.viewers.active.saturating_sub(1);
@@ -217,6 +263,19 @@ impl App {
             self.viewers.full = false;
             self.composer.focus = true;
         }
+    }
+
+    /// Closes all views at once. Their tabs do not come back, but a comment that is being written does.
+    pub fn close_views(&mut self) {
+        self.save_edits();
+        self.viewers.tabs.clear();
+        self.viewers.full = false;
+        self.viewers.forget_contents();
+    }
+
+    /// The name of a picture among the files, with its folder.
+    fn picture_key(&self, path: &str) -> String {
+        crate::edit::place_of(&self.view_folder(), path)
     }
 
     fn list_folder(&mut self, path: &str) {
@@ -230,18 +289,19 @@ impl App {
     }
 
     fn load_file(&mut self, path: &str) {
-        if is_picture(path) {
-            self.load_picture(
-                path.to_owned(),
-                json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path }),
-            );
-            return;
-        }
-        if is_pdf(path) {
-            if !self.viewers.pdfs.contains_key(path) {
-                let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
-                self.ask("assets.createUrl", json!({ "resource": resource }), Topic::Pdf(path.to_owned()));
-            }
+        if is_picture(path) || is_pdf(path) {
+            let resource = json!({ "_tag": "draft-workspace-file", "cwd": self.view_folder(), "path": path });
+            let topic = if is_pdf(path) {
+                Topic::Pdf(path.to_owned())
+            } else {
+                // The old one stays until the new one is there.
+                let key = self.picture_key(path);
+                if self.pictures.get(&key).is_none() {
+                    self.pictures.expect(&key);
+                }
+                Topic::Picture(key)
+            };
+            self.ask("assets.createUrl", json!({ "resource": resource }), topic);
             return;
         }
         self.viewers.files.entry(path.to_owned()).or_insert(Content::Loading);
@@ -327,6 +387,10 @@ impl App {
     }
 
     pub fn hear_picture(&mut self, key: String, outcome: Result<Value, String>) {
+        // Its view was closed meanwhile.
+        if self.pictures.get(&key).is_none() {
+            return;
+        }
         match outcome.as_ref().map(|answer| answer["relativeUrl"].as_str()) {
             Ok(Some(relative)) => {
                 let address = format!("{}{relative}", self.address);
@@ -342,7 +406,10 @@ impl App {
         match relative {
             Ok(Some(relative)) => {
                 let address = format!("{}{relative}", self.address);
-                self.viewers.pdfs.insert(path, Pdf::load(&self.ctx, address));
+                match self.viewers.pdfs.get_mut(&path) {
+                    Some(pdf) => pdf.load_again(&self.ctx, address),
+                    None => drop(self.viewers.pdfs.insert(path, Pdf::load(&self.ctx, address))),
+                }
             }
             Ok(None) => {
                 self.viewers.files.insert(path, Content::Problem("This file is unavailable.".into()));
@@ -355,6 +422,7 @@ impl App {
 
     /// The views in `area`, with their tabs on top.
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
+        self.settle_folder();
         let painter = ui.painter().clone();
         theme::fill(&painter, area, 0.0, theme::CANVAS);
         let top = area.top() + 14.0;
@@ -427,8 +495,7 @@ impl App {
             }
             if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
                 if icon == icons::PANEL_RIGHT {
-                    self.viewers.tabs.clear();
-                    self.viewers.full = false;
+                    self.close_views();
                     return;
                 }
                 self.viewers.full = !full;
@@ -540,7 +607,7 @@ impl App {
         xs(MUTED).within(&painter, area.min + vec2(16.0, 6.0), path, area.width() - 120.0);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
-            draw_picture(ui, body.shrink(16.0), self.pictures.get(path));
+            draw_picture(ui, body.shrink(16.0), self.pictures.get(&self.picture_key(path)));
             return;
         }
         if let Some(pdf) = self.viewers.pdfs.get_mut(path) {

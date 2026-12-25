@@ -14,6 +14,7 @@ mod clock;
 mod composer;
 mod dialogs;
 mod diff;
+mod drafts;
 mod edit;
 mod emoji;
 mod file_icons;

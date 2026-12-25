@@ -1,15 +1,18 @@
-//! Files and pictures that go along with a message: chosen, dropped on the window or pasted.
+//! Files and pictures that go along with a message: chosen, dropped on the window or pasted. Until it is
+//! sent, a picture that was pasted lies in a folder of this program, so that it is there after a restart.
 
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::pictures::{Picture, Pictures, decode};
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::Duration;
 
 /// The server takes no larger pictures. They go along as files, which the agent opens itself.
 const MOST_PICTURE: u64 = 10 << 20;
@@ -19,10 +22,26 @@ const MOST_BACK: u64 = 256 << 20;
 const TILE: f32 = 64.0;
 const GAP: f32 = 8.0;
 const LINE: f32 = 28.0;
+/// The folder for pasted pictures, beside the state of the window.
+const FOLDER: &str = "attached";
+/// Files there that no draft names are deleted when they are older than this.
+const FORGOTTEN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A file of a draft as the next start finds it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub name: String,
+    pub path: PathBuf,
+    /// It lies in the folder of this program, and goes with the draft.
+    pub own: bool,
+}
 
 #[derive(Clone)]
 enum Source {
     Path(PathBuf),
+    /// A file in the folder of this program.
+    Own(PathBuf),
+    /// It could not be written down, so it is only here.
     Bytes(Vec<u8>),
 }
 
@@ -42,6 +61,38 @@ pub struct Attached {
     picture: bool,
     source: Source,
     state: State,
+}
+
+impl Attached {
+    fn read(source: Source) -> std::io::Result<Vec<u8>> {
+        match source {
+            Source::Bytes(bytes) => Ok(bytes),
+            Source::Path(path) | Source::Own(path) => std::fs::read(path),
+        }
+    }
+
+    fn question(&self) -> Value {
+        json!({
+            "type": if self.picture { "image" } else { "file" },
+            "name": self.name, "mimeType": self.mime, "sizeBytes": self.size,
+        })
+    }
+
+    fn kept(&self) -> Option<Kept> {
+        let (path, own) = match &self.source {
+            Source::Path(path) => (path, false),
+            Source::Own(path) => (path, true),
+            Source::Bytes(_) => return None,
+        };
+        Some(Kept { name: self.name.clone(), path: path.clone(), own })
+    }
+
+    /// Nobody needs its copy in the folder of this program any more.
+    fn delete_copy(&self) {
+        if let Source::Own(path) = &self.source {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// What the threads beside the window tell it.
@@ -69,6 +120,36 @@ impl Default for Attachments {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
         Attachments { all: HashMap::new(), previews: Pictures::default(), held: 0.0, send, receive }
+    }
+}
+
+impl Attachments {
+    pub fn take(&mut self, draft: &str) -> Vec<Attached> {
+        self.all.remove(draft).unwrap_or_default()
+    }
+
+    pub fn take_all(&mut self) -> HashMap<String, Vec<Attached>> {
+        std::mem::take(&mut self.all)
+    }
+
+    /// What the next start needs to have the files again.
+    pub fn kept(&self) -> BTreeMap<String, Vec<Kept>> {
+        let of = |files: &Vec<Attached>| files.iter().filter_map(Attached::kept).collect::<Vec<_>>();
+        self.all
+            .iter()
+            .map(|(draft, files)| (draft.clone(), of(files)))
+            .filter(|(_, files)| !files.is_empty())
+            .collect()
+    }
+}
+
+/// Deletes copies that no draft names, such as those of messages that were sent just before an end.
+pub fn delete_forgotten(folder: &Path, named: &[PathBuf]) {
+    for entry in std::fs::read_dir(folder.join(FOLDER)).into_iter().flatten().flatten() {
+        let age = entry.metadata().and_then(|about| about.modified()).ok().and_then(|time| time.elapsed().ok());
+        if age.is_some_and(|age| age > FORGOTTEN) && !named.contains(&entry.path()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -146,7 +227,7 @@ pub fn thumbnail(ui: &Ui, place: Rect, radius: f32, picture: Option<&Picture>) {
 /// Files that were copied in Explorer. egui knows only text and pictures, and says nothing when
 /// Ctrl+V finds neither, so this looks when V is let go. Ctrl is often let go just before it.
 #[cfg(windows)]
-fn copied_files(ui: &Ui, held: &mut f64) -> Vec<PathBuf> {
+fn copied_files(ui: &Ui, held: &mut f64, wanted: bool) -> Vec<PathBuf> {
     let pasted = ui.input(|input| {
         let command = |event: &egui::Event| matches!(event, egui::Event::ModifiersChanged(held) if held.command_only());
         if input.modifiers.command_only() || input.events.iter().any(command) {
@@ -155,14 +236,14 @@ fn copied_files(ui: &Ui, held: &mut f64) -> Vec<PathBuf> {
         let up = |event: &egui::Event| matches!(event, egui::Event::Key { key: egui::Key::V, pressed: false, .. });
         input.events.iter().any(up) && input.time - *held < 0.5
     });
-    if !pasted {
+    if !pasted || !wanted {
         return Vec::new();
     }
     arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()).unwrap_or_default()
 }
 
 #[cfg(not(windows))]
-fn copied_files(_: &Ui, _: &mut f64) -> Vec<PathBuf> {
+fn copied_files(_: &Ui, _: &mut f64, _: bool) -> Vec<PathBuf> {
     Vec::new()
 }
 
@@ -205,7 +286,32 @@ impl App {
         }
         let png = png.into_inner();
         let draft = self.draft_key();
-        self.attach(&draft, "image.png".into(), png.len() as u64, Source::Bytes(png));
+        self.attach_bytes(&draft, "image.png".into(), png);
+    }
+
+    /// A file that is nowhere on this computer is written down first, so that it is not lost.
+    fn attach_bytes(&mut self, draft: &str, name: String, bytes: Vec<u8>) {
+        let size = bytes.len() as u64;
+        let folder = self.stored.folder.join(FOLDER);
+        let ending = name.rsplit_once('.').map(|(_, ending)| ending).filter(|ending| {
+            (1..=8).contains(&ending.len()) && ending.bytes().all(|letter| letter.is_ascii_alphanumeric())
+        });
+        let path = folder.join(format!("{}.{}", new_id(), ending.unwrap_or("bin")));
+        let known = !self.stored.folder.as_os_str().is_empty();
+        let written = known && std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, &bytes)).is_ok();
+        let source = if written { Source::Own(path) } else { Source::Bytes(bytes) };
+        self.attach(draft, name, size, source);
+    }
+
+    /// A file of a draft from the last time.
+    pub fn attach_kept(&mut self, draft: &str, name: String, path: PathBuf, own: bool) {
+        match std::fs::metadata(&path) {
+            Ok(about) if about.is_file() => {
+                let source = if own { Source::Own(path) } else { Source::Path(path) };
+                self.attach(draft, name, about.len(), source);
+            }
+            _ => self.say(format!("{name} is not there any more, so it is not attached now.")),
+        }
     }
 
     fn attach(&mut self, draft: &str, name: String, size: u64, source: Source) {
@@ -217,19 +323,21 @@ impl App {
         let mime = picture.unwrap_or_else(|| file_kind(&name)).to_owned();
         let file =
             Attached { key: new_id(), name, mime, size, picture: picture.is_some(), source, state: State::Sending };
-        if file.picture {
+        self.preview(&file);
+        // It must be there before it is sent, because the answer can be a refusal at once.
+        let key = file.key.clone();
+        self.attachments.all.entry(draft.to_owned()).or_default().push(file);
+        self.upload_again(&key);
+    }
+
+    fn preview(&mut self, file: &Attached) {
+        if file.picture && self.attachments.previews.get(&file.key).is_none() {
             self.attachments.previews.expect(&file.key);
             let source = file.source.clone();
             self.attachments.previews.load_with(&self.ctx, file.key.clone(), move || {
-                let bytes = match source {
-                    Source::Bytes(bytes) => Ok(bytes),
-                    Source::Path(path) => std::fs::read(path),
-                };
-                decode(&bytes.map_err(|_| "The picture could not be read.")?)
+                decode(&Attached::read(source).map_err(|_| "The picture could not be read.")?)
             });
         }
-        self.upload(&file);
-        self.attachments.all.entry(draft.to_owned()).or_default().push(file);
     }
 
     /// Fetches a file of an earlier message, to send it again with this draft.
@@ -250,14 +358,6 @@ impl App {
             let _ = send.send(News::Back(draft, name, bytes.map_err(|error| error.to_string())));
             ctx.request_repaint();
         });
-    }
-
-    fn upload(&mut self, file: &Attached) {
-        let payload = json!({
-            "type": if file.picture { "image" } else { "file" },
-            "name": file.name, "mimeType": file.mime, "sizeBytes": file.size,
-        });
-        self.ask("attachments.createUploadUrl", payload, Topic::Upload(file.key.clone()));
     }
 
     fn attached(&mut self, key: &str) -> Option<&mut Attached> {
@@ -286,7 +386,7 @@ impl App {
             }
             let sent = match source {
                 Source::Bytes(bytes) => request.send(bytes).map_err(|error| error.to_string()),
-                Source::Path(path) => match std::fs::File::open(path) {
+                Source::Path(path) | Source::Own(path) => match std::fs::File::open(path) {
                     Ok(file) => request
                         .send(ureq::SendBody::from_owned_reader(file.take(size)))
                         .map_err(|error| error.to_string()),
@@ -310,7 +410,7 @@ impl App {
                     self.composer.focus = true;
                 }
                 News::Back(draft, name, Ok(bytes)) => {
-                    self.attach(&draft, name, bytes.len() as u64, Source::Bytes(bytes));
+                    self.attach_bytes(&draft, name, bytes);
                 }
                 News::Back(_, name, Err(problem)) => self.say(format!("{name} did not come back. {problem}")),
                 News::Sent(key, id, outcome) => {
@@ -336,9 +436,11 @@ impl App {
         for file in dropped {
             self.attach_path(&draft, file.path().to_path_buf());
         }
+        // What is pasted into another field or a terminal is not for the message.
+        let pastes = self.box_takes_words(ui);
         let pasted: Vec<_> = ui.input(|input| {
             let pictures = input.events.iter().filter_map(|event| match event {
-                egui::Event::PasteImage(image) => Some(image.clone()),
+                egui::Event::PasteImage(image) if pastes => Some(image.clone()),
                 _ => None,
             });
             pictures.collect()
@@ -346,7 +448,7 @@ impl App {
         for image in pasted {
             self.attach_picture(&image);
         }
-        for path in copied_files(ui, &mut self.attachments.held) {
+        for path in copied_files(ui, &mut self.attachments.held, pastes) {
             self.attach_path(&draft, path);
         }
         if ui.input(|input| !input.raw.hovered_files.is_empty()) {
@@ -429,20 +531,15 @@ impl App {
         if let Some(key) = shown {
             self.enlarged = Some((key, true));
         }
-        if let Some(key) = again
-            && let Some(mut files) = self.attachments.all.remove(&draft)
-        {
-            for file in files.iter_mut().filter(|file| file.key == key) {
-                file.state = State::Sending;
-                self.upload(file);
-            }
-            self.attachments.all.insert(draft.clone(), files);
+        if let Some(key) = again {
+            self.upload_again(&key);
         }
         if let Some(key) = gone {
             let files = self.attachments.all.get_mut(&draft).into_iter();
             for files in files {
                 if let Some(place) = files.iter().position(|file| file.key == key) {
                     let file = files.remove(place);
+                    file.delete_copy();
                     self.attachments.previews.forget(&file.key);
                     if let State::Ready(id) = file.state {
                         self.ask("attachments.delete", json!({ "attachmentId": id }), Topic::Quiet);
@@ -467,23 +564,38 @@ impl App {
         ready.collect()
     }
 
-    /// The files went along with a message. They come back if it does not arrive.
-    pub fn take_attached(&mut self) -> Vec<Attached> {
-        self.attachments.all.remove(&self.draft_key()).unwrap_or_default()
+    /// Files come back to a draft. The server may have taken over what it got, so they are sent again.
+    pub fn send_files_again(&mut self, draft: &str, files: Vec<Attached>) {
+        for mut file in files {
+            file.state = State::Sending;
+            self.preview(&file);
+            let key = file.key.clone();
+            self.attachments.all.entry(draft.to_owned()).or_default().push(file);
+            self.upload_again(&key);
+        }
     }
 
-    pub fn put_back(&mut self, draft: &str, mut files: Vec<Attached>) {
-        // The server may have taken over what it got, so the files are sent again.
-        for file in &mut files {
-            file.state = State::Sending;
-            self.upload(file);
+    /// Files of another state of the window. Those that are on the server stay there.
+    pub fn take_files_over(&mut self, draft: &str, files: Vec<Attached>) {
+        let (ready, others): (Vec<_>, _) = files.into_iter().partition(|file| matches!(file.state, State::Ready(_)));
+        for file in ready {
+            self.preview(&file);
+            self.attachments.all.entry(draft.to_owned()).or_default().push(file);
         }
-        self.attachments.all.entry(draft.to_owned()).or_default().splice(0..0, files);
+        self.send_files_again(draft, others);
+    }
+
+    fn upload_again(&mut self, key: &str) {
+        let Some(file) = self.attached(key) else { return };
+        file.state = State::Sending;
+        let (key, payload) = (file.key.clone(), file.question());
+        self.ask("attachments.createUploadUrl", payload, Topic::Upload(key));
     }
 
     pub fn forget_files(&mut self, files: &[Attached]) {
         for file in files {
             self.attachments.previews.forget(&file.key);
+            file.delete_copy();
         }
     }
 
@@ -508,6 +620,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_picture_is_there_after_a_restart() {
+        let folder = std::env::temp_dir().join(new_id());
+        let (mut app, _wire) = crate::app::fake::window();
+        app.stored.folder.clone_from(&folder);
+        app.attach_picture(&egui::ColorImage::filled([2, 2], Color32::RED));
+        app.note_unsent();
+        let kept = app.stored.files["a"][0].clone();
+        assert!(kept.own && kept.path.is_file());
+
+        let (mut next, _wire) = crate::app::fake::window();
+        (next.brought, next.stored.files) = (false, app.stored.files.clone());
+        // Before the first connection nothing is forgotten.
+        next.note_unsent();
+        assert_eq!(next.stored.files.len(), 1);
+        next.bring_unsent();
+        assert!(next.has_files());
+        let files = next.attachments.take("a");
+        next.forget_files(&files);
+        assert!(!kept.path.exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn large_and_unknown_pictures_go_as_files() {

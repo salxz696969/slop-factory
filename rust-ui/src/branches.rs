@@ -311,7 +311,8 @@ impl App {
             Compare::Uncommitted => {}
             Compare::Commit(id, _) => payload["commitSha"] = id.clone().into(),
         }
-        self.viewers.asked_changes += 1;
+        self.asked_changes += 1;
+        self.viewers.asked_changes = self.asked_changes;
         self.ask("review.getDiffPreview", payload, Topic::Changes(self.viewers.asked_changes));
     }
 

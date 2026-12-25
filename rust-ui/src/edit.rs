@@ -1,4 +1,5 @@
-//! Changing a text file beside the chat. Nothing is written before the person saves it.
+//! Changing a text file beside the chat. It is written when the person saves it or leaves it. A change that
+//! could not be written stays, also over a restart.
 
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
@@ -6,11 +7,13 @@ use crate::client;
 use crate::composer::take_shortcut;
 use crate::highlight;
 use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::viewers::View;
 use eframe::egui::{
     self, Color32, Galley, Key, Modifiers, Rect, Ui, pos2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -28,8 +31,24 @@ pub struct Edit {
     saving: Option<String>,
     /// Another program changed the file, and the person was told. The next save replaces it.
     replace: bool,
+    /// Contents that this program sent without hearing that they arrived, as the server names them.
+    sent: Vec<String>,
     /// The text that was laid out last, so that it is done once for each change.
     drawn: Option<(String, Arc<Galley>)>,
+}
+
+/// A changed file as the next start finds it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unsaved {
+    text: String,
+    saved: String,
+    windows_lines: bool,
+}
+
+/// A file by its folder and its path in it, because every project has a README.md.
+pub fn place_of(folder: &str, path: &str) -> String {
+    format!("{folder}\n{path}")
 }
 
 /// How the server names the content of a file.
@@ -48,8 +67,18 @@ impl Edit {
         (known && contents.len() <= MOST).then(|| {
             let text = contents.replace("\r\n", "\n");
             let windows_lines = windows > 0;
-            Edit { saved: text.clone(), text, windows_lines, saving: None, replace: false, drawn: None }
+            Edit::from_unsaved(&Unsaved { saved: text.clone(), text, windows_lines })
         })
+    }
+
+    pub fn from_unsaved(unsaved: &Unsaved) -> Edit {
+        let Unsaved { text, saved, windows_lines } = unsaved.clone();
+        Edit { text, saved, windows_lines, saving: None, replace: false, sent: Vec::new(), drawn: None }
+    }
+
+    pub fn unsaved(&self) -> Unsaved {
+        let Edit { text, saved, windows_lines, .. } = self;
+        Unsaved { text: text.clone(), saved: saved.clone(), windows_lines: *windows_lines }
     }
 
     pub fn is_changed(&self) -> bool {
@@ -82,48 +111,94 @@ fn job(text: &str, name: &str, look: Type) -> LayoutJob {
 impl App {
     /// The file was read again. What the person changed and did not save stays.
     pub fn refresh_edit(&mut self, path: &str, contents: Option<&str>) {
-        if self.viewers.edits.get(path).is_some_and(Edit::is_changed) {
+        let place = place_of(&self.view_folder(), path);
+        if self.edits.get(&place).is_some_and(|edit| edit.is_changed() || edit.saving.is_some()) {
             return;
         }
         match contents.and_then(Edit::new) {
-            Some(edit) => self.viewers.edits.insert(path.to_owned(), edit),
-            None => self.viewers.edits.remove(path),
+            Some(edit) => self.edits.insert(place, edit),
+            None => self.edits.remove(&place),
         };
     }
 
-    fn save_file(&mut self, path: &str) {
-        let folder = self.view_folder();
-        let Some(edit) = self.viewers.edits.get_mut(path).filter(|edit| edit.is_changed()) else { return };
+    fn save_file(&mut self, place: &str) {
+        let Some((folder, path)) = place.split_once('\n') else { return };
+        let Some(edit) = self.edits.get_mut(place).filter(|edit| edit.is_changed()) else { return };
         if edit.saving.is_some() {
             return;
         }
-        let mut payload = json!({ "cwd": folder, "relativePath": path, "contents": edit.on_disk(&edit.text) });
+        let contents = edit.on_disk(&edit.text);
+        let mut payload = json!({ "cwd": folder, "relativePath": path, "contents": contents });
         if !std::mem::take(&mut edit.replace) {
-            payload["ifRevisions"] = json!([revision(&edit.on_disk(&edit.saved))]);
+            let mut known = vec![revision(&edit.on_disk(&edit.saved))];
+            known.extend(edit.sent.iter().cloned());
+            payload["ifRevisions"] = known.into();
         }
+        edit.sent.push(revision(&contents));
         edit.saving = Some(edit.text.clone());
-        self.ask("projects.writeFile", payload, Topic::Saved(path.to_owned()));
+        self.ask("projects.writeFile", payload, Topic::Saved(place.to_owned()));
     }
 
-    pub fn file_saved(&mut self, path: &str, outcome: Result<Value, String>) {
-        let Some(edit) = self.viewers.edits.get_mut(path) else { return };
+    pub fn file_saved(&mut self, place: &str, outcome: Result<Value, String>) {
+        let shown = self.is_shown(place);
+        let Some(edit) = self.edits.get_mut(place) else { return };
+        let path = place.rsplit('\n').next().unwrap_or_default();
         let saving = edit.saving.take();
         match outcome {
             Ok(_) => {
-                edit.saved = saving.unwrap_or_default();
-                self.reload_file(path);
+                edit.sent.clear();
+                if let Some(saving) = saving {
+                    edit.saved = saving;
+                }
+                if shown {
+                    self.reload_file(path);
+                }
             }
             Err(problem) => {
                 edit.replace = problem == client::CHANGED_ON_DISK;
-                let more = if edit.replace { " Save again to replace it with your text." } else { "" };
+                let more = match (edit.replace, shown) {
+                    (true, true) => " Save again to replace it with your text.",
+                    (_, false) => " Your text is kept. Open the file to save it.",
+                    _ => "",
+                };
                 self.say(format!("{path} was not saved. {problem}{more}"));
             }
         }
     }
 
+    /// Whether this file has a tab beside the open thread.
+    fn is_shown(&self, place: &str) -> bool {
+        let folder = self.view_folder();
+        let tabs = self.viewers.tabs.iter();
+        tabs.filter_map(|tab| if let View::File(path) = tab { Some(path) } else { None })
+            .any(|path| place_of(&folder, path) == place)
+    }
+
+    /// Saves all changed files, as the web app does when their editor closes. One that another program
+    /// changed waits for the person, who was told.
+    pub fn save_edits(&mut self) {
+        let wanted: Vec<String> =
+            self.edits.iter().filter(|(_, edit)| !edit.replace).map(|(place, _)| place.clone()).collect();
+        for place in wanted {
+            self.save_file(&place);
+        }
+    }
+
+    /// Files without a tab and without a change take no memory.
+    pub fn drop_old_edits(&mut self) {
+        let unused = |(place, edit): (&String, &Edit)| {
+            (!edit.is_changed() && edit.saving.is_none() && !self.is_shown(place)).then(|| place.clone())
+        };
+        let unused: Vec<String> = self.edits.iter().filter_map(unused).collect();
+        for place in unused {
+            self.edits.remove(&place);
+        }
+    }
+
     /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.
     pub fn edit_view(&mut self, ui: &mut Ui, area: Rect, path: &str) -> bool {
-        let Some(mut edit) = self.viewers.edits.remove(path) else { return false };
+        let file = place_of(&self.view_folder(), path);
+        let Some(mut edit) = self.edits.remove(&file) else { return false };
         let painter = ui.painter().clone();
         let changed = edit.is_changed();
         let save = square(area.right() - 36.0, area.top() + 2.0, 24.0);
@@ -174,9 +249,9 @@ impl App {
                 ui.painter().galley(at, number, Color32::PLACEHOLDER);
             }
         });
-        self.viewers.edits.insert(path.to_owned(), edit);
+        self.edits.insert(file.clone(), edit);
         if wanted {
-            self.save_file(path);
+            self.save_file(&file);
         }
         true
     }
@@ -185,6 +260,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_belongs_to_the_file_of_its_folder() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let types = |app: &mut App, folder: &str| {
+            let edit = Edit::new("old").map(|edit| Edit { text: "new".into(), ..edit }).unwrap();
+            app.edits.insert(place_of(folder, "README.md"), edit);
+        };
+        types(&mut app, "/p");
+        app.save_edits();
+        let (id, asked) = wire.asked("projects.writeFile");
+        assert_eq!((asked["cwd"].as_str(), asked["contents"].as_str()), (Some("/p"), Some("new")));
+        app.go_to_thread("c");
+        types(&mut app, "/q");
+        app.finish(id, Ok(Value::Null));
+        assert!(!app.edits["/p\nREADME.md"].is_changed() && app.edits["/q\nREADME.md"].is_changed());
+        // A file that failed to save stays without a tab, and is written down for the next start.
+        app.save_edits();
+        let (id, _) = wire.asked("projects.writeFile");
+        app.finish(id, Err(client::CHANGED_ON_DISK.into()));
+        app.drop_old_edits();
+        app.note_unsent();
+        assert_eq!(app.stored.edits.keys().collect::<Vec<_>>(), ["/q\nREADME.md"]);
+        // It is not written over the other program's text without the person.
+        app.save_edits();
+        assert!(!app.waits());
+    }
 
     #[test]
     fn a_file_keeps_its_line_ends() {

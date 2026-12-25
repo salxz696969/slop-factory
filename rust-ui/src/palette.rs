@@ -58,7 +58,7 @@ pub struct IdeaBox {
     pub text: String,
     fresh: bool,
     problem: bool,
-    saving: bool,
+    pub saving: bool,
 }
 
 /// How well the words fit, or nothing when one of them is missing. Lower is better.
@@ -338,9 +338,8 @@ impl App {
             }
         });
         if enter && !self.idea.text.trim().is_empty() && !self.idea.saving {
-            self.idea.saving = true;
-            let body = json!({ "op": "idea.add", "text": self.idea.text.trim(), "where": self.idea_place() });
-            self.post_activity(body, |outcome| Some(Answer::Saved(outcome)));
+            let (text, place) = (self.idea.text.trim().to_owned(), self.idea_place());
+            self.save_idea(&text, &place);
         }
         if close || shown.backdrop_response.clicked() {
             self.idea.open = false;
@@ -348,11 +347,25 @@ impl App {
         }
     }
 
+    /// The words stay in their field until the server has them.
+    pub fn save_idea(&mut self, text: &str, place: &str) {
+        let body = json!({ "op": "idea.add", "text": text, "where": place });
+        self.idea.saving = self.post_activity(body, |outcome| Some(Answer::Saved(outcome))).is_some();
+        self.idea.problem = !self.idea.saving;
+    }
+
     pub fn idea_saved(&mut self, worked: bool) {
         self.idea.saving = false;
         self.idea.problem = !worked;
+        if !worked && !self.idea.open {
+            self.say("The idea could not be saved. Your text is still there, so try again.");
+        }
         if worked {
-            self.idea.text.clear();
+            if self.idea.open {
+                self.idea.text.clear();
+            } else {
+                self.pages.new_idea.clear();
+            }
             self.idea.open = false;
             self.composer.focus = true;
             self.say("Idea saved");

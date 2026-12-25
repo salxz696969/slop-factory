@@ -95,6 +95,10 @@ impl Pictures {
 
     pub fn take_loaded(&mut self, ctx: &egui::Context) {
         for (key, outcome) in self.receive.try_iter() {
+            // Nobody waits for it any more.
+            if !self.all.contains_key(&key) {
+                continue;
+            }
             let picture = match outcome {
                 Ok(image) => Picture::Ready(ctx.load_texture(&key, image, egui::TextureOptions::LINEAR)),
                 Err(why) => Picture::Broken(why),

@@ -36,6 +36,8 @@ pub struct Pdf {
     zoom: f32,
     orders: mpsc::Sender<(usize, u32)>,
     news: mpsc::Receiver<News>,
+    /// The same file as it is now, which takes the place of this one once it is open.
+    next: Option<Box<Pdf>>,
 }
 
 fn open(address: &str) -> Result<File, String> {
@@ -99,10 +101,26 @@ impl Pdf {
         // Pages can be deeply nested.
         let started = std::thread::Builder::new().name("pdf".into()).stack_size(16 << 20).spawn(work);
         let problem = started.err().map(|error| error.to_string());
-        Pdf { sizes: Vec::new(), pages: HashMap::new(), problem, zoom: 1.0, orders, news }
+        Pdf { sizes: Vec::new(), pages: HashMap::new(), problem, zoom: 1.0, orders, news, next: None }
+    }
+
+    /// The file can be another one now.
+    pub fn load_again(&mut self, ctx: &egui::Context, address: String) {
+        self.next = Some(Box::new(Pdf::load(ctx, address)));
     }
 
     pub fn show(&mut self, ui: &mut Ui, area: Rect) {
+        if let Some(next) = &mut self.next {
+            next.hear(ui);
+        }
+        if let Some(next) = self.next.take_if(|next| !next.sizes.is_empty() || next.problem.is_some()) {
+            *self = Pdf { zoom: self.zoom, ..*next };
+        }
+        self.hear(ui);
+        self.draw(ui, area);
+    }
+
+    fn hear(&mut self, ui: &Ui) {
         for news in self.news.try_iter() {
             match news {
                 News::Opened(sizes) if sizes.is_empty() => self.problem = Some("This PDF has no pages.".into()),
@@ -117,6 +135,9 @@ impl Pdf {
                 }
             }
         }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, area: Rect) {
         if self.sizes.is_empty() {
             let words = self.problem.as_deref().unwrap_or("Loading…");
             let words = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).max(80.0));

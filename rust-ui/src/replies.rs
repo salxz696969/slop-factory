@@ -98,6 +98,7 @@ pub fn without_reference(text: &str) -> String {
 
 /// Going back to before a message waits for a yes.
 pub struct Rewind {
+    thread: String,
     text: String,
     files: Vec<Value>,
     /// What the message names, such as a comment on a line.
@@ -134,7 +135,9 @@ impl App {
         let text = |name: &str| snapshot[name].as_str().unwrap_or_default().to_owned();
         let kept = snapshot["status"] == "ready" && snapshot["conversationOnly"] != true;
         let entry = &self.conversation.items[item];
+        let Some(thread) = self.open.clone() else { return };
         self.rewind = Some(Rewind {
+            thread,
             text: entry.text.clone(),
             files: entry.more.get("attachments").and_then(Value::as_array).cloned().unwrap_or_default(),
             records: entry.more.get("context").and_then(|it| it["records"].as_array()).cloned().unwrap_or_default(),
@@ -145,7 +148,7 @@ impl App {
     }
 
     fn go_back(&mut self, rewind: Rewind, files_too: bool) {
-        let Some(thread) = self.open.clone() else { return };
+        let thread = rewind.thread;
         let command = json!({
             "type": "checkpoint.rollback", "commandId": crate::app::new_id(), "threadId": thread,
             "scopeId": rewind.scope, "checkpointId": rewind.checkpoint, "restoreFiles": files_too,
@@ -244,12 +247,8 @@ impl App {
         let Some(record) = self.stored.replies.get(&key) else { return 0.0 };
         let label = record["label"].as_str().unwrap_or_default().to_owned();
         let item = record["itemId"].as_str().unwrap_or_default().to_owned();
-        let strip = Rect::from_min_max(frame.min + vec2(22.0, -34.0), pos2(frame.right() - 22.0, frame.top()));
+        let (strip, cross) = strip(ui, frame, icons::REPLY, "Cancel reply");
         let painter = ui.painter().clone();
-        let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
-        painter.rect_filled(strip, round, rgb(0x282828));
-        painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
-        icons::REPLY.at(&painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
         let line = strip.top() + 8.0;
         let x = strip.left() + 32.0;
         let end = x + xs(TEXT).weight(500.0).at(&painter, pos2(x, line), "Replying to") + 4.0;
@@ -262,8 +261,7 @@ impl App {
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.timeline.goto = Some(item);
         }
-        let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
-        if icon_button(ui, cross, "Cancel reply", icons::X, 14.0, MUTED).clicked() {
+        if cross {
             self.stored.replies.remove(&key);
         }
         strip.height()
@@ -290,6 +288,18 @@ impl App {
             }
         }
     }
+}
+
+/// The strip on top of the message box, with a sign and a cross. Gives its place and whether the cross was used.
+pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
+    let strip = Rect::from_min_max(frame.min + vec2(22.0, -34.0), pos2(frame.right() - 22.0, frame.top()));
+    let painter = ui.painter();
+    let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
+    painter.rect_filled(strip, round, rgb(0x282828));
+    painter.rect_stroke(strip, round, egui::Stroke::new(1.0, tint(TEXT, 0.05)), egui::StrokeKind::Inside);
+    icon.at(painter, strip.min + vec2(10.0, 10.0), 12.0, MUTED);
+    let cross = square(strip.right() - 27.0, strip.top() + 4.0, 24.0);
+    (strip, icon_button(ui, cross, end, icons::X, 14.0, MUTED).clicked())
 }
 
 /// A small button with an icon below a message, with the words of the web app as its hint.

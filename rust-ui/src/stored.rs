@@ -1,5 +1,8 @@
 //! What the window remembers between two starts. The web app keeps the same in the browser.
 
+use crate::attach::Kept;
+use crate::drafts::Editing;
+use crate::edit::Unsaved;
 use crate::viewers::View;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +41,14 @@ pub struct Stored {
     pub replies: BTreeMap<String, Value>,
     /// What drafts name besides, such as a comment on a line, by the id in their link.
     pub records: BTreeMap<String, Value>,
+    /// The waiting message that is changed in the box of a thread.
+    pub editing: BTreeMap<String, Editing>,
+    /// An idea that was typed and not saved.
+    pub idea: String,
+    /// The files of drafts.
+    pub files: BTreeMap<String, Vec<Kept>>,
+    /// Changed files that are not saved, by their folder and path.
+    pub edits: BTreeMap<String, Unsaved>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
     /// Which terminals of a thread stand together.
@@ -48,11 +59,13 @@ pub struct Stored {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Stored>,
     #[serde(skip)]
-    pub file: PathBuf,
+    file: PathBuf,
+    /// The folder of that file, which all windows share.
+    #[serde(skip)]
+    pub folder: PathBuf,
+    /// What the file holds.
     #[serde(skip)]
     written: String,
-    #[serde(skip)]
-    pub saved_at: i64,
 }
 
 impl Stored {
@@ -68,6 +81,7 @@ impl Stored {
             split_changes: self.split_changes,
             long_lines: self.long_lines,
             bar_colors: self.bar_colors.clone(),
+            folder: self.folder.clone(),
             ..Stored::default()
         }
     }
@@ -78,45 +92,44 @@ impl Stored {
             sessions: BTreeMap::new(),
             others: Vec::new(),
             file: PathBuf::new(),
+            folder: PathBuf::new(),
             written: String::new(),
-            saved_at: 0,
             ..self.clone()
         }
     }
 
-    /// Goes on in the file of a window that was closed.
-    pub fn take_place_of(&mut self, other: &Stored) {
-        self.file.clone_from(&other.file);
-        for (thread, text) in &other.drafts {
-            self.drafts.entry(thread.clone()).or_insert_with(|| text.clone());
-        }
+    /// Goes on in the file of a window that closes.
+    pub fn take_place_of(&mut self, other: &mut Stored) {
+        self.file = std::mem::take(&mut other.file);
     }
 
     pub fn read(folder: &Path) -> Self {
         let file = folder.join("window.json");
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let stored: Stored = serde_json::from_str(&text).unwrap_or_default();
-        Stored { file, written: text, ..stored }
+        let text = std::fs::read_to_string(&file);
+        let stored = text.as_ref().ok().and_then(|text| serde_json::from_str::<Stored>(text).ok());
+        if stored.is_none() && file.exists() {
+            // It cannot be read now, but its drafts must not be written over.
+            let _ = std::fs::rename(&file, folder.join("window-unreadable.json"));
+        }
+        let text = text.ok().filter(|_| stored.is_some()).unwrap_or_default();
+        Stored { file, folder: folder.to_owned(), written: text, ..stored.unwrap_or_default() }
     }
 
-    /// Writes the file if something changed. A failure costs only what the window remembers.
-    /// Gives whether it was written.
-    pub fn save(&mut self) -> bool {
+    /// Writes the file if something changed, and gives whether it did. What could not be written counts as
+    /// changed, so it is tried again.
+    pub fn save(&mut self) -> std::io::Result<bool> {
+        self.drop_old_records();
         // Only the first window has a file.
         if self.file.as_os_str().is_empty() {
-            return false;
+            return Ok(false);
         }
-        let drafts = &self.drafts;
-        self.records.retain(|id, _| drafts.values().any(|draft| draft.contains(id.as_str())));
-        let Ok(text) = serde_json::to_string_pretty(self) else { return false };
+        let text = serde_json::to_string_pretty(self)?;
         if text == self.written {
-            return false;
+            return Ok(false);
         }
-        if let Err(error) = replace(&self.file, &text) {
-            eprintln!("The state of the window was not saved: {error}");
-        }
+        replace(&self.file, &text)?;
         self.written = text;
-        true
+        Ok(true)
     }
 }
 
@@ -143,8 +156,15 @@ mod tests {
         let mut stored = Stored::read(&folder);
         stored.tabs = vec!["a".into()];
         stored.drafts.insert("t".into(), "ខ្មែរ".into());
-        stored.save();
+        assert!(stored.save().unwrap() && !stored.save().unwrap());
+        // What could not be written is tried again, and not taken for written.
+        std::fs::create_dir(folder.join("window.new")).unwrap();
+        stored.collapsed.insert("c".into());
+        assert!(stored.save().is_err());
+        std::fs::remove_dir(folder.join("window.new")).unwrap();
+        assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
+        assert!(again.collapsed.contains("c"));
         assert_eq!(again.tabs, ["a"]);
         assert_eq!(again.drafts["t"], "ខ្មែរ");
         std::fs::remove_dir_all(folder).unwrap();

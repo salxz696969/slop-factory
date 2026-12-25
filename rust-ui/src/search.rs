@@ -132,15 +132,16 @@ impl App {
         state.asked = true;
         let (query, project) = state.typed.clone();
         let mut payload = json!({ "query": query });
-        if let Some(project) = project {
+        if let Some(project) = &project {
             payload["projectIds"] = json!([project]);
         }
-        self.ask("orchestration.searchThreads", payload, Topic::Search { query, everywhere });
+        self.ask("orchestration.searchThreads", payload, Topic::Search { query, project });
     }
 
-    pub fn hear_search(&mut self, query: String, everywhere: bool, outcome: Result<Value, String>) {
-        let state = if everywhere { &mut self.palette.messages } else { &mut self.search.messages };
-        if state.typed.0 != query {
+    pub fn hear_search(&mut self, query: String, project: Option<String>, outcome: Result<Value, String>) {
+        let state = if project.is_none() { &mut self.palette.messages } else { &mut self.search.messages };
+        // The same words can be looked for in another project by now.
+        if (&state.typed.0, &state.typed.1) != (&query, &project) {
             return;
         }
         match outcome {

@@ -3,6 +3,7 @@
 
 use crate::app::{App, Topic};
 use crate::composer::{button, take_shortcut};
+use crate::drafts::Unsent;
 use crate::theme::{self, MUTED, TEXT, icons, rgb, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -421,12 +422,12 @@ impl App {
             let Some(run) = self.runs.0.remove(&key) else { continue };
             match outcome {
                 Ok(result) => self.send_text_to(&key, report(&run.command, &result)),
-                Err(_) if run.connection.is_none() => {
-                    self.stored.drafts.entry(key).or_insert(format!("!{}", run.command));
-                }
                 Err(problem) => {
-                    self.stored.drafts.entry(key).or_insert(format!("!{}", run.command));
-                    self.say(problem);
+                    let text = format!("!{}", run.command);
+                    self.put_back(&key, Unsent { text, ..Unsent::default() });
+                    if run.connection.is_some() {
+                        self.say(problem);
+                    }
                 }
             }
         }

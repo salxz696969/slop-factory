@@ -230,7 +230,7 @@ impl App {
                 }
             }
             "terminal.toggle" => self.toggle_terminals(),
-            "rightPanel.toggle" if self.viewers.shown() => self.viewers.tabs.clear(),
+            "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {

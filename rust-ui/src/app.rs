@@ -1,15 +1,17 @@
 //! The state of the window, and what connects its parts to the server.
 
 use crate::actions::{Question, Renaming};
-use crate::attach::{Attached, Attachments};
+use crate::attach::Attachments;
 use crate::branches::Branches;
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
+use crate::drafts::Unsent;
+use crate::edit::Edit;
 use crate::inside::Inside;
 use crate::log::{Area, Log};
 use crate::menu::{Menu, Runs};
-use crate::model::{Conversation, Shell, Thread};
+use crate::model::{Conversation, ModelSelection, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
 use crate::pictures::Pictures;
@@ -21,7 +23,7 @@ use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
 use crate::timeline::Timeline;
-use crate::viewers::{self, Viewers};
+use crate::viewers::{self, View, Viewers};
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
 use serde_json::{Value, json};
@@ -75,16 +77,34 @@ pub enum Topic {
     /// A new thread, with the text of its first message.
     /// A copy of the open thread, with its id.
     Forked(String),
-    /// A message under way: the draft it came from, its text and its files, to put back.
+    /// A message under way: the draft it came from, and all of it to put back.
     Sent {
         draft: String,
-        text: String,
-        files: Vec<Attached>,
+        unsent: Unsent,
         launch: bool,
         /// The thread that it starts does not come to the screen.
         stays: bool,
-        /// The reply it answers.
-        reply: Option<Value>,
+    },
+    /// Another text for a message that waits.
+    Edited {
+        thread: String,
+        run: String,
+        text: String,
+    },
+    /// Words that decline a request, to put back.
+    Declined {
+        thread: String,
+        text: String,
+    },
+    /// How much the agent may do without asking.
+    Access {
+        thread: String,
+        mode: String,
+    },
+    /// Answers to the questions of a request.
+    Answered {
+        thread: String,
+        request: String,
     },
     /// The thread went back to before this message, whose text and files return to the box.
     Rewound {
@@ -93,18 +113,21 @@ pub enum Topic {
         files: Vec<Value>,
         records: Vec<Value>,
     },
-    /// Messages with these words, in all threads or in those of the open project.
+    /// Messages with these words, in the threads of one project or in all.
     Search {
         query: String,
-        everywhere: bool,
+        project: Option<String>,
     },
-    /// A file that the person changed.
+    /// A file that the person changed, by its folder and path.
     Saved(String),
     /// A new side chat of the thread `parent`, with what to say there.
     Side {
         id: String,
         parent: String,
-        text: String,
+        unsent: Box<Unsent>,
+        /// What the message says about its files.
+        files: Vec<Value>,
+        model: ModelSelection,
     },
     /// A file of an earlier message, for this draft and with this name.
     Restore(String, String),
@@ -114,6 +137,56 @@ pub enum Topic {
     Upload(String),
     /// Something the person did. A failure must be said.
     Action(&'static str),
+}
+
+impl Topic {
+    /// The person wrote something that must not get lost with this request.
+    pub fn holds_text(&self) -> bool {
+        matches!(
+            self,
+            Topic::Sent { .. }
+                | Topic::Side { .. }
+                | Topic::Edited { .. }
+                | Topic::Declined { .. }
+                | Topic::Answered { .. }
+                | Topic::Saved(_)
+        )
+    }
+
+    /// Streams start again with each connection.
+    fn is_stream(&self) -> bool {
+        matches!(self, Topic::Shell | Topic::Config | Topic::TerminalList | Topic::Thread(_) | Topic::Terminal(..))
+    }
+
+    /// Whether the answer still belongs on the screen. What names its owner itself always does.
+    fn fits(&self, asked: &Place, now: &Place) -> bool {
+        match self {
+            Topic::Item(_) | Topic::Forked(_) => asked.thread == now.thread && asked.project == now.project,
+            Topic::Folder(_)
+            | Topic::Found(_)
+            | Topic::File(_)
+            | Topic::Pdf(_)
+            | Topic::Changes(_)
+            | Topic::Commits
+            | Topic::Mention(_) => asked == now,
+            _ => true,
+        }
+    }
+}
+
+/// Where the person was when something was asked. Threads and projects have files, turns and terminals of
+/// the same name, so an answer that belongs to a place counts only while that place is on the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    thread: Option<String>,
+    project: Option<String>,
+    folder: String,
+}
+
+/// A request without an answer yet.
+pub struct Asked {
+    pub topic: Topic,
+    place: Place,
 }
 
 /// The part of the server's configuration that the screens use.
@@ -203,7 +276,7 @@ pub struct App {
     own_link: Option<String>,
     pub connected: bool,
     started: bool,
-    topics: HashMap<u64, Topic>,
+    pub topics: HashMap<u64, Asked>,
     pub shell: Shell,
     pub config: Config,
     pub host: Host,
@@ -225,8 +298,18 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
-    /// The views of threads that are not on screen.
+    /// The views of threads that are not on screen, without what they showed.
     other_viewers: HashMap<String, Viewers>,
+    /// Files that can be changed, by their folder and path. A changed one stays until it is saved.
+    pub edits: HashMap<String, Edit>,
+    /// How many questions about changes were asked, so that no two have the same number.
+    pub asked_changes: u64,
+    /// What was not sent the last time is in its boxes again.
+    pub brought: bool,
+    /// When the state was compared with what is written down.
+    checked: i64,
+    /// The person knows that the state cannot be written down.
+    told_unwritten: bool,
     pub pictures: Pictures,
     /// The icons that projects have among their files.
     pub favicons: Pictures,
@@ -328,6 +411,11 @@ impl App {
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
             other_viewers: HashMap::new(),
+            edits: HashMap::new(),
+            asked_changes: 0,
+            brought: false,
+            checked: 0,
+            told_unwritten: false,
             pictures: Pictures::default(),
             favicons: Pictures::default(),
             icon_picker: None,
@@ -413,7 +501,7 @@ impl App {
                 }
             }
             Some(Err(problem)) => {
-                self.client = None;
+                self.disconnect();
                 self.page = Page::Starting(Some(problem));
             }
             None => {}
@@ -428,10 +516,28 @@ impl App {
         true
     }
 
+    /// Asks the server for something. Every request ends in `finish`, also when it cannot be sent, so that
+    /// what belongs to it comes back.
     pub fn ask(&mut self, tag: &'static str, payload: Value, topic: Topic) -> Option<u64> {
-        let id = self.client.as_ref()?.request(tag, payload);
-        self.topics.insert(id, topic);
+        let place = self.place();
+        let Some(client) = &self.client else {
+            self.conclude(topic, Err("Not connected to the server.".into()));
+            return None;
+        };
+        let id = client.request(tag, payload);
+        self.topics.insert(id, Asked { topic, place });
         Some(id)
+    }
+
+    fn place(&self) -> Place {
+        Place { thread: self.open.clone(), project: self.project_id(), folder: self.view_folder() }
+    }
+
+    /// Ends the connection. What was on its way comes back.
+    fn disconnect(&mut self) {
+        self.connected = false;
+        self.client = None;
+        self.give_up(|_| true, "The connection to the server was lost.");
     }
 
     /// Changes something about a thread. The server answers with an event that all windows get.
@@ -446,22 +552,25 @@ impl App {
 
     pub fn listen(&mut self) {
         while let Some(event) = self.client.as_ref().and_then(|client| client.events.try_recv().ok()) {
-            match event {
-                Event::Up => self.start(),
-                Event::Down => self.connected = false,
-                Event::SignedOut => {
-                    self.client = None;
-                    self.connected = false;
-                    self.stored.sessions.remove(&self.address);
-                    if self.sign_in_inside() {
-                        continue;
-                    }
-                    let problem = Some("You are signed out. Make a new pairing link and paste it here.".into());
-                    self.page = Page::SignIn { link: String::new(), problem, answer: None };
+            self.take_event(event);
+        }
+    }
+
+    pub fn take_event(&mut self, event: Event) {
+        match event {
+            Event::Up => self.start(),
+            Event::Down => self.connected = false,
+            Event::SignedOut => {
+                self.disconnect();
+                self.stored.sessions.remove(&self.address);
+                if self.sign_in_inside() {
+                    return;
                 }
-                Event::Values(id, values) => self.hear(id, values),
-                Event::Done(id, outcome) => self.finish(id, outcome),
+                let problem = Some("You are signed out. Make a new pairing link and paste it here.".into());
+                self.page = Page::SignIn { link: String::new(), problem, answer: None };
             }
+            Event::Values(id, values) => self.hear(id, values),
+            Event::Done(id, outcome) => self.finish(id, outcome),
         }
     }
 
@@ -471,7 +580,9 @@ impl App {
         if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_side {
             self.log(json!({ "type": "app", "state": "opened" }));
         }
-        self.topics.clear();
+        // All else that has no answer yet was asked while the connection was made, and is on its way now.
+        self.stop_topics(Topic::is_stream);
+        self.viewers.folder.clear();
         self.favicons.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
@@ -483,11 +594,13 @@ impl App {
         if self.terminals.shown {
             self.reopen_terminals();
         }
+        self.bring_unsent();
     }
 
     /// Ends the streams that are about something the screen does not show any more.
     pub fn stop_topics(&mut self, matches: impl Fn(&Topic) -> bool) {
-        let ended: Vec<u64> = self.topics.iter().filter(|(_, topic)| matches(topic)).map(|(id, _)| *id).collect();
+        let ended: Vec<u64> =
+            self.topics.iter().filter(|(_, asked)| matches(&asked.topic)).map(|(id, _)| *id).collect();
         for id in ended {
             self.topics.remove(&id);
             if let Some(client) = &self.client {
@@ -528,7 +641,7 @@ impl App {
     }
 
     fn hear(&mut self, id: u64, values: Vec<Value>) {
-        match self.topics.get(&id) {
+        match self.topics.get(&id).map(|asked| &asked.topic) {
             Some(Topic::Shell) => {
                 values.into_iter().for_each(|value| self.shell.apply(value));
                 self.settle_tabs();
@@ -540,7 +653,7 @@ impl App {
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
-                let worked = self.conversation.live_run().is_some() || !self.conversation.loaded;
+                let worked = self.conversation.live_run().is_some();
                 let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
                 if !fits {
                     self.follow();
@@ -576,8 +689,16 @@ impl App {
         }
     }
 
-    fn finish(&mut self, id: u64, outcome: Result<Value, String>) {
-        match (self.topics.remove(&id), outcome) {
+    pub fn finish(&mut self, id: u64, outcome: Result<Value, String>) {
+        if let Some(Asked { topic, place }) = self.topics.remove(&id)
+            && topic.fits(&place, &self.place())
+        {
+            self.conclude(topic, outcome);
+        }
+    }
+
+    fn conclude(&mut self, topic: Topic, outcome: Result<Value, String>) {
+        match (Some(topic), outcome) {
             (Some(Topic::Laptop), Ok(answer)) => {
                 self.laptop = answer["projectId"].as_str().map(str::to_owned);
                 self.settle_tabs();
@@ -611,21 +732,28 @@ impl App {
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
-            (Some(Topic::Sent { draft, text, files, launch, stays, reply }), outcome) => {
-                if let (Some(reply), true) = (reply, outcome.is_err()) {
-                    self.stored.replies.entry(draft.clone()).or_insert(reply);
-                }
-                self.message_sent(&draft, text, files, launch, stays, outcome);
+            (Some(Topic::Sent { draft, unsent, launch, stays }), outcome) => {
+                self.message_sent(&draft, unsent, launch, stays, outcome);
             }
+            (Some(Topic::Edited { thread, run, text }), outcome) => self.hear_edited(&thread, &run, &text, outcome),
+            (Some(Topic::Declined { thread, text }), Err(problem)) => {
+                self.put_back(&thread, Unsent { text, ..Unsent::default() });
+                self.say(format!("The answer did not reach the agent. {problem}"));
+            }
+            (Some(Topic::Access { thread, mode }), outcome) => self.hear_access(&thread, &mode, outcome),
+            (Some(Topic::Answered { thread, request }), outcome) => self.hear_answered(thread, request, outcome),
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),
                 Err(problem) => self.say(format!("The thread did not go back. {problem}")),
             },
-            (Some(Topic::Search { query, everywhere }), outcome) => self.hear_search(query, everywhere, outcome),
-            (Some(Topic::Saved(path)), outcome) => self.file_saved(&path, outcome),
-            (Some(Topic::Side { id, parent, text }), outcome) => match outcome {
-                Ok(_) => self.side_started(&id, &parent, &text),
-                Err(problem) => self.say(format!("The side chat did not start. {problem}")),
+            (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
+            (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
+            (Some(Topic::Side { id, parent, unsent, files, model }), outcome) => match outcome {
+                Ok(_) => self.side_started(&id, &parent, *unsent, files, &model),
+                Err(problem) => {
+                    self.put_back(&parent, *unsent);
+                    self.say(format!("The side chat did not start. {problem}"));
+                }
             },
             (Some(Topic::Restore(draft, name)), outcome) => self.hear_restore(&draft, name, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
@@ -727,8 +855,11 @@ impl App {
             Some(Viewers::with(tabs, active))
         };
         let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
-        let old = std::mem::replace(&mut self.viewers, views);
-        if let Some(open) = self.open.clone().filter(|_| old.shown()) {
+        self.save_edits();
+        self.put_sides_away(|_| false);
+        let mut old = std::mem::replace(&mut self.viewers, views);
+        old.forget_contents();
+        if let Some(open) = self.open.clone().filter(|_| old.is_worth_keeping()) {
             self.other_viewers.insert(open, old);
         }
         self.pictures.clear();
@@ -745,7 +876,9 @@ impl App {
         }
         if self.shell.loaded {
             self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
+            self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
         }
+        self.drop_old_edits();
         let (size, full) = ui.input(|input| {
             let window = input.viewport();
             (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
@@ -755,11 +888,22 @@ impl App {
         if let Some(size) = size.map(|size| [size.x.round(), size.y.round()]) {
             self.stored.window = Some((before.filter(|_| full).unwrap_or(size), full));
         }
-        let wait = 1000 - (self.now - self.stored.saved_at);
+        // The picture after the last change comes at most a second later, and a window at rest asks for none.
+        let wait = 1000 - (self.now - self.checked);
         if wait > 0 {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(wait.unsigned_abs()));
-        } else if self.stored.save() {
-            self.stored.saved_at = self.now;
+            return;
+        }
+        self.checked = self.now;
+        self.note_unsent();
+        match self.stored.save() {
+            Ok(_) => self.told_unwritten = false,
+            Err(problem) => {
+                if !std::mem::replace(&mut self.told_unwritten, true) {
+                    self.say(format!("Your drafts could not be written down, and it is tried again. {problem}"));
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            }
         }
     }
 
@@ -929,13 +1073,29 @@ impl App {
         std::mem::swap(&mut self.status, &mut other.status);
         std::mem::swap(&mut self.is_guest, &mut other.is_guest);
         std::mem::swap(&mut self.text_scale, &mut other.text_scale);
-        self.stored.take_place_of(&other.stored);
+        self.stored.take_place_of(&mut other.stored);
     }
 
     /// The window closes, or the whole program ends.
     pub fn leave(&mut self) {
+        // Another program can have this folder open, and then its state counts and not the one read here.
+        if !self.brought {
+            (self.client, self.inside) = (None, None);
+            return;
+        }
+        // What was typed is safe on the disk before anything else can take its time.
+        self.note_unsent();
+        let _ = self.stored.save();
+        self.save_edits();
+        self.put_sides_away(|_| false);
+        self.sides.values_mut().for_each(|side| side.settle());
+        self.put_sides_away(|_| false);
+        self.settle();
+        self.note_unsent();
+        if let Err(error) = self.stored.save() {
+            eprintln!("The state of the window was not saved: {error}");
+        }
         self.close_log();
-        self.stored.save();
         self.client = None;
         // The server inside ends its agents and terminals before the program does.
         self.inside = None;
@@ -970,7 +1130,7 @@ impl App {
         }
         if matches!(self.page, Page::SignIn { .. }) {
             self.sign_in_page(ui);
-            self.stored.save();
+            self.remember(ui);
             return;
         }
         self.terminal_keys(ui);
@@ -1045,6 +1205,8 @@ impl App {
         self.rewind_window(ui);
         self.footer(ui, bottom);
         self.follow_thread_links(ui.ctx());
+        let front = self.viewers.tabs.get(self.viewers.active).cloned();
+        self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
         self.remember(ui);
         self.status.end(&self.ctx);
     }
@@ -1061,9 +1223,199 @@ pub fn new_id() -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+/// A window whose server is the test, for the tests of all parts.
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use crate::client::Order;
+
+    pub struct Wire {
+        orders: tokio::sync::mpsc::UnboundedReceiver<Order>,
+        _events: mpsc::Sender<Event>,
+        /// What the window asked for and got no answer to.
+        pub open: Vec<(u64, &'static str, Value)>,
+    }
+
+    impl Wire {
+        /// The payload of the only open question of this kind, with its number.
+        pub fn asked(&mut self, tag: &str) -> (u64, Value) {
+            while let Ok(order) = self.orders.try_recv() {
+                match order {
+                    Order::Request { id, tag, payload } => self.open.push((id, tag, payload)),
+                    Order::Cancel(id) => self.open.retain(|(known, ..)| *known != id),
+                }
+            }
+            let place = self.open.iter().position(|(_, known, _)| *known == tag);
+            let (id, _, payload) = self.open.remove(place.unwrap_or_else(|| panic!("{tag} was not asked for")));
+            (id, payload)
+        }
+
+        /// The next command, without those that only say what the person has seen.
+        pub fn command(&mut self) -> (u64, Value) {
+            loop {
+                let (id, payload) = self.asked("orchestration.dispatchCommand");
+                if payload["type"] != "thread.visit" {
+                    return (id, payload);
+                }
+            }
+        }
+    }
+
+    /// Two projects, `p` in `/p` with the threads `a` and `b`, and `q` in `/q` with the thread `c`.
+    pub fn window() -> (App, Wire) {
+        let mut app = App::with(&egui::Context::default(), Stored::default(), String::new());
+        let (client, orders, events) = Client::for_test();
+        (app.client, app.connected, app.page, app.brought) = (Some(client), true, Page::Main, true);
+        let project = |id: &str| json!({ "id": id, "title": id, "workspaceRoot": format!("/{id}") });
+        let model = json!({ "instanceId": "i", "model": "m" });
+        let thread = |id: &str, project: &str| json!({ "id": id, "projectId": project, "modelSelection": model, "runtimeMode": "full-access", "lineage": {} });
+        app.shell.apply(json!({ "kind": "snapshot", "snapshot": {
+            "projects": [project("p"), project("q")], "threads": [thread("a", "p"), thread("b", "p"), thread("c", "q")],
+        } }));
+        app.stored.tabs = vec!["p".into(), "q".into()];
+        app.go_to_thread("a");
+        (app, Wire { orders, _events: events, open: Vec::new() })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::fake::window;
     use super::*;
+
+    fn failed() -> Result<Value, String> {
+        Err("No.".into())
+    }
+
+    #[test]
+    fn a_message_that_fails_comes_back_below_newer_words() {
+        let (mut app, mut wire) = window();
+        let record = json!({ "contextId": "c1", "kind": "review-comment", "text": "why" });
+        app.stored.records.insert("c1".into(), record.clone());
+        app.stored.set_draft("a", "look [x](t3-context://v1/review-comment/c1)".into());
+        app.send(false);
+        let (id, sent) = wire.command();
+        assert_eq!(sent["context"]["records"][0], record);
+        assert_eq!(app.stored.draft("a"), "");
+        // The state is written down meanwhile, which drops records that no draft names.
+        app.note_unsent();
+        app.stored.save().unwrap();
+        assert!(app.stored.records.is_empty());
+        app.stored.set_draft("a", "newer".into());
+        app.finish(id, failed());
+        assert_eq!(app.stored.draft("a"), "newer\n\nlook [x](t3-context://v1/review-comment/c1)");
+        assert_eq!(app.stored.records["c1"], record);
+    }
+
+    #[test]
+    fn nothing_that_was_typed_is_lost_without_a_server() {
+        let (mut app, _wire) = window();
+        app.stored.replies.insert("a".into(), json!({ "contextId": "response_1", "label": "Yes" }));
+        app.stored.set_draft("a", "words".into());
+        app.client = None;
+        app.send(false);
+        assert_eq!(app.stored.draft("a"), "words");
+        assert_eq!(app.stored.replies["a"]["label"], "Yes");
+    }
+
+    #[test]
+    fn what_is_under_way_when_the_connection_ends_comes_back() {
+        let (mut app, mut wire) = window();
+        app.stored.set_draft("a", "words".into());
+        app.send(false);
+        wire.command();
+        app.settle();
+        assert_eq!(app.stored.draft("a"), "words");
+        assert!(!app.waits());
+    }
+
+    #[test]
+    fn a_new_thread_does_not_take_the_person_away_from_another() {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        let model = ModelSelection { instance_id: "i".into(), model: "m".into(), options: None };
+        app.composer.put_choices("new:p", Some(model), None);
+        app.stored.set_draft("new:p", "start".into());
+        app.send(false);
+        let (id, _) = wire.asked("orchestration.launchThread");
+        app.show_thread("b");
+        app.finish(id, Ok(json!({ "threadId": "a" })));
+        assert_eq!(app.open.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_waiting_message_is_changed_in_its_own_thread() {
+        let (mut app, mut wire) = window();
+        app.stored.set_draft("a", "unsent".into());
+        app.stored.editing.insert("a".into(), crate::drafts::Editing { run: "r".into(), before: "unsent".into() });
+        app.stored.set_draft("a", "changed".into());
+        app.show_thread("b");
+        app.stored.set_draft("b", "for b".into());
+        app.send(false);
+        let (_, sent) = wire.command();
+        assert_eq!((sent["type"].as_str(), sent["threadId"].as_str()), (Some("message.dispatch"), Some("b")));
+        app.show_thread("a");
+        app.send(false);
+        let (id, sent) = wire.command();
+        assert_eq!((sent["type"].as_str(), sent["threadId"].as_str()), (Some("queued-run.edit"), Some("a")));
+        assert_eq!(app.stored.draft("a"), "changed");
+        app.finish(id, Ok(Value::Null));
+        assert_eq!((app.stored.draft("a"), app.stored.editing.len()), ("unsent", 0));
+    }
+
+    #[test]
+    fn an_answer_for_another_place_does_not_come_to_the_screen() {
+        let (mut app, mut wire) = window();
+        app.open_view(View::File("README.md".into()));
+        let (first, asked) = wire.asked("projects.readFile");
+        assert_eq!(asked["cwd"], "/p");
+        app.go_to_thread("c");
+        app.open_view(View::File("README.md".into()));
+        let (second, asked) = wire.asked("projects.readFile");
+        assert_eq!(asked["cwd"], "/q");
+        app.finish(first, Ok(json!({ "contents": "of p" })));
+        assert!(app.edits.is_empty());
+        app.finish(second, Ok(json!({ "contents": "of q" })));
+        assert_eq!(app.edits.keys().collect::<Vec<_>>(), ["/q\nREADME.md"]);
+    }
+
+    #[test]
+    fn access_is_changed_before_the_message_goes() {
+        let (mut app, mut wire) = window();
+        app.change_mode("approval-required");
+        let (id, _) = wire.command();
+        app.stored.set_draft("a", "careful".into());
+        app.send(false);
+        assert!(!app.waits());
+        app.finish(id, Ok(Value::Null));
+        assert_eq!(wire.command().1["text"], "careful");
+        assert_eq!(app.open_thread().unwrap().runtime_mode, "approval-required");
+        // A refused change leaves the old access on the screen and the message in the box.
+        app.change_mode("full-access");
+        let (id, _) = wire.command();
+        app.stored.set_draft("a", "again".into());
+        app.send(false);
+        app.finish(id, failed());
+        assert_eq!(app.stored.draft("a"), "again");
+        assert_eq!(app.chosen_mode(), "approval-required");
+    }
+
+    #[test]
+    fn a_closed_window_leaves_all_its_words_to_the_other() {
+        let (mut first, _one) = window();
+        let (mut second, _two) = window();
+        first.stored.set_draft("a", "one".into());
+        first.stored.replies.insert("a".into(), json!({ "contextId": "response_1", "label": "Yes" }));
+        second.stored.set_draft("a", "two [x](t3-context://v1/review-comment/c1)".into());
+        second.stored.records.insert("c1".into(), json!({ "contextId": "c1" }));
+        second.stored.replies.insert("a".into(), json!({ "contextId": "response_2", "label": "No" }));
+        first.adopt(&mut second);
+        let text = first.stored.draft("a");
+        assert!(text.starts_with("one\n\n") && text.contains("two [x]") && text.contains("[No]"), "{text}");
+        first.stored.drop_old_records();
+        assert_eq!(first.stored.records.keys().collect::<Vec<_>>(), ["c1", "response_2"]);
+        assert_eq!(second.stored.draft("a"), "");
+    }
 
     #[test]
     fn back_and_forward_skip_what_is_gone() {

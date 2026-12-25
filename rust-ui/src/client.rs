@@ -25,7 +25,8 @@ pub enum Event {
     Done(u64, Result<Value, String>),
 }
 
-enum Order {
+#[derive(Debug)]
+pub enum Order {
     Request { id: u64, tag: &'static str, payload: Value },
     Cancel(u64),
 }
@@ -60,6 +61,14 @@ impl Client {
             })
             .ok();
         Client { next: Cell::new(1), orders, events }
+    }
+
+    /// A client whose server is the test.
+    #[cfg(test)]
+    pub fn for_test() -> (Self, queue::UnboundedReceiver<Order>, mpsc::Sender<Event>) {
+        let (orders, taken) = queue::unbounded_channel();
+        let (sender, events) = mpsc::channel();
+        (Client { next: Cell::new(1), orders, events }, taken, sender)
     }
 
     /// Asks the server for something. The answers carry the number this returns.

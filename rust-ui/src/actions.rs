@@ -185,6 +185,7 @@ impl App {
         if self.open.as_deref() == Some(id) {
             self.show_draft();
         }
+        self.close_side(id);
         self.command("The thread was not deleted", json!({ "type": "thread.delete", "threadId": id }));
     }
 
@@ -247,11 +248,29 @@ impl App {
         }
     }
 
+    /// Whether what is typed or pasted now belongs to the message box: it has the keyboard, or nothing else
+    /// has it and nothing lies over the box.
+    pub fn box_takes_words(&self, ui: &Ui) -> bool {
+        let focused = ui.memory(egui::Memory::focused);
+        if focused.is_some() || self.is_side {
+            return focused == Some(self.message_box());
+        }
+        let covered = self.question.is_some()
+            || self.rewind.is_some()
+            || self.renaming.is_some()
+            || self.new_project.is_some()
+            || self.icon_picker.is_some()
+            || self.sheet.is_some()
+            || self.palette.open
+            || self.idea.open
+            || egui::Popup::is_any_open(ui.ctx());
+        let hidden = self.choosing || (self.viewers.shown() && self.viewers.full);
+        !(covered || hidden || (self.terminals.shown && self.area == Area::Terminal))
+    }
+
     /// Writing goes to the message box when nothing else takes it.
     fn catch_words(&mut self, ui: &Ui) {
-        let hidden = self.choosing || (self.viewers.shown() && self.viewers.full);
-        let taken = ui.memory(|memory| memory.focused().is_some()) || egui::Popup::is_any_open(ui.ctx());
-        if hidden || taken || self.is_side || (self.terminals.shown && self.area == Area::Terminal) {
+        if ui.memory(|memory| memory.focused().is_some()) || !self.box_takes_words(ui) {
             return;
         }
         let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");

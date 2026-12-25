@@ -1,8 +1,8 @@
 //! The message box, with everything that is sent from it, and the page for a new thread.
 
-use crate::app::{App, Topic, new_id};
-use crate::attach::Attached;
+use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, square};
+use crate::drafts::{Editing, Unsent};
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -20,17 +20,30 @@ const MODES: [(&str, &str, &str, Icon); 4] = [
     ("full-access", "Full access", "Allow commands and edits without prompts.", icons::SHIELD_OFF),
 ];
 
+/// What was picked for the questions of one request.
+#[derive(Default)]
+struct Answers {
+    /// The options, by question.
+    picked: BTreeMap<String, BTreeSet<String>>,
+    /// The question on the screen.
+    question: usize,
+    /// They are on their way.
+    sent: bool,
+}
+
 /// What the person chose and typed besides the text, which is kept with the drafts.
 #[derive(Default)]
 pub struct Composer {
     /// Choices for the next message, by thread or by project for a new thread.
     models: BTreeMap<String, ModelSelection>,
     modes: BTreeMap<String, String>,
+    /// Threads whose access is being changed: how many answers are missing, and the `other` of a message
+    /// that waits for them.
+    changing: BTreeMap<String, (u32, Option<bool>)>,
     /// The branch a new thread starts a worktree from, by project.
     pub worktrees: BTreeMap<String, String>,
-    /// The option picked for each open question.
-    picked: BTreeMap<String, BTreeSet<String>>,
-    question: usize,
+    /// By thread and request.
+    answers: BTreeMap<(String, String), Answers>,
     shown_provider: Option<String>,
     search: String,
     all_models: bool,
@@ -42,10 +55,28 @@ pub struct Composer {
     stays: bool,
     pub focus: bool,
     /// The text of the box in the last picture. Another one was put there, so the cursor goes to its end.
-    last: String,
+    pub last: String,
     pub height: f32,
-    /// The queued message that is being changed in the box.
-    editing: Option<(String, String)>,
+}
+
+impl Composer {
+    /// The choices for a new thread that did not start.
+    pub fn put_choices(&mut self, key: &str, model: Option<ModelSelection>, worktree: Option<String>) {
+        if let Some(model) = model {
+            self.models.entry(key.to_owned()).or_insert(model);
+        }
+        if let Some(worktree) = worktree {
+            self.worktrees.entry(key.to_owned()).or_insert(worktree);
+        }
+    }
+
+    fn answers(&mut self, thread: &str, request: &str) -> &mut Answers {
+        self.answers.entry((thread.to_owned(), request.to_owned())).or_default()
+    }
+
+    fn has_picked(&self, thread: &str, request: &str) -> bool {
+        self.answers.get(&(thread.to_owned(), request.to_owned())).is_some_and(|it| !it.picked.is_empty())
+    }
 }
 
 fn text_of(value: &Value) -> String {
@@ -81,7 +112,7 @@ impl App {
         chosen.or_else(own).unwrap_or_else(|| self.new_model())
     }
 
-    fn chosen_mode(&self) -> String {
+    pub fn chosen_mode(&self) -> String {
         let own = || self.open_thread().map(|thread| thread.runtime_mode.clone());
         let usual = || self.config.settings["defaultRuntimeMode"].as_str().unwrap_or("full-access").to_owned();
         self.composer.modes.get(&self.draft_key()).cloned().or_else(own).unwrap_or_else(usual)
@@ -152,6 +183,10 @@ impl App {
         let mut taken = area.bottom() - frame.top();
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
+        } else if self.stored.editing.contains_key(&key) {
+            taken += self.edit_strip(ui, frame, &key);
+            // Without an edit the box holds something else now.
+            text = self.stored.draft(&key).to_owned();
         } else {
             taken += self.reply_strip(ui, frame);
         }
@@ -185,13 +220,14 @@ impl App {
         let busy = self.ui_busy();
         let mut right = frame.right();
         let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
+        let picked = question.as_ref().is_some_and(|question| self.composer.has_picked(&key, &question.id));
         if question.is_some() {
             if !busy {
                 right += 37.0;
             } else if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
                 self.stop();
             }
-            let ready = !empty || !self.composer.picked.is_empty();
+            let ready = !empty || picked;
             let submit = Rect::from_min_size(pos2(right - 113.86, bottom - 37.0), vec2(70.86, 28.0));
             theme::fill(&painter, submit, 14.0, tint(PRIMARY, if ready { 1.0 } else { 0.64 }));
             let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).weight(500.0).lay(&painter, "Submit", 80.0);
@@ -231,7 +267,7 @@ impl App {
         if self.open.is_none() {
             self.draft_page(ui, area, frame);
         }
-        if let Some(held) = sends.filter(|_| !empty || (question.is_some() && !self.composer.picked.is_empty())) {
+        if let Some(held) = sends.filter(|_| !empty || picked) {
             self.send_and_go(held, busy, &text);
         } else if sends.is_some_and(|held| held.command) {
             self.send_first_waiting();
@@ -313,7 +349,8 @@ impl App {
     /// and after a message the next thread comes; with Alt too, the page for a new thread comes. While a
     /// reply runs, Ctrl changes between waiting and joining it.
     fn send_and_go(&mut self, held: Modifiers, busy: bool, text: &str) {
-        let answers = self.conversation.open_request().is_some() || self.composer.editing.is_some();
+        let edits = self.stored.editing.contains_key(&self.draft_key());
+        let answers = self.conversation.open_request().is_some() || edits;
         let is_command = text.trim_start().starts_with(['!', '/']);
         if !held.command || answers || is_command || self.is_side {
             return self.send(held.command);
@@ -365,10 +402,60 @@ impl App {
         true
     }
 
+    /// What is in the box now waits until the change is done.
     fn edit_waiting(&mut self, run: String, text: String) {
-        self.stored.drafts.insert(self.draft_key(), text.clone());
-        self.composer.editing = Some((run, text));
+        let key = self.draft_key();
+        let before = match self.stored.editing.remove(&key) {
+            Some(editing) => editing.before,
+            None => self.stored.draft(&key).to_owned(),
+        };
+        self.stored.editing.insert(key.clone(), Editing { run, before });
+        self.stored.set_draft(&key, text);
         self.composer.focus = true;
+    }
+
+    /// Puts what was in the box before a change of a waiting message back.
+    fn end_edit(&mut self, thread: &str) {
+        if let Some(editing) = self.stored.editing.remove(thread) {
+            self.stored.set_draft(thread, editing.before);
+        }
+    }
+
+    pub fn hear_edited(&mut self, thread: &str, run: &str, text: &str, outcome: Result<Value, String>) {
+        if self.stored.editing.get(thread).is_none_or(|editing| editing.run != run) {
+            if let Err(problem) = outcome {
+                self.say(format!("The queued message was not changed. {problem}"));
+            }
+            return;
+        }
+        match outcome {
+            Ok(_) if self.stored.draft(thread) == text => self.end_edit(thread),
+            Ok(_) => self.say("The earlier edit was saved. Review your newer changes and save again."),
+            Err(problem) => {
+                let gone = self.open.as_deref() == Some(thread)
+                    && self.connected
+                    && !self.conversation.queued().iter().any(|queued| queued.id == run);
+                if gone {
+                    // It is a new message now, and what was in the box before stands below it.
+                    if let Some(editing) = self.stored.editing.remove(thread) {
+                        self.stored.put_text(thread, &editing.before);
+                    }
+                }
+                let more = if gone { " It waits no longer. Your text is still in the box." } else { "" };
+                self.say(format!("The queued message was not changed. {problem}{more}"));
+            }
+        }
+    }
+
+    /// Says that the box holds a message that waits, with a cross to leave it as it was.
+    fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) -> f32 {
+        let (strip, cross) = crate::replies::strip(ui, frame, icons::PENCIL, "Cancel editing queued message");
+        xs(TEXT).weight(500.0).at(ui.painter(), strip.min + vec2(32.0, 8.0), "Editing a queued message");
+        if cross {
+            self.end_edit(key);
+            self.composer.focus = true;
+        }
+        strip.height()
     }
 
     /// Sends the text. While a reply runs it waits in the queue or joins the reply, as the setting
@@ -382,22 +469,38 @@ impl App {
         }
         if let Some(request) = self.conversation.open_request().cloned() {
             if request.kind == "user_input" {
-                self.answer(&request, text.trim());
+                self.answer(&key, &request, text.trim());
                 return;
             }
             if !text.trim().is_empty() {
                 self.stored.drafts.remove(&key);
-                self.decide(&request.id, "decline", Some(text.trim()));
+                let mut command = respond(&key, &request.id);
+                command["decision"] = "decline".into();
+                command["feedback"] = text.trim().into();
+                self.ask("orchestration.dispatchCommand", command, Topic::Declined { thread: key, text });
             }
             return;
         }
-        if self.composer.editing.is_none()
-            && let Some(command) = text.trim_start().strip_prefix('!')
-        {
+        if let Some(Editing { run, .. }) = self.stored.editing.get(&key).cloned() {
+            let saves = |asked: &Asked| matches!(&asked.topic, Topic::Edited { thread, .. } if *thread == key);
+            if !text.trim().is_empty() && !self.topics.values().any(saves) {
+                let command = json!({
+                    "type": "queued-run.edit", "commandId": new_id(), "threadId": key, "runId": run, "text": text,
+                });
+                self.ask("orchestration.dispatchCommand", command, Topic::Edited { thread: key, run, text });
+            }
+            return;
+        }
+        if let Some(command) = text.trim_start().strip_prefix('!') {
             self.start_command(command.trim());
             return;
         }
-        if self.composer.editing.is_none() && self.run_own_command(&text) {
+        // The message must not run with the access that is being taken away.
+        if let Some((_, waits)) = self.composer.changing.get_mut(&key) {
+            *waits = Some(other);
+            return;
+        }
+        if self.run_own_command(&text) {
             return;
         }
         let files = match self.files_to_send() {
@@ -415,22 +518,29 @@ impl App {
             self.say("Enable a provider first.");
             return;
         }
-        self.stored.drafts.remove(&key);
-        if let Some((run, _)) = self.composer.editing.take() {
-            let command = json!({ "type": "queued-run.edit", "threadId": self.open, "runId": run, "text": text });
-            self.command("The queued message was not changed", command);
-            return;
-        }
+        let unsent = self.take_draft(&key, &text);
         if self.open.is_none() {
             let mode = self.chosen_mode();
-            self.launch(&text, &model, &mode, files);
+            self.launch(unsent, &model, &mode, files);
             return;
         }
         let queues = (self.config.settings["followUpBehavior"] == "queue") != other;
-        self.dispatch(key, text, files, &model, self.ui_busy() && queues);
+        self.dispatch(key, unsent, files, &model, self.ui_busy() && queues);
     }
 
-    pub fn dispatch(&mut self, thread: String, text: String, files: Vec<Value>, model: &ModelSelection, queued: bool) {
+    /// Sends a message to a thread. `files` is what it says about those of `unsent`.
+    pub fn dispatch(
+        &mut self,
+        thread: String,
+        unsent: Unsent,
+        files: Vec<Value>,
+        model: &ModelSelection,
+        queued: bool,
+    ) {
+        let text = match &unsent.reply {
+            Some(record) => crate::replies::with_reference(record, &unsent.text),
+            None => unsent.text.clone(),
+        };
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
             "messageId": new_id(), "text": text, "attachments": files, "modelSelection": model,
@@ -443,39 +553,33 @@ impl App {
             command["dispatchMode"] = json!({ "type": "start_immediately" });
             command["deliveryIntent"] = "auto".into();
         }
-        let reply = self.stored.replies.remove(&thread);
-        if let Some(record) = &reply {
-            command["text"] = crate::replies::with_reference(record, &text).into();
-        }
-        let named = self.stored.records.iter().filter(|(id, _)| text.contains(&format!("/{id})")));
-        let records: Vec<&Value> = reply.iter().chain(named.map(|(_, record)| record)).collect();
-        if !records.is_empty() {
-            command["context"] = json!({ "version": 1, "records": records });
+        if let Some(context) = unsent.context() {
+            command["context"] = context;
         }
         self.log_message(model);
-        let files = if files.is_empty() { Vec::new() } else { self.take_attached() };
-        let topic = Topic::Sent { draft: thread, text, files, launch: false, stays: true, reply };
+        let topic = Topic::Sent { draft: thread, unsent, launch: false, stays: true };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
     /// Sends the output of a command to the page it was started on.
     pub fn send_text_to(&mut self, draft: &str, text: String) {
+        let unsent = Unsent { text, ..Unsent::default() };
         let model = match self.shell.threads.get(draft) {
             Some(thread) => self.composer.models.get(draft).cloned().unwrap_or_else(|| thread.model_selection.clone()),
             None if self.open.is_none() && self.draft_key() == draft => {
                 let (model, mode) = (self.chosen_model(), self.chosen_mode());
-                self.launch(&text, &model, &mode, Vec::new());
+                self.launch(unsent, &model, &mode, Vec::new());
                 return;
             }
             // The page for the new thread was left, so the output waits there.
             None => {
-                self.stored.drafts.insert(draft.to_owned(), text);
+                self.put_back(draft, unsent);
                 return;
             }
         };
         let queued = self.config.settings["followUpBehavior"] == "queue"
             && self.shell.threads.get(draft).is_some_and(Thread::is_running);
-        self.dispatch(draft.to_owned(), text, Vec::new(), &model, queued);
+        self.dispatch(draft.to_owned(), unsent, Vec::new(), &model, queued);
     }
 
     fn log_message(&mut self, model: &ModelSelection) {
@@ -483,25 +587,27 @@ impl App {
         self.log(json!({ "type": "message", "model": model.model, "account": account }));
     }
 
-    fn launch(&mut self, text: &str, model: &ModelSelection, mode: &str, files: Vec<Value>) {
-        let Some(project) = self.project_id() else { return };
+    fn launch(&mut self, mut unsent: Unsent, model: &ModelSelection, mode: &str, files: Vec<Value>) {
+        let draft = self.draft_key();
+        let Some(project) = self.project_id() else { return self.put_back(&draft, unsent) };
         let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
-        let title: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
-        let files_sent = !files.is_empty();
-        let payload = json!({
+        let title: String = unsent.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+        unsent.worktree = self.composer.worktrees.get(&draft).cloned();
+        let mut payload = json!({
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
             "interactionMode": "default", "workspaceStrategy": self.workspace_strategy(),
-            "initialMessage": { "messageId": new_id(), "text": text, "attachments": files },
+            "initialMessage": { "messageId": new_id(), "text": unsent.text, "attachments": files },
         });
+        if let Some(context) = unsent.context() {
+            payload["initialMessage"]["context"] = context;
+        }
         let stays = self.composer.stays;
         if !stays {
-            self.composer.models.remove(&self.draft_key());
+            unsent.model = self.composer.models.remove(&draft);
         }
         self.log_message(model);
-        let draft = self.draft_key();
-        let files = if files_sent { self.take_attached() } else { Vec::new() };
-        let topic = Topic::Sent { draft, text: text.to_owned(), files, launch: true, stays, reply: None };
+        let topic = Topic::Sent { draft, unsent, launch: true, stays };
         self.ask("orchestration.launchThread", payload, topic);
     }
 
@@ -509,22 +615,22 @@ impl App {
     pub fn message_sent(
         &mut self,
         draft: &str,
-        text: String,
-        files: Vec<Attached>,
+        unsent: Unsent,
         launch: bool,
         stays: bool,
         outcome: Result<Value, String>,
     ) {
         match outcome {
             Ok(answer) => {
-                self.forget_files(&files);
-                if let Some(thread) = answer["threadId"].as_str().filter(|_| launch && !stays) {
+                self.forget_files(&unsent.files);
+                // The person may be somewhere else by now, and stays there.
+                let waits = launch && !stays && self.draft_key() == draft;
+                if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
                     self.show_thread(thread);
                 }
             }
             Err(problem) => {
-                self.stored.drafts.entry(draft.to_owned()).or_insert(text);
-                self.put_back(draft, files);
+                self.put_back(draft, unsent);
                 let what = if launch { "The thread did not start" } else { "The message was not sent" };
                 self.say(format!("{what}. {problem}"));
             }
@@ -536,11 +642,9 @@ impl App {
         self.command("The reply could not be stopped", json!({ "type": "thread.stop", "threadId": thread }));
     }
 
-    pub fn decide(&mut self, request: &str, decision: &str, feedback: Option<&str>) {
-        let mut command = json!({ "type": "runtime-request.respond", "threadId": self.open, "requestId": request, "decision": decision });
-        if let Some(feedback) = feedback {
-            command["feedback"] = feedback.into();
-        }
+    pub fn decide(&mut self, request: &str, decision: &str) {
+        let mut command = respond(&self.draft_key(), request);
+        command["decision"] = decision.into();
         self.command("The answer did not reach the agent", command);
     }
 
@@ -553,25 +657,26 @@ impl App {
     }
 
     /// Answers the question on screen, and sends all answers after the last one.
-    fn answer(&mut self, request: &Request, text: &str) {
+    fn answer(&mut self, thread: &str, request: &Request, text: &str) {
         let questions = self.questions(request);
-        let Some(question) = questions.get(self.composer.question) else { return };
+        let state = self.composer.answers(thread, &request.id);
+        let Some(question) = questions.get(state.question).filter(|_| !state.sent) else { return };
         let id = text_of(&question["id"]);
         if !text.is_empty() {
-            self.composer.picked.insert(id.clone(), BTreeSet::from([text.to_owned()]));
-            self.stored.drafts.remove(&self.draft_key());
+            state.picked.insert(id.clone(), BTreeSet::from([text.to_owned()]));
+            self.stored.drafts.remove(thread);
         }
-        if self.composer.picked.get(&id).is_none_or(BTreeSet::is_empty) {
+        if state.picked.get(&id).is_none_or(BTreeSet::is_empty) {
             return;
         }
-        if self.composer.question + 1 < questions.len() {
-            self.composer.question += 1;
+        if state.question + 1 < questions.len() {
+            state.question += 1;
             return;
         }
         let mut answers = serde_json::Map::new();
         for question in &questions {
             let id = text_of(&question["id"]);
-            let picked = self.composer.picked.get(&id).cloned().unwrap_or_default();
+            let picked = state.picked.get(&id).cloned().unwrap_or_default();
             let answer = if question["multiSelect"] == true {
                 json!(picked)
             } else {
@@ -579,17 +684,34 @@ impl App {
             };
             answers.insert(id, answer);
         }
-        self.composer.picked.clear();
-        self.composer.question = 0;
-        let command = json!({ "type": "runtime-request.respond", "threadId": self.open, "requestId": request.id, "answers": answers });
-        self.command("The answer did not reach the agent", command);
+        state.sent = true;
+        let mut command = respond(thread, &request.id);
+        command["answers"] = answers.into();
+        let topic = Topic::Answered { thread: thread.to_owned(), request: request.id.clone() };
+        self.ask("orchestration.dispatchCommand", command, topic);
+    }
+
+    /// What was picked stays until the agent has it.
+    pub fn hear_answered(&mut self, thread: String, request: String, outcome: Result<Value, String>) {
+        let key = (thread, request);
+        if let Err(problem) = outcome {
+            if let Some(state) = self.composer.answers.get_mut(&key) {
+                state.sent = false;
+            }
+            self.say(format!("The answer did not reach the agent. {problem}"));
+        } else {
+            self.composer.answers.remove(&key);
+        }
     }
 
     /// The question above the box, with its options. Gives its height.
     fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request) -> f32 {
         let questions = self.questions(request);
-        self.composer.question = self.composer.question.min(questions.len().saturating_sub(1));
-        let Some(question) = questions.get(self.composer.question).cloned() else { return 0.0 };
+        let thread = self.draft_key();
+        let state = self.composer.answers(&thread, &request.id);
+        let place = state.question.min(questions.len().saturating_sub(1));
+        state.question = place;
+        let Some(question) = questions.get(place).cloned() else { return 0.0 };
         let options = question["options"].as_array().cloned().unwrap_or_default();
         let painter = ui.painter().clone();
         let width = frame.width() - 46.0;
@@ -602,7 +724,7 @@ impl App {
         let left = panel.left() + 25.0;
         let mut head = question["header"].as_str().unwrap_or("Question").to_owned();
         if questions.len() > 1 {
-            head = format!("{head} · {} of {}", self.composer.question + 1, questions.len());
+            head = format!("{head} · {} of {}", place + 1, questions.len());
         }
         xs(MUTED).at(&painter, pos2(left, panel.top() + 13.0), &head);
         let cross = square(panel.right() - 41.0, panel.top() + 9.0, 24.0);
@@ -623,7 +745,8 @@ impl App {
             if response.hovered() {
                 theme::fill(&painter, row, 8.0, tint(TEXT, 0.05));
             }
-            let chosen = self.composer.picked.get(&id).is_some_and(|picked| picked.contains(&label));
+            let answers = self.composer.answers(&thread, &request.id);
+            let chosen = answers.picked.get(&id).is_some_and(|picked| picked.contains(&label));
             let dot = pos2(left + 8.0, top + 10.0);
             painter.circle(dot, 7.5, tint(rgb(0x2c2c3b), 0.32), egui::Stroke::new(1.0, tint(TEXT, 0.55)));
             if chosen {
@@ -648,7 +771,7 @@ impl App {
             let by_key =
                 number.get(place).is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
-                let picked = self.composer.picked.entry(id.clone()).or_default();
+                let picked = self.composer.answers(&thread, &request.id).picked.entry(id.clone()).or_default();
                 if !many {
                     picked.clear();
                 }
@@ -697,18 +820,18 @@ impl App {
         let accept = Rect::from_min_size(pos2(more.left() - 84.58, line), vec2(76.58, 28.0));
         let decline = Rect::from_min_size(pos2(accept.left() - 78.11, line), vec2(70.11, 28.0));
         if button(ui, accept, "Approve", "Approve", true).clicked() {
-            self.decide(&request.id, "accept", None);
+            self.decide(&request.id, "accept");
         }
         if button(ui, decline, "Decline", "Decline", false).clicked() {
-            self.decide(&request.id, "decline", None);
+            self.decide(&request.id, "decline");
         }
         egui::Popup::menu(&menu).show(|ui| {
             ui.set_width(210.0);
             if crate::bar::menu_item(ui, Some(icons::CHECK), "Always allow this session").clicked() {
-                self.decide(&request.id, "acceptForSession", None);
+                self.decide(&request.id, "acceptForSession");
             }
             if crate::bar::menu_item(ui, Some(icons::X), "Cancel").clicked() {
-                self.decide(&request.id, "cancel", None);
+                self.decide(&request.id, "cancel");
             }
         });
         height
@@ -975,17 +1098,50 @@ impl App {
                     icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.composer.modes.insert(self.draft_key(), id.to_owned());
-                    if let Some(thread) = self.open.clone() {
-                        let command =
-                            json!({ "type": "thread.runtime-mode.set", "threadId": thread, "runtimeMode": id });
-                        self.command("The access was not changed", command);
-                    }
+                    self.change_mode(id);
                 }
             }
         });
         response.on_hover_text(about);
         rect.left() - 8.0
+    }
+
+    /// Another access counts for a thread once the server has it. Until then its messages wait.
+    pub fn change_mode(&mut self, mode: &str) {
+        let key = self.draft_key();
+        self.composer.modes.insert(key.clone(), mode.to_owned());
+        if self.open.is_some() {
+            let command = json!({
+                "type": "thread.runtime-mode.set", "commandId": new_id(), "threadId": key, "runtimeMode": mode,
+            });
+            self.composer.changing.entry(key.clone()).or_default().0 += 1;
+            let topic = Topic::Access { thread: key, mode: mode.to_owned() };
+            self.ask("orchestration.dispatchCommand", command, topic);
+        }
+    }
+
+    pub fn hear_access(&mut self, thread: &str, mode: &str, outcome: Result<Value, String>) {
+        // The person chose another one meanwhile, whose answer is still to come.
+        if let Some((left, _)) = self.composer.changing.get_mut(thread).filter(|(left, _)| *left > 1) {
+            *left -= 1;
+            return;
+        }
+        let waits = self.composer.changing.remove(thread).and_then(|(_, waits)| waits);
+        self.composer.modes.remove(thread);
+        match outcome {
+            Ok(_) => {
+                if let Some(known) = self.shell.threads.get_mut(thread) {
+                    mode.clone_into(&mut known.runtime_mode);
+                }
+                if let Some(other) = waits.filter(|_| self.open.as_deref() == Some(thread)) {
+                    self.send(other);
+                }
+            }
+            Err(problem) => {
+                let more = if waits.is_some() { " Your message was not sent and is still in the box." } else { "" };
+                self.say(format!("The access was not changed. {problem}{more}"));
+            }
+        }
     }
 
     /// What stands around the box on the page for a new thread.
@@ -1087,6 +1243,10 @@ impl App {
         }
         height
     }
+}
+
+fn respond(thread: &str, request: &str) -> Value {
+    json!({ "type": "runtime-request.respond", "commandId": new_id(), "threadId": thread, "requestId": request })
 }
 
 /// Takes Enter without Shift out of what was typed, and gives the other keys that were held with it.
