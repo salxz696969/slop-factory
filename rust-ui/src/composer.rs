@@ -621,6 +621,9 @@ impl App {
         model: &ModelSelection,
         queued: bool,
     ) {
+        if !queued && self.open.as_deref() == Some(&*thread) {
+            self.timeline.place = None;
+        }
         let text = match &unsent.reply {
             Some(record) => crate::replies::with_reference(record, &unsent.text),
             None => unsent.text.clone(),

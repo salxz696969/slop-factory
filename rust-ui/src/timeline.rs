@@ -1577,5 +1577,10 @@ mod tests {
         frame(&mut app, 0.0);
         let same = app.timeline.turns.iter().find(|turn| turn.item == item + 1).unwrap();
         assert!((same.top - app.timeline.offset - down).abs() < 1.0);
+        // Who sends a message wants to see it.
+        app.stored.set_draft("a", "go on".into());
+        app.send(false);
+        frame(&mut app, 0.0);
+        assert!(end(&app).abs() < 1.0);
     }
 }
