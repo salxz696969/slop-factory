@@ -193,6 +193,12 @@ impl Stored {
         self.files.values().flatten().chain(sent).map(|file| file.path.clone())
     }
 
+    /// Forgets that these threads were on the screen, here and in the other windows.
+    pub fn leave_closed(&mut self, threads: &[String]) {
+        self.open.retain(|_, thread| !threads.contains(thread));
+        self.others.iter_mut().for_each(|other| other.leave_closed(threads));
+    }
+
     /// Goes on in the file of a window that closes.
     pub fn take_place_of(&mut self, other: &mut Stored) {
         self.file = std::mem::take(&mut other.file);

@@ -3,6 +3,7 @@
 
 use crate::file_icons;
 use crate::highlight;
+use crate::safe;
 use crate::theme::{self, BORDER, Icon, MUTED, SURFACE, TEXT, Type, body, icons, rgb, sm, tint};
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
@@ -83,7 +84,8 @@ impl Document {
                     let empty = Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new() };
                     std::mem::replace(block, empty)
                 }
-                None => Builder::new(painter, width, self.keep_tags).block(source),
+                None => safe::tried(|| Builder::new(painter, width, self.keep_tags).block(source))
+                    .unwrap_or_else(|| Builder::new(painter, width, self.keep_tags).plain(source)),
             };
             if place > 0 {
                 self.height += if block.heading { 20.0 } else { GAP };
@@ -313,7 +315,12 @@ struct Builder<'a> {
     keep_tags: bool,
     parts: Vec<Part>,
     top: f32,
+    /// How many quotes and lists are around what is laid out now.
+    depth: usize,
 }
+
+/// Quotes and lists that are deeper than this are laid out as one text, because each takes room on the stack.
+const DEEPEST: usize = 24;
 
 type Events<'e, 's> = &'e mut std::iter::Peekable<std::vec::IntoIter<Event<'s>>>;
 
@@ -405,10 +412,20 @@ impl Words {
 
 impl<'a> Builder<'a> {
     fn new(painter: &'a Painter, width: f32, keep_tags: bool) -> Self {
-        Builder { painter, width, keep_tags, parts: Vec::new(), top: 0.0 }
+        Builder { painter, width, keep_tags, parts: Vec::new(), top: 0.0, depth: 0 }
+    }
+
+    /// The source as it is, for a text that cannot be laid out.
+    fn plain(mut self, source: &str) -> Block {
+        let mut words = Words::new(body(TEXT), self.width);
+        words.push(source.trim_end(), Inline::default());
+        self.place(words, 0.0);
+        Block { source: source.to_owned(), heading: false, height: self.top, parts: self.parts }
     }
 
     fn block(mut self, source: &str) -> Block {
+        #[cfg(test)]
+        assert!(!source.contains(tests::FAILS));
         let events: Vec<_> = TextMergeStream::new(Parser::new_ext(source, options())).collect();
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
@@ -427,6 +444,38 @@ impl<'a> Builder<'a> {
 
     /// Blocks below each other until the end of what holds them.
     fn flow(&mut self, events: Events, left: f32, spaced: bool) {
+        if self.depth >= DEEPEST {
+            return self.flat(events, left);
+        }
+        self.depth += 1;
+        self.blocks_of(events, left, spaced);
+        self.depth -= 1;
+    }
+
+    /// The words up to the end of what holds them, without the lists and quotes in them.
+    fn flat(&mut self, events: Events, left: f32) {
+        let mut words = Words::new(body(TEXT), self.room(left));
+        let mut open = 0;
+        while let Some(event) = events.next_if(|event| open > 0 || !matches!(event, Event::End(_))) {
+            match event {
+                Event::Start(_) => open += 1,
+                Event::End(_) => open -= 1,
+                Event::Text(text) | Event::Code(text) => {
+                    words.push(&text, Inline::default());
+                    words.push(" ", Inline::default());
+                }
+                _ => {}
+            }
+        }
+        self.place(words, left);
+    }
+
+    /// What is left of the width. Deep in lists there would be nothing.
+    fn room(&self, left: f32) -> f32 {
+        (self.width - left).max(60.0)
+    }
+
+    fn blocks_of(&mut self, events: Events, left: f32, spaced: bool) {
         let mut first = true;
         while let Some(event) = events.peek() {
             if matches!(event, Event::End(_)) {
@@ -445,12 +494,12 @@ impl<'a> Builder<'a> {
                         _ => (14.0, 18.2),
                     };
                     let base = body(TEXT).size(size, line).weight(600.0);
-                    let words = self.words(events, base, self.width - left);
+                    let words = self.words(events, base, self.room(left));
                     events.next();
                     self.place(words, left);
                 }
                 Some(Event::Start(Tag::Paragraph)) => {
-                    let words = self.words(events, body(TEXT), self.width - left);
+                    let words = self.words(events, body(TEXT), self.room(left));
                     events.next();
                     self.place(words, left);
                 }
@@ -490,28 +539,29 @@ impl<'a> Builder<'a> {
                 }
                 Some(Event::Start(Tag::Table(columns))) => self.table(events, &columns, left),
                 Some(Event::Rule) => {
-                    let line = Rect::from_min_size(pos2(left, self.top), vec2(self.width - left, 1.0));
+                    let line = Rect::from_min_size(pos2(left, self.top), vec2(self.room(left), 1.0));
                     self.parts.push(Part::Box { rect: line, radius: 0.0, fill: TEXT, line: Color32::TRANSPARENT });
                     self.top += 1.0;
                 }
                 // HTML is never run.
                 Some(Event::Start(Tag::HtmlBlock)) => {
-                    let words = self.words(events, body(TEXT), self.width - left);
+                    let words = self.words(events, body(TEXT), self.room(left));
                     events.next();
                     self.place(words, left);
                 }
-                Some(Event::Start(_)) => {
+                Some(event) if starts_block(&event) => {
                     self.flow(events, left, spaced);
                     events.next();
                 }
                 Some(other) => {
-                    // The text of a list entry can stand without a paragraph around it.
+                    // The text of a list entry can stand without a paragraph around it. It can begin with
+                    // bold words or a link.
                     let mut rest = vec![other];
                     while let Some(next) = events.next_if(|next| !starts_block(next) && !ends_block(next)) {
                         rest.push(next);
                     }
                     let mut rest = rest.into_iter().peekable();
-                    let words = self.words(&mut rest, body(TEXT), self.width - left);
+                    let words = self.words(&mut rest, body(TEXT), self.room(left));
                     self.place(words, left);
                 }
                 None => return,
@@ -524,7 +574,7 @@ impl<'a> Builder<'a> {
         let mut looks = vec![Inline::default()];
         let mut open: Vec<(usize, String)> = Vec::new();
         while let Some(event) = events.next_if(|event| !ends_block(event)) {
-            let look = looks[looks.len() - 1];
+            let look = looks.last().copied().unwrap_or_default();
             match event {
                 // Around a tag that is not shown there can be a space on both sides.
                 Event::Text(text) if !self.keep_tags && words.job.text.ends_with(' ') => {
@@ -590,7 +640,7 @@ impl<'a> Builder<'a> {
     }
 
     fn code(&mut self, name: &str, title: Option<String>, code: &str, left: f32) {
-        let width = self.width - left;
+        let width = self.room(left);
         let base = sm(TEXT).size(13.0, 17.875).mono();
         let mut job = LayoutJob::default();
         job.wrap.max_width = width - 30.78;
@@ -698,7 +748,7 @@ impl<'a> Builder<'a> {
                 wide[column] = wide[column].max(text + before + after);
             }
         }
-        let whole = self.width - left;
+        let whole = self.room(left);
         let total: f32 = wide.iter().sum::<f32>().max(1.0);
         wide.iter_mut().for_each(|width| *width *= whole / total);
         let copied = rows.iter().map(|row| {
@@ -779,8 +829,11 @@ fn ends_block(event: &Event) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A text that cannot be laid out, for the tests of what happens then.
+    pub const FAILS: &str = "this block fails";
 
     #[test]
     fn written_addresses_are_links() {
@@ -858,6 +911,155 @@ mod tests {
         assert_eq!(between_tags("<context id=\"a\">"), "");
         assert_eq!(between_tags("<b>one</b><br/>two <!-- > -->three"), "one\ntwo three");
         assert_eq!(between_tags("<!-- open"), "");
+    }
+
+    /// Lays out and draws texts without the net that catches what fails.
+    fn strictly(texts: impl IntoIterator<Item = String>) {
+        let texts: Vec<String> = texts.into_iter().collect();
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| theme::install(ui.ctx())).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (number, text) in texts.iter().enumerate() {
+                for keep_tags in [false, true] {
+                    let laid = safe::tried(|| {
+                        let mut document = Document { keep_tags, ..Document::default() };
+                        for source in blocks(text) {
+                            let block = Builder::new(ui.painter(), 400.0, keep_tags).block(source);
+                            assert!(block.height.is_finite());
+                            document.blocks.push(block);
+                        }
+                        document.show(ui, pos2(0.0, 0.0), ui.scope_id().with((number, keep_tags)));
+                    });
+                    assert!(laid.is_some(), "this ends the program: {text:?}");
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_list_entry_can_begin_with_other_words_than_plain_ones() {
+        let entries = ["**bold** and text", "*slanted*", "~~struck~~ x", "[words](https://a.b) x", "![a](b)", "`code`"];
+        for sign in ["- ", "1. ", "- [ ] ", "- [x] ", "> - ", "- - "] {
+            strictly(entries.iter().map(|entry| format!("{sign}{entry}\n{sign}{entry}\n  - {entry}\n")));
+        }
+        assert_eq!(laid_out("- **bold** and text").blocks[0].parts.len(), 2);
+        let looks = |text: &str| {
+            let document = laid_out(text);
+            let Part::Text { galley, .. } = &document.blocks[0].parts[1] else { panic!("no text") };
+            galley.job.sections.iter().map(|section| section.format.clone()).collect::<Vec<_>>()
+        };
+        let (bold, slanted, plain) = (looks("- **a** b"), looks("- *a* b"), looks("- a b"));
+        assert!(bold[0] != plain[0] && slanted[0] != plain[0] && bold[1] == plain[0]);
+        assert_eq!(laid_out("- **bold** and text").height, laid_out("- bold and text").height);
+    }
+
+    /// Like an answer of an agent, with everything in it that Markdown has.
+    const ANSWER: &str = "# Done **now**\n\nI changed *two* files, see [the list](src/a.rs#L3) and https://a.b:\n\n\
+        - **Tests:** all `42` pass\n- *Style* fine\n  1. [link](https://x.y) first\n     ```rust\n     fn a() {}\n\
+        \u{20}    ```\n  2. ~~old~~ new\n\n     more **words\n     over** lines\n- [x] **done**\n- [ ] open\n\n\
+        > **Note:** ខ្មែរ 👩‍👩‍👧 e\u{301}\n> - **a**\n>\n> > deeper\n\n| **A** | B |\n|:-:|--:|\n| `x \\| y` | **z** |\n\n\
+        <details><summary>**More**</summary>\n\ntext<br>\n\n</details>\n\n***\n\n```ts title=\"a.ts\"\nconst a = `b`;\n```\n\n\
+        ![picture](a.png \"t\") \\* &amp; [t](t3-context://v1/thread/1) <b>x</b>\n\nTitle\n===\n";
+
+    #[test]
+    fn an_answer_can_be_cut_off_at_every_place() {
+        strictly(ANSWER.char_indices().map(|(place, _)| ANSWER[..place].to_owned()));
+        strictly(ANSWER.char_indices().step_by(3).map(|(place, _)| ANSWER[place..].to_owned()));
+    }
+
+    #[test]
+    fn no_mixture_of_signs_ends_the_program() {
+        const PIECES: [&str; 64] = [
+            "- ",
+            "* ",
+            "+ ",
+            "1. ",
+            "0) ",
+            "999999999. ",
+            "- [ ] ",
+            "- [x]",
+            "> ",
+            ">",
+            "#",
+            "## ",
+            "###### ",
+            "**",
+            "*",
+            "_",
+            "__",
+            "~~",
+            "~",
+            "`",
+            "``",
+            "```",
+            "```rs\n",
+            "~~~\n",
+            "[",
+            "]",
+            "](",
+            "](x)",
+            "[a]: b\n",
+            "![",
+            ")",
+            "<",
+            ">",
+            "<b>",
+            "</b>",
+            "<!--",
+            "-->",
+            "<br>",
+            "<div>\n",
+            "</div>\n",
+            "|",
+            "|-|-|\n",
+            "| a | b |\n",
+            ":-:",
+            "---\n",
+            "===\n",
+            "\n",
+            "\n\n",
+            "  ",
+            "    ",
+            "\t",
+            "\r\n",
+            "\\",
+            "&amp;",
+            "&#0;",
+            "https://a.b",
+            "word",
+            "ខ្មែរ",
+            "👩‍👩‍👧",
+            "\u{202e}",
+            "\0",
+            "\u{feff}",
+            "a@b.c",
+            "\u{301}",
+        ];
+        // The same made-up texts each time, so that a failure can be seen again.
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % most as u64) as usize
+        };
+        strictly((0..3_000).map(|_| (0..=next(14)).map(|_| PIECES[next(PIECES.len())]).collect()));
+    }
+
+    #[test]
+    fn lists_and_quotes_can_be_as_deep_as_anybody_writes() {
+        let steps = (0..400).map(|depth| format!("{}- **a**\n", "  ".repeat(depth))).collect();
+        strictly([">".repeat(20_000) + " a", "- ".repeat(5_000) + "**a**", "1. > ".repeat(3_000) + "a", steps]);
+        strictly(["*".repeat(20_000) + "a", "[".repeat(20_000), "**a ".repeat(5_000), "|".repeat(5_000) + "\n|-|"]);
+    }
+
+    #[test]
+    fn a_block_that_fails_is_shown_as_it_was_written() {
+        let document = laid_out(&format!("one\n\n**{FAILS}**\n\ntwo"));
+        assert_eq!(document.blocks.len(), 3);
+        let Part::Text { galley, .. } = &document.blocks[1].parts[0] else { panic!("no text") };
+        assert_eq!(galley.text(), format!("**{FAILS}**"));
     }
 
     #[test]

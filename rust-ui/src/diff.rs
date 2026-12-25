@@ -172,11 +172,11 @@ pub fn read(diff: &str) -> Vec<File> {
         file.widths.push(width);
         file.lines.push(Line::Text { kind, old, new, text, marks: Vec::new() });
         if kind != Kind::Added {
-            old += 1;
+            old = old.saturating_add(1);
             old_left = old_left.saturating_sub(1);
         }
         if kind != Kind::Removed {
-            new += 1;
+            new = new.saturating_add(1);
             new_left = new_left.saturating_sub(1);
         }
         match kind {

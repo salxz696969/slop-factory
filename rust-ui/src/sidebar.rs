@@ -389,7 +389,7 @@ impl App {
                 ("Failed".to_owned(), theme::ERROR_TEXT)
             }
             Status::Limited => {
-                icons::CLOCK.draw(painter, center, 14.0, theme::WARNING_TEXT);
+                round(theme::WARNING_TEXT, "!");
                 ("Limited".to_owned(), theme::WARNING_TEXT)
             }
             Status::Waiting => {

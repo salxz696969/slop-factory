@@ -9,6 +9,7 @@ use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
+use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
@@ -109,6 +110,8 @@ pub struct Timeline {
     pub place: Option<Place>,
     /// The conversation was drawn, so its place is known.
     placed: bool,
+    /// Rows that could not be drawn, each with the version of its text. They are shown as plain text.
+    broken: HashMap<(u8, String), u64>,
 }
 
 struct Older {
@@ -200,9 +203,11 @@ fn is_answered(item: &Item) -> bool {
 /// The lines of a conversation, from its entries and what the person opened.
 pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
     let mut rows = Vec::new();
+    let limit = open.limit();
     let shown: Vec<usize> = (0..open.items.len())
         .filter(|place| is_shown(&open.items[*place]) && !open.is_taken_back(&open.items[*place]))
         .filter(|place| !repeats_answer(open, &open.items[*place]))
+        .filter(|place| limit.is_none_or(|limit| !open.repeats_limit(limit, &open.items[*place])))
         .collect();
     let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);
     let mut at = 0;
@@ -663,7 +668,7 @@ impl App {
                         theme::fill(ui.painter(), mark, 1.0, theme::WARNING);
                     }
                     self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
-                    self.draw(ui, row, rect);
+                    self.draw_safely(ui, row, rect);
                 }
                 y += height;
             }
@@ -732,7 +737,7 @@ impl App {
             let gap = space(place.checked_sub(1).map(|before| &rows[before]), row);
             let height = match row.varies() {
                 Some(item) => self.about(row, item, width),
-                None => self.height(ui, row, width),
+                None => self.height_of(ui, row, width),
             };
             sizes.push((gap, height));
             exact.push(row.varies().is_none());
@@ -762,7 +767,7 @@ impl App {
                 y += gap;
                 if !exact[place] && y + height > offset - high && y < offset + high * 2.0 {
                     exact[place] = true;
-                    let now = self.height(ui, row, width);
+                    let now = self.height_of(ui, row, width);
                     changed |= (now - height).abs() > 0.01;
                     sizes[place].1 = now;
                     if let Some(item) = row.varies() {
@@ -845,6 +850,8 @@ impl App {
         let entry = &self.conversation.items[item];
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
         if *version != entry.version || *wide != width {
+            #[cfg(test)]
+            assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
             document.keep_tags = entry.kind == "user_message";
             document.update(ui.painter(), text, width);
@@ -853,8 +860,64 @@ impl App {
         document.height
     }
 
+    /// What tells this row apart, and the version of its text.
+    fn version(&self, row: &Row) -> ((u8, String), u64) {
+        let items = &self.conversation.items;
+        let (kind, name) = row.name(items);
+        ((kind, name.to_owned()), row.varies().map_or(0, |item| items[item].version))
+    }
+
+    fn is_broken(&self, row: &Row) -> bool {
+        if self.timeline.broken.is_empty() {
+            return false;
+        }
+        let (name, version) = self.version(row);
+        self.timeline.broken.get(&name) == Some(&version)
+    }
+
+    fn note_broken(&mut self, ui: &Ui, row: &Row) {
+        let (name, version) = self.version(row);
+        self.timeline.broken.insert(name, version);
+        ui.ctx().request_repaint();
+    }
+
+    /// The text of a row that could not be drawn, as it is.
+    fn plain_text(&self, ui: &Ui, row: &Row, width: f32) -> std::sync::Arc<egui::Galley> {
+        let text = row.varies().map_or("", |item| self.conversation.items[item].text.as_str());
+        let text = if text.trim().is_empty() { "This part could not be shown." } else { text };
+        body(TEXT).wrap(ui.painter(), text, width - 8.0)
+    }
+
+    /// The height of a row. No text may end the program, so one that fails counts as plain text.
+    fn height_of(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
+        if !self.is_broken(row) {
+            if let Some(height) = safe::tried(|| self.height(ui, row, width)) {
+                return height;
+            }
+            self.note_broken(ui, row);
+        }
+        safe::tried(|| self.plain_text(ui, row, width).size().y).unwrap_or(28.0)
+    }
+
+    fn draw_safely(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
+        if !self.is_broken(row) {
+            if safe::tried(|| self.draw(ui, row, rect)).is_none() {
+                self.note_broken(ui, row);
+            }
+            return;
+        }
+        safe::tried(|| {
+            let text = self.plain_text(ui, row, rect.width());
+            let id = ui.scope_id().with(("plain", self.version(row).0));
+            markdown::text(ui, rect.min + vec2(4.0, 0.0), &text, &[], id);
+        });
+    }
+
     fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
         match row {
+            Row::Person(item) if self.shell_height(ui, *item, width).is_some() => {
+                self.shell_height(ui, *item, width).unwrap_or_default() + 28.0
+            }
             Row::Person(item) => {
                 let text = self.document(ui, *item, (width * 0.8 - 24.0).floor());
                 let quote = if split_reference(&self.conversation.items[*item].text).0.is_some() { QUOTE } else { 0.0 };
@@ -874,6 +937,7 @@ impl App {
             Row::Foot { .. } => 24.0,
             Row::Approval => self.approval_card(ui, pos2(0.0, 0.0), width, false),
             Row::Queue => self.queue(ui, pos2(0.0, 0.0), width, false),
+            Row::Failure(item) if crate::limited::is_limit(&self.conversation.items[*item]) => 28.0,
             Row::Failure(item) => 28.0 + self.failure_text(ui, *item, width).size().y,
         }
     }
@@ -1080,9 +1144,17 @@ impl App {
             }
             Row::Foot { item, stopped } => self.foot(ui, *item, *stopped, rect),
             Row::Failure(item) => {
-                icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, theme::ERROR_TEXT);
-                body(theme::ERROR_TEXT).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), "Provider error");
+                let is_limit = crate::limited::is_limit(&self.conversation.items[*item]);
+                let (color, name) = match is_limit {
+                    true => (theme::WARNING_TEXT, "Usage limit reached."),
+                    false => (theme::ERROR_TEXT, "Provider error"),
+                };
+                icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, color);
+                body(color).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), name);
                 self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0);
+                if is_limit {
+                    return;
+                }
                 let text = self.failure_text(ui, *item, rect.width());
                 let id = ui.scope_id().with(("failure", *item));
                 markdown::text(ui, rect.min + vec2(32.0, 27.0), &text, &[], id);
@@ -1162,8 +1234,12 @@ impl App {
     }
 
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
+        if let Some((bottom, copied)) = self.shell_block(ui, item, rect) {
+            self.person_foot(ui, item, rect, bottom, Some(copied));
+            return;
+        }
         let entry = &self.conversation.items[item];
-        let (id, at) = (entry.id.clone(), entry.started_at);
+        let id = entry.id.clone();
         let most = (rect.width() * 0.8 - 24.0).floor();
         let painter = ui.painter().clone();
         let Some((.., document)) = self.timeline.documents.get(&id) else { return };
@@ -1216,22 +1292,30 @@ impl App {
                 self.toggle(&id);
             }
         }
-        if self.timeline.near == Some(item) {
-            let top = bubble.bottom() + 4.0;
-            let copy = square(rect.right() - 28.0, top, 24.0);
-            if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
-                ui.copy_text(split_reference(&self.conversation.items[item].text).1.to_owned());
-            }
-            let mut end = rect.right() - 36.0;
-            if self.can_rewind(item) {
-                if small_button(ui, pos2(rect.right() - 54.0, top), "Edit from here", icons::PENCIL) {
-                    self.ask_rewind(item);
-                }
-                end -= 26.0;
-            }
-            let text = xs(MUTED).lay(&painter, &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
-            painter.galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
+        self.person_foot(ui, item, rect, bubble.bottom(), None);
+    }
+
+    /// The time and the buttons below a message of the person. Shows when the pointer is near.
+    fn person_foot(&mut self, ui: &mut Ui, item: usize, rect: Rect, bottom: f32, copied: Option<String>) {
+        if self.timeline.near != Some(item) {
+            return;
         }
+        let at = self.conversation.items[item].started_at;
+        let top = bottom + 4.0;
+        let copy = square(rect.right() - 28.0, top, 24.0);
+        if icon_button(ui, copy, "Copy message", icons::COPY, 12.0, MUTED).clicked() {
+            let whole = || split_reference(&self.conversation.items[item].text).1.to_owned();
+            ui.copy_text(copied.unwrap_or_else(whole));
+        }
+        let mut end = rect.right() - 36.0;
+        if self.can_rewind(item) {
+            if small_button(ui, pos2(rect.right() - 54.0, top), "Edit from here", icons::PENCIL) {
+                self.ask_rewind(item);
+            }
+            end -= 26.0;
+        }
+        let text = xs(MUTED).lay(ui.painter(), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
+        ui.painter().galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
     }
 
     /// A new thread that begins as a copy of this one up to that turn.
@@ -1246,7 +1330,9 @@ impl App {
     }
 
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
-        if self.timeline.near != Some(item) {
+        let stopped = stopped || self.conversation.items[item].status == "interrupted";
+        let near = self.timeline.near == Some(item);
+        if !near && !stopped {
             return;
         }
         let painter = ui.painter().clone();
@@ -1264,7 +1350,7 @@ impl App {
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
-        if let Some(run) = run.filter(ended) {
+        if let Some(run) = run.filter(|run| !stopped && ended(run)) {
             let fork = icon_button(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
             if fork.on_hover_text("Fork from this response").clicked() {
                 self.fork_from(&run);
@@ -1291,6 +1377,37 @@ fn entry_input(full: &Value) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A message that cannot be laid out at all.
+    pub const FAILS: &str = "this message fails";
+
+    #[test]
+    fn a_message_that_cannot_be_drawn_is_shown_as_plain_text() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.conversation = conversation(
+            "completed",
+            &[
+                ("user_message", json!({ "text": "hello" })),
+                ("assistant_message", json!({ "text": FAILS, "streaming": false })),
+            ],
+        );
+        app.conversation.loaded = true;
+        let ctx = app.ctx.clone();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                theme::install(ui.ctx());
+                let area = ui.max_rect();
+                app.timeline(ui, area);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.timeline.broken.len(), 1);
+        assert!(app.timeline.turns.len() == 1 && app.timeline.total > 40.0);
+        // The next piece of the text is tried again.
+        app.conversation.items[1].text = "fine".into();
+        app.conversation.items[1].version += 1;
+        assert!(!app.is_broken(&Row::Text(1)));
+    }
 
     fn conversation(status: &str, kinds: &[(&str, Value)]) -> Conversation {
         let items: Vec<_> = kinds
