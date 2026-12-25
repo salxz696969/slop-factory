@@ -15,7 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 pub const ORCHESTRATION_PROTOCOL: u64 = 2;
 
 /// The version of Slop Factory that this server stands in for.
-static VERSION: LazyLock<String> = LazyLock::new(|| {
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     let package = include_str!("../../apps/server/package.json");
     let package: Value = serde_json::from_str(package).expect("valid JSON");
     package["version"].as_str().unwrap_or_default().to_owned()
@@ -281,6 +281,11 @@ impl Config {
     /// Sends one event of `ServerConfigStreamEvent`, such as `settingsUpdated`, to every window.
     pub fn send(&self, event: &Value) {
         let _ = self.changes.send(event.to_string().into());
+    }
+
+    /// Hears the events that go to every window.
+    pub fn listen(&self) -> broadcast::Receiver<Arc<str>> {
+        self.changes.subscribe()
     }
 
     pub fn has_windows(&self) -> bool {

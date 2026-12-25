@@ -23,6 +23,7 @@ mod reservations;
 mod review;
 mod rpc;
 mod search;
+mod secrets;
 mod settings;
 mod shell;
 mod shortcuts;
@@ -92,6 +93,7 @@ fn modules(
     attachments::register(registry);
     preferences::register(registry, config);
     shortcuts::register(config);
+    secrets::register(registry, config);
     core::register(registry, config);
     usage::register(registry);
     Ok(())
@@ -493,6 +495,7 @@ async fn serve(options: Options) -> Result<(), Failure> {
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
     tokio::spawn(shortcuts::follow(app.clone()));
+    tokio::spawn(secrets::sweep(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));
     let looking = app.clone();

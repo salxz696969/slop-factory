@@ -511,6 +511,21 @@ async fn stop(app: &App, thread: &str, run: &str) {
     }
 }
 
+/// Stops what a thread is doing and ends its agent, because its account changes.
+pub async fn leave(app: &App, thread: &str) {
+    let id = thread.to_owned();
+    let busy = "AND status IN ('starting', 'running', 'waiting')";
+    let runs = app
+        .db
+        .read(move |tx| list(tx, Table::Runs, &id, busy))
+        .await
+        .unwrap_or_default();
+    for run in runs {
+        stop(app, thread, text(&run, "id")).await;
+    }
+    close_agent(app, thread).await;
+}
+
 /// Ends the agent of a thread and says so in the thread.
 async fn close_agent(app: &App, thread: &str) {
     let slot = app.shared::<Core>().slot(thread);

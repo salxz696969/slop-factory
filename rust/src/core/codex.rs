@@ -105,6 +105,16 @@ impl Programs {
         }
     }
 
+    /// Ends the programs of some accounts, because they know an old sign-in.
+    pub async fn forget(&self, accounts: &[String]) {
+        let mut open = self.open.lock().await;
+        for id in accounts {
+            if let Some(shared) = open.remove(id) {
+                shared.program.kill().await;
+            }
+        }
+    }
+
     pub async fn close(&self) {
         for (_, shared) in self.open.lock().await.drain() {
             shared.program.kill().await;
@@ -206,6 +216,16 @@ impl Shared {
     }
 
     async fn ask(&self, method: &str, params: &Value) -> Result<Value, Failure> {
+        let limit = Duration::from_secs(60);
+        self.ask_within(method, params, limit).await
+    }
+
+    async fn ask_within(
+        &self,
+        method: &str,
+        params: &Value,
+        limit: Duration,
+    ) -> Result<Value, Failure> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, answer) = oneshot::channel();
         held(&self.answers).insert(id, send);
@@ -216,7 +236,7 @@ impl Shared {
         {
             return Err("Codex is not running.".into());
         }
-        match tokio::time::timeout(Duration::from_secs(60), answer).await {
+        match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(message))) => Err(message.into()),
             Ok(Err(_)) => Err("Codex ended before it answered.".into()),
@@ -1074,6 +1094,28 @@ impl Conversation {
         tokio::time::timeout(Duration::from_secs(10), ending)
             .await
             .unwrap_or(false)
+    }
+
+    pub fn account(&self) -> &str {
+        &self.shared.launch.account.id
+    }
+
+    /// Sends the conversation and the logs of Codex to OpenAI, and gives the id of the report.
+    pub async fn send_feedback(&self, reason: Option<&str>) -> Result<Value, Failure> {
+        let mut params = json!({
+            "classification": "bug", "includeLogs": true, "threadId": self.native,
+        });
+        if let Some(reason) = reason {
+            params["reason"] = json!(reason);
+        }
+        let limit = Duration::from_mins(10);
+        let sent = self.shared.ask_within("feedback/upload", &params, limit);
+        let id = sent.await?["threadId"].clone();
+        if id.is_string() {
+            Ok(id)
+        } else {
+            Err("Codex did not name the report.".into())
+        }
     }
 
     /// `codex resume` lists the conversation by this name. An older Codex cannot do it.

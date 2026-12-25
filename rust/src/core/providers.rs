@@ -169,6 +169,28 @@ pub async fn refresh(app: &App) {
     look_at(app, |_| true, false).await;
 }
 
+/// Looks at one account, after its sign-in changed.
+pub async fn look_again(app: &App, id: &str) {
+    look_at(app, |account| account.id == id, false).await;
+}
+
+fn sign_in_of(app: &App, id: &str) -> Value {
+    let seen = app.shared::<super::Core>().providers.list();
+    let mut known = seen.into_iter().find(|one| one["instanceId"] == id);
+    known
+        .as_mut()
+        .map(|one| one["auth"]["status"].take())
+        .unwrap_or_default()
+}
+
+pub fn is_signed_in(app: &App, id: &str) -> bool {
+    sign_in_of(app, id) == "authenticated"
+}
+
+pub fn is_signed_out(app: &App, id: &str) -> bool {
+    sign_in_of(app, id) == "unauthenticated"
+}
+
 /// Looks at some accounts. With `only_limits`, nothing else of them changes.
 async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool) {
     let core = app.shared::<super::Core>();
@@ -271,7 +293,7 @@ async fn look(app: &App, account: &Account) -> Value {
         "showInteractionModeToggle": true,
         "reportsContextWindow": true,
         "investigatesCheckout": true,
-        "setup": { "canAuthenticate": false, "canInstall": false },
+        "setup": { "canAuthenticate": super::signin::is_own(app, account), "canInstall": false },
         "enabled": enabled,
         "installed": false,
         "version": null,
@@ -282,6 +304,12 @@ async fn look(app: &App, account: &Account) -> Value {
         "slashCommands": [{ "name": "compact", "description": "Summarize the conversation and reduce context usage" }],
         "skills": [],
     });
+    if let (accounts::CODEX, Some(commands)) = (driver, out["slashCommands"].as_array_mut()) {
+        commands.push(json!({
+            "name": "feedback", "description": "Send this thread and Codex logs to OpenAI",
+            "input": { "hint": "Describe the issue (optional)" },
+        }));
+    }
     if !enabled {
         return out;
     }
@@ -309,7 +337,13 @@ async fn look(app: &App, account: &Account) -> Value {
     })
     .await;
     match looked {
-        Ok(Ok(found)) => merge(&mut out, &found),
+        Ok(Ok(found)) => {
+            merge(&mut out, &found);
+            let advice = models::compatibility(driver, out["version"].as_str());
+            if let Some(advice) = advice {
+                out["compatibilityAdvisory"] = advice;
+            }
+        }
         Ok(Err(error)) => merge(
             &mut out,
             &json!({ "status": "error", "message": error.to_string() }),
@@ -427,7 +461,11 @@ async fn claude(
         .as_str()
         .or_else(|| who["apiKeySource"].as_str())
         .filter(|kind| *kind != "none");
-    let signed_in = kind.is_some() || who["email"].is_string();
+    let elsewhere = who["apiProvider"]
+        .as_str()
+        .is_some_and(|name| name != "firstParty");
+    let signed_in =
+        elsewhere || kind.is_some() || who["email"].is_string() || who["tokenSource"] != "none";
     let mut commands: Vec<Value> = answer["commands"]
         .as_array()
         .into_iter()
@@ -459,7 +497,10 @@ async fn claude(
     if signed_in {
         out["usageLimits"] = limits::of_claude(usage);
     } else {
-        out["message"] = json!("Claude is not signed in. Run `claude` in a terminal and sign in.");
+        out["message"] = json!(match account.set_home() {
+            None => "Claude Code is not signed in. Sign in to Claude Code in this provider's settings, or run `claude auth login`, then try again.".to_owned(),
+            Some(home) => format!("Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run `claude auth login` on this environment's machine from {}, with CLAUDE_CONFIG_DIR set to {}, then start a new thread. For API-key authentication, check this instance's configured credentials.", json!(data_dir), json!(home)),
+        });
     }
     let newer = models::too_new(out["version"].as_str());
     if let (Some(first), true) = (newer.first(), out["message"].is_null()) {
@@ -683,13 +724,14 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let (who, models, (limits, plan, workspace)) = looked?;
     let who = &who["result"];
     let signed_in = who["account"].is_object() || who["requiresOpenaiAuth"] == false;
-    let models: Vec<Value> = models["result"]["data"]
+    let mut models: Vec<Value> = models["result"]["data"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|model| model["hidden"] != true)
         .map(codex_model)
         .collect();
+    let newer = models::sort_codex(&mut models, version.as_deref());
     let kind = text(&who["account"], "type");
     let label = match (kind, who["account"]["planType"].as_str()) {
         // The sign-in can be older than a change of plan.
@@ -704,7 +746,7 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
         "status": if signed_in { "ready" } else { "error" },
         "models": models_of(account, None, &models),
         "auth": { "status": if signed_in { "authenticated" } else { "unauthenticated" } },
-        "updateRequiredModels": [],
+        "updateRequiredModels": newer,
     });
     if signed_in && !kind.is_empty() {
         merge(&mut out["auth"], &json!({ "type": kind, "label": label }));
@@ -717,9 +759,14 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     }
     out["usageLimits"] = limits;
     if !signed_in {
-        let message = "Codex is not signed in. Run `codex login` in a terminal.";
+        let with = account.home.as_ref().map_or_else(String::new, |home| {
+            format!(" with CODEX_HOME set to {}", json!(home))
+        });
+        let message = format!(
+            "Codex CLI is not signed in. Sign in from Codex's provider settings, or run `codex login`{with}."
+        );
         out["message"] = json!(message);
-        out["usageLimits"] = limits::unavailable("probeFailed", Some(message));
+        out["usageLimits"] = limits::unavailable("probeFailed", Some(&message));
     }
     Ok(out)
 }

@@ -10,6 +10,7 @@ mod claude_end;
 mod codex;
 mod commands;
 pub mod events;
+mod feedback;
 mod find;
 mod fork;
 mod handoff;
@@ -27,6 +28,7 @@ mod recovery;
 mod rewind;
 mod runs;
 mod settle;
+mod signin;
 mod streaming;
 mod titles;
 mod turn;
@@ -89,6 +91,13 @@ impl Agent {
         }
     }
 
+    fn account(&self) -> &str {
+        match self {
+            Agent::Claude(session) => session.account(),
+            Agent::Codex(conversation) => conversation.account(),
+        }
+    }
+
     async fn close(&self) {
         match self {
             Agent::Claude(session) => session.close().await,
@@ -136,12 +145,34 @@ impl Core {
     }
 }
 
+/// Stops and ends all agents of some accounts, whose sign-in changes.
+async fn leave(app: &App, accounts: &[String]) {
+    let core = app.shared::<Core>();
+    let slots: Vec<(String, Slot)> = {
+        let slots = core.slots.lock().unwrap_or_else(|held| held.into_inner());
+        let all = slots.iter();
+        all.map(|(thread, slot)| (thread.clone(), slot.clone()))
+            .collect()
+    };
+    for (thread, slot) in slots {
+        let agent = slot.lock().await;
+        let is_one = |agent: &Agent| accounts.iter().any(|id| id == agent.account());
+        if agent.as_ref().is_some_and(is_one) {
+            drop(agent);
+            commands::leave(app, &thread).await;
+        }
+    }
+    core.codex.forget(accounts).await;
+}
+
 pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     registry.share(Arc::new(Core::default()));
     commands::register(registry);
     launch::register(registry);
     projects::register(registry);
     providers::register(registry, config);
+    signin::register(registry);
+    feedback::register(registry);
     questions::register(registry);
     find::register(registry);
 }

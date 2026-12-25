@@ -27,6 +27,7 @@
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
 | `usage/`            | The page Usage: `read.rs` transcripts, `cache.rs` what is kept of them, `prices.rs`, `sum.rs`                   |
+| `secrets.rs`        | Keys that somebody pastes: a file for a day, and never the message                                              |
 | `time.rs`           | Times, random bytes and ids                                                                                     |
 | `schema.sql`        | The empty database of migration 179. Made from the TypeScript server; `home.rs` puts back blanks its lines lose |
 
@@ -106,6 +107,8 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
 - A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
+- `signin.rs` signs accounts in and out. Claude is asked through `claude auth`, Codex through its
+  `account/login/*` questions. All accounts with the same folder share one sign-in, so their agents end first.
 - `limits.rs` turns what Claude and Codex say about their plan into what the app shows; `providers.rs` asks
   them, and hears it while they work.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because

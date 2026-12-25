@@ -855,6 +855,10 @@ impl Session {
         Ok(told)
     }
 
+    pub fn account(&self) -> &str {
+        &self.launch.account.id
+    }
+
     /// `claude --resume` lists the conversation by this name.
     pub fn rename(&self, title: &str) {
         let request = json!({ "subtype": "rename_session", "title": title, "source": "host" });
