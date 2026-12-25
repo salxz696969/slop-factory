@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveWizardNavigation } from "./AddProviderInstanceDialog.logic";
+import { resolveWizardNavigation, withOwnSignInFolder } from "./AddProviderInstanceDialog.logic";
 
 describe("resolveWizardNavigation", () => {
   const invalidId = { instanceIdError: "Instance ID is required." };
@@ -12,5 +12,18 @@ describe("resolveWizardNavigation", () => {
       step: 1,
       error: "Instance ID is required.",
     });
+  });
+});
+
+describe("withOwnSignInFolder", () => {
+  it.each([
+    ["claudeAgent", { homePath: "~/.claude_work" }, undefined],
+    ["codex", { homePath: "~/.codex_work" }, undefined],
+    ["codex", { shadowHomePath: "~/.codex_work" }, undefined],
+    ["codex", {}, new Set(["shadowHomePath"])],
+    ["claudeAgent", {}, new Set(["homePath"])],
+    ["antigravity", {}, undefined],
+  ])("keeps a chosen or locked %s folder %j", (driver, config, locked) => {
+    expect(withOwnSignInFolder(driver, config, "work", locked)).toEqual(config);
   });
 });
