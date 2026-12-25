@@ -399,6 +399,9 @@ pub struct Item {
     /// Grows with each change, so that what was drawn before can be kept.
     #[serde(skip)]
     pub version: u64,
+    /// It came while the conversation was open, and no picture has shown it yet.
+    #[serde(skip)]
+    pub is_new: bool,
 }
 
 impl Item {
@@ -603,10 +606,12 @@ impl Conversation {
         item.version = self.versions;
         // The changed entry is nearly always one of the last.
         if let Some(known) = self.items.iter_mut().rev().find(|known| known.id == item.id) {
+            item.is_new = known.is_new;
             *known = item;
             return;
         }
         let end = self.items.iter().rposition(|known| known.ordinal <= item.ordinal).map_or(0, |last| last + 1);
+        item.is_new = true;
         self.items.insert(end, item);
     }
 

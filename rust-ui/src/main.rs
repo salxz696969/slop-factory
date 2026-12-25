@@ -81,6 +81,7 @@ mod title_menu;
 mod viewers;
 mod warnings;
 mod windows;
+mod writing;
 
 use eframe::egui;
 use slop_factory_webview as webview;

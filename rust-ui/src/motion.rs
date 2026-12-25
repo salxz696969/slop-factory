@@ -76,8 +76,6 @@ pub const SLOWER: Motion = motion(200, USUAL);
 pub const FOLD: Motion = motion(150, EASE_OUT);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
-/// A new part of a reply that is being written.
-pub const BLOCK: Motion = motion(600, EASE_OUT);
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 /// The mark beside the chosen account of the model picker.
@@ -220,16 +218,6 @@ pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
     value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
-}
-
-/// How much shows of something that came at this time.
-pub fn since(ctx: &Context, start: f64, motion: Motion) -> f32 {
-    let time = (ctx.input(|input| input.time) - start) as f32 / motion.seconds;
-    if time >= 1.0 || still(ctx) {
-        return 1.0;
-    }
-    ctx.request_repaint();
-    motion.curve.at(time)
 }
 
 /// How far a color is that changes under the mouse.

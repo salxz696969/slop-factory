@@ -689,6 +689,7 @@ impl App {
         let Some(Held { unsent, files, .. }) = self.composer.hold(&thread, held) else { return };
         if !queued && self.open.as_deref() == Some(&*thread) {
             self.timeline.place = None;
+            self.show_whole();
         }
         let text = match &unsent.reply {
             Some(record) => crate::replies::with_reference(record, &unsent.text),
