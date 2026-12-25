@@ -415,10 +415,10 @@ impl App {
         let cookie = self.stored.sessions.get(&self.address).cloned().unwrap_or_default();
         let body = json!({ "cwd": self.view_folder(), "command": command });
         let (send, outcome) = mpsc::channel();
-        let (kept, ctx) = (connection.try_clone().ok(), self.ctx.clone());
+        let (kept, wake) = (connection.try_clone().ok(), crate::windows::waker(&self.ctx));
         std::thread::spawn(move || {
             let _ = send.send(run(connection, &host, &cookie, &body));
-            ctx.request_repaint();
+            wake();
         });
         self.stored.drafts.remove(&key);
         self.log(json!({ "type": "command", "name": "shell-command" }));
