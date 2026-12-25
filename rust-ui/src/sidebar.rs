@@ -142,11 +142,8 @@ impl App {
         }
 
         let foot = area.bottom() - 48.0;
-        for (left, sheet, icon) in [
-            (10.0, Sheet::Settings, icons::SETTINGS),
-            (46.0, Sheet::Usage, icons::CHART_NO_AXES_COLUMN),
-            (82.0, Sheet::Activity, icons::ACTIVITY),
-        ] {
+        for (left, sheet, icon) in [(10.0, Sheet::Settings, icons::SETTINGS), (46.0, Sheet::Activity, icons::ACTIVITY)]
+        {
             if icon_button(ui, square(left, foot + 10.0, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
                 self.open_sheet(sheet);
             }
@@ -156,7 +153,7 @@ impl App {
         if self.pressure_warning(ui, end, foot + 10.0) {
             end -= 32.0;
         }
-        self.undo_line(ui, Rect::from_min_max(pos2(114.0, foot + 12.0), pos2(end, foot + 36.0)));
+        self.undo_line(ui, Rect::from_min_max(pos2(78.0, foot + 12.0), pos2(end, foot + 36.0)));
 
         let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));

@@ -324,7 +324,7 @@ impl App {
                 painter.set(behind, color);
             }
         }
-        self.plan_rings(ui, area.right() - 16.0, line, end + 16.0);
+        self.plan_button(ui, area.right() - 16.0, line, end + 16.0);
     }
 }
 
