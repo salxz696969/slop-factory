@@ -15,6 +15,7 @@ const PASSING =
 const APP_ROOT_ID = "root";
 /** Longer movements, such as the time a message has left, do not change where something is. */
 const LONGEST_MOVE_MS = 1000;
+const MOVES = ["transitionrun", "transitionend", "animationstart", "animationend"] as const;
 
 /** Parts of the panel itself that are drawn over the page, such as the find bar. */
 const inPanel = new Set<Element>();
@@ -142,10 +143,18 @@ export function watchPageCovers(changed: () => void): () => void {
   outside.observe(document.body, { childList: true });
   watchers.add(follow);
   follow();
+  // A dialog is invisible at first, and starts to appear without any other change.
+  const moved = (event: Event) => {
+    const element = event.target;
+    if (!(element instanceof Element)) return;
+    if (!element.closest(`#${APP_ROOT_ID}`) || element.closest("[data-over-page]")) later();
+  };
+  for (const kind of MOVES) document.addEventListener(kind, moved, true);
   return () => {
     cancelAnimationFrame(frame);
     inside.disconnect();
     outside.disconnect();
     watchers.delete(follow);
+    for (const kind of MOVES) document.removeEventListener(kind, moved, true);
   };
 }

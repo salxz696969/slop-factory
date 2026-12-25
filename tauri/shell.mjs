@@ -42,7 +42,8 @@ export async function startServer(port) {
     claudeAgent: { ...agent("claude"), enabled: true },
   };
   NodeFS.writeFileSync(NodePath.join(data, "settings.json"), JSON.stringify({ providerInstances }));
-  const program = process.env.SERVER ?? NodePath.join(here, "../rust/target/debug/slop-factory-server");
+  const program =
+    process.env.SERVER ?? NodePath.join(here, "../rust/target/debug/slop-factory-server");
   const web = process.env.WEB ?? NodePath.join(here, "../apps/web/dist");
   const child = NodeChildProcess.spawn(
     program,
@@ -150,7 +151,14 @@ export async function openShell({ server, overlay = "holes", scale = 1.25, headl
     const page = pages.get(tab);
     switch (action.do) {
       case "open":
-        pages.set(tab, { url: "", at: -1, visited: [], zoom: action.zoom, muted: false, place: null });
+        pages.set(tab, {
+          url: "",
+          at: -1,
+          visited: [],
+          zoom: action.zoom,
+          muted: false,
+          place: null,
+        });
         Object.assign(pages.get(tab), { profile: action.profile });
         visit(action.url);
         break;
