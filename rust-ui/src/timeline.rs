@@ -200,7 +200,8 @@ impl Timeline {
             return false;
         }
         ui.ctx().request_repaint();
-        crate::flow::paint(ui, &self.old, 0.0, shown, area.intersect(ui.clip_rect()));
+        // Quicker than the new one comes, so that few words stand over each other.
+        crate::flow::paint(ui, &self.old, 0.0, shown * shown, area.intersect(ui.clip_rect()));
         true
     }
 
@@ -2028,6 +2029,70 @@ mod tests {
         draw_at(&mut app, 3.5, vec![]);
         assert!(!draw_at(&mut app, 3.6, vec![]) && app.timeline.writing.is_empty());
         assert!(app.timeline.total - before > whole(&app));
+    }
+
+    /// Where the shapes of the last picture stand that have these words, and how much of them shows.
+    fn seen(app: &App, name: (u8, &str)) -> Option<(f32, f32)> {
+        let row = app.timeline.flow.place_of(egui::Id::unique(name).value(), motion::soon(&app.ctx))?;
+        Some((row.0, row.1))
+    }
+
+    #[test]
+    fn a_fold_opens_and_closes_in_one_motion_and_the_clicked_line_stays() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.conversation = tools("completed");
+        for step in 0..5 {
+            draw_at(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let at = |app: &App| (seen(app, (4, "r")).unwrap().0, seen(app, (0, "i5")).unwrap().0);
+        let (fold, answer) = at(&app);
+        app.toggle("r");
+        assert!(draw_at(&mut app, 1.0, vec![]));
+        assert_eq!(at(&app), (fold, answer), "the first picture is like the last one");
+        let group = |app: &App| seen(app, (5, "group:i2")).unwrap();
+        draw_at(&mut app, 1.05, vec![]);
+        let half = at(&app).1;
+        assert!(at(&app).0 == fold && half > answer + 4.0 && half < answer + 28.0, "{half}");
+        assert!(group(&app).1 > 0.1 && group(&app).1 < 0.95);
+        // Closed on its way: back from where it is.
+        app.toggle("r");
+        draw_at(&mut app, 1.051, vec![]);
+        assert!((at(&app).1 - half).abs() < 2.0);
+        for step in 0..5 {
+            draw_at(&mut app, 1.3 + f64::from(step) * 0.1, vec![]);
+        }
+        assert_eq!(at(&app), (fold, answer));
+        assert!(!draw_at(&mut app, 1.9, vec![]), "at rest nothing is drawn");
+    }
+
+    #[test]
+    fn a_near_place_glides_and_a_far_one_is_there_at_once() {
+        let (mut app, _) = window(60);
+        for step in 0..5 {
+            draw_at(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let end = app.timeline.offset;
+        let down = |app: &App| seen(app, (0, "user_message-56")).map(|it| it.0);
+        let before = down(&app).unwrap();
+        app.timeline.goto = Some("user_message-56".into());
+        draw_at(&mut app, 1.0, vec![]);
+        draw_at(&mut app, 1.06, vec![]);
+        let half = down(&app).unwrap();
+        assert!((half - 24.0).abs() > 2.0 && (half - before).abs() > 2.0, "{before} {half}");
+        // Older messages that come meanwhile change nothing about the way.
+        let older = json!([{ "item": { "id": "old", "type": "user_message", "text": "Long ago" } }]);
+        app.conversation.add_older(json!({ "items": older }));
+        draw_at(&mut app, 1.3, vec![]);
+        draw_at(&mut app, 1.4, vec![]);
+        assert!((down(&app).unwrap() - 24.0).abs() < 1.0);
+        app.timeline.goto = Some("user_message-3".into());
+        draw_at(&mut app, 2.0, vec![]);
+        assert!(app.timeline.offset < end / 2.0 && !app.timeline.old.is_empty());
+        assert!((seen(&app, (0, "user_message-3")).unwrap().0 - 24.0).abs() < 1.0);
+        draw_at(&mut app, 2.3, vec![]);
+        draw_at(&mut app, 2.4, vec![]);
+        assert!(!draw_at(&mut app, 2.5, vec![]) && app.timeline.old.is_empty());
     }
 
     #[test]

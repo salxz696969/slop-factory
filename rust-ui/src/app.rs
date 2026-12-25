@@ -1219,6 +1219,7 @@ impl App {
             let model = self.set_model().is_none().then_some(model);
             self.composer.start_over(&self.draft_key(), model);
         }
+        self.composer.moves = true;
         self.timeline.replace(Timeline::default());
         self.find = None;
         self.composer.focus = true;

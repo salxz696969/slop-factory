@@ -194,8 +194,9 @@ pub fn still(ctx: &Context) -> bool {
         || ctx.input(|input| input.viewport().minimized == Some(true) || input.viewport().occluded == Some(true))
 }
 
-/// The value on its way to `goal`. The first time it is `first`.
-fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
+/// The value on its way to `goal`. The first time it is `first`. What rests at nothing takes no room, if it also
+/// begins there.
+fn value(ctx: &Context, id: Id, first: Option<f32>, goal: f32, motion: Motion) -> f32 {
     let now = ctx.input(|input| input.time);
     if still(ctx) {
         moving(ctx).lock().values.insert(id, (Glide::at(goal), now));
@@ -203,14 +204,14 @@ fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
     }
     let moving = moving(ctx);
     let mut moving = moving.lock();
-    if first == goal && !moving.values.contains_key(&id) && first == 0.0 {
+    if first == Some(goal) && !moving.values.contains_key(&id) && goal == 0.0 {
         return goal;
     }
-    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first), now));
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first.unwrap_or(goal)), now));
     *seen = now;
     glide.go(goal, motion, now);
     let (value, moves) = (glide.value(now), glide.moves(now));
-    if value == 0.0 && goal == 0.0 {
+    if first.is_some() && value == 0.0 && goal == 0.0 {
         moving.values.remove(&id);
     }
     drop(moving);
@@ -222,12 +223,12 @@ fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
 
 /// A value that starts at its goal, as a thing in the web app that was just made.
 pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
-    value(ctx, id, goal, goal, motion)
+    value(ctx, id, None, goal, motion)
 }
 
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
-    value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
+    value(ctx, id, Some(0.0), f32::from(u8::from(on)), motion)
 }
 
 /// How much shows of something that came at this time.
@@ -799,6 +800,16 @@ mod tests {
         }
         let (shapes, again) = draw(&ctx, 2.6, |_| {});
         assert!(count(&shapes).is_empty() && !again);
+    }
+
+    #[test]
+    fn an_arrow_that_rests_at_nothing_turns_when_it_opens() {
+        let ctx = Context::default();
+        let mut turned = 0.0;
+        for (time, open) in [(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.07, 1.0)] {
+            draw(&ctx, time, |ui| turned = toward(ui.ctx(), Id::unique("a"), open, FOLD));
+        }
+        assert!(turned > 0.3 && turned < 0.9, "{turned}");
     }
 
     #[test]

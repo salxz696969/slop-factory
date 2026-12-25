@@ -66,7 +66,7 @@ pub struct Composer {
     pub ready: Option<String>,
     /// How high the question above the box was in the last picture.
     question: f32,
-    /// The page for a new thread becomes that thread, so the box goes to its place.
+    /// The page for a new thread becomes that thread, or comes instead of one, so the box goes to its place.
     pub moves: bool,
 }
 
@@ -243,7 +243,8 @@ impl App {
         let ahead = |ui: &Ui, name: &str, goal: f32, motion, at_once| {
             crate::motion::ahead(ui.ctx(), id.with(name), goal, motion, at_once)
         };
-        let edit_height = ahead(ui, "text", self.composer.height.clamp(46.0, MOST_TEXT), crate::motion::ROOM, settles);
+        let text_height = self.composer.height.clamp(46.0, MOST_TEXT);
+        let edit_height = ahead(ui, "text", text_height, crate::motion::ROOM, settles);
         let files = ahead(ui, "files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
         let height = 17.0 + files + edit_height + 53.0;
         // Where the box stands, from the lower edge.
@@ -251,7 +252,7 @@ impl App {
             Some(_) => 20.0,
             None => area.bottom() - height - (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
         };
-        let stays = self.open.is_none() || (settles && !self.composer.moves);
+        let stays = settles && !self.composer.moves;
         let low = ahead(ui, "place", low, crate::motion::TRAVEL, stays);
         let top = area.bottom() - low - height;
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
@@ -299,6 +300,10 @@ impl App {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();
         }
+        let page = ui.scope_id().with("page for a new thread");
+        if self.open.is_some() {
+            crate::motion::passing(ui, page, (false, false), (crate::motion::COLORS, 0.0), |_, _| {});
+        }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
         theme::outline(&painter, frame, 16.0, rgb(0x14141b));
@@ -314,7 +319,7 @@ impl App {
         if let Some(cursor) = self.menu_keys(ui, &mut text) {
             self.set_cursor(ui, cursor);
         }
-        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
+        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, text_height);
         if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
             self.set_cursor(ui, cursor);
             self.stored.set_draft(&holds, text.clone());
@@ -403,7 +408,9 @@ impl App {
             self.context_ring(ui, right, line);
         }
         if self.open.is_none() {
-            self.draft_page(ui, area, frame);
+            crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
+                self.draft_page(ui, area, frame);
+            });
         }
         if let Some(held) = sends.filter(|_| !empty || picked) {
             self.send_and_go(held, busy, &text);
@@ -466,7 +473,11 @@ impl App {
         // Escape stops a reply or closes a list, and the writing goes on.
         let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let output = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).show(&mut inside, |ui| {
+        use egui::scroll_area::ScrollBarVisibility::{AlwaysHidden, VisibleWhenNeeded};
+        // While the box grows by a line there is nothing to scroll.
+        let bar = if self.composer.height > MOST_TEXT { VisibleWhenNeeded } else { AlwaysHidden };
+        let scroll = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).scroll_bar_visibility(bar);
+        let output = scroll.show(&mut inside, |ui| {
             // The boxes behind code are known once the text has its place.
             let behind = ui.painter().add(egui::Shape::Noop);
             let output = egui::TextEdit::multiline(text)

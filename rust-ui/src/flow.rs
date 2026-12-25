@@ -208,6 +208,13 @@ impl Flow {
         all
     }
 
+    /// Where a row is drawn at this time, and how much of it shows.
+    #[cfg(test)]
+    pub fn place_of(&self, key: u64, now: f64) -> Option<(f32, f32)> {
+        let row = self.rows.iter().find(|row| row.key == key)?;
+        Some((row.top + self.down(key, now), self.coming.get(&key).map_or(1.0, |glide| glide.value(now))))
+    }
+
     /// Keeps what a row painted, in case it is gone in the next picture.
     pub fn keep(&mut self, key: u64, shapes: Vec<ClippedShape>) {
         self.shapes.insert(key, shapes);
