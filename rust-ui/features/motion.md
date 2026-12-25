@@ -44,8 +44,8 @@ See "Motion" in [NOTES.md](../NOTES.md). For whoever adds something to the chat:
 
 With stand-ins, filmed at 60 pictures a second: a reply in one lump ("lump 1600"), in small pieces ("drip 900") and in paragraphs
 ("stream 300 20"), also in a side chat; a turn with tools that ends; folds, also clicked twice; a question that opens, folds and is
-answered; a reached limit; a message that waits; the box with more lines; "Scroll to end"; finding words; another thread; a new one.
-Not filmed: the approval card, files in the box, an error, the note about an account and the bar of a broken agent. They use the same parts.
+answered; a command that is approved; an error with its bar; a reached limit; a message that waits; the box with more lines; "Scroll to end"; finding words; another thread; a new one.
+Not filmed: files in the box and the note about an account. They use the same parts.
 The numbers are in [LOOK.md](../LOOK.md).
 
 ## To try on the laptop
