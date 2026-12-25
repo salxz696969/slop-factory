@@ -322,6 +322,7 @@ pub mod icons {
         SHIELD_CHECK '\u{e1ff}'
         SHIELD_OFF '\u{e15a}'
         PANEL_RIGHT '\u{e431}'
+        REDO_2 '\u{e2a0}'
         ZAP '\u{e1b4}'
         CIRCLE_DASHED '\u{e4b0}'
         REPLY '\u{e22a}'

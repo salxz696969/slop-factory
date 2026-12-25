@@ -265,7 +265,9 @@ fn turn(
     if run.is_some_and(|run| run.status == "queued") {
         return;
     }
-    let start = entries.iter().take_while(|place| item(place).kind == "user_message").count();
+    let live = run.is_some_and(Run::is_live);
+    let waits = |place: &usize| live && crate::folds::is_unread(item(place));
+    let start = entries.iter().take_while(|place| item(place).kind == "user_message" && !waits(place)).count();
     rows.extend(entries[..start].iter().map(|place| Row::Person(*place)));
     let rest = &entries[start..];
     let answer = rest.iter().rposition(|place| item(place).kind == "assistant_message");
@@ -276,7 +278,9 @@ fn turn(
     };
     if run.is_live() {
         rows.push(Row::Live { since: run.started_at.or(run.requested_at) });
-        work(open, rest, opened, false, rows);
+        // What the agent has not read yet stands at the end and does not part the work above.
+        let (unread, read): (Vec<usize>, Vec<usize>) = rest.iter().partition(|place| waits(place));
+        work(open, &read, opened, false, rows);
         let busy = |place: &usize| {
             let item = item(place);
             item.streaming || (item.is_running() && item.kind != "user_message")
@@ -284,6 +288,7 @@ fn turn(
         if !rest.iter().any(busy) && open.open_request().is_none() {
             rows.push(Row::Thinking);
         }
+        rows.extend(unread.into_iter().map(Row::Person));
         return;
     }
     let stopped = rest.iter().any(|place| item(place).kind == "run_interrupt_result");
@@ -291,20 +296,24 @@ fn turn(
     // A stopped run stays open until a newer one starts.
     let folds = !(stopped && is_newest);
     let split = answer.unwrap_or(rest.len());
-    let stays = |place: &usize| {
+    let marks = |place: &usize| {
         let item = item(place);
         matches!(item.kind.as_str(), "error" | "system_notice" | "run_interrupt_result" | "notification")
             // What the person answered belongs to the conversation, not to the work.
             || is_answered(item)
     };
-    let hidden: Vec<usize> = rest[..split].iter().filter(|place| !stays(place)).copied().collect();
-    if folds && !hidden.is_empty() {
+    let kept = crate::folds::kept(&rest.iter().map(item).collect::<Vec<_>>());
+    let stays = |place: &usize| {
+        let item = item(place);
+        marks(place) || item.kind == "user_message" || kept.contains(item.id.as_str())
+    };
+    if folds && !rest[..split].iter().all(stays) {
         let took = match (run.started_at.or(run.requested_at), run.completed_at) {
             (Some(start), Some(end)) => clock::took(end - start),
             _ => String::new(),
         };
         // A turn that the end of the server cut off was not stopped by the person.
-        let cut_off = hidden.len() < split && !stopped && run.status == "cancelled";
+        let cut_off = rest[..split].iter().any(marks) && !stopped && run.status == "cancelled";
         let by_person = stopped || (matches!(run.status.as_str(), "interrupted" | "cancelled") && !cut_off);
         let label = match (by_person, took.is_empty()) {
             (true, false) => format!("You stopped after {took}"),
@@ -312,13 +321,36 @@ fn turn(
             (false, false) => format!("Worked for {took}"),
             (false, true) => "Worked".into(),
         };
-        let is_open = opened.contains(&run.id);
-        rows.push(Row::Fold { run: run.id.clone(), label, open: is_open, at: run.requested_at });
-        if is_open {
-            work(open, &hidden, opened, false, rows);
+        // The work after each message of the person folds below it, by itself.
+        let mut fold = Row::Fold { run: run.id.clone(), label, open: false, at: run.requested_at };
+        let mut begin = 0;
+        loop {
+            let length = rest[begin..split].iter().position(|place| item(place).kind == "user_message");
+            let end = length.map_or(split, |length| begin + length);
+            let part = &rest[begin..end];
+            let hides = !part.iter().all(stays);
+            if let Row::Fold { run, open: is_open, .. } = &mut fold {
+                *is_open = opened.contains(run);
+                let shown: Vec<usize> = part.iter().filter(|place| *is_open || stays(place)).copied().collect();
+                if hides || begin == 0 {
+                    rows.push(fold);
+                }
+                work(open, &shown, opened, false, rows);
+            }
+            if end == split {
+                break;
+            }
+            begin = end + rest[end..].iter().take_while(|place| item(place).kind == "user_message").count();
+            rows.extend(rest[end..begin].iter().map(|place| Row::Person(*place)));
+            let last = item(&rest[begin - 1]);
+            let after = rest[begin..].iter().take_while(|place| item(place).kind != "user_message");
+            let done = after.filter_map(|place| item(place).completed_at).max();
+            let label = match last.started_at.zip(done) {
+                Some((from, to)) => format!("Continued for {}", clock::took(to - from)),
+                None => "Continued".into(),
+            };
+            fold = Row::Fold { run: format!("{}:steer:{}", run.id, last.id), label, open: false, at: last.started_at };
         }
-        let kept: Vec<usize> = rest[..split].iter().filter(|place| stays(place)).copied().collect();
-        work(open, &kept, opened, false, rows);
         work(open, &rest[split..], opened, false, rows);
     } else {
         work(open, rest, opened, false, rows);
@@ -549,6 +581,9 @@ fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
     };
     (icon, text)
 }
+
+/// The height of the label above a message that joined a running turn.
+const DELIVERY: f32 = 16.0;
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
@@ -932,6 +967,37 @@ impl App {
     }
 
     fn height(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
+        let label = match row {
+            Row::Person(item) if self.delivery(*item).is_some() => DELIVERY,
+            _ => 0.0,
+        };
+        label + self.height_below_label(ui, row, width)
+    }
+
+    fn delivery(&self, item: usize) -> Option<(&'static str, Option<&'static str>)> {
+        crate::folds::delivery(&self.conversation.items, item)
+    }
+
+    /// Above a message that joined a running turn stands that it did, and whether the agent has read it.
+    fn delivery_label(&self, ui: &Ui, item: usize, rect: Rect) -> f32 {
+        let Some((words, problem)) = self.delivery(item) else { return 0.0 };
+        let painter = ui.painter();
+        let mut right = rect.right() - 4.0;
+        let problem = problem.map(|problem| (problem, theme::ERROR_TEXT));
+        let dot = problem.filter(|_| !words.is_empty()).map(|_| ("·", MUTED));
+        for (text, color) in [problem, dot, Some((words, MUTED))].into_iter().flatten() {
+            let text = xs(color).lay(painter, text, 200.0);
+            right -= text.size().x;
+            painter.galley(pos2(right, rect.top() - 2.5), text, color);
+            right -= 4.0;
+        }
+        if !words.is_empty() {
+            icons::REDO_2.at(painter, pos2(right - 12.0, rect.top()), 12.0, MUTED);
+        }
+        DELIVERY
+    }
+
+    fn height_below_label(&mut self, ui: &mut Ui, row: &Row, width: f32) -> f32 {
         match row {
             Row::Person(item) if self.shell_height(ui, *item, width).is_some() => {
                 self.shell_height(ui, *item, width).unwrap_or_default() + 28.0
@@ -1249,6 +1315,7 @@ impl App {
     }
 
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
+        let rect = rect.with_min_y(rect.top() + self.delivery_label(ui, item, rect));
         if let Some((bottom, copied)) = self.shell_block(ui, item, rect) {
             self.person_foot(ui, item, rect, bottom, Some(copied));
             return;
@@ -1470,6 +1537,47 @@ mod tests {
         let all = rows(&open, &opened);
         assert_eq!(all[2], Row::Entry { item: 2, inset: false });
         assert!(matches!(&all[3], Row::Group { items, .. } if items == &[3, 4]));
+    }
+
+    #[test]
+    fn messages_that_joined_a_turn_stay_with_the_answers_before_them() {
+        let long = "The first answer has everything that was asked for. ".repeat(4);
+        let steer = json!({ "text": "and also this", "inputIntent": "steer", "startedAt": "2026-01-01T00:00:01.000Z" });
+        let reply = json!({ "text": "Also done", "completedAt": "2026-01-01T00:00:01.500Z" });
+        let kinds = [
+            ("user_message", json!({ "text": "go" })),
+            ("command_execution", json!({ "input": "ls" })),
+            ("assistant_message", json!({ "text": long })),
+            ("user_message", steer.clone()),
+            ("reasoning", json!({ "text": "Hm" })),
+            ("assistant_message", reply),
+        ];
+        let open = conversation("completed", &kinds);
+        let mut opened = HashSet::new();
+        let all = rows(&open, &opened);
+        assert!(matches!(&all[1], Row::Fold { label, open: false, .. } if label == "Worked for 1.5s"), "{all:?}");
+        assert_eq!(all[2..4], [Row::Text(2), Row::Person(3)]);
+        assert!(matches!(&all[4], Row::Fold { label, open: false, .. } if label == "Continued for 500ms"), "{all:?}");
+        assert_eq!(all[5..], [Row::Text(5), Row::Foot { item: 5, stopped: false }]);
+        assert_eq!(crate::folds::delivery(&open.items, 3), Some(("Steer", None)));
+        // Each part opens by itself.
+        opened.insert("r:steer:i3".into());
+        assert_eq!(rows(&open, &opened)[5], Row::Entry { item: 4, inset: false });
+        // A short note before it is work.
+        let mut open = open;
+        open.items[2].text = "Let me check that first.".into();
+        assert_eq!(rows(&open, &HashSet::new())[2], Row::Person(3));
+        // While the agent has not read it, it stands at the end.
+        let mut unread = steer;
+        unread["status"] = "pending".into();
+        let kinds = [
+            ("user_message", json!({ "text": "go" })),
+            ("user_message", unread),
+            ("command_execution", json!({ "input": "ls", "status": "running" })),
+        ];
+        let open = conversation("running", &kinds);
+        assert_eq!(rows(&open, &HashSet::new()).last(), Some(&Row::Person(1)));
+        assert_eq!(crate::folds::delivery(&open.items, 1), Some(("Steer · waiting to be read", None)));
     }
 
     #[test]
