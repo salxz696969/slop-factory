@@ -100,9 +100,6 @@ impl App {
             self.zoom.told = level(&ctx);
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
         }
-        // Two fingers on the touchpad are only heard once the window of the system is known.
-        #[cfg(windows)]
-        self.browser.find_window(ui);
         self.zoom_keys(ui);
         self.zoom_wheel(ui);
     }

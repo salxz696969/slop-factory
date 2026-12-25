@@ -86,6 +86,7 @@ mod text_size;
 mod theme;
 mod timeline;
 mod tips;
+mod title_bar;
 mod title_menu;
 mod to_box;
 mod upstream;
@@ -263,6 +264,8 @@ fn main() -> std::process::ExitCode {
     let level = zoom::known(stored.zoom);
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
+    // The app draws the title bar itself, and the window library makes room for one of Windows.
+    let size = [size[0], size[1] - webview::caption_height() / (scale * level)];
     let run = move || {
         eframe::run_native(
             "slop-factory",

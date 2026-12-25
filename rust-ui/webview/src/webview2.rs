@@ -669,7 +669,7 @@ fn make_frame(window: Window) -> Result<HWND> {
 }
 
 /// Listens to what happens to a window: the pages in it have to know some of it.
-fn watch(window: Window) -> Result<()> {
+pub(crate) fn watch(window: Window) -> Result<()> {
     if !host(|host| host.watched.insert(window.0)) {
         return Ok(());
     }
@@ -694,6 +694,9 @@ unsafe extern "system" fn window_procedure(
     if message == LEAVE_PAGE {
         keep_keyboard(id);
         return LRESULT(0);
+    }
+    if let Some(answer) = crate::frame::hear(window, message, word, long) {
+        return answer;
     }
     if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_POINTERDOWN) {
         // Windows leaves the keyboard with the page when the person clicks beside it.

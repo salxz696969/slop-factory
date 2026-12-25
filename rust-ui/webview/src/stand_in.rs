@@ -149,6 +149,20 @@ pub fn window_being_drawn() -> Option<Window> {
     Some(Window(1))
 }
 
+/// Other systems keep their own bar. With the environment variable `SLOP_FACTORY_STAND_IN_TITLE_BAR` ours is drawn below it, to
+/// look at it; its buttons do nothing there.
+pub fn takes_title_bar() -> bool {
+    std::env::var_os("SLOP_FACTORY_STAND_IN_TITLE_BAR").is_some()
+}
+
+pub fn take_title_bar(window: Window) {
+    crate::begin_title_bar(window);
+}
+
+pub fn caption_height() -> f32 {
+    0.0
+}
+
 pub fn open(window: Window, url: &str, profile: Profile, zoom: f64) -> PageId {
     let id = PageId::new();
     if !host(|host| host.pretends) {

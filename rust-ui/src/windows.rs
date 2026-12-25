@@ -21,6 +21,11 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     move || ctx.request_repaint_of(window)
 }
 
+/// The size to ask for. The window library adds the title bar of Windows to it, which our windows do not have.
+fn without_caption(ctx: &egui::Context, size: egui::Vec2) -> egui::Vec2 {
+    size - vec2(0.0, crate::webview::caption_height() / ctx.zoom_factor())
+}
+
 /// Windows that were closed in so short a time were closed as one, so they come back together.
 const TOGETHER: i64 = 120_000;
 
@@ -48,6 +53,7 @@ impl Windows {
         app.draws_in(id);
         let last = app.stored.window;
         let size = last.map(|(size, _)| size.into()).or(near.map(|near| near.size())).unwrap_or(vec2(1200.0, 800.0));
+        let size = without_caption(ctx, size);
         let mut builder = ViewportBuilder::default()
             .with_icon(crate::icon())
             .with_title("Slop Factory")
@@ -75,7 +81,7 @@ impl Windows {
         self.closed.push((self.main.now, other.stored.as_other()));
         if let Some((outer, inner)) = place {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min));
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(inner.size()));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(without_caption(ctx, inner.size())));
         }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }

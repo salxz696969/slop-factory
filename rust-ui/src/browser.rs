@@ -290,6 +290,9 @@ impl Browser {
         let (window, wake) = (self.window.clone(), crate::windows::waker(ui.ctx()));
         let callback = eframe::egui_glow::CallbackFn::new(move |_, _| {
             if let Some(found) = webview::window_being_drawn() {
+                if webview::takes_title_bar() {
+                    webview::take_title_bar(found);
+                }
                 window.store(found.0, Ordering::Relaxed);
                 wake();
             }
