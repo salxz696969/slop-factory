@@ -134,8 +134,8 @@ pub struct Timeline {
     wide: (f32, Vec2),
     /// The person goes to another place until then.
     travels: f64,
-    /// When this conversation, or another part of it, came to the screen as a whole.
-    since: Option<f64>,
+    /// When this conversation, or another part of it, came to the screen as a whole, and how much showed at first.
+    since: Option<(f64, f32)>,
     /// What stood there before, where, since when, and since when it goes.
     old: Vec<ClippedShape>,
     old_area: Option<Rect>,
@@ -175,10 +175,10 @@ impl Timeline {
         *self = next;
     }
 
-    /// The same conversation shows another part of itself, or the same in another width.
+    /// The same conversation shows another part of itself.
     fn turn_over(&mut self, now: f64) {
         self.old = self.flow.take_shapes();
-        (self.since, self.old_since) = (Some(now), (Some(now), Some(now)));
+        (self.since, self.old_since) = (Some((now, 0.0)), (Some(now), Some(now)));
         self.flow.forget();
     }
 
@@ -774,7 +774,10 @@ impl App {
         let (sizes, offset) = self.measure(&mut inside, &rows, width, area.height(), target, grew);
         let (first, flow) =
             self.move_rows(ui, &rows, &sizes, (width, area.height(), offset), target.is_some(), grew || unfolds);
-        let faint = self.timeline.since.map_or(1.0, |since| motion::since(ui.ctx(), since, motion::PAGE));
+        let faint = self
+            .timeline
+            .since
+            .map_or(1.0, |(since, least)| least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE));
         let left_over = self.timeline.paint_old(&inside, whole, self.conversation.loaded);
         self.timeline.old_area = Some(whole);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
@@ -940,12 +943,16 @@ impl App {
         if !ready {
             timeline.flow.forget();
             if self.conversation.loaded && !timeline.placed {
-                timeline.since = Some(ui.input(|input| input.time));
+                timeline.since = Some((ui.input(|input| input.time), 0.0));
             }
         } else if was.0 != width {
             // Something opened beside it. While the edge of the window is dragged the text just follows.
             let opened = was.1 == window && !ui.input(|input| input.pointer.any_down());
-            if opened { timeline.turn_over(ui.input(|input| input.time)) } else { timeline.flow.forget() }
+            timeline.flow.forget();
+            if opened {
+                // The same words in shorter lines: they never go away.
+                timeline.since = Some((ui.input(|input| input.time), 0.5));
+            }
         } else if jumps || (travels && (offset - timeline.offset).abs() > high) {
             timeline.turn_over(ui.input(|input| input.time));
         } else if travels {
@@ -1467,14 +1474,13 @@ impl App {
             Row::Person(item) => self.person(ui, *item, rect),
             Row::Fold { run, label, open, at } => {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
-                let color = motion::blend(MUTED, TEXT, motion::lit(ui, &response, response.hovered()));
+                let near = motion::lit(ui, &response, response.hovered());
+                let color = motion::blend(MUTED, TEXT, near);
                 let end = body(color).at(&painter, rect.min + vec2(4.0, 4.0), label);
                 let turned = f32::from(u8::from(*open));
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
                 motion::chevron(&painter, rect.min + vec2(15.0 + end, 15.4), 14.0, color, turned);
-                if response.hovered() {
-                    self.time_at_end(&painter, rect, *at, 7.4);
-                }
+                self.time_at_end(&painter, rect, *at, 7.4, near);
                 theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.toggle(run);
@@ -1555,7 +1561,7 @@ impl App {
                 };
                 icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, color);
                 body(color).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), name);
-                self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0);
+                self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0, 1.0);
                 if is_limit {
                     return;
                 }
@@ -1574,9 +1580,9 @@ impl App {
         self.timeline.holds = true;
     }
 
-    fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32) {
-        let Some(at) = at else { return };
-        let text = xs(MUTED).lay(painter, &clock::stamp(at, self.now), 200.0);
+    fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32, shown: f32) {
+        let Some(at) = at.filter(|_| shown > 0.0) else { return };
+        let text = xs(tint(MUTED, shown)).lay(painter, &clock::stamp(at, self.now), 200.0);
         painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, MUTED);
     }
 
@@ -1632,10 +1638,8 @@ impl App {
                 room.max(20.0),
             );
         }
-        if response.hovered() {
-            let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
-            self.time_at_end(painter, end, at, 5.6);
-        }
+        let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
+        self.time_at_end(painter, end, at, 5.6, near);
         // The arrow of an open line stays, and points down.
         let shown = if open { 1.0 } else { near };
         if arrow && icon != icons::CLOCK && shown > 0.0 {
@@ -2131,6 +2135,83 @@ mod tests {
         app.send(false);
         draw_at(&mut app, 1.21, vec![]);
         assert!(app.timeline.writing.is_empty());
+    }
+
+    /// Not a test: says how long pictures take. `cargo test --release -- --ignored --nocapture pictures_take`
+    #[test]
+    #[ignore = "only measures"]
+    fn pictures_take() {
+        let (mut app, _) = window(1_000);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let mut time = 0.0;
+        // Pictures until nothing moves, at most this many: how many, how long all took and the slowest one, in ms.
+        let mut run = |app: &mut App, name: &str, most: usize| {
+            let (mut all, mut worst, mut count) = (0.0f64, 0.0f64, 0);
+            for _ in 0..most {
+                time += 1.0 / 60.0;
+                let start = std::time::Instant::now();
+                let input = egui::RawInput { screen_rect: Some(area), time: Some(time), ..Default::default() };
+                let ctx = app.ctx.clone();
+                let mut output = ctx.run_ui(input, |ui| {
+                    app.timeline(ui, area.with_max_y(800.0 - app.room), app.room);
+                    app.room = app.composer(ui, area);
+                });
+                output.textures_delta.clear();
+                let wait = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                drop(ctx.tessellate(output.shapes, 1.0));
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                (all, worst, count) = (all + took, worst.max(took), count + 1);
+                if wait > std::time::Duration::from_millis(20) {
+                    break;
+                }
+            }
+            println!("{name}: {count} pictures, {all:.1} ms, each {:.2} ms, slowest {worst:.2} ms", all / count as f64);
+        };
+        run(&mut app, "first", 30);
+        let put = |app: &mut App, sequence: u64, item: Value| {
+            let event = json!({ "type": "turn-item.updated", "payload": item });
+            assert!(app.conversation.apply(json!({ "kind": "event", "sequence": sequence, "event": event })).is_ok());
+        };
+        let run_event = json!({ "id": "r", "ordinal": 9, "status": "completed", "startedAt": "2026-01-01T00:00:00.000Z", "completedAt": "2026-01-01T00:00:09.000Z" });
+        let event = json!({ "type": "run.updated", "payload": run_event });
+        assert!(app.conversation.apply(json!({ "kind": "event", "sequence": 2, "event": event })).is_ok());
+        put(
+            &mut app,
+            3,
+            json!({ "id": "q", "runId": "r", "ordinal": 5_000, "type": "user_message", "status": "completed", "text": "go" }),
+        );
+        for call in 0..100 {
+            put(
+                &mut app,
+                4 + call,
+                json!({ "id": format!("c{call}"), "runId": "r", "ordinal": 5_001 + call, "type": if call % 2 == 0 { "assistant_message" } else { "command_execution" },
+                "status": "completed", "input": "ls", "text": "Let me look at that part first." }),
+            );
+        }
+        put(
+            &mut app,
+            200,
+            json!({ "id": "z", "runId": "r", "ordinal": 6_000, "type": "assistant_message", "status": "completed", "text": "Done" }),
+        );
+        run(&mut app, "work arrives", 60);
+        app.toggle("r");
+        run(&mut app, "a fold of 100 rows opens", 60);
+        app.toggle("r");
+        run(&mut app, "it closes", 60);
+        for (number, letters) in [(0u64, 1_600), (1, 20_000)] {
+            let text = "Some **bold** words and `code` in a reply that goes on. ".repeat(letters / 50) + "\n\n";
+            let paragraphs = text.as_bytes().chunks(700).map(|part| String::from_utf8_lossy(part).into_owned());
+            let text = paragraphs.collect::<Vec<_>>().join("\n\n");
+            put(
+                &mut app,
+                300 + number,
+                json!({ "id": format!("n{number}"), "ordinal": 7_000 + number, "type": "assistant_message", "status": "completed", "text": text }),
+            );
+            run(&mut app, &format!("a reply of {letters} letters"), 600);
+        }
+        app.stored.set_draft("a", "one\ntwo\nthree\nfour\nfive\nsix".into());
+        run(&mut app, "the box grows", 60);
+        run(&mut app, "at rest", 30);
     }
 
     #[test]

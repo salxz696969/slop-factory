@@ -516,10 +516,9 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         Part::Copy { at, text } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let response = ui.interact(rect, id, egui::Sense::click());
-            if response.hovered() {
-                theme::fill(ui.painter(), rect, 8.0, theme::HOVER);
-            }
-            icons::COPY.draw(ui.painter(), rect.center(), 12.0, if response.hovered() { TEXT } else { MUTED });
+            let near = crate::motion::lit(ui, &response, response.hovered());
+            theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
+            icons::COPY.draw(ui.painter(), rect.center(), 12.0, crate::motion::blend(MUTED, TEXT, near));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 ui.copy_text(text.clone());
             }

@@ -20,13 +20,20 @@ The window was filmed at 60 pictures a second for the menu, the command palette 
 | Hints                                            | 100 ms, only see-through                                                |
 | Notices, cards of a clone                        | 500 ms from the right, and back                                         |
 | Rows of the thread list                          | 150 ms: slide, or fade when they come, go, or pass "Working"            |
-| Parts of a reply that is being written           | 600 ms fade                                                             |
+| A reply                                          | Word by word: 1.5 s for a usual one, at most 3 s; a word fades in 120 ms |
+| Rows of a conversation, folds, details           | 150 ms; the page glides when it follows the end                         |
+| A place that is near, and one that is far        | 180 ms, or there at once and a fade of 100 ms                           |
+| Another thread, a view beside the chat           | 100 ms from one to the other                                            |
+| The message box                                  | 130 ms, more than half of it in the first picture                       |
+| What stands on the box, files, waiting messages  | 150 ms, up from behind the box or by 4 points                           |
+| Send, stop and go on                             | The circle stays, its sign goes over in 150 ms                          |
 | Words and icons under the mouse                  | 150 or 200 ms, as the component says                                    |
 | Switches, arrows that turn, turn map, buttons    | 100 to 200 ms; a button that is held is 3% smaller                      |
 | A question that folds                            | 150 ms                                                                  |
 
-- **The thread list, the views beside the chat, the terminal and the message box of a new thread jump.** They do so in the web app too: its
-  setting `panelAnimationDurationMs` is 0 unless somebody changes it, and no motion was seen when they opened.
+- **The thread list, the width of a view beside the chat and the terminal jump.** They do so in the web app too: its
+  setting `panelAnimationDurationMs` is 0 unless somebody changes it, and no motion was seen when they opened. What is in a view fades in.
+- The conversation and the message box move more than in the web app, because the owner asked for it (group Motion, `features/motion.md`).
 - What closed is drawn from its last picture. It takes no click and no key.
 - Over a web page of the browser nothing moves, because a hole in the page would show no page behind a half transparent menu.
 - "Animation effects" of Windows switched off means no motion.

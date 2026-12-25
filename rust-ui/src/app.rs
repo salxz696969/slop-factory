@@ -1542,7 +1542,14 @@ impl App {
         }
         self.end_lost_rename();
         if views_shown {
+            // A web page lies over all that is drawn here and cannot fade.
+            let is_page = matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Page(_)));
+            let id = ui.scope_id().with("views beside the chat");
+            let shown = crate::motion::shows(ui.ctx(), id, true, crate::motion::PAGE);
+            let opacity = ui.opacity();
+            ui.multiply_opacity(if is_page { 1.0 } else { shown });
             self.view_panel(ui, views);
+            ui.set_opacity(opacity);
         }
         if self.choosing {
             self.choose_project(ui, chat);

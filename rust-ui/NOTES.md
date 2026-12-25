@@ -29,6 +29,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `bar.rs`           | Project tabs, heading, bottom strip, menu lines                               |
 | `sidebar.rs`       | The four groups                                                               |
 | `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them      |
+| `writing.rs`       | How fast a reply is written out, and which part of a growing text can be shown |
+| `flow.rs`          | How the rows of a conversation move together                                  |
 | `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection      |
 | `highlight.rs`     | Colors for code, without grammars                                             |
 | `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
@@ -154,6 +156,19 @@ error, warning, chosen. A new pair of text and gray belongs in the test `text_ca
 `shows`, `lit`) asks for pictures only until it is there. Menus, dialogs, hints and notices need nothing of their own:
 `motion::layers` runs at the end of each picture, moves what is new and draws what is gone from its last shapes, so nothing in it
 can be clicked. **A new `layer_painter` that should move belongs in `loose()` there.** What a person does must never wait for it.
+
+In the conversation and around the message box:
+
+- **A row has its last place at once** (`flow.rs`). It is drawn from where it stood in the picture before on its way there. So
+  `App::measure`, scrolling and clicks know nothing of the motion, and no text is laid out for it. What a growing reply and a
+  growing message box do is smooth by itself and is taken out of the way first, or the page would lag behind.
+- **`motion::passing`** is for anything else that comes and goes. It keeps the last shapes and paints them while they fade. What
+  is simply not drawn any more fades too; saying that it is not there chooses what lies over it, as the box over a strip.
+- `App::settles` is true until a thread was drawn once: what it brings along is there at once.
+- `motion::ahead` is a value that is one picture ahead, for room that a person waits for.
+- **A reply is written out by the window alone** (`writing.rs`, `Document::cut`). It is laid out whole and then cut off, so no word
+  jumps to another line. `Item::is_new` says that an entry came as news and not with the thread. While an agent still writes, `settled`
+  holds back signs of Markdown whose other end is missing.
 
 `trial/look/stage.mjs` opens the web app and this window on one server, takes pictures of both and films the window.
 

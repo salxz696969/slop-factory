@@ -142,9 +142,8 @@ impl App {
             vec2(words.size().x + 16.0, 24.0),
         );
         let response = ui.interact(add, ui.scope_id().with("add to chat"), Sense::click());
-        if response.hovered() && ready {
-            theme::fill(&painter, add, 8.0, theme::HOVER);
-        }
+        let near = crate::motion::lit(ui, &response, response.hovered() && ready);
+        theme::fill(&painter, add, 8.0, theme::HOVER.gamma_multiply(near));
         painter.galley(add.min + vec2(8.0, 4.0), words, TEXT);
         let hint = if ready {
             "Adds this side chat to the main thread's next message."

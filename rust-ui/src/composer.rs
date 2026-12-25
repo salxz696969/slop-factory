@@ -2035,6 +2035,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_box_grows_softly_and_letters_count_meanwhile() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} } });
+        let snapshot = json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection });
+        assert!(app.conversation.apply(snapshot).is_ok());
+        let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.room = app.composer(ui, area)).textures_delta.clear();
+        };
+        app.composer.focus = true;
+        for step in 0..5 {
+            draw(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let low = app.room;
+        app.stored.set_draft("a", "one\ntwo\nthree\nfour\nfive".into());
+        draw(&mut app, 1.0, vec![]);
+        draw(&mut app, 1.016, vec![]);
+        let half = app.room;
+        assert!(half > low + 5.0, "{low} {half}");
+        draw(&mut app, 1.032, vec![egui::Event::Text("!".into())]);
+        assert!(app.stored.draft("a").ends_with("five!"), "{:?}", app.stored.draft("a"));
+        for step in 0..5 {
+            draw(&mut app, 1.3 + f64::from(step) * 0.1, vec![]);
+        }
+        let high = app.room;
+        assert!(high > half + 1.0, "{half} {high}");
+        // What stands on the box comes out from behind it, and goes back.
+        app.stored.replies.insert("a".into(), json!({ "label": "Words", "itemId": "x" }));
+        let mut rooms = Vec::new();
+        for time in [2.0, 2.05, 2.3, 2.4] {
+            draw(&mut app, time, vec![]);
+            rooms.push(app.room - high);
+        }
+        assert!(rooms[1] > 4.0 && rooms[1] < 32.0 && rooms[3] == crate::replies::STRIP, "{rooms:?}");
+        app.stored.replies.remove("a");
+        draw(&mut app, 3.0, vec![]);
+        draw(&mut app, 3.05, vec![]);
+        assert!(app.room > high + 2.0 && app.room < high + 32.0);
+        draw(&mut app, 3.3, vec![]);
+        draw(&mut app, 3.4, vec![]);
+        assert_eq!(app.room, high);
+    }
+
+    #[test]
     fn shift_counts_as_it_was_when_enter_was_pressed() {
         let press = |modifiers| egui::Event::Key {
             key: Key::Enter,
