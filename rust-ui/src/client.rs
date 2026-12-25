@@ -4,7 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{LazyLock, mpsc};
 use std::time::Duration;
 use tokio::sync::mpsc as queue;
 use tokio_tungstenite::tungstenite::Message;
@@ -27,8 +27,14 @@ pub enum Event {
 
 #[derive(Debug)]
 pub enum Order {
-    Request { id: u64, tag: &'static str, payload: Value },
+    Request {
+        id: u64,
+        tag: &'static str,
+        payload: Value,
+    },
     Cancel(u64),
+    /// The window has taken a chunk of this stream, so the server may send another one.
+    Took(u64),
 }
 
 pub struct Client {
@@ -81,6 +87,12 @@ impl Client {
     pub fn cancel(&self, id: u64) {
         let _ = self.orders.send(Order::Cancel(id));
     }
+
+    /// Chunks are confirmed once they were used. So the server waits for a slow or hidden window, and no
+    /// more than its few unconfirmed chunks of a stream are ever kept here.
+    pub fn took(&self, id: u64) {
+        let _ = self.orders.send(Order::Took(id));
+    }
 }
 
 async fn stay_connected(
@@ -119,7 +131,7 @@ async fn stay_connected(
                             return;
                         }
                     }
-                    Some(Order::Cancel(_)) => {}
+                    Some(Order::Cancel(_) | Order::Took(_)) => {}
                     None => return,
                 },
             }
@@ -167,6 +179,15 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
                         out.push(json!({ "_tag": "Interrupt", "requestId": id }));
                     }
                 }
+                Some(Order::Took(id)) => {
+                    if let Some((tag, chunks)) = open.get_mut(&id) {
+                        *chunks += 1;
+                        // The output of a terminal is confirmed piece by piece.
+                        if tag.starts_with("terminal.") || *chunks % ACK_WINDOW == 0 {
+                            out.push(json!({ "_tag": "Ack", "requestId": id }));
+                        }
+                    }
+                }
                 None => break false,
             },
             _ = ping.tick() => {
@@ -204,18 +225,15 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
                     };
                     match frame["_tag"].as_str() {
                         Some("Chunk") => {
-                            let Some((tag, chunks)) = open.get_mut(&id) else { continue };
+                            if !open.contains_key(&id) {
+                                continue;
+                            }
                             let values = match frame["values"].take() {
                                 Value::Array(values) => values,
                                 _ => Vec::new(),
                             };
                             if !send(Event::Values(id, values)) {
                                 break 'talking false;
-                            }
-                            *chunks += 1;
-                            // The output of a terminal is confirmed piece by piece.
-                            if tag.starts_with("terminal.") || *chunks % ACK_WINDOW == 0 {
-                                out.push(json!({ "_tag": "Ack", "requestId": id }));
                             }
                         }
                         Some("Exit") => {
@@ -266,9 +284,17 @@ fn reason(cause: &Value) -> String {
         .to_owned()
 }
 
+/// For the plain requests. A server that does not answer must not hold on to a thread for ever.
+pub static PLAIN: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    let config = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10)));
+    // Open connections that nobody uses would keep the server inside from ending.
+    config.timeout_recv_response(Some(Duration::from_secs(60))).max_idle_connections(0).build().into()
+});
+
 /// Trades the code of a pairing link for a session, and gives the cookie that proves it.
 pub fn sign_in(address: &str, code: &str) -> Result<String, String> {
-    let answer = ureq::post(format!("{address}/api/auth/browser-session"))
+    let answer = PLAIN
+        .post(format!("{address}/api/auth/browser-session"))
         .header("content-type", "application/json")
         .header("origin", address)
         .send(json!({ "credential": code }).to_string());
@@ -291,7 +317,8 @@ pub fn sign_in(address: &str, code: &str) -> Result<String, String> {
 
 /// A plain request, for the few things that do not go through the socket.
 pub fn post(address: &str, cookie: &str, path: &str, body: &Value) -> Result<Value, String> {
-    let sent = ureq::post(format!("{address}{path}"))
+    let sent = PLAIN
+        .post(format!("{address}{path}"))
         .header("content-type", "application/json")
         .header("origin", address)
         .header("cookie", cookie)
@@ -303,7 +330,7 @@ pub fn post(address: &str, cookie: &str, path: &str, body: &Value) -> Result<Val
 
 /// Reads something from the server that is too large for the connection of the window.
 pub fn get(address: &str, cookie: &str, path: &str) -> Result<Value, String> {
-    let request = ureq::get(format!("{address}{path}")).header("x-t3-orchestration-protocol", "2");
+    let request = PLAIN.get(format!("{address}{path}")).header("x-t3-orchestration-protocol", "2");
     let sent = request.header("cookie", cookie).call();
     let text = sent.and_then(|mut answer| answer.body_mut().with_config().limit(256 << 20).read_to_string());
     let text = text.map_err(|error| format!("The server did not answer: {error}"))?;
@@ -336,5 +363,30 @@ mod tests {
         let cause = json!([{ "_tag": "Fail", "error": { "_tag": "X", "message": "No such thread" } }]);
         assert_eq!(reason(&cause), "No such thread");
         assert_eq!(reason(&json!([])), "The server could not answer.");
+    }
+
+    #[test]
+    fn a_chunk_is_confirmed_once_the_window_took_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let door = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", door.local_addr().unwrap());
+            let client = Client::start(&address, "t3_session=x".into(), || {});
+            let id = client.request("terminal.attach", json!({}));
+            let mut server = tokio_tungstenite::accept_async(door.accept().await.unwrap().0).await.unwrap();
+            let chunk = json!({ "_tag": "Chunk", "requestId": id, "values": [1] }).to_string();
+            server.send(Message::text(chunk)).await.unwrap();
+            while !matches!(client.events.recv().unwrap(), Event::Values(..)) {}
+            let mut acks = async || loop {
+                let Some(Ok(frame)) = server.next().await else { panic!("the client is gone") };
+                if frame.to_text().unwrap().contains("Ack") {
+                    return;
+                }
+            };
+            let soon = Duration::from_millis(100);
+            assert!(tokio::time::timeout(soon, acks()).await.is_err());
+            client.took(id);
+            acks().await;
+        });
     }
 }

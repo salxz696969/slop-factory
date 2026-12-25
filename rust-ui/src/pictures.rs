@@ -34,7 +34,7 @@ fn load(address: &str) -> Result<ColorImage, String> {
 }
 
 pub fn fetch(address: &str) -> Result<Vec<u8>, String> {
-    let mut answer = ureq::get(address).call().map_err(|_| "The picture could not be loaded.")?;
+    let mut answer = crate::client::PLAIN.get(address).call().map_err(|_| "The picture could not be loaded.")?;
     let bytes = answer.body_mut().with_config().limit(MOST_BYTES).read_to_vec();
     Ok(bytes.map_err(|_| "The picture is too large to show.")?)
 }

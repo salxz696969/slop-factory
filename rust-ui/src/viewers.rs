@@ -371,6 +371,9 @@ impl App {
     }
 
     pub fn hear_file(&mut self, path: String, outcome: Result<Value, String>) {
+        if !self.has_file(&path) {
+            return;
+        }
         let whole = outcome.as_ref().ok().filter(|answer| answer["truncated"] != true && answer["readOnly"] != true);
         let whole = whole.and_then(|answer| answer["contents"].as_str()).filter(|text| !text.contains('\0'));
         self.refresh_edit(&path, whole);
@@ -401,7 +404,15 @@ impl App {
         }
     }
 
+    /// Whether the file still has a tab. What comes after its tab was closed would stay for ever.
+    fn has_file(&self, path: &str) -> bool {
+        self.viewers.tabs.iter().any(|tab| matches!(tab, View::File(file) if file == path))
+    }
+
     pub fn hear_pdf(&mut self, path: String, outcome: Result<Value, String>) {
+        if !self.has_file(&path) {
+            return;
+        }
         let relative = outcome.map(|answer| answer["relativeUrl"].as_str().map(str::to_owned));
         match relative {
             Ok(Some(relative)) => {
