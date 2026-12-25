@@ -88,6 +88,8 @@ Settings page, Alt+Up and Alt+Down move it.
 - The effort beside the model goes before the name of the model is cut.
 - The buttons over changes get a row of their own. The tree beside a file goes; the view "Files" has it too.
 
+Filmed afterwards at 480x320, 640x480 and 960x600: the message box still glides when it grows and is emptied, and a reply is still written out.
+
 Looked at with pictures before and after, with made-up threads, at 1440x900, 1000x700, 960x600, 800x600, 640x480, 533x400 and 480x320 (the
 smallest one): thread list, conversation, message box with its lists, tips, question, approval, error, menus, dialogs, usage, settings, activity,
 files, changes, browser tab without a page, terminal, side chat, floating chat. The other sizes with 120 and 150 percent have the room of one of these: 640x480 at
@@ -237,6 +239,9 @@ Choices:
 Merged: `cloud/rust-features` had a version of its own, made at the same time. This one stayed. Taken over from there: its name `chat.focus`, that
 Alt alone opens no menu of the window, that every key of the app that leaves a page takes the keyboard at once, the order of keys out
 of pages, and its tests.
+
+Tried again after the work on small windows: the tests of `to_box.rs` now also run in the smallest window, where the box can be hidden by a view
+or lie below the thread list, and those with real windows pass in Wine.
 
 Tests: `to_box.rs` has one for every place, `webview2.rs` one with real windows. That one and the others there ran in Wine.
 
@@ -392,5 +397,7 @@ work that began before the click, small windows. The whole program was tried on 
 
 The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
+
+The last one is made from `e80a5ad5`, SHA-256 `2f1743b6a99a5ac642aeda3cda777a9de8e46dd48b4903940139e849351cc6ef`.
 
 On `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
