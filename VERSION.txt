@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 2
+
+SHA-256: 295900114ec719bfa1758feb19134df150f61d3b3e9c03bb258de13f64e01f32
+Commit:  b6b74b9cfd9eaa917707935d24e0deb7b102b934 of cloud/notifications
+
+New: Windows shows a notification when a thread is finished, asks something, has a plan ready, failed or reached a usage limit, unless that thread is on the screen in the window with the keyboard. A click opens the thread. It also has all of version 2.
