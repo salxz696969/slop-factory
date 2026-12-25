@@ -2,6 +2,7 @@
 
 use crate::actions::Question;
 use crate::app::{App, Topic};
+use crate::bar::HOME;
 use crate::clock;
 use crate::composer::{take_enter, take_shortcut};
 use crate::contents::Contents;
@@ -266,7 +267,7 @@ impl App {
         Some(Command { below, ..Command::new(Sign::Project(id.to_owned()), &project.title, run) })
     }
 
-    /// The projects for a new thread: the one on the screen, "My laptop", and the others as they were used.
+    /// The projects for a new thread: the one on the screen, "Home", and the others as they were used.
     fn places_for_a_thread(&self) -> Vec<Command> {
         let mut ids: Vec<&str> = self.shell.projects.iter().map(|project| project.id.as_str()).collect();
         ids.retain(|id| !self.is_laptop(id) && self.shell.project(id).is_some_and(|it| it.archived_at.is_none()));
@@ -278,8 +279,8 @@ impl App {
         let mut all: Vec<_> =
             ids.into_iter().filter_map(|id| self.project_command(id, Run::NewThreadIn(id.to_owned()))).collect();
         let keys = self.shortcuts.label("chat.newWithoutProject");
-        let words = "my laptop computer no project without project";
-        let laptop = Command::new(Sign::Icon(icons::LAPTOP), "My laptop", Run::NewLaptopThread);
+        let words = "home my laptop computer no project without project";
+        let laptop = Command::new(Sign::Icon(icons::LAPTOP), HOME, Run::NewLaptopThread);
         all.insert(all.len().min(1), Command { keys, words, ..laptop });
         all
     }
@@ -303,8 +304,8 @@ impl App {
         });
         let mut all: Vec<_> = ids.into_iter().filter_map(|id| self.project_command(id, run(id))).collect();
         if let Some(laptop) = self.laptop.as_deref().filter(|laptop| *laptop != thread.project_id) {
-            let words = "my laptop computer no project without project";
-            all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), "My laptop", run(laptop)) });
+            let words = "home my laptop computer no project without project";
+            all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), HOME, run(laptop)) });
         }
         all
     }
@@ -968,7 +969,7 @@ mod tests {
         app.open_palette();
         app.palette.text = "in...".into();
         app.step_inside(Inside::Projects);
-        assert_eq!(names(&app), ["# Projects", "p", "My laptop", "q"]);
+        assert_eq!(names(&app), ["# Projects", "p", "Home", "q"]);
         app.palette.text = "q".into();
         assert_eq!(names(&app), ["# Projects", "q"]);
         app.step_out();

@@ -282,10 +282,10 @@ mod tests {
     #[test]
     fn the_whole_account_at_the_right_opens_the_usage_page() {
         // At its ends and between its parts.
-        for x in [1180.0, 1120.0, 1095.0, 1060.0] {
+        for x in [1190.0, 1150.0, 1120.0, 1092.0] {
             let mut app = with_accounts();
             let ctx = app.ctx.clone();
-            let mut draw = |app: &mut App, events: Vec<egui::Event>| {
+            let draw = |app: &mut App, events: Vec<egui::Event>| {
                 let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
                 let input = egui::RawInput { screen_rect, events, ..Default::default() };
                 ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();

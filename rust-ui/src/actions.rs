@@ -520,6 +520,12 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
+        if self.tab_drag.is_some()
+            && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+            && self.cancel_tab_drag()
+        {
+            return;
+        }
         let covered = self.palette.open
             || self.file_picker.open
             || self.idea.open

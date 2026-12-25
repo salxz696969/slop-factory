@@ -1692,7 +1692,7 @@ impl App {
             let words = painter.layout_job(job);
             let line = frame.top() - 85.0;
             painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
-            let below = sm(TEXT).weight(500.0).lay(&painter, "My laptop", 200.0);
+            let below = sm(TEXT).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
             painter.galley(pos2(center - below.size().x / 2.0, line + 46.0), below, TEXT);
         } else {
             let mut job = egui::text::LayoutJob::default();
@@ -1705,7 +1705,7 @@ impl App {
             let line = frame.top() - 49.0 - words.size().y;
             let height = words.size().y;
             painter.galley(pos2(center, line), words, TEXT);
-            let below = sm(MUTED).weight(500.0).lay(&painter, "or use My laptop", 200.0);
+            let below = sm(MUTED).weight(500.0).lay(&painter, "or use Home", 200.0);
             let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
             let response =
                 ui.interact(Rect::from_min_size(at, below.size()), ui.scope_id().with("laptop"), Sense::click());

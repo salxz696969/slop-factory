@@ -376,7 +376,7 @@ pub struct App {
     pub host: Host,
     host_asked: i64,
     pub memory: crate::memory::Memory,
-    /// The project of the tab "My laptop".
+    /// The project of the tab "Home".
     pub laptop: Option<String>,
     /// The open thread, with the stream it comes from.
     pub open: Option<String>,
@@ -458,6 +458,7 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    pub tab_drag: Option<crate::bar::TabDrag>,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
@@ -585,6 +586,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            tab_drag: None,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
