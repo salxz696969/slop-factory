@@ -77,6 +77,10 @@ pub struct Viewers {
     pub goto: Option<(String, usize)>,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
+    /// The panel is there without a view, and shows what can be opened.
+    empty: bool,
+    /// The line there that Enter takes.
+    pub marked: Option<usize>,
     /// The person closed the views as a whole. Their tabs are still there.
     away: bool,
     pub folders: BTreeMap<String, Option<Vec<Entry>>>,
@@ -123,7 +127,16 @@ impl Viewers {
     }
 
     pub fn shown(&self) -> bool {
-        !self.tabs.is_empty() && !self.away
+        (!self.tabs.is_empty() || self.empty) && !self.away
+    }
+
+    pub fn is_launcher(&self) -> bool {
+        self.tabs.is_empty() && self.shown()
+    }
+
+    /// Opens the panel, with what was in it before if there was something.
+    pub fn show_empty_or_again(&mut self) {
+        (self.away, self.empty, self.marked) = (false, self.tabs.is_empty(), None);
     }
 
     /// Brings the views back that were closed as a whole. Gives whether there were some.
@@ -145,6 +158,7 @@ impl Viewers {
             closed: std::mem::take(&mut self.closed),
             full: self.full,
             away: self.away,
+            empty: self.empty,
             open_folders: std::mem::take(&mut self.open_folders),
             as_source: std::mem::take(&mut self.as_source),
             open_changes: std::mem::take(&mut self.open_changes),
@@ -282,6 +296,7 @@ impl App {
     }
 
     pub fn close_view(&mut self, place: usize) {
+        self.viewers.empty = false;
         if place >= self.viewers.tabs.len() {
             return;
         }
@@ -312,7 +327,7 @@ impl App {
         self.save_edits();
         self.area = Area::Chat;
         self.viewers.full = false;
-        self.viewers.away = true;
+        (self.viewers.away, self.viewers.empty) = (true, false);
         self.viewers.forget_contents();
         self.forget_file_pictures();
     }
@@ -591,7 +606,8 @@ impl App {
             }
             Some(View::Side(thread)) => self.side_view(ui, body, &thread),
             Some(View::Page(id)) => self.page_view(ui, body, &id),
-            Some(View::Browser) | None => {}
+            Some(View::Browser) => {}
+            None => self.launcher(ui, body),
         }
     }
 

@@ -89,6 +89,9 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the first time the panel opens with "Open a surface": Browser, Files, Diff, Pull request, Side chat, each with a letter as its key. Later the panel closes and comes back with all its tabs.
 - **Rust:** the first time nothing happens. Later the panel closes, and the second press does not bring it back.
 - **Where:** `shortcuts.rs:233`: it empties `viewers.tabs`, and it does nothing when no panel is shown.
+- **State:** repaired, by a test and in the window. Closing keeps the tabs (from another session), and without tabs the panel opens with "Open a
+  surface": Browser, Files, Diff and Side chat, with letters, arrows and Enter (`launcher.rs`). As in today's app the letters count
+  after a click on the panel, and go to the message box before that. "Pull request" is not there, because this version has none.
 
 ### S8. Find in a long thread shows the wrong place
 

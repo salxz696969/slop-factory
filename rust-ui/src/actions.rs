@@ -495,6 +495,7 @@ impl App {
         if self.sheet.is_some() {
             return;
         }
+        self.launcher_keys(ui);
         self.catch_words(ui);
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
             // While a question is open these keys choose its answers.

@@ -82,15 +82,13 @@ impl App {
         if button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
             self.stored.tree_hidden = shown;
         }
-        if has_text {
-            if button(ui, "Copy contents", icons::COPY, false, &mut right) {
-                // What was typed and not saved belongs to it.
-                let place = crate::edit::place_of(&self.view_folder(), path);
-                let text = self.edits.get(&place).map(crate::edit::Edit::contents);
-                let text = text.or_else(|| self.viewers.text_of(path).map(str::to_owned));
-                ui.copy_text(text.unwrap_or_default());
-                self.say("Copied");
-            }
+        if has_text && button(ui, "Copy contents", icons::COPY, false, &mut right) {
+            // What was typed and not saved belongs to it.
+            let place = crate::edit::place_of(&self.view_folder(), path);
+            let text = self.edits.get(&place).map(crate::edit::Edit::contents);
+            let text = text.or_else(|| self.viewers.text_of(path).map(str::to_owned));
+            ui.copy_text(text.unwrap_or_default());
+            self.say("Copied");
         }
         if has_text && is_source {
             let wraps = !self.stored.long_file_lines;

@@ -1462,7 +1462,14 @@ impl App {
             }
         }
         self.footer(ui, bottom);
-        if let Some(at) = ui.input(|input| input.pointer.press_origin().filter(|_| input.pointer.any_pressed())) {
+        // A quick click is pressed and let go between two pictures.
+        let pressed = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+        });
+        if let Some(at) = pressed {
             if self.terminals.shown && strip.contains(at) {
                 self.area = Area::Terminal;
             } else if self.viewers.shown() && views.contains(at) {

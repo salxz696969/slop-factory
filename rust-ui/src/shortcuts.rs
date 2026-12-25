@@ -274,7 +274,7 @@ impl App {
             }
             "terminal.toggle" => self.toggle_terminals(),
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
-            "rightPanel.toggle" if self.viewers.show_again() => {}
+            "rightPanel.toggle" => self.viewers.show_empty_or_again(),
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {

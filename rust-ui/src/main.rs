@@ -29,6 +29,7 @@ mod folds;
 mod highlight;
 mod inside;
 mod keyboard;
+mod launcher;
 mod light;
 mod limited;
 mod limits;
