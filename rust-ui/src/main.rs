@@ -28,6 +28,7 @@ mod file_icons;
 mod file_picker;
 mod file_tree;
 mod find;
+mod flow;
 mod folds;
 mod highlight;
 mod inside;

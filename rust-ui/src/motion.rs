@@ -74,6 +74,10 @@ pub const COLORS: Motion = motion(150, USUAL);
 pub const SLOWER: Motion = motion(200, USUAL);
 /// Parts that fold, and the rows of the thread list.
 pub const FOLD: Motion = motion(150, EASE_OUT);
+/// Going to another place of a conversation that is near.
+pub const TRAVEL: Motion = motion(180, USUAL);
+/// Another thread or another place far away, which only fades.
+pub const PAGE: Motion = motion(100, USUAL);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// The thumb of a switch.
@@ -218,6 +222,21 @@ pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
     value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
+}
+
+/// How much shows of something that came at this time.
+pub fn since(ctx: &Context, start: f64, motion: Motion) -> f32 {
+    let time = (soon(ctx) - start) as f32 / motion.seconds;
+    if time >= 1.0 || still(ctx) {
+        return 1.0;
+    }
+    ctx.request_repaint();
+    motion.curve.at(time)
+}
+
+/// When the picture is seen that is drawn now, so that the first one after a click already shows something.
+pub fn soon(ctx: &Context) -> f64 {
+    ctx.input(|input| input.time + f64::from(input.predicted_dt).min(1.0 / 60.0))
 }
 
 /// How far a color is that changes under the mouse.

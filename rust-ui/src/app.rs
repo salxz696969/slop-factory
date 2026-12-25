@@ -1068,7 +1068,7 @@ impl App {
             safe::note_opening(&self.stored.folder, id, false);
         }
         self.conversation = Conversation::default();
-        self.timeline = Timeline::at(self.places.get(id).cloned());
+        self.timeline.replace(Timeline::at(self.places.get(id).cloned()));
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;

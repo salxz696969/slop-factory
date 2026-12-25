@@ -5,7 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { choose, lines, log, sleep, title, words } from "./script.mjs";
+import { choose, lines, log, markdown, sleep, title, words } from "./script.mjs";
 
 const args = process.argv.slice(2);
 log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
@@ -415,6 +415,17 @@ const scenarios = {
     matched_ask_rule: { source: "userSettings", tool_name: "Bash", rule_content: "git push:*" },
     suppress_always_allow_rule: true,
   }),
+  async lump({ letters }) {
+    await bash("ls", "README.md\nnotes.txt");
+    if (stopped) return;
+    await sleep(700);
+    const text = markdown(letters);
+    await say([{ type: "text", text, pieces: text.match(/[^]{1,200}/g) }], 0);
+  },
+  drip: ({ letters }) => {
+    const text = markdown(letters);
+    return say([{ type: "text", text, pieces: text.match(/[^]{1,9}/g) }], 20);
+  },
   slow: () => say([{ type: "text", text: [...words(40)].join(""), pieces: [...words(40)] }], 250),
   stream: ({ count, wait }) =>
     say([{ type: "text", text: [...words(count)].join(""), pieces: [...words(count)] }], wait),

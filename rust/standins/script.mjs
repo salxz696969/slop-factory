@@ -1,5 +1,5 @@
 // The words of a message choose what the stand-in agents do: tools, approve, question, todo, slow,
-// error, limit, die, removal, rule, network, linger, refuse, deaf, propose, recall, forget, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
+// error, limit, die, removal, rule, network, linger, refuse, deaf, propose, recall, forget, "lump 1600", "drip 1600", or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
 import * as NodeFS from "node:fs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -17,6 +17,9 @@ export function choose(text) {
   const words = text.toLowerCase();
   const stream = /\bstream (\d+)(?: (\d+))?/.exec(words);
   if (stream) return { name: "stream", count: Number(stream[1]), wait: Number(stream[2] ?? 20) };
+  // "lump 1600": a reply of so many letters at once after a tool call. "drip 1600": in small pieces.
+  const reply = /\b(lump|drip) (\d+)/.exec(words);
+  if (reply) return { name: reply[1], letters: Number(reply[2]) };
   for (const name of [
     "tools",
     "approve",
@@ -39,6 +42,21 @@ export function choose(text) {
     if (new RegExp(`\\b${name}\\b`).test(words)) return { name };
   }
   return { name: "echo" };
+}
+
+/** A reply with all kinds of Markdown, about this long. */
+export function markdown(letters) {
+  const parts = [
+    "Some **bold words**, a [link](https://example.com/page), `code` and *slanted words* stand in this sentence, which goes on for more than one line of the conversation.",
+    "## A heading",
+    "- one thing with **bold** words\n- another thing, which is so long that it needs a second line in the conversation, as things in lists often do\n- the last thing",
+    "```rust\nfn main() {\n    let words = 12;\n    println!(\"{words}\");\n}\n```",
+    "| Name | What it does |\n| --- | --- |\n| first | The first row |\n| second | The second row with more words |",
+    "> A quote with some words in it.",
+  ];
+  let text = "";
+  for (let place = 0; text.length < letters; place++) text += `${parts[place % parts.length]}\n\n`;
+  return `${text}The end.`;
 }
 
 export function* words(count) {
