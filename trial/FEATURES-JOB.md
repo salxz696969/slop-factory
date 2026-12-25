@@ -17,6 +17,8 @@ Since 25 December 2026, 20:00, several sessions work at the same time, so that a
 | Context  | 4, 12              | `cloud/rust-feat-context` |
 | Updates  | 13                 | `cloud/rust-feat-updates` |
 
+**All groups share one usage limit, which can end a session at any moment.** What was not pushed is lost then. Commit and push each step that compiles and passes its tests, at least every 20 minutes, and keep the file of the group up to date, so that the next start goes on without reading everything again. Several commits for one point are fine.
+
 **Every group but Main:**
 - Start from the newest `origin/cloud/rust-look` and push only to the branch of the group. No program for Windows, no other branch.
 - Others change the same files. Keep the change small, put new code in files of its own where that is natural, and do not reformat, rename or move what is not yours. Merge `origin/cloud/rust-features` when it has something new after a finished point, and always before the end; never rebase.
