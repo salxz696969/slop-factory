@@ -1420,6 +1420,7 @@ impl App {
         }
         self.switcher_keys(ui);
         self.cover_keyboard(ui);
+        crate::keyboard::letter_keys(ui);
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);

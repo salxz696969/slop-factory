@@ -100,6 +100,56 @@ pub fn light(ui: &Ui, mut response: Response) -> Response {
     response
 }
 
+/// The line that a typed letter goes to: the next one after the marked line that begins with it, or the first.
+#[derive(Clone, Default)]
+struct Letter {
+    typed: String,
+    first: Option<Id>,
+    /// The marked line was drawn, so the next one with the letter is the one.
+    passed: bool,
+}
+
+/// Before the lines of a menu listen to the keys. A letter goes to a line that begins with it.
+pub fn letter_keys(ui: &Ui) {
+    let id = Id::unique("letter for a menu");
+    // Nothing came after the marked line, so the first one in the menu is it.
+    if let Some(first) = ui.data_mut(|data| data.remove_temp::<Letter>(id)).and_then(|letter| letter.first) {
+        ui.memory_mut(|memory| memory.request_focus(first));
+    }
+    let writes = ui.memory(|memory| memory.focused()).is_some_and(|id| TextEdit::load_state(ui.ctx(), id).is_some());
+    if writes || !Popup::is_any_open(ui.ctx()) {
+        return;
+    }
+    let typed = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            Event::Text(text) if !text.trim().is_empty() => Some(text.to_lowercase()),
+            _ => None,
+        })
+    });
+    if let Some(typed) = typed {
+        let passed = ui.memory(|memory| memory.focused().is_none());
+        ui.data_mut(|data| data.insert_temp(id, Letter { typed, first: None, passed }));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Tells a line of a menu what is written in it, so that a typed letter finds it.
+pub fn named(ui: &Ui, line: &Response, words: &str) {
+    let id = Id::unique("letter for a menu");
+    let Some(mut letter) = ui.data(|data| data.get_temp::<Letter>(id)) else { return };
+    let fits = words.to_lowercase().starts_with(&letter.typed);
+    if line.has_focus() {
+        letter.passed = true;
+    } else if fits && letter.passed {
+        line.request_focus();
+        return ui.data_mut(|data| data.remove_temp::<Letter>(id)).map_or((), drop);
+    }
+    if fits {
+        letter.first.get_or_insert(line.id);
+    }
+    ui.data_mut(|data| data.insert_temp(id, letter));
+}
+
 /// The button that Enter presses when a question opens, which is the one that changes nothing. Tab goes to the others.
 pub fn begin_at(ui: &Ui, button: &Response) {
     let arrows = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
@@ -438,6 +488,22 @@ mod tests {
         write(&mut app, "!");
         assert_eq!(app.stored.draft("new:p"), "words!");
         assert!(!sent(&mut wire));
+    }
+
+    #[test]
+    fn a_letter_goes_to_the_next_line_that_begins_with_it() {
+        let (mut app, _wire) = with_branches();
+        draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
+        // From "Full access" to "Auto-accept edits", which is above it, and then to "Auto".
+        for (letter, mode) in [("a", "auto-accept-edits"), ("a", "auto"), ("s", "approval-required")] {
+            draw(&mut app, vec![Event::Text(letter.into())]);
+            draw(&mut app, Vec::new());
+            draw(&mut app, vec![enter()]);
+            draw(&mut app, Vec::new());
+            assert_eq!(app.chosen_mode(), mode);
+            draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
+        }
+        assert_eq!(app.stored.draft("new:p"), "words");
     }
 
     #[test]

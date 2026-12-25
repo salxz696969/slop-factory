@@ -138,11 +138,11 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** "New worktree" is chosen.
 - **Rust:** the menu does not move, and Enter sends the message, so the thread starts in the wrong folder. With an empty box nothing happens and the menu stays open. The other menus opened by a key look the same in the source.
 - **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
-- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at the end
-  (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line. The same
-  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there presses Cancel
-  now, as in today's app, and Tab goes to the other button. Escape at an open menu
-  stopped the reply behind it. Typing the first letter of a line does not go there yet, as it does in today's app.
+- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at
+  the end (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line.
+  The same mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there
+  presses Cancel now, as in today's app, and Tab goes to the other button. Escape at an open menu stopped the reply behind it.
+  Typing a letter goes to the next line that begins with it.
 
 ## Medium
 

@@ -250,6 +250,7 @@ pub fn menu_label(ui: &mut Ui, text: &str) {
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let response = crate::keyboard::line(ui, response);
+    crate::keyboard::named(ui, &response, text);
     let lit = response.hovered();
     menu_words(ui, rect, icon, text, lit);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
