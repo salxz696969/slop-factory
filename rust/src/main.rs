@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod paths;
 mod preferences;
+mod pressure;
 mod registry;
 mod removals;
 mod reservations;
@@ -80,7 +81,7 @@ fn modules(
     rpc::register(registry);
     activity::register(registry);
     clients::register(registry);
-    config::register(registry);
+    config::register(registry, data_dir);
     files::register(registry);
     search::register(registry);
     review::register(registry);

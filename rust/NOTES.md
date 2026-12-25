@@ -27,6 +27,7 @@
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
 | `usage/`            | The page Usage: `read.rs` transcripts, `cache.rs` what is kept of them, `prices.rs`, `sum.rs`                   |
+| `pressure.rs`       | Whether the computer has too much to do or its disk is full                                                     |
 | `secrets.rs`        | Keys that somebody pastes: a file for a day, and never the message                                              |
 | `time.rs`           | Times, random bytes and ids                                                                                     |
 | `schema.sql`        | The empty database of migration 179. Made from the TypeScript server; `home.rs` puts back blanks its lines lose |
