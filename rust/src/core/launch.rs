@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn register(registry: &mut Registry) {
-    registry.method(
+    registry.lasting(
         "orchestration.launchThread",
         "orchestration:operate",
         |call| async move { launch(call).await },

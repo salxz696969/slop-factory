@@ -36,12 +36,12 @@ pub fn register(registry: &mut Registry) {
         let cwd = paths::from_client(&call.text("cwd"));
         Ok(Ok(list(&cwd, &call.payload).await?.to_string()))
     });
-    registry.method("vcs.switchRef", write, |call| async move {
+    registry.lasting("vcs.switchRef", write, |call| async move {
         let name = call.text("refName");
         let done = change(&call, "switchRef", async |cwd| switch(cwd, &name).await).await;
         Ok(done.map(|name| json!({ "refName": name }).to_string()))
     });
-    registry.method("vcs.createRef", write, |call| async move {
+    registry.lasting("vcs.createRef", write, |call| async move {
         let (name, go) = (call.text("refName"), call.payload["switchRef"] == true);
         let make = async |cwd: &Path| {
             let made = run(cwd, None, &["branch", "--", &name], None, 0).await?;
@@ -58,7 +58,7 @@ pub fn register(registry: &mut Registry) {
         let done = change(&call, operation, make).await;
         Ok(done.map(|_| json!({ "refName": name }).to_string()))
     });
-    registry.method("vcs.init", write, |call| async move {
+    registry.lasting("vcs.init", write, |call| async move {
         let done = change(&call, "initRepo only", async |cwd| {
             let made = run(cwd, None, &["init"], None, 0).await?;
             if made.ok {

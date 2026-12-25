@@ -76,6 +76,19 @@ impl Registry {
         self.method_with_scopes(name, move |_| vec![scope], run);
     }
 
+    /// For what changes something. Once begun it goes to its end, also when the window that asked is
+    /// closed: a command that is stored must also be carried out.
+    pub fn lasting<F, R>(&mut self, name: &'static str, scope: &'static str, run: F)
+    where
+        F: Fn(Call) -> R + Send + Sync + 'static,
+        R: Future<Output = Outcome> + Send + 'static,
+    {
+        self.method(name, scope, move |call| {
+            let work = tokio::spawn(run(call));
+            async move { work.await? }
+        });
+    }
+
     /// For a method whose scope depends on its payload.
     pub fn method_with_scopes<S, F, R>(&mut self, name: &'static str, scopes: S, run: F)
     where

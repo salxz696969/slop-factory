@@ -22,14 +22,14 @@ const MAX_INDEX: usize = 512 * 1024 * 1024;
 
 pub fn register(registry: &mut Registry) {
     let write = "source-control:write";
-    registry.method("vcs.pull", write, |call| async move {
+    registry.lasting("vcs.pull", write, |call| async move {
         let done = change(&call, "pullCurrentBranch", pull).await;
         Ok(done.map(|answer| answer.to_string()))
     });
-    registry.method("vcs.removeWorktree", write, |call| async move {
+    registry.lasting("vcs.removeWorktree", write, |call| async move {
         remove(call).await
     });
-    registry.method("git.runStackedAction", write, |call| async move {
+    registry.lasting("git.runStackedAction", write, |call| async move {
         run_action(call).await
     });
 }
@@ -906,14 +906,7 @@ fn toast(result: &Value) -> Value {
 /// Removes the folder of a worktree that no thread and no project uses any more.
 async fn remove(call: Call) -> Outcome {
     let (cwd, asked) = (call.text("cwd"), call.text("path"));
-    let (app, force) = (call.app.clone(), call.payload["force"] == true);
-    let (from, folder) = (cwd.clone(), asked.clone());
-    // Once begun it goes on to its end, also when the window that asked is closed.
-    let work = tokio::spawn(async move { remove_folder(&app, &from, &folder, force).await });
-    let done = match work.await {
-        Ok(done) => done,
-        Err(error) => Err(error.into()),
-    };
+    let done = remove_folder(&call.app, &cwd, &asked, call.payload["force"] == true).await;
     call.app.shared::<Changed>().tell();
     Ok(done.map(|()| "null".to_owned()).map_err(|error| {
         let detail = error.to_string();

@@ -89,7 +89,7 @@ async function signIn() {
 
 const MODELS = { claudeAgent: "claude-sonnet-5-6", codex: "gpt-6-luna" };
 const LIVE = ["preparing", "starting", "running", "waiting"];
-let client, db, scratch;
+let client, cookie, db, scratch;
 
 class Thread {
   constructor(driver, mode = "full-access", project = scratch) {
@@ -464,11 +464,13 @@ const checks = {
   },
   async waitingMessagesKeepAThreadOpen() {
     const thread = new Thread("codex");
-    await thread.launch("stream 20 60");
+    await thread.launch("stream 80 60");
     await thread.queue("later");
     await refused(thread.command({ type: "thread.settle" }), /is still running/);
     await thread.command({ type: "thread.stop" });
-    await until("the stop", () => thread.runs()[0].status === "interrupted");
+    const stopped = () => !LIVE.includes(thread.runs()[0].status);
+    await until("the stop", stopped);
+    NodeAssert.equal(thread.runs()[0].status, "interrupted");
     await refused(thread.command({ type: "thread.settle" }), /has a queued message/);
     await thread.command({ type: "queued-run.cancel", runId: thread.runs()[1].id });
     await thread.command({ type: "thread.pin" });
@@ -829,6 +831,36 @@ const checks = {
     const left = () => first.runs().length + second.runs().length;
     await until("the end of what nobody shows", () => left() === 0);
   },
+  async closedWindowLosesNothing() {
+    const threads = Array.from({ length: 12 }, () => new Thread("codex"));
+    await Promise.all(
+      threads.map(async (thread, index) => {
+        const window = await connect(port, cookie);
+        window
+          .call("orchestration.launchThread", {
+            commandId: uuid(),
+            creationSource: "web",
+            threadId: thread.id,
+            projectId: scratch,
+            title: "closed",
+            generateTitle: false,
+            modelSelection: thread.model,
+            runtimeMode: thread.mode,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { messageId: uuid(), text: "hello", attachments: [] },
+          })
+          .catch(() => {});
+        for (const end = performance.now() + index * 2; performance.now() < end; ) await null;
+        window.close();
+      }),
+    );
+    await sleep(1000);
+    const stored = threads.filter((thread) => thread.rows("threads").length);
+    NodeAssert.ok(stored.length > 0);
+    // What is stored also happens.
+    await Promise.all(stored.map((thread) => thread.finished(1)));
+  },
   async deletedThreadLeavesNoTerminal() {
     const thread = new Thread("codex");
     await thread.launch("hello");
@@ -988,7 +1020,7 @@ const attempt = async (name, check) => {
   }
 };
 try {
-  const cookie = await signIn();
+  cookie = await signIn();
   client = await connect(port, cookie);
   db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"), {
     readOnly: true,

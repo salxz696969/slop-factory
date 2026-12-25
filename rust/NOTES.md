@@ -44,6 +44,9 @@ registry.method("projects.writeFile", "filesystem:write", |call| async move {
     Ok(Ok(json!({ "relativePath": "a" }).to_string())) // JSON text
 });
 
+// The same for what changes something: it goes to its end when the window is closed meanwhile.
+registry.lasting("projects.mutate", "orchestration:operate", |call| async move { … });
+
 // A stream: send chunks, then return when it ends. `chunk` is false once the client is gone.
 registry.method("terminal.attach", "terminal:operate", |call| async move {
     while call.reply.chunk(&event).await { … }

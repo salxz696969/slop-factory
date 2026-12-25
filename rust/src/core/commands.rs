@@ -57,12 +57,12 @@ struct Deciding<'a> {
 }
 
 pub fn register(registry: &mut Registry) {
-    registry.method(
+    registry.lasting(
         "orchestration.dispatchCommand",
         "orchestration:operate",
         |call| async move { dispatch(call).await },
     );
-    registry.method(
+    registry.lasting(
         "orchestration.forceStopThread",
         "orchestration:operate",
         |call| async move { force_stop(call).await },
