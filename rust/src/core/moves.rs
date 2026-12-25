@@ -4,8 +4,8 @@
 
 use super::commands::{closed, run_command};
 use super::events::{Table, get};
-use super::runs::text;
-use super::{Core, launch, projects};
+use super::runs::{self, text};
+use super::{Core, launch, projects, recovery};
 use crate::App;
 use crate::db::Failure;
 use crate::registry::{Call, Registry};
@@ -68,9 +68,17 @@ async fn move_thread(
         text(target, "projectId").to_owned()
     };
     let slot = app.shared::<Core>().slot(thread);
-    // Held to the end, so that no turn begins in the old folder. The snapshot after the last run is
-    // taken by now, because that holds it too.
+    // Held to the end, so that no turn begins in the old folder.
     let mut agent = slot.lock().await;
+    // The snapshot after the last run belongs to the old folder.
+    let id = thread.to_owned();
+    let open = app
+        .db
+        .read(move |tx| recovery::open_captures(tx, Some(&id)))
+        .await?;
+    for turn in open {
+        runs::capture(app, &turn).await;
+    }
     let (known, root) = look(app, thread, &project).await?;
     let Some(known) = known else {
         return Ok(Err("Thread is unavailable.".to_owned()));
