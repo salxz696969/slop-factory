@@ -142,6 +142,7 @@ impl App {
             || self.enlarged.is_some()
             || self.palette.open
             || self.file_picker.open
+            || self.switcher.is_some()
             || self.idea.open
             || Popup::is_any_open(ctx)
     }

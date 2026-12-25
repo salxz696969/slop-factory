@@ -120,6 +120,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** a list of the threads of the group, the last visited first. Each Tab goes one further, and letting go of Ctrl opens the marked one. So one Ctrl+Tab goes to the thread that was open before.
 - **Rust:** it opens the next row below in the list at once, whatever was open before. Each Tab opens another thread, which also counts it as read.
 - **Where:** `shortcuts.rs`, `thread.next` and `neighbour`. The original is `components/recentThreads/`.
+- **State:** repaired, by tests and in the window. Ctrl+Tab shows the threads of the group, the last visited first, each Tab goes one further
+  and letting go of Ctrl opens the marked one (`switcher.rs`). Escape, a click beside it or another window leave all as it was.
 
 ### S11. A click on Archive leaves the open thread
 
@@ -127,6 +129,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the click opens the group so that one can look into it, and the open thread stays (`Sidebar.tsx`: "Looking in Archive must not leave the open thread").
 - **Rust:** its first thread opens instead, and the group stays closed around it. Only the arrow and a double click open the group.
 - **Where:** `sidebar.rs`, `group`: the click on the head.
+- **State:** repaired, by a test. A click opens and closes Archive and the open thread stays. A click on another closed group opens it too, as in
+  today's app.
 
 ### S12. Menus do not take the keys, and Enter sends the message behind them
 

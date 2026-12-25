@@ -60,6 +60,7 @@ mod spend;
 mod status;
 mod stored;
 mod strip;
+mod switcher;
 mod terminal;
 mod text_size;
 mod theme;
