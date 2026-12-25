@@ -25,6 +25,8 @@ pub const PRIMARY_HOVER: Color32 = rgb(0x0169cc);
 pub const MESSAGE: Color32 = rgb(0x004f99);
 pub const COMPOSER: Color32 = rgb(0x282828);
 pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
+/// A side chat: between the page of the main chat and the message box, and as far from both.
+pub const SIDE: Color32 = rgb(0x181818);
 /// The large pages over the window, a little darker than the cards on them.
 pub const SHEET: Color32 = rgb(0x1e1e1e);
 /// Menus, dialogs, notices, cards and code: solid gray, without a line around it.
@@ -357,6 +359,7 @@ pub mod icons {
         FOLDER '\u{e0d7}'
         FOLDER_CODE '\u{e5fb}'
         FOLDER_PLUS '\u{e0d9}'
+        FOLDER_OPEN '\u{e247}'
         SERVER '\u{e153}'
         WORKFLOW '\u{e425}'
         GAUGE '\u{e1bf}'
@@ -521,11 +524,21 @@ mod tests {
         for below in [SHEET, PANEL, over(PANEL), CONTROL] {
             pairs.extend([ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
         }
+        for below in [SIDE, over(SIDE)] {
+            pairs.extend([TEXT, MUTED, LINK, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
+            pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
+        }
         pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
         pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));
         for (text, below) in pairs {
             let found = contrast(text, below);
             assert!(found >= 4.5, "{text:?} on {below:?}: {found}");
         }
+    }
+
+    #[test]
+    fn a_side_chat_differs_from_the_main_chat_and_from_the_message_box() {
+        let below = [CANVAS, SIDE, COMPOSER].map(|color| f32::from(color.g()));
+        assert!(below[1] - below[0] >= 12.0 && below[2] - below[1] >= 12.0, "{below:?}");
     }
 }

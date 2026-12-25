@@ -98,6 +98,8 @@ pub struct Stored {
     /// The projects with a tab, in order. The laptop's tab is always there.
     pub tabs: Vec<String>,
     pub active: Option<String>,
+    /// When each project was opened last, for the list of them.
+    pub used: BTreeMap<String, i64>,
     /// The first start opens a tab for each project in use. After that the tabs are the person's.
     pub started: bool,
     /// The thread each tab last showed.
@@ -187,6 +189,7 @@ impl Stored {
             active: project,
             started: true,
             collapsed: self.collapsed.clone(),
+            used: self.used.clone(),
             chat_width: self.chat_width,
             split_changes: self.split_changes,
             change_tree: self.change_tree,

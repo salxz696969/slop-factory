@@ -2,14 +2,14 @@
 
 use crate::actions::{Done, Renaming};
 use crate::app::App;
-use crate::bar::{icon_button, square, turning_button};
+use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::pages::Sheet;
 use crate::rows::Place;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 /// Recently done starts this short, so that the groups below stay in view.
@@ -17,6 +17,8 @@ const SHOWN_DONE: usize = 4;
 const HEAD: f32 = 36.0;
 const ROW: f32 = 56.0;
 const MORE: f32 = 34.0;
+/// The rows of a group that opens or closes move at most this far.
+const TRAVEL: f32 = 40.0;
 /// So many seconds the mouse stays on a row before its card shows.
 const CARD_WAIT: f64 = 0.5;
 
@@ -38,14 +40,44 @@ struct Part<'a> {
     /// How many are behind "Show more".
     hidden: usize,
     closed: bool,
-    /// The open thread is in it.
-    selected: bool,
-    height: f32,
+    /// How far it is open, from 0 to 1, while it opens or closes.
+    open: f32,
+    /// The place of the open thread among the shown ones. Its row stays when the group is closed.
+    selected: Option<usize>,
+    /// The height of the rows above and below that one. Without it all are below.
+    above: f32,
+    below: f32,
 }
 
 impl Part<'_> {
-    fn rows(&self) -> f32 {
-        self.shown.len() as f32 * ROW
+    /// Where the row of the open thread begins, below the head.
+    fn kept(&self) -> f32 {
+        self.above * self.open
+    }
+
+    /// Where the rows below that one begin.
+    fn after(&self) -> f32 {
+        self.kept() + if self.selected.is_some() { ROW } else { 0.0 }
+    }
+
+    fn height(&self) -> f32 {
+        HEAD + self.after() + self.below * self.open + 4.0
+    }
+
+    /// Where a row stands below the head, and the part of the panel in which it shows. While the group opens,
+    /// the rows come out from under what is above them.
+    fn row(&self, number: usize) -> (f32, f32, f32) {
+        let natural = number as f32 * ROW;
+        let behind = |height: f32| (1.0 - self.open) * height.min(TRAVEL);
+        match self.selected {
+            Some(kept) if number == kept => (self.kept(), self.kept(), self.after()),
+            Some(kept) if number < kept => (natural - behind(self.above), 0.0, self.kept()),
+            _ => {
+                let first = self.selected.map_or(0.0, |kept| (kept + 1) as f32 * ROW);
+                let end = self.after() + self.below * self.open;
+                (self.after() + natural - first - behind(self.below), self.after(), end)
+            }
+        }
     }
 }
 
@@ -110,11 +142,8 @@ impl App {
         }
 
         let foot = area.bottom() - 48.0;
-        for (left, sheet, icon) in [
-            (10.0, Sheet::Settings, icons::SETTINGS),
-            (46.0, Sheet::Usage, icons::CHART_NO_AXES_COLUMN),
-            (82.0, Sheet::Activity, icons::ACTIVITY),
-        ] {
+        for (left, sheet, icon) in [(10.0, Sheet::Settings, icons::SETTINGS), (46.0, Sheet::Activity, icons::ACTIVITY)]
+        {
             if icon_button(ui, square(left, foot + 10.0, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
                 self.open_sheet(sheet);
             }
@@ -127,7 +156,7 @@ impl App {
         if self.pressure_warning(ui, end, foot + 10.0) {
             end -= 32.0;
         }
-        self.undo_line(ui, Rect::from_min_max(pos2(114.0, foot + 12.0), pos2(end, foot + 36.0)));
+        self.undo_line(ui, Rect::from_min_max(pos2(78.0, foot + 12.0), pos2(end, foot + 36.0)));
 
         let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -195,7 +224,7 @@ impl App {
             return;
         }
         let time = ui.input(|input| input.time);
-        let parts: Vec<Part> = groups.iter().map(|(group, threads)| self.part(*group, threads)).collect();
+        let parts: Vec<Part> = groups.iter().map(|(group, threads)| self.part(ui, *group, threads)).collect();
         let (mut top, mut places, mut shelves) = (0.0, Vec::new(), String::new());
         for part in &parts {
             let mut place = |key: String, down: f32, height: f32| {
@@ -203,13 +232,14 @@ impl App {
             };
             place(part.key.clone(), 0.0, HEAD);
             for (number, thread) in part.shown.iter().enumerate() {
-                place(thread.id.clone(), HEAD + number as f32 * ROW, ROW);
+                place(thread.id.clone(), HEAD + part.row(number).0, ROW);
             }
             if part.hidden > 0 {
-                place(format!("{} more", part.key), HEAD + part.rows(), MORE);
+                place(format!("{} more", part.key), HEAD + part.row(part.shown.len()).0, MORE);
             }
-            top += part.height + 8.0;
-            shelves += if part.closed { "-" } else { "+" };
+            top += part.height() + 8.0;
+            // While a group opens it moves its rows itself.
+            shelves += &format!("{} ", part.open);
         }
         shelves += if self.all_done { "all" } else { "" };
         let still = crate::motion::still(ui.ctx());
@@ -225,100 +255,117 @@ impl App {
     }
 
     /// Which rows of a group show, and how high it is.
-    fn part<'a>(&self, group: Group, threads: &'a [Thread]) -> Part<'a> {
+    fn part<'a>(&self, ui: &Ui, group: Group, threads: &'a [Thread]) -> Part<'a> {
         let key = format!("{group:?}");
         let is_archive = group == Group::Archive;
         let closed = if is_archive { !self.stored.archive_open } else { self.stored.collapsed.contains(&key) };
         let open = self.open.clone().unwrap_or_default();
-        let selected = threads.iter().any(|thread| thread.id == open);
+        let goal = if closed { 0.0 } else { 1.0 };
+        let share = motion::toward(ui.ctx(), egui::Id::unique(("group opens", &key)), goal, motion::FOLD);
+        let folded = share == 0.0;
         let short = |place: usize, thread: &Thread| {
             let first = group != Group::Done || self.all_done || place < SHOWN_DONE;
-            thread.id == open || (!closed && first)
+            thread.id == open || (!folded && first)
         };
         let shown: Vec<_> =
             threads.iter().enumerate().filter(|(place, thread)| short(*place, thread)).map(|(_, it)| it).collect();
-        let hidden = if group == Group::Done && !closed {
+        let hidden = if group == Group::Done && !folded {
             let brief = threads.iter().enumerate().filter(|(place, it)| *place < SHOWN_DONE || it.id == open).count();
             threads.len() - brief
         } else {
             0
         };
-        let rows = shown.len() as f32 * ROW;
-        let height = match (shown.is_empty(), hidden > 0) {
-            (_, true) => HEAD + rows + MORE,
-            (true, false) => HEAD + 4.0,
-            (false, false) => HEAD + rows + 4.0,
-        };
-        Part { group, key, threads, shown, hidden, closed, selected, height }
+        let selected = shown.iter().position(|thread| thread.id == open);
+        // More than the list can show does not take part, or a long group would be gone at once.
+        let most = if share < 1.0 { ui.clip_rect().height() } else { f32::INFINITY };
+        let above = selected.unwrap_or(0) as f32 * ROW;
+        let more = if hidden > 0 { MORE - 4.0 } else { 0.0 };
+        let below = (shown.len() - selected.map_or(0, |kept| kept + 1)) as f32 * ROW + more;
+        let (above, below) = (above.min(most), below.min(most));
+        Part { group, key, threads, shown, hidden, closed, open: share, selected, above, below }
     }
 
     fn group(&mut self, ui: &mut Ui, part: Part) {
-        let rows = part.rows();
-        let Part { group, key, threads, shown, hidden, closed, selected, height } = part;
-        let is_archive = group == Group::Archive;
+        let (group, key, height) = (part.group, part.key.clone(), part.height());
         let open = self.open.clone().unwrap_or_default();
         let time = ui.input(|input| input.time);
         let (space, _) = ui.allocate_exact_size(vec2(255.0, height), Sense::hover());
         // The panel ends with its last row, also while that moves.
-        let last = if hidden > 0 { Some(format!("{key} more")) } else { shown.last().map(|it| it.id.clone()) };
+        let last = part.shown.last().map(|it| it.id.clone());
+        let last = if part.hidden > 0 { Some(format!("{key} more")) } else { last };
         let down = self.rows.now(&key, time).0;
         let end = last.map_or(down, |last| self.rows.now(&last, time).0);
         let panel = Rect::from_min_size(space.min + vec2(8.0, down), vec2(239.0, (height + end - down).max(HEAD)));
         let (icon, color) = look(group);
         let painter = ui.painter().clone();
+        let selected = part.selected.is_some();
         let (fill, line) = if selected { (0.18, 0.65) } else { (0.09, 0.25) };
         theme::fill(&painter, panel, 12.0, tint(color, fill));
-        theme::outline(&painter, panel, 12.0, tint(color, line));
 
-        let head = Rect::from_min_size(panel.min + vec2(5.0, 3.0), vec2(229.0, 32.0));
+        // Without rows the head is the whole panel.
+        let bare = part.shown.is_empty();
+        let head = if bare { panel } else { panel.with_max_y(panel.top() + HEAD) };
         let response = ui.interact(head, ui.scope_id().with(("group", &key)), Sense::click());
         if response.hovered() {
-            theme::fill(&painter, head, 8.0, tint(color, 0.18));
+            let below = if bare { 12 } else { 0 };
+            let corners = CornerRadius { nw: 12, ne: 12, sw: below, se: below };
+            painter.rect_filled(head, corners, tint(color, 0.18));
         }
+        theme::outline(&painter, panel, 12.0, tint(color, line));
+        crate::keyboard::ring(&painter, &response, 12.0);
         icon.at(&painter, panel.min + vec2(15.0, 12.0), 14.0, color);
         let weight = if selected { 600.0 } else { 500.0 };
         let name = sm(TEXT).weight(weight).at(&painter, panel.min + vec2(37.0, 9.0), group.name());
-        let count = threads.len().to_string();
+        let count = part.threads.len().to_string();
         xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 11.0), &count);
-        let turned = motion::toward(ui.ctx(), response.id.with("arrow"), f32::from(u8::from(!closed)), motion::COLORS);
-        let arrow = square(panel.left() + 206.0, panel.top() + 7.0, 24.0);
-        let arrow = turning_button(ui, arrow, &key, 14.0, MUTED, turned);
-        let mut turns = arrow.clicked() != response.double_clicked();
-        if response.clicked() {
-            if group == Group::Archive {
-                // Looking in Archive must not leave the open thread.
-                turns = !turns;
-            } else {
-                turns |= closed;
-                if !selected && let Some(first) = threads.first() {
-                    self.show_thread(&first.id);
-                }
-            }
-        }
-        if turns && is_archive {
-            self.stored.archive_open = closed;
-        } else if turns && !self.stored.collapsed.remove(&key) {
-            self.stored.collapsed.insert(key.clone());
+        motion::chevron(&painter, panel.min + vec2(218.0, 19.0), 14.0, MUTED, part.open);
+        let (enabled, open_now) = (ui.is_enabled(), !part.closed);
+        response.widget_info(|| {
+            let state = if open_now { "open" } else { "closed" };
+            let name = format!("{}, {state}", group.name());
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, name)
+        });
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.turn_group(group);
         }
 
-        for (place, thread) in shown.iter().enumerate() {
+        let clip = ui.clip_rect();
+        let begin = space.top() + HEAD;
+        // A row that moves by itself may leave its part of the panel.
+        let within = |part: &Part, top: f32, bottom: f32| {
+            let moves = part.open == 1.0 || top >= bottom;
+            if moves && part.open > 0.0 {
+                clip
+            } else {
+                clip.intersect(clip.with_min_y(begin + top).with_max_y(begin + bottom))
+            }
+        };
+        for (place, thread) in part.shown.iter().enumerate() {
             let (away, share) = self.rows.now(&thread.id, time);
-            let top = space.top() + HEAD + place as f32 * ROW + away;
-            let row = Rect::from_min_size(pos2(panel.left() + 5.0, top + 1.0), vec2(229.0, 54.0));
-            if ui.is_rect_visible(row) {
+            let kept = part.selected == Some(place);
+            let (top, from, to) = part.row(place);
+            let row = Rect::from_min_size(pos2(panel.left() + 5.0, begin + top + away + 1.0), vec2(229.0, 54.0));
+            ui.set_clip_rect(if kept { clip } else { within(&part, from, to) });
+            if ui.clip_rect().is_positive() && ui.is_rect_visible(row) {
                 self.status.drawn.thread_rows = true;
                 let (since, before) = (motion::mark(ui), ui.opacity());
-                ui.multiply_opacity(share);
+                ui.multiply_opacity(if kept { share } else { share * part.open });
                 self.row(ui, row, thread, color, thread.id == open);
                 ui.set_opacity(before);
                 self.rows.keep(thread.id.clone(), motion::painted(ui, since));
             }
         }
-        if hidden > 0 {
+        ui.set_clip_rect(clip);
+        if part.hidden > 0 {
+            let hidden = part.hidden;
             let (away, share) = self.rows.now(&format!("{key} more"), time);
-            let top = space.top() + HEAD + rows + 1.0 + away;
-            let more = Rect::from_min_size(pos2(panel.left() + 5.0, top), vec2(229.0, 28.0));
+            let (top, from, to) = part.row(part.shown.len());
+            let share = share * part.open;
+            ui.set_clip_rect(within(&part, from, to));
+            let painter = ui.painter().clone();
+            let more = Rect::from_min_size(pos2(panel.left() + 5.0, begin + top + 1.0 + away), vec2(229.0, 28.0));
             let response = ui.interact(more, ui.scope_id().with("more"), Sense::click());
+            ui.set_clip_rect(clip);
             let hovered = response.hovered();
             if hovered {
                 theme::fill(&painter, more, 8.0, tint(color, 0.18));
@@ -328,6 +375,16 @@ impl App {
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.all_done = !self.all_done;
             }
+        }
+    }
+
+    /// Opens or closes a group. The open thread stays as it is.
+    fn turn_group(&mut self, group: Group) {
+        let key = format!("{group:?}");
+        if group == Group::Archive {
+            self.stored.archive_open = !self.stored.archive_open;
+        } else if !self.stored.collapsed.remove(&key) {
+            self.stored.collapsed.insert(key);
         }
     }
 
@@ -533,45 +590,132 @@ mod tests {
         assert_eq!(app.new_model().instance_id, "j");
     }
 
-    #[test]
-    fn a_click_on_archive_opens_the_group_and_keeps_the_thread() {
-        let (mut app, _wire) = crate::app::fake::window();
-        crate::theme::install(&app.ctx);
-        app.shell.threads.values_mut().for_each(|thread| thread.latest_run_id = Some("r".into()));
-        app.shell.threads.get_mut("b").unwrap().settled_at = Some(1);
-        app.shell.loaded = true;
-        let ctx = app.ctx.clone();
-        let mut time = 0.0;
-        let mut draw = |app: &mut App, events: Vec<Event>| {
-            time += 1.0;
+    struct Mouse {
+        time: f64,
+    }
+
+    impl Mouse {
+        fn draw(&mut self, app: &mut App, after: f64, events: Vec<Event>) {
+            self.time += after;
             let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
-            let input = RawInput { screen_rect, events, time: Some(time), ..RawInput::default() };
+            let input = RawInput { screen_rect, events, time: Some(self.time), ..RawInput::default() };
+            let ctx = app.ctx.clone();
             ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
-        };
-        let mut click = |app: &mut App, pos: egui::Pos2| {
+        }
+
+        fn click(&mut self, app: &mut App, pos: egui::Pos2, after: f64) {
             let press = |pressed| Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
                 pressed,
                 modifiers: Modifiers::NONE,
             };
-            draw(app, vec![Event::PointerMoved(pos)]);
-            draw(app, vec![press(true), press(false)]);
-            draw(app, Vec::new());
-        };
-        // Below the groups with one thread, none and none.
-        let archive = pos2(100.0, 46.0 + 42.0 + 6.0 + (HEAD + ROW + 12.0) + 2.0 * (HEAD + 12.0) + 18.0);
-        let closed = |app: &App| !app.stored.archive_open;
-        assert!(closed(&app));
-        click(&mut app, archive);
-        assert_eq!((app.open.as_deref(), closed(&app)), (Some("a"), false));
-        click(&mut app, archive);
-        assert_eq!((app.open.as_deref(), closed(&app)), (Some("a"), true));
-        // Another group opens its first thread, and itself when it was closed.
-        app.show_thread("c");
-        app.stored.collapsed.insert("Done".into());
-        app.stored.active = Some("p".into());
-        click(&mut app, pos2(100.0, 46.0 + 42.0 + 6.0 + 18.0));
-        assert_eq!((app.open.as_deref(), app.stored.collapsed.contains("Done")), (Some("a"), false));
+            self.draw(app, after, vec![Event::PointerMoved(pos)]);
+            self.draw(app, 0.01, vec![press(true)]);
+            self.draw(app, 0.01, vec![press(false)]);
+        }
+    }
+
+    /// The window with this many finished threads in the first group. `a` is the open one.
+    fn with_threads(count: usize) -> App {
+        let (mut app, _wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let model = app.shell.threads["a"].clone();
+        app.shell.threads.retain(|id, _| id == "a");
+        for number in 1..count {
+            let id = format!("t{number}");
+            app.shell.threads.insert(id.clone(), Thread { id, ..model.clone() });
+        }
+        app.shell.threads.values_mut().for_each(|thread| thread.latest_run_id = Some("r".into()));
+        app.shell.loaded = true;
+        app.all_done = true;
+        app
+    }
+
+    /// The tops of the four heads.
+    fn heads(app: &App) -> Vec<f32> {
+        app.rows.heads()
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_head_only_opens_or_closes_the_group() {
+        for group in Group::ALL {
+            // Its left end, its words, the empty part, the arrow and its right end.
+            for x in [10.0, 60.0, 150.0, 226.0, 245.0] {
+                let mut app = with_threads(3);
+                app.show_draft();
+                let mut mouse = Mouse { time: 1.0 };
+                mouse.draw(&mut app, 0.0, Vec::new());
+                mouse.draw(&mut app, 1.0, Vec::new());
+                let place = Group::ALL.iter().position(|it| *it == group).unwrap();
+                let key = format!("{group:?}");
+                let is_open = |app: &App| match group {
+                    Group::Archive => app.stored.archive_open,
+                    _ => !app.stored.collapsed.contains(&key),
+                };
+                let before = is_open(&app);
+                let at = pos2(x, 46.0 + 42.0 + 6.0 + heads(&app)[place] + 18.0);
+                mouse.click(&mut app, at, 0.5);
+                assert_eq!((is_open(&app), app.open.as_deref()), (!before, None), "{group:?} at {x}");
+                // The second click of a quick pair counts like the first.
+                mouse.click(&mut app, at, 0.05);
+                assert_eq!((is_open(&app), app.open.as_deref()), (before, None), "{group:?} at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_opens_smoothly_and_turns_back_from_where_it_is() {
+        for count in [1, 10, 100] {
+            let mut app = with_threads(count);
+            app.show_draft();
+            let mut mouse = Mouse { time: 1.0 };
+            mouse.draw(&mut app, 0.0, Vec::new());
+            mouse.draw(&mut app, 1.0, Vec::new());
+            let next = |app: &App| heads(app)[1];
+            let opened = next(&app);
+            // With more than four there is "Show less" too.
+            let less = if count > SHOWN_DONE { MORE - 4.0 } else { 0.0 };
+            assert_eq!(opened, HEAD + count as f32 * ROW + less + 4.0 + 8.0);
+            app.turn_group(Group::Done);
+            let mut last = f32::INFINITY;
+            for step in 0..6 {
+                mouse.draw(&mut app, 0.012, Vec::new());
+                let now = next(&app);
+                assert!(now < last || (step == 1 && now <= last), "{count}: {now} after {last}");
+                last = now;
+            }
+            assert!(last > HEAD + 12.0 && last < opened);
+            // Back from the middle: the first picture is where the last one was.
+            app.turn_group(Group::Done);
+            mouse.draw(&mut app, 0.0, Vec::new());
+            assert!((next(&app) - last).abs() < 0.5, "{count}: {} after {last}", next(&app));
+            mouse.draw(&mut app, 0.02, Vec::new());
+            assert!(next(&app) > last);
+            mouse.draw(&mut app, 1.0, Vec::new());
+            assert_eq!(next(&app), opened);
+            app.turn_group(Group::Done);
+            mouse.draw(&mut app, 0.01, Vec::new());
+            mouse.draw(&mut app, 1.0, Vec::new());
+            assert_eq!(next(&app), HEAD + 12.0);
+        }
+    }
+
+    #[test]
+    fn the_row_of_the_open_thread_stays_in_a_closed_group() {
+        let mut app = with_threads(10);
+        let mut mouse = Mouse { time: 1.0 };
+        mouse.draw(&mut app, 0.0, Vec::new());
+        app.turn_group(Group::Done);
+        mouse.draw(&mut app, 0.1, Vec::new());
+        mouse.draw(&mut app, 1.0, Vec::new());
+        assert_eq!((heads(&app)[1], app.open.as_deref()), (HEAD + ROW + 12.0, Some("a")));
+        // Its row opens it, and the head beside it does not.
+        app.show_draft();
+        app.stored.collapsed.clear();
+        mouse.draw(&mut app, 1.0, Vec::new());
+        mouse.draw(&mut app, 1.0, Vec::new());
+        mouse.click(&mut app, pos2(100.0, 46.0 + 42.0 + 6.0 + HEAD + 20.0), 0.5);
+        assert!(app.open.is_some());
     }
 }
