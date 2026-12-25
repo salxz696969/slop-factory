@@ -307,6 +307,30 @@ const checks = {
     NodeAssert.deepEqual(area, page);
     await picture("wide");
   },
+  async everyTabUsesTheProfileItNames() {
+    await app.evaluate(() => {
+      const key = "t3code:client-settings:v1";
+      const settings = JSON.parse(localStorage.getItem(key));
+      const work = { id: "profile-work", name: "Work", kind: "persistent" };
+      const changed = { browserProfiles: [work], browserDefaultProfileId: work.id };
+      localStorage.setItem(key, JSON.stringify({ ...settings, ...changed }));
+    });
+    await app.reload();
+    await until("an app without pages", () => shell.pages.size === 0);
+    await until("the page", () => shell.shown());
+    // The second one starts with everything that the first one had to load.
+    for (const name of ["first", "second"]) {
+      const before = await tabs();
+      await app.getByLabel("Add panel surface").click();
+      await app
+        .getByRole("menuitem", { name: /browser/i })
+        .first()
+        .click();
+      await until("a tab", async () => (await tabs()) > before);
+      await go(`${strange}/${name}`);
+      NodeAssert.equal(shell.shown()[1].profile, "profile-work");
+    }
+  },
   async filesOfAPageAreAnnounced() {
     await tell(app, { type: "downloaded", tab: tab(), file: "report.pdf", saved: true });
     await tell(app, { type: "downloaded", tab: tab(), file: "big.iso", saved: false });
@@ -334,7 +358,10 @@ const checks = {
     await until("the request", () =>
       shell.asked.some(
         ({ command, profile, incognito, what }) =>
-          command === "clear_profile" && profile === "default" && !incognito && what === "cookies",
+          command === "clear_profile" &&
+          profile === "profile-work" &&
+          !incognito &&
+          what === "cookies",
       ),
     );
   },

@@ -108,7 +108,10 @@ type Action =
 
 interface Page {
   readonly zoom: number;
-  profile: string;
+  /** What its page uses, once there is one. */
+  profile: string | null;
+  /** Where to go once the profile is known. */
+  wanted: string | null;
   /** Made when the tab is first shown or sent somewhere, so that old tabs cost nothing. */
   opened: boolean;
   state: PageState | null;
@@ -116,6 +119,8 @@ interface Page {
 
 const internals = typeof window === "undefined" ? undefined : window.__TAURI_INTERNALS__;
 const pages = new Map<string, Page>();
+/** Often known before the tab itself is made. A page never opens without it, in a wrong one. */
+const profiles = new Map<string, string>();
 const stateListeners = new Set<Parameters<DesktopPreviewBridge["onStateChange"]>[0]>();
 const linkListeners = new Set<(event: DesktopPreviewOpenLinkEvent) => void>();
 const focusListeners = new Set<(tabId: string) => void>();
@@ -124,7 +129,7 @@ const popupListeners = new Set<(event: PagePopupEvent) => void>();
 const downloadListeners = new Set<(event: PageDownloadEvent) => void>();
 const closeListeners = new Set<(tabId: string) => void>();
 /** Popups whose page is there, for tabs that are still being made. */
-const popups = new Map<string, { readonly popup: number; readonly profile: string }>();
+const popups = new Map<string, { readonly popup: number; readonly profile: string | null }>();
 
 /** A page opened a window of its own that it goes on talking to. */
 export interface PagePopupEvent {
@@ -224,19 +229,29 @@ if (internals) {
 export async function openPage(tabId: string, url: string): Promise<void> {
   const page = pages.get(tabId);
   if (!page || page.opened) return;
+  const profile = profiles.get(tabId);
+  if (profile === undefined) {
+    page.wanted = url;
+    return;
+  }
   page.opened = true;
+  page.profile = profile;
   await ask(tabId, {
     do: "open",
     url,
-    profile: page.profile,
-    incognito: page.profile === INCOGNITO_BROWSER_PROFILE_ID,
+    profile,
+    incognito: profile === INCOGNITO_BROWSER_PROFILE_ID,
     zoom: page.zoom,
   });
 }
 
-export function setPageProfile(tabId: string, profile: string): void {
+export async function setPageProfile(tabId: string, profile: string): Promise<void> {
+  profiles.set(tabId, profile);
   const page = pages.get(tabId);
-  if (page && !page.opened) page.profile = profile;
+  if (!page?.wanted) return;
+  const url = page.wanted;
+  page.wanted = null;
+  await openPage(tabId, url);
 }
 
 export const placePage = (tabId: string, place: PagePlace) =>
@@ -281,7 +296,7 @@ export function onPageClosed(listener: (tabId: string) => void): () => void {
 
 /** The tab shows the page of the popup, now or as soon as it exists. */
 export function adoptPopup(tabId: string, { openerTabId, popup }: PagePopupEvent): void {
-  popups.set(tabId, { popup, profile: pages.get(openerTabId)?.profile ?? "default" });
+  popups.set(tabId, { popup, profile: pages.get(openerTabId)?.profile ?? null });
   void takePopup(tabId);
 }
 
@@ -336,7 +351,8 @@ function createTab(tabId: string, defaults?: DesktopPreviewTabDefaults): Promise
   if (!pages.has(tabId)) {
     pages.set(tabId, {
       zoom: defaults?.zoomFactor ?? 1,
-      profile: DEFAULT_BROWSER_PROFILE_ID,
+      profile: null,
+      wanted: null,
       opened: false,
       state: null,
     });
@@ -359,6 +375,7 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
       closeTab: async (tabId) => {
         const opened = pages.get(tabId)?.opened;
         pages.delete(tabId);
+        profiles.delete(tabId);
         if (opened) await ask(tabId, { do: "close" });
       },
       navigate: async (tabId, url) => {
