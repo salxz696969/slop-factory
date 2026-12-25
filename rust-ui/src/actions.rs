@@ -50,8 +50,9 @@ pub enum Question {
 
 /// A line of a context menu that also has keys.
 fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
-    let response = choice(ui, text, TEXT);
     let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    let line = choice_of(ui, text, TEXT, keys.size().x + 12.0);
+    let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
     ui.painter().galley(at, keys, MUTED);
     response
@@ -59,18 +60,19 @@ fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
 
 /// A line of a context menu, with words only.
 fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let line = choice_of(ui, text, color);
+    let line = choice_of(ui, text, color, 0.0);
     crate::keyboard::line(ui, line)
 }
 
-fn choice_of(ui: &mut Ui, text: &str, color: Color32) -> Response {
+/// `end` is the room that something at its end needs.
+fn choice_of(ui: &mut Ui, text: &str, color: Color32, end: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
     crate::keyboard::named(ui, &response, text);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
-    sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
+    sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0 - end);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -134,11 +136,14 @@ impl Undo {
 impl App {
     pub fn thread_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(thread) = self.shell.threads.get(id).cloned() else { return };
-        ui.set_width(216.0);
         // The keys work for the open thread only.
         let is_open = self.open.as_deref() == Some(id);
         let keys = |command: &str| if is_open { self.shortcuts.label(command) } else { String::new() };
         let (pin, settle) = (keys("thread.pin"), keys("thread.settle"));
+        let settled = thread.settled_at.is_some();
+        let words = if settled { "Take out of Archive" } else { "Move to Archive" };
+        let end = xs(MUTED).lay(ui.painter(), &settle, 100.0).size().x;
+        ui.set_width((sm(TEXT).lay(ui.painter(), words, 200.0).size().x + end + 32.0).max(216.0));
         let action = |kind: &str| json!({ "type": kind, "threadId": id });
         if thread.pinned_at.is_some() {
             if choice_with_keys(ui, "Unpin", &pin).clicked() {
@@ -147,8 +152,6 @@ impl App {
         } else if choice_with_keys(ui, "Pin", &pin).clicked() {
             self.command("The thread was not pinned", action("thread.pin"));
         }
-        let settled = thread.settled_at.is_some();
-        let words = if settled { "Take out of Archive" } else { "Move to Archive" };
         if choice_with_keys(ui, words, &settle).clicked() {
             self.set_settled(id, !settled);
         }
@@ -168,7 +171,7 @@ impl App {
         if choice(ui, "Copy link", TEXT).clicked() {
             ui.copy_text(self.thread_link(id));
         }
-        let more = choice_of(ui, "Copy other", TEXT);
+        let more = choice_of(ui, "Copy other", TEXT, 22.0);
         icons::CHEVRON_RIGHT.at(ui.painter(), more.rect.right_top() + vec2(-22.0, 7.0), 14.0, MUTED);
         self.copy_menu(ui, &more, &thread);
         divider(ui);
@@ -266,17 +269,17 @@ impl App {
             Question::DeleteThread { title, .. } => (
                 format!("Delete thread \"{title}\"?"),
                 "This permanently clears conversation history for this thread.",
-                "Delete",
+                "Confirm",
             ),
             Question::RemoveProject { title, .. } => (
                 format!("Remove project \"{title}\"?"),
                 "All its threads are deleted from Slop Factory. The files in its folder stay. This cannot be undone.",
-                "Remove",
+                "Confirm",
             ),
             Question::DeleteLog => (
                 "Delete the whole activity log?".to_owned(),
                 "This removes every month, not only what is shown here. Your ideas stay.",
-                "Delete",
+                "Confirm",
             ),
             Question::SignOut { title, .. } => (
                 format!("Sign out of {title}?"),
@@ -304,10 +307,10 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(shape);
         modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
-            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, 392.0);
-            let about = sm(MUTED).wrap(&painter, about, 392.0);
+            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, 464.0);
+            let about = sm(MUTED).wrap(&painter, about, 464.0);
             let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(440.0, height), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(512.0, height), Sense::hover());
             let after = rect.top() + 32.0 + title.size().y;
             painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
             painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);

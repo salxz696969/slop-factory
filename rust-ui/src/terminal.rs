@@ -26,22 +26,22 @@ const SELECTED: Color32 = rgb(0x33467c);
 
 /// The sixteen colors programs choose by number.
 const ANSI: [Color32; 16] = [
-    rgb(0x32344a),
-    rgb(0xf7768e),
-    rgb(0x9ece6a),
-    rgb(0xe0af68),
-    rgb(0x7aa2f7),
-    rgb(0xad8ee6),
-    rgb(0x449dab),
-    rgb(0xa9b1d6),
-    rgb(0x444b6a),
-    rgb(0xff7a93),
-    rgb(0xb9f27c),
-    rgb(0xff9e64),
-    rgb(0x7da6ff),
-    rgb(0xbb9af7),
-    rgb(0x0db9d7),
-    rgb(0xffffff),
+    rgb(0x000000),
+    rgb(0xcd3131),
+    rgb(0x0dbc79),
+    rgb(0xe5e510),
+    rgb(0x2472c8),
+    rgb(0xbc3fbc),
+    rgb(0x11a8cd),
+    rgb(0xe5e5e5),
+    rgb(0x666666),
+    rgb(0xf14c4c),
+    rgb(0x23d18b),
+    rgb(0xf5f543),
+    rgb(0x3b8eea),
+    rgb(0xd670d6),
+    rgb(0x29b8db),
+    rgb(0xe5e5e5),
 ];
 
 /// Programs ask the terminal some questions and wait for the answer.

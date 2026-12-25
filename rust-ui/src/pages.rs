@@ -240,13 +240,16 @@ impl App {
                 }
                 Some(Ok(ideas)) => ideas,
             };
-            let (done, open): (Vec<_>, Vec<_>) = ideas.iter().partition(|idea| idea["done"] == true);
+            // The file has the oldest first, and the person wants to see the newest.
+            let (done, open): (Vec<_>, Vec<_>) = ideas.iter().rev().partition(|idea| idea["done"] == true);
             let mut y = ui.max_rect().top();
             let start = y;
             for (place, idea) in open.iter().chain(done.iter()).enumerate() {
                 if place == open.len() {
                     xs(MUTED).weight(500.0).at(ui.painter(), pos2(left, y + 12.0), "Done");
                     y += 36.0;
+                } else if place > 0 {
+                    theme::rule(ui.painter(), left, left + width, y - 13.0, tint(theme::BORDER, 0.6));
                 }
                 let finished = idea["done"] == true;
                 let color = if finished { MUTED } else { TEXT };
