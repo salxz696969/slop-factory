@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
+use crate::drafts::Unsent;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
@@ -9,7 +10,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
-/// So long threads can come back from Archive with one key.
+/// So long the last thing can be taken back with one key.
 const UNDO_TIME: i64 = 5_000;
 
 /// The name of a thread while the person changes it in the list.
@@ -42,36 +43,55 @@ fn divider(ui: &mut Ui) {
     theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
 }
 
-/// The threads that were moved to Archive last, which can come back for some seconds.
+/// Something that can be taken back for some seconds.
+pub enum Done {
+    Settled(String),
+    /// What was in the box of this thread.
+    Discarded(String, Box<Unsent>),
+}
+
+impl Done {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Done::Settled(_) => "done",
+            Done::Discarded(..) => "discarded",
+        }
+    }
+}
+
+/// What the person did last with the threads in the list.
 #[derive(Default)]
 pub struct Undo {
-    threads: Vec<String>,
+    done: Vec<Done>,
     since: i64,
-    /// The next Ctrl+Z is for them, also while the message box has the keyboard. Another key ends that.
+    /// The next Ctrl+Z is for it, also while the message box has the keyboard. Another key ends that.
     pub has_key: bool,
 }
 
 impl Undo {
-    fn add(&mut self, id: &str, now: i64) {
-        self.threads.push(id.to_owned());
+    fn add(&mut self, done: Done, now: i64) {
+        if self.done.last().is_some_and(|last| last.word() != done.word()) {
+            self.done.clear();
+        }
+        self.done.push(done);
         (self.since, self.has_key) = (now, true);
     }
 
     fn forget(&mut self, id: &str) {
-        self.threads.retain(|known| known != id);
+        self.done.retain(|done| !matches!(done, Done::Settled(known) if known == id));
     }
 
-    fn take(&mut self) -> Vec<String> {
+    fn take(&mut self) -> Vec<Done> {
         self.has_key = false;
-        std::mem::take(&mut self.threads)
+        std::mem::take(&mut self.done)
     }
 
-    /// How many threads can come back now.
-    pub fn count(&mut self, now: i64) -> usize {
+    /// What can be taken back now.
+    pub fn list(&mut self, now: i64) -> &[Done] {
         if now - self.since > UNDO_TIME {
             self.take();
         }
-        self.threads.len()
+        &self.done
     }
 }
 
@@ -261,17 +281,35 @@ impl App {
             }
             _ => self.command("The thread could not be moved", command("thread.settle")),
         }
-        self.undo.add(id, self.now);
+        self.undo.add(Done::Settled(id.to_owned()), self.now);
         true
     }
 
-    /// Brings the threads back that were moved to Archive a moment ago. Gives whether there were any.
-    pub fn undo_settled(&mut self) -> bool {
-        let threads = self.undo.take();
-        for id in &threads {
-            self.set_settled(id, false);
+    /// Brings threads back that were moved to Archive a moment ago, or drafts that were thrown away. Gives
+    /// whether there were any.
+    pub fn undo_last(&mut self) -> bool {
+        let last = self.undo.take();
+        let any = !last.is_empty();
+        for done in last {
+            match done {
+                Done::Settled(id) => {
+                    self.set_settled(&id, false);
+                }
+                Done::Discarded(id, unsent) => self.put_back(&id, *unsent),
+            }
         }
-        !threads.is_empty()
+        any
+    }
+
+    /// Whether something was typed for a thread, or files wait there, and was not sent.
+    pub fn has_draft(&self, thread: &str) -> bool {
+        !self.stored.draft(thread).trim().is_empty() || self.attachments.any(thread)
+    }
+
+    pub fn discard_draft(&mut self, thread: &str) {
+        let text = self.stored.draft(thread).to_owned();
+        let unsent = self.take_draft(thread, &text);
+        self.undo.add(Done::Discarded(thread.to_owned(), Box::new(unsent)), self.now);
     }
 
     /// Moves the threads to Archive that had to stop first.

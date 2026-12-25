@@ -215,6 +215,8 @@ pub struct Config {
     pub settings: Value,
     /// The home folder of the computer the server runs on.
     pub home: String,
+    /// The name of the computer the server runs on.
+    pub machine: String,
     /// The id of the server, which links to its threads carry.
     pub environment: String,
 }
@@ -752,6 +754,7 @@ impl App {
                 self.shortcuts.learn(&config["keybindings"]);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
+                self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
@@ -1616,11 +1619,11 @@ pub mod tests {
         app.settle_open();
         assert_eq!(app.open.as_deref(), Some("a"));
         assert_eq!(wire.command().1["type"], "thread.settle");
-        assert!(app.undo_settled());
+        assert!(app.undo_last());
         assert_eq!(wire.command().1["type"], "thread.unsettle");
-        assert!(!app.undo_settled());
+        assert!(!app.undo_last());
         app.settle_open();
-        assert_eq!(app.undo.count(app.now + 6_000), 0);
+        assert!(app.undo.list(app.now + 6_000).is_empty());
     }
 
     #[test]
