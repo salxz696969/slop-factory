@@ -178,6 +178,11 @@ pub async fn look_again(app: &App, id: &str) {
     look_at(app, |account| account.id == id, false).await;
 }
 
+/// Looks only at the limits of one account.
+pub async fn look_at_limits(app: &App, id: &str) {
+    look_at(app, |account| account.id == id, true).await;
+}
+
 fn sign_in_of(app: &App, id: &str) -> Value {
     let seen = app.shared::<super::Core>().providers.list();
     let mut known = seen.into_iter().find(|one| one["instanceId"] == id);
@@ -348,6 +353,11 @@ async fn look(app: &App, account: &Account) -> Value {
             if let Some(advice) = advice {
                 out["compatibilityAdvisory"] = advice;
             }
+            if driver == accounts::CLAUDE
+                && let Some(credits) = super::reset_credits::look(app, account, &out).await
+            {
+                out["usageLimits"]["resetCredits"] = credits;
+            }
         }
         Ok(Err(error)) => merge(
             &mut out,
@@ -393,7 +403,10 @@ pub async fn version(program: &Path, account: &Account) -> Option<String> {
 }
 
 /// Reads lines until one of them answers.
-async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result<Value, Failure> {
+pub async fn wait_for(
+    output: &mut Output,
+    is_it: impl Fn(&Value) -> bool,
+) -> Result<Value, Failure> {
     while let Some(line) = output.next_line().await? {
         if let Ok(message) = serde_json::from_str::<Value>(&line)
             && is_it(&message)
@@ -704,16 +717,21 @@ async fn codex_limits(
     }
 }
 
+/// What Codex wants to hear first.
+pub fn hello() -> Value {
+    json!({ "id": 1, "method": "initialize", "params": {
+        "capabilities": { "experimentalApi": true },
+        "clientInfo": { "name": "Slop Factory", "title": "Slop Factory", "version": env!("CARGO_PKG_VERSION") },
+    }})
+}
+
 async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let version = version(program, account).await;
     let mut command = program::command(program);
     command.args(["app-server", "-c", "thread_unload_delay_secs=0"]);
     account.prepare(&mut command);
     let (running, mut output) = Program::start(command)?;
-    running.send(&json!({ "id": 1, "method": "initialize", "params": {
-        "capabilities": { "experimentalApi": true },
-        "clientInfo": { "name": "Slop Factory", "title": "Slop Factory", "version": env!("CARGO_PKG_VERSION") },
-    }}));
+    running.send(&hello());
     let looked = async {
         wait_for(&mut output, |message| message["id"] == 1).await?;
         running.send(&json!({ "method": "initialized" }));

@@ -38,6 +38,10 @@ pub struct Keyboard {
     pub searched_at: i64,
     /// What is typed in the message box now may have been meant for another field.
     stray: bool,
+    /// The person chose the message box with its key, so no page gets the keyboard until they go to one.
+    pub stays_in_box: bool,
+    /// Keys for the next picture: that one for the message box, and what was typed after it.
+    pub waiting: Vec<Event>,
     /// What had the keyboard before something came over the window, and whether it waits for it.
     below: Option<Id>,
     is_covered: bool,
@@ -302,7 +306,7 @@ impl App {
     pub fn page_disturbs(&self, ctx: &eframe::egui::Context) -> bool {
         let now = crate::clock::now();
         let writes = ctx.memory(|memory| memory.focused().is_some()) && now - self.keyboard.typed_at < WRITING;
-        writes || now - self.keyboard.searched_at < SEARCHING
+        self.keyboard.stays_in_box || writes || now - self.keyboard.searched_at < SEARCHING
     }
 }
 
