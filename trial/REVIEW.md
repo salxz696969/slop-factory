@@ -1,3 +1,5 @@
+> The review of the Rust only app (`rust-ui`) is in `trial/REVIEW-rust-only.md`. On this branch, start with that one.
+
 # Reviews of the Rust server
 
 Three reviews, numbered on. The first looked at commit b6bad8ff, the second at `rust/src/core` in 04e7c4f2, the third at everything the web app needs in 2be7dd42. Check each finding against the source, because it can be wrong or fixed already.
