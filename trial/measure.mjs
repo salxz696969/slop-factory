@@ -1776,6 +1776,8 @@ async function main() {
       windows ? spec : { ...spec, ...linux },
     );
     if (!windows && version.linux) Object.assign(version, version.linux);
+    // Linux runs programs that were built there, and the file beside the fetched one is about that one.
+    if (!windows) delete version.build;
   }
   const selected = opts.versions.length ? [...new Set(opts.versions)] : Object.keys(config);
   const missing = missingNotes(opts.missing);
@@ -1832,7 +1834,10 @@ async function main() {
       label: version.label,
       mode: version.mode,
       status,
-      build: buildOf(expand(version.build, vars), version.source ? installed : null),
+      build: buildOf(
+        version.build && expand(version.build, vars),
+        version.source ? installed : null,
+      ),
       missing: Array.isArray(notes)
         ? notes.join("; ")
         : (notes ?? (id === "typescript" ? "reference" : "missing features not supplied")),

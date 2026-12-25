@@ -117,6 +117,28 @@ Only one version runs at a time. There must be at least 2.5 GiB free before star
 
 The order rotates between rounds to reduce cache bias. The tool leaves Windows disk caches alone. Other laptop work, antivirus, Vite transforms, cache temperature and GPU behavior can still change numbers. Compare the ranges and use the self-check before interpreting a small difference. A green measurement does not establish feature parity. Consult the missing list for each number, especially idle memory and startup.
 
+## Numbers from the cloud
+
+25 December, Linux, 4 cores, three runs each with `--quick`, the middle one with the lowest and highest. Nothing else ran. **They show the direction, not what the laptop will show:** it was not Windows, there was no graphics card, and the idle phase was only 12 seconds. Today's app at `5875690d`, the Rust server at `5875690d`, Electron at `1e2ed0cd`, Rust only at `a2408814`.
+
+|                                        | Today's app        | Rust server        | Electron         | Rust only        |
+| -------------------------------------- | ------------------ | ------------------ | ---------------- | ---------------- |
+| First start, until the thread list     | 25.1 s (23.6-25.3) | 24.7 s (22.9-27.5) | 3.7 s (3.5-4.3)  | 0.34 s           |
+| Second start, until the thread list    | 23.1 s (22.7-24.4) | 21.5 s (20.4-24.8) | 3.3 s (3.2-3.7)  | 0.24 s           |
+| Second start, until the server answers | 3.9 s (3.7-4.2)    | 0.13 s             | 2.5 s (2.4-2.8)  | 0.11 s           |
+| Opening the long thread                | 735 ms (578-741)   | 559 ms (519-673)   | 510 ms (452-574) | 107 ms (105-108) |
+| Memory at rest, everything             | 1,763 MB           | 1,382 MB           | 666 MB           | 142 MB           |
+| of which the server                    | 364 MB             | 27 MB              | 261 MB           | in one program   |
+| of which the window                    | 734 MB             | 701 MB             | 394 MB           | in one program   |
+| Memory during one reply, everything    | 1,758 MB           | 1,405 MB           | 705 MB           | 159 MB           |
+| Processor at rest                      | 15% of a core      | 7%                 | 8%               | 2%               |
+| Processor during one reply             | 72% of a core      | 56%                | 62%              | 20% (see below)  |
+| Written for one message                | 4.5 MB             | 6.7 MB             | 4.7 MB           | 6.3 MB           |
+
+- **Today's app and the Rust server run the screens from source,** as on the laptop. Vite, which does that, takes about 660 MB and nearly all of the start. Electron has the same screens ready-made. So most of the gap between today's app and Electron is not Electron, but the ready-made screens. Today's app with a finished build of its screens was not measured.
+- **Rust only** did not draw the reply, because its window cannot be told to open that thread. Its screens and its server also do less than the others, see `DIFFERENCES.md` and `rust-ui/NOTES.md`.
+- Memory is the private part. The agents are in it, the same stand-in for all.
+
 ## How it was checked
 
 - **On real Windows,** by the laptop session on 24 December: today's app and the packed Electron app of that time.

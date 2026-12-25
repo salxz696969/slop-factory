@@ -4,7 +4,7 @@ The first part is about the Rust server, the second about [the Electron version]
 
 ## The Rust server
 
-Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `cecc092f` of `cloud/rust-app`, compared in full on 25 December, and after that `741dfe4b` of this branch for switching agents, forks and a lost conversation. The newest state of this list is on `cloud/rust-compare`. Numbers that are missing were fixed.
+Found by doing the same steps in the real web app on both servers, side by side, on two copies of the same made-up data and with the same stand-in agents (see `trial/compare/`). Rust server: commit `cecc092f` of `cloud/rust-app`, compared in full on 25 December, and after that `5875690d` of this branch for switching agents, forks, a lost conversation, errors and the Archive. The newest state of this list is on `cloud/rust-compare`. Numbers that are missing were fixed.
 
 A difference counts as a bug in the Rust server. **Serious**: something the owner uses does not work, or data is lost. **Medium**: something is missing or visibly different. **Small**: a word, a number, or a record nobody sees at once. "Where" is the likely place, found by reading and not by fixing. "Check" names the file in `trial/compare/steps/` that shows it: `trial/compare/sandbox.sh node trial/compare/run.mjs 19-` runs one.
 
@@ -85,15 +85,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** `rust/src/search.rs`; the original also allows typing mistakes (`WorkspaceSearchIndex.ts`).
 - **Check:** `11-files`, `15-composer`.
 
-#### 11. Archived threads stand in the command palette
-
-- **Steps:** Ctrl+Shift+P, and look below the commands, where the threads are.
-- **Today:** threads that went to the Archive days ago are not there. Typing finds them.
-- **Rust:** they stand in the list, for example one of 10 and one of 45 days ago.
-- **Why it matters more than it seems:** the original leaves these threads out of what it sends when the app opens, and sends them when somebody opens the Archive or searches. Rust always sends all of them. With hundreds of archived threads that costs time and memory in the window, so it also counts in the measurements.
-- **Where:** the capability `shellOlderSettled`, the option `omitOlderSettled` of `orchestration.subscribeShell`, and the method `orchestration.getOlderSettledThreads`.
-- **Check:** `02-lists`.
-
 #### 12. No warning when the computer has too much to do
 
 - **Steps:** keep every core of the processor busy for a while, for example with a large build.
@@ -101,14 +92,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Rust:** nothing.
 - **Where:** the capability `hostPressure`, the message `hostPressureUpdated` in `subscribeServerConfig`, and `HostResources.ts`. `server.getHostResources` also leaves out the free space of the disks.
 - **Check:** any run of all steps in the cloud, because it keeps the processor busy.
-
-#### 13. After an error the thread stops 32 pixels before its end
-
-- **Steps:** in a thread that is longer than the window, send a message that ends in an error (with the stand-ins "give an error" for Codex, "please die" for Claude).
-- **Today:** the thread is at its end.
-- **Rust:** it stops 32 pixels before the end and stays there, and the arrow "Next turn" can still be clicked. The same in each of six runs.
-- **Where:** not found. The app is the same, so the order or the number of the updates at the end of a failed run must differ (`core/runs.rs`, `thread.rs`).
-- **Check:** `05-codex` ("pixels to the end"), `04-claude`.
 
 #### 14. Two entries are missing from menus
 
@@ -140,10 +123,11 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Fixed since the first list
 
-Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
+Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; a thread that ended with an error stays at its end; threads that went to the Archive before the newest 25 there are only counted when the app opens, and come when somebody opens the Archive or searches; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 
 ### Not a difference after all
 
+Archived threads in the command palette: it draws as many rows as fit. Rust lacks two commands at the top (number 14), so two more threads fit below.
 These looked different at first. They came from the way of testing, so nobody needs to look for them:
 
 - The stand-in of Codex always reports the same number of tokens. The original then calls the use of a second turn "unavailable", and Rust "complete". The real program counts up.
@@ -177,13 +161,13 @@ Checked in the web app, with the same words and the same picture, apart from wha
 
 ## The Electron version
 
-Commit `5ebc583b` of `cloud/electron-app`, built and started on Linux with a virtual screen, with all the steps above except `26-git-calls`. It holds the same server and the same web app, so only the window could differ. The words and the pictures were the same everywhere, also after closing and opening it in the middle of a reply, apart from these small things:
+Commit `1e2ed0cd` of `cloud/electron-app`, built and started on Linux with a virtual screen, with all the steps above except `26-git-calls`. It holds the same server and the same web app, so only the window could differ. The words and the pictures were the same everywhere, also after closing and opening it in the middle of a reply, apart from these small things:
 
 1. **The paper clip** says "Attach" and also offers a folder.
 2. **Adding a project:** the folder picker has a button "Open in Files".
 3. **Settings:** "Enable network access" can be switched on, and there is a part "Tailscale HTTPS". Today's app has the switch turned off for good, because its server was started for this computer only. Leave it off: it opens the app to the network.
-4. **When the program is killed,** its server notices and stops in the normal way. The thread then says "the server shut down" instead of "the server restarted", and goes on by itself as well.
+4. **When the program is killed,** its server notices and stops in the normal way. The thread then says "the server shut down" instead of "the server restarted", and goes on by itself as well. That is so on Linux; on Windows the server ends together with the program. Messages of the last seconds before such an end are missing on the page Activity. After closing it in the normal way nothing is missing.
 
 The in-app browser is another one: a real page in the window. It opened a page of this computer at once, where today's app first downloads a browser of its own, so the two could not be put side by side.
 
-Not compared: the title bar, two windows with tabs of their own, voice input, the packed program for Windows, and the real Claude and Codex. The commits after `5ebc583b` only make the first start faster.
+Not compared: the title bar, two windows with tabs of their own, voice input, the packed program for Windows, and the real Claude and Codex. The commits after `5ebc583b` make the first start faster and fix what a review found, see `trial/REVIEW.md` on that branch.
