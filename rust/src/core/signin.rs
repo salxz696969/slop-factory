@@ -224,9 +224,9 @@ impl SignIn {
 
 /// The accounts that use the same sign-in, with this one.
 fn sharing(app: &App, account: &Account) -> Vec<Account> {
-    let home = account.home_folder();
+    let home = account.sign_in_folder();
     let same = |other: &Account| {
-        other.driver == account.driver && other.home_folder() == home && is_own(app, other)
+        other.driver == account.driver && other.sign_in_folder() == home && is_own(app, other)
     };
     accounts::known(app).into_iter().filter(same).collect()
 }
@@ -574,7 +574,7 @@ impl Try {
         let folder = Folder::new().map_err(|_| NOT_READY)?;
         let opened = folder.0.join("url");
         let mut command = program::command(&program);
-        self.account.prepare(&mut command);
+        self.account.prepare(&mut command)?;
         command
             .args(["auth", "login", &format!("--{}", self.method)])
             .current_dir(&folder.0)
@@ -843,7 +843,7 @@ fn comes_back_here(page: &str) -> bool {
 async fn claude_auth(account: &Account, words: &[&str]) -> Option<(Option<i32>, String)> {
     let program = account.program().ok()?;
     let mut command = program::command(&program);
-    account.prepare(&mut command);
+    account.prepare(&mut command).ok()?;
     command
         .arg("auth")
         .args(words)
@@ -888,7 +888,7 @@ impl Codex {
             .map_err(|_| "Codex is not installed. Install Codex, then sign in.")?;
         let mut command = program::command(&program);
         command.arg("app-server").args(&account.arguments);
-        account.prepare(&mut command);
+        account.prepare(&mut command)?;
         let (running, output) = Running::start(command).map_err(|_| NO_START)?;
         let mut codex = Codex {
             running,

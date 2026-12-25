@@ -349,7 +349,7 @@ async fn run(
     input: &str,
 ) -> Result<String, String> {
     let mut command = program::command(&account.program()?);
-    account.prepare(&mut command);
+    account.prepare(&mut command)?;
     process::own_group(&mut command);
     command.args(arguments).current_dir(folder);
     let limits = process::Limits {

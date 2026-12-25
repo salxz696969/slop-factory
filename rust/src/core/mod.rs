@@ -9,6 +9,7 @@ mod branch_names;
 mod claude;
 mod claude_end;
 mod codex;
+mod codex_home;
 mod commands;
 pub mod events;
 mod feedback;

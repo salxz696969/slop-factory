@@ -6,7 +6,8 @@ import * as NodePath from "node:path";
 import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
 const args = process.argv.slice(2);
-log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
+const { CODEX_HOME: home, CODEX_SQLITE_HOME: databases } = process.env;
+log("start", { args, cwd: process.cwd(), env: Object.keys(process.env).sort(), home, databases });
 if (args.includes("--version")) {
   console.log("codex-cli 0.159.0");
   process.exit(0);
@@ -496,11 +497,13 @@ class Refused extends Error {}
 
 // Signed in with ChatGPT until something else happens in a home of its own.
 const chatgpt = { type: "chatgpt", email: "standin@example.com", planType: "pro" };
-const signInFile =
-  process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-account");
+const signInFile = process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "auth.json");
 const signIn = () =>
-  signInFile && NodeFS.existsSync(signInFile) ? NodeFS.readFileSync(signInFile, "utf8") : "chatgpt";
-const remember = (account) => signInFile && NodeFS.writeFileSync(signInFile, account);
+  signInFile && NodeFS.existsSync(signInFile)
+    ? JSON.parse(NodeFS.readFileSync(signInFile, "utf8")).standin
+    : "chatgpt";
+const remember = (standin) =>
+  signInFile && NodeFS.writeFileSync(signInFile, JSON.stringify({ standin }));
 const logins = new Map();
 // STANDIN_PLAN: an account with limits. Without it, one that reports none.
 const plan = {

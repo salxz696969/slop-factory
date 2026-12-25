@@ -17,6 +17,8 @@ pub struct Account {
     pub binary: String,
     /// The agent's own home folder when it is not the usual one.
     pub home: Option<PathBuf>,
+    /// Only Codex: a folder for the sign-in of this account, see `codex_home.rs`.
+    pub own_folder: Option<PathBuf>,
     pub arguments: Vec<String>,
     pub custom_models: Vec<Value>,
     environment: Vec<(String, Option<String>)>,
@@ -70,6 +72,9 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
             .unwrap_or(if driver == CLAUDE { "claude" } else { "codex" })
             .to_owned(),
         home: words("homePath").map(expand),
+        own_folder: words("shadowHomePath")
+            .filter(|_| driver == CODEX)
+            .map(expand),
         arguments: words("launchArgs")
             .and_then(|words| shell_words::split(words).ok())
             .unwrap_or_default(),
@@ -140,7 +145,8 @@ pub fn all(settings: &Value) -> Vec<Account> {
 
 /// All accounts, ready to start their programs.
 pub fn known(app: &App) -> Vec<Account> {
-    let mut accounts = all(&app.settings.get());
+    let settings = app.settings.get();
+    let mut accounts = all(&settings);
     let everywhere = std::env::var(ARGUMENTS).ok();
     for account in &mut accounts {
         for (name, value) in &mut account.environment {
@@ -149,6 +155,17 @@ pub fn known(app: &App) -> Vec<Account> {
             }
         }
         account.take_arguments(everywhere.as_deref());
+        let config = &settings["providerInstances"][&account.id]["config"];
+        // As `CodexManagedHome.ts`, so that such an account never uses the sign-in of another one.
+        if account.driver == CODEX
+            && account.id != CODEX
+            && account.own_folder.is_none()
+            && config["setupMode"] == "managed"
+        {
+            let folder = app.identity.data_dir.join("providers").join(CODEX);
+            account.own_folder = Some(folder.join(&account.id).join("shadow"));
+        }
+        account.name_plugins();
     }
     accounts
 }
@@ -168,6 +185,10 @@ fn expand(path: &str) -> PathBuf {
     }
 }
 
+fn absolute(folder: &Path) -> PathBuf {
+    std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned())
+}
+
 impl Account {
     /// As `resolveCodexLaunchArgs`: a variable of the account, or of this server, takes the place
     /// of the arguments in the settings.
@@ -180,6 +201,17 @@ impl Account {
         if let Some(words) = words.filter(|words| !words.trim().is_empty()) {
             self.arguments = shell_words::split(words).unwrap_or_default();
         }
+    }
+
+    /// Codex takes its own plugins only from its folder, and the shared settings name the shared one.
+    fn name_plugins(&mut self) {
+        let Some(own) = &self.own_folder else { return };
+        let plugins = absolute(own).join(".tmp/bundled-marketplaces/openai-bundled");
+        let plugins = plugins.components().collect::<PathBuf>();
+        let plugins = serde_json::json!(plugins.to_string_lossy());
+        let setting = format!("marketplaces.openai-bundled.source={plugins}");
+        // First, so that the person's own arguments win.
+        self.arguments.splice(0..0, ["-c".to_owned(), setting]);
     }
 
     /// Where its program is, or what to tell the person.
@@ -298,7 +330,16 @@ impl Account {
         self.home.clone().or_else(from_variable)
     }
 
-    /// The agent's own folder, also when it is the usual one.
+    /// The folder with the sign-in of this account. Two accounts can share one.
+    pub fn sign_in_folder(&self) -> PathBuf {
+        match &self.own_folder {
+            Some(own) => absolute(own),
+            None => self.home_folder(),
+        }
+    }
+
+    /// The agent's own folder, also when it is the usual one. All accounts with this folder have
+    /// the same threads, whatever sign-in they use.
     pub fn home_folder(&self) -> PathBuf {
         let usual = if self.driver == CLAUDE {
             ".claude"
@@ -306,13 +347,12 @@ impl Account {
             ".codex"
         };
         let usual = || std::env::home_dir().unwrap_or_default().join(usual);
-        let folder = self.set_home().unwrap_or_else(usual);
-        std::path::absolute(&folder).unwrap_or(folder)
+        absolute(&self.set_home().unwrap_or_else(usual))
     }
 
     /// Gives the program the environment of this account: this server's own, without what does not
-    /// belong there.
-    pub fn prepare(&self, command: &mut Command) {
+    /// belong there. An error means that the program must not start: it would use another sign-in.
+    pub fn prepare(&self, command: &mut Command) -> Result<(), String> {
         if self.driver == CLAUDE {
             for name in OF_ANOTHER_CLAUDE {
                 command.env_remove(name);
@@ -335,6 +375,18 @@ impl Account {
             };
             command.env(name, home);
         }
+        if let Some(own) = self.own_folder.as_ref().map(|own| absolute(own)) {
+            let shared = self.home_folder();
+            super::codex_home::prepare(&shared, &own).map_err(|error| {
+                format!("The folder of this Codex account cannot be used: {error}.")
+            })?;
+            command.env("CODEX_HOME", own);
+            let databases = self.variable("CODEX_SQLITE_HOME");
+            if databases.is_none_or(|folder| folder.trim().is_empty()) {
+                command.env("CODEX_SQLITE_HOME", shared);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -431,7 +483,7 @@ mod tests {
         assert!(!accounts[0].enabled && accounts[1].enabled);
         assert_eq!(accounts[2].arguments, ["--a", "b c", ""]);
         let mut command = Command::new("x");
-        accounts[2].prepare(&mut command);
+        accounts[2].prepare(&mut command).unwrap();
         let set: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
         let of = |name: &str| set[std::ffi::OsStr::new(name)].and_then(|value| value.to_str());
         assert_eq!(
@@ -439,5 +491,46 @@ mod tests {
             (Some("v"), Some("/w"))
         );
         assert_eq!((of("PATH"), of("CLAUDECODE")), (None, None));
+    }
+
+    #[test]
+    fn an_added_codex_account_keeps_its_sign_in_apart() {
+        let folder = std::env::temp_dir().join(format!("slop-account-{}", crate::time::uuid()));
+        let (shared, own) = (folder.join("shared"), folder.join("own"));
+        let config = |own: &Path| json!({ "homePath": shared, "shadowHomePath": own });
+        let mut accounts = all(&json!({ "providerInstances": {
+            "codex": { "driver": "codex", "config": { "homePath": shared } },
+            "work": { "driver": "codex", "config": config(&own) },
+            "same": { "driver": "codex", "config": config(&shared) },
+            "claude": { "driver": "claudeAgent", "config": { "shadowHomePath": own } },
+        } }));
+        let of = |id: &str| {
+            accounts
+                .iter()
+                .position(|account| account.id == id)
+                .unwrap()
+        };
+        let (first, work, same, claude) = (of("codex"), of("work"), of("same"), of("claude"));
+        assert_eq!(accounts[first].home_folder(), accounts[work].home_folder());
+        assert_ne!(
+            accounts[first].sign_in_folder(),
+            accounts[work].sign_in_folder()
+        );
+        assert_eq!(accounts[claude].own_folder, None);
+        let mut command = Command::new("x");
+        accounts[work].prepare(&mut command).unwrap();
+        let set: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        let of = |name: &str| set[std::ffi::OsStr::new(name)].map(PathBuf::from);
+        assert_eq!(of("CODEX_HOME"), Some(own));
+        assert_eq!(of("CODEX_SQLITE_HOME"), Some(shared.clone()));
+        assert!(accounts[same].prepare(&mut Command::new("x")).is_err());
+        accounts[work].arguments = vec!["--oss".to_owned()];
+        accounts[work].name_plugins();
+        accounts[first].name_plugins();
+        assert_eq!(accounts[work].arguments[0], "-c");
+        assert!(accounts[work].arguments[1].contains("own"));
+        assert_eq!(accounts[work].arguments[2..], ["--oss"]);
+        assert!(accounts[first].arguments.is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

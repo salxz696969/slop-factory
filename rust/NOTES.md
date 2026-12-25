@@ -114,6 +114,9 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   latest after 20 seconds, so that the agent sees the last name.
 - `signin.rs` signs accounts in and out. Claude is asked through `claude auth`, Codex through its
   `account/login/*` questions. All accounts with the same folder share one sign-in, so their agents end first.
+- `codex_home.rs` makes the own folder of an added Codex account (`shadowHomePath`): its sign-in is a file there,
+  all else a link into the shared folder. `Account::sign_in_folder` is where the sign-in is, `home_folder` where
+  the threads are. When that folder cannot be made, the program does not start, so it never uses another sign-in.
 - `limits.rs` turns what Claude and Codex say about their plan into what the app shows; `providers.rs` asks
   them, and hears it while they work.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because

@@ -275,15 +275,12 @@ fn others(settings: &Value) -> Vec<Value> {
 
 async fn look(app: &App, account: &Account) -> Value {
     let (driver, enabled) = (account.driver, account.enabled);
-    let home = if driver == "codex" {
-        ".codex"
+    let folder = if driver == "codex" {
+        account.home_folder()
     } else {
-        ".claude"
+        let usual = || std::env::home_dir().unwrap_or_default().join(".claude");
+        account.home.clone().unwrap_or_else(usual)
     };
-    let folder = account
-        .home
-        .clone()
-        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(home));
     let group = if driver == "codex" { "codex" } else { "claude" };
     let mut out = json!({
         "instanceId": account.id,
@@ -378,7 +375,7 @@ fn models_of(account: &Account, version: Option<&str>, listed: &[Value]) -> Vec<
 pub async fn version(program: &Path, account: &Account) -> Option<String> {
     let mut command = program::command(program);
     command.arg("--version");
-    account.prepare(&mut command);
+    account.prepare(&mut command).ok()?;
     let (running, mut output) = Program::start(command).ok()?;
     let line = output.next_line().await.ok()??;
     running.kill().await;
@@ -422,7 +419,7 @@ async fn claude(
             "--settings",
             r#"{"disableAllHooks":true}"#,
         ]);
-    account.prepare(&mut command);
+    account.prepare(&mut command)?;
     let (running, mut output) = Program::start(command)?;
     running.send(&json!({
         "type": "control_request", "request_id": "look", "request": { "subtype": "initialize" },
@@ -703,7 +700,7 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let version = version(program, account).await;
     let mut command = program::command(program);
     command.args(["app-server", "-c", "thread_unload_delay_secs=0"]);
-    account.prepare(&mut command);
+    account.prepare(&mut command)?;
     let (running, mut output) = Program::start(command)?;
     running.send(&json!({ "id": 1, "method": "initialize", "params": {
         "capabilities": { "experimentalApi": true },
@@ -759,7 +756,8 @@ async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     }
     out["usageLimits"] = limits;
     if !signed_in {
-        let with = account.home.as_ref().map_or_else(String::new, |home| {
+        let folder = account.own_folder.as_ref().or(account.home.as_ref());
+        let with = folder.map_or_else(String::new, |home| {
             format!(" with CODEX_HOME set to {}", json!(home))
         });
         let message = format!(

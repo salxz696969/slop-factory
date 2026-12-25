@@ -35,6 +35,21 @@ const accounts = {
   codex: { driver: "codex", enabled: true, config: { binaryPath: agent("codex") } },
   claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   second: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
+  // Two accounts with the same threads, the second with a sign-in of its own.
+  shared: {
+    driver: "codex",
+    enabled: true,
+    config: { binaryPath: agent("codex"), homePath: NodePath.join(work, "codex-home") },
+  },
+  apart: {
+    driver: "codex",
+    enabled: true,
+    config: {
+      binaryPath: agent("codex"),
+      homePath: NodePath.join(work, "codex-home"),
+      shadowHomePath: NodePath.join(work, "codex-apart"),
+    },
+  },
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
   // Writes the commit messages.
   writer: {
@@ -564,6 +579,60 @@ const checks = {
     NodeAssert.equal(stored.settledOverride, "settled");
     NodeAssert.equal(stored.pinnedAt, null);
   },
+  async anAddedAccountHasItsOwnSignIn() {
+    const file = (home) => NodePath.join(work, home, "auth.json");
+    const read = (home) => NodeFS.readFileSync(file(home), "utf8");
+    let providers = [];
+    void client
+      .call("subscribeServerConfig", {}, (event) => {
+        providers = (event.config ?? event.payload)?.providers ?? providers;
+      })
+      .catch(() => {});
+    const kinds = () =>
+      ["shared", "apart"].map((id) => {
+        const found = providers.find(({ instanceId }) => instanceId === id);
+        return found?.auth.status === "authenticated" ? found.auth.type : found?.auth.status;
+      });
+    const are = (...wanted) =>
+      until(`${wanted} instead of ${kinds()}`, () => `${kinds()}` === `${wanted}`);
+    await are("chatgpt", "chatgpt");
+    const seen = {};
+    for (const instanceId of ["shared", "apart"])
+      void client
+        .call("provider.auth.subscribe", { instanceId }, (state) => (seen[instanceId] = state))
+        .catch(() => {});
+    await client.call("provider.auth.start", { instanceId: "apart", methodId: "apiKey" });
+    await until("the question", () => seen.apart?.phase === "waiting");
+    await client.call("provider.auth.respond", {
+      instanceId: "apart",
+      flowId: seen.apart.flowId,
+      interactionId: "apiKey",
+      response: { type: "credentials", values: { apiKey: "sk-good" } },
+    });
+    await are("chatgpt", "apiKey");
+    NodeAssert.ok(!NodeFS.existsSync(file("codex-home")), "the first account was changed");
+    await client.call("provider.auth.logout", { instanceId: "shared" });
+    await are("unauthenticated", "apiKey");
+    NodeAssert.match(read("codex-home"), /out/);
+    NodeAssert.match(read("codex-apart"), /apiKey/);
+    // A conversation uses the same folders as the sign-in.
+    const thread = new Thread("apart");
+    thread.model.model = MODELS.codex;
+    await thread.launch("hello");
+    const [run] = await thread.finished(1);
+    NodeAssert.equal(run.status, "completed");
+    const started = NodeFS.readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line.includes('"kind":"start"') && line.includes("codex-apart"))
+      .map((line) => JSON.parse(line).value);
+    const [home, databases] = ["codex-apart", "codex-home"].map((one) => NodePath.join(work, one));
+    NodeAssert.ok(started.length > 2);
+    for (const one of started)
+      NodeAssert.deepEqual([one.home, one.databases], [home, databases], JSON.stringify(one.args));
+    const sessions = NodePath.join(home, "sessions");
+    NodeAssert.equal(NodeFS.realpathSync(sessions), NodePath.join(databases, "sessions"));
+    NodeAssert.ok(!NodeFS.lstatSync(file("codex-apart")).isSymbolicLink());
+  },
   async waitingMessageTakesAnotherAccount() {
     const thread = new Thread("codex");
     await thread.launch("stream 20 60");
@@ -888,7 +957,9 @@ const checks = {
     NodeAssert.equal(result.branch.name, "feature/new-things");
     NodeAssert.equal(result.commit.subject, "Add what is new");
     // A model without Daybreak wrote it, although the account asks for that.
-    const asked = heard(({ kind, value }) => kind === "start" && value.args.includes("exec"));
+    const asked = heard(
+      ({ kind, value }) => kind === "start" && value.args.includes("commit_message"),
+    );
     const own = asked.filter(({ value }) => value.args.includes("daybreak=true"));
     NodeAssert.ok(own.length === 1 && !own[0].value.args.includes("not=used"));
     NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
