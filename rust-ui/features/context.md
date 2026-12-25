@@ -6,6 +6,7 @@ Notes of the group that builds the size of the context window on the message box
 
 - Point 4, size of the context window: done.
 - Point 12, tips above the message box: done.
+- The group is ready. The last merge of `cloud/rust-features` was `acb33c79`, and all checks passed after it.
 
 ## Point 4: the size of the context window
 
