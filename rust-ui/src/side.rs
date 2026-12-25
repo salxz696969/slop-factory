@@ -78,6 +78,16 @@ impl App {
         }
     }
 
+    /// A side chat without words, which begin in it.
+    pub fn new_side_chat(&mut self) {
+        let Some(parent) = self.open.clone().filter(|_| !self.is_side) else { return };
+        let (unsent, files, model) = (Unsent::default(), Vec::new(), self.chosen_model());
+        let held = Held { unsent, files, model, queued: false, kind: Kind::Side };
+        if let Some(Held { unsent, files, model, .. }) = self.composer.hold(&parent, held) {
+            self.ask_for_side(&parent, unsent, files, model);
+        }
+    }
+
     pub fn ask_for_side(&mut self, parent: &str, unsent: Unsent, files: Vec<Value>, model: ModelSelection) {
         let id = new_id();
         let command = json!({

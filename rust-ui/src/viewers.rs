@@ -6,7 +6,6 @@ use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
-use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
@@ -18,7 +17,6 @@ use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::Lay
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const ROW: f32 = 24.0;
 const CODE_LINE: f32 = 20.0;
 const ADDED: Color32 = rgb(0x00d492);
 
@@ -47,9 +45,9 @@ impl View {
     }
 }
 
-struct Entry {
-    path: String,
-    folder: bool,
+pub struct Entry {
+    pub path: String,
+    pub folder: bool,
 }
 
 enum Content {
@@ -69,6 +67,8 @@ enum Content {
 pub struct Viewers {
     pub tabs: Vec<View>,
     pub active: usize,
+    /// The file that was only looked at from the tree. The next one takes its tab, unless this one was changed.
+    pub glance: Option<String>,
     /// The views that were closed, the last one at the end.
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
@@ -77,13 +77,17 @@ pub struct Viewers {
     pub goto: Option<(String, usize)>,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
+    /// The panel is there without a view, and shows what can be opened.
+    empty: bool,
+    /// The line there that Enter takes.
+    pub marked: Option<usize>,
     /// The person closed the views as a whole. Their tabs are still there.
     away: bool,
-    folders: BTreeMap<String, Option<Vec<Entry>>>,
-    open_folders: BTreeSet<String>,
+    pub folders: BTreeMap<String, Option<Vec<Entry>>>,
+    pub open_folders: BTreeSet<String>,
     pub search: String,
-    searched: String,
-    found: Vec<Entry>,
+    pub searched: String,
+    pub found: Vec<Entry>,
     files: HashMap<String, Content>,
     /// The folder that all of this was read from.
     pub folder: String,
@@ -108,6 +112,14 @@ pub struct Viewers {
 }
 
 impl Viewers {
+    /// The text of a file as it is shown.
+    pub fn text_of(&self, path: &str) -> Option<&str> {
+        match self.files.get(path)? {
+            Content::Code { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
     /// The views of an earlier start. What they show is read when their thread opens.
     pub fn with(tabs: Vec<View>, active: usize) -> Self {
         // An earlier version kept a tab for a browser that was not there.
@@ -116,7 +128,16 @@ impl Viewers {
     }
 
     pub fn shown(&self) -> bool {
-        !self.tabs.is_empty() && !self.away
+        (!self.tabs.is_empty() || self.empty) && !self.away
+    }
+
+    pub fn is_launcher(&self) -> bool {
+        self.tabs.is_empty() && self.shown()
+    }
+
+    /// Opens the panel, with what was in it before if there was something.
+    pub fn show_empty_or_again(&mut self) {
+        (self.away, self.empty, self.marked) = (false, self.tabs.is_empty(), None);
     }
 
     /// Brings the views back that were closed as a whole. Gives whether there were some.
@@ -134,9 +155,11 @@ impl Viewers {
         *self = Viewers {
             tabs: std::mem::take(&mut self.tabs),
             active: self.active,
+            glance: self.glance.take(),
             closed: std::mem::take(&mut self.closed),
             full: self.full,
             away: self.away,
+            empty: self.empty,
             open_folders: std::mem::take(&mut self.open_folders),
             as_source: std::mem::take(&mut self.as_source),
             open_changes: std::mem::take(&mut self.open_changes),
@@ -250,6 +273,10 @@ impl App {
             self.open_page_tab("", crate::browser::DEFAULT);
             return;
         }
+        if matches!(view, View::File(_)) {
+            // The tree stands beside the file now.
+            self.viewers.tabs.retain(|tab| *tab != View::Files);
+        }
         let place = self.viewers.tabs.iter().position(|tab| *tab == view);
         self.viewers.active = place.unwrap_or_else(|| {
             self.viewers.tabs.push(view.clone());
@@ -270,6 +297,7 @@ impl App {
     }
 
     pub fn close_view(&mut self, place: usize) {
+        self.viewers.empty = false;
         if place >= self.viewers.tabs.len() {
             return;
         }
@@ -300,7 +328,7 @@ impl App {
         self.save_edits();
         self.area = Area::Chat;
         self.viewers.full = false;
-        self.viewers.away = true;
+        (self.viewers.away, self.viewers.empty) = (true, false);
         self.viewers.forget_contents();
         self.forget_file_pictures();
     }
@@ -315,7 +343,7 @@ impl App {
         crate::edit::place_of(&self.view_folder(), path)
     }
 
-    fn list_folder(&mut self, path: &str) {
+    pub fn list_folder(&mut self, path: &str) {
         self.viewers.folders.entry(path.to_owned()).or_insert(None);
         let payload = json!({ "cwd": self.view_folder(), "directoryPath": path });
         self.ask("projects.listEntries", payload, Topic::Folder(path.to_owned()));
@@ -360,7 +388,8 @@ impl App {
         if self.viewers.tabs.contains(&View::Changes) {
             self.load_changes();
         }
-        if self.viewers.tabs.contains(&View::Files) && self.viewers.folders.is_empty() {
+        let has_tree = |tab: &View| matches!(tab, View::Files | View::File(_));
+        if self.viewers.tabs.iter().any(has_tree) && self.viewers.folders.is_empty() {
             self.list_folder("");
         }
         for folder in self.viewers.folders.keys().cloned().collect::<Vec<_>>() {
@@ -483,7 +512,8 @@ impl App {
         for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
-            let words = xs(TEXT).lay(&painter, &name, 160.0);
+            let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
+            let words = if glance { slanted(&painter, &name) } else { xs(TEXT).lay(&painter, &name, 160.0) };
             let on = place == self.viewers.active;
             let tab = Rect::from_min_size(pos2(left, top), vec2(24.0 + words.size().x + 8.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
@@ -505,6 +535,9 @@ impl App {
             }
             painter.galley_with_override_text_color(tab.min + vec2(24.0, 4.0), words, color);
             let on_cross = response.interact_pointer_pos().is_some_and(|at| at.x < tab.left() + 22.0);
+            if response.double_clicked() && glance {
+                self.viewers.glance = None;
+            }
             if response.middle_clicked() || (response.clicked() && on_cross) {
                 closes = Some(place);
             } else if response.clicked() {
@@ -566,111 +599,24 @@ impl App {
         }
         let body = area.with_min_y(area.top() + 52.0);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
-            Some(View::Files) => self.file_list(ui, body),
+            Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
-            Some(View::File(path)) => self.file_view(ui, body, &path),
+            Some(View::File(path)) => {
+                let body = self.tree_beside(ui, body, &path);
+                self.file_view(ui, body, &path);
+            }
             Some(View::Side(thread)) => self.side_view(ui, body, &thread),
             Some(View::Page(id)) => self.page_view(ui, body, &id),
-            Some(View::Browser) | None => {}
-        }
-    }
-
-    fn file_list(&mut self, ui: &mut Ui, area: Rect) {
-        let painter = ui.painter().clone();
-        let refresh = square(area.left() + 8.0, area.top() + 5.5, 24.0);
-        if icon_button(ui, refresh, "Read the files again", icons::REFRESH_CW, 14.0, MUTED).clicked() {
-            self.refresh_views();
-        }
-        let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(area.right() - 8.0, area.top() + 31.5));
-        let edit = egui::TextEdit::singleline(&mut self.viewers.search)
-            .id(field_id(ui, "files"))
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .font(sm(TEXT).size(13.0, 20.0).format().font_id);
-        let edit = ui.put(field.shrink2(vec2(9.0, 5.0)), edit);
-        if std::mem::take(&mut self.viewers.find_file) {
-            edit.request_focus();
-            self.viewers.search.clear();
-        }
-        let first = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let first = self.viewers.found.first().filter(|_| first && self.viewers.search.trim() == self.viewers.searched);
-        if let Some(path) = first.map(|entry| entry.path.clone()) {
-            return self.open_view(View::File(path));
-        }
-        theme::outline(&painter, field, 8.0, if edit.has_focus() { theme::FOCUS } else { theme::INPUT });
-        if self.viewers.search.is_empty() {
-            sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
-        }
-        let query = self.viewers.search.trim().to_owned();
-        if query != self.viewers.searched {
-            self.viewers.searched.clone_from(&query);
-            if !query.is_empty() {
-                let payload = json!({ "cwd": self.view_folder(), "query": query, "limit": 100 });
-                self.ask("projects.searchEntries", payload, Topic::Found(query.clone()));
-            }
-        }
-        let mut rows: Vec<(String, bool, usize, String)> = Vec::new();
-        if query.is_empty() {
-            self.rows_of("", 0, &mut rows);
-        } else {
-            rows.extend(self.viewers.found.iter().map(|entry| (entry.path.clone(), false, 0, entry.path.clone())));
-        }
-        let list = area.with_min_y(area.top() + 40.0);
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        let mut pressed = None;
-        let scroll = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false);
-        scroll.show_rows(&mut inside, ROW, rows.len(), |ui, range| {
-            for (path, folder, depth, name) in &rows[range] {
-                let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                if response.hovered() {
-                    let place = Rect::from_min_max(row.min + vec2(8.0, 0.0), row.max - vec2(8.0, 0.0));
-                    theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
-                }
-                let left = row.left() + 16.0 + *depth as f32 * 16.0;
-                if *folder {
-                    let open = self.viewers.open_folders.contains(path);
-                    let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                    icon.at(ui.painter(), pos2(left, row.top() + 5.0), 14.0, MUTED);
-                } else {
-                    file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 4.0), 16.0, path);
-                }
-                sm(TEXT).size(13.0, 20.0).within(
-                    ui.painter(),
-                    pos2(left + 20.0, row.top() + 2.0),
-                    name,
-                    row.width() - 60.0,
-                );
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    pressed = Some((path.clone(), *folder));
-                }
-            }
-        });
-        match pressed {
-            Some((path, true)) => {
-                if !self.viewers.open_folders.remove(&path) {
-                    self.viewers.open_folders.insert(path.clone());
-                    self.list_folder(&path);
-                }
-            }
-            Some((path, false)) => self.open_view(View::File(path)),
-            None => {}
-        }
-    }
-
-    fn rows_of(&self, folder: &str, depth: usize, rows: &mut Vec<(String, bool, usize, String)>) {
-        let Some(Some(entries)) = self.viewers.folders.get(folder) else { return };
-        for entry in entries {
-            let name = entry.path.rsplit('/').next().unwrap_or(&entry.path).to_owned();
-            rows.push((entry.path.clone(), entry.folder, depth, name));
-            if entry.folder && self.viewers.open_folders.contains(&entry.path) {
-                self.rows_of(&entry.path, depth + 1, rows);
-            }
+            Some(View::Browser) => {}
+            None => self.launcher(ui, body),
         }
     }
 
     fn file_view(&mut self, ui: &mut Ui, area: Rect, path: &str) {
-        let painter = ui.painter().clone();
-        xs(MUTED).within(&painter, area.min + vec2(16.0, 6.0), path, area.width() - 120.0);
+        let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
+        let markdown = is_markdown(path);
+        let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
+        let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
             draw_picture(ui, body.shrink(16.0), self.pictures.get(&self.picture_key(path)));
@@ -680,15 +626,13 @@ impl App {
             pdf.show(ui, body);
             return;
         }
-        let markdown = is_markdown(path);
-        let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
         if markdown {
             let (icon, name) = if as_source {
                 (icons::EYE, "Show rendered markdown")
             } else {
                 (icons::CODE_XML, "Show markdown source")
             };
-            if icon_button(ui, square(area.right() - 36.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+            if icon_button(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
                 self.viewers.as_source.remove(path);
                 self.stored.markdown_pages = as_source;
             }
@@ -696,7 +640,7 @@ impl App {
         if markdown && !as_source {
             return self.markdown_page(ui, body, path);
         }
-        if self.edit_view(ui, area.with_max_x(area.right() - if markdown { 28.0 } else { 0.0 }), path) {
+        if self.edit_view(ui, area, right - if markdown { 28.0 } else { 0.0 }, path) {
             return;
         }
         match self.viewers.files.get(path) {
@@ -1086,6 +1030,14 @@ fn change_line(
 }
 
 /// How far down a file is scrolled so that a line stands in the upper part.
+/// The name of a file that is only looked at.
+fn slanted(painter: &egui::Painter, name: &str) -> std::sync::Arc<egui::Galley> {
+    let format = egui::TextFormat { italics: true, ..xs(TEXT).format() };
+    let mut job = LayoutJob::single_section(name.to_owned(), format);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(160.0);
+    painter.layout_job(job)
+}
+
 pub fn offset_of(line: usize, high: f32, room: f32) -> f32 {
     (line.saturating_sub(1) as f32 * high - room / 3.0).max(0.0)
 }

@@ -6,9 +6,10 @@ use crate::branches::Branches;
 use crate::browser::Browser;
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
-use crate::dialogs::{Find, NewProject};
+use crate::dialogs::NewProject;
 use crate::drafts::Unsent;
 use crate::edit::Edit;
+use crate::find::Find;
 use crate::inside::Inside;
 use crate::keyboard::{Keyboard, field_id};
 use crate::log::{Area, Log};
@@ -65,6 +66,8 @@ pub enum Topic {
     /// The entries of a folder, by its path in the project.
     Folder(String),
     Found(String),
+    /// The files for the words in the box that opens one.
+    Picked(String),
     /// A file that a reply names, and the line in it.
     Named {
         path: String,
@@ -213,6 +216,7 @@ impl Topic {
             Topic::Item(_) | Topic::Forked(_) => asked.thread == now.thread && asked.project == now.project,
             Topic::Folder(_)
             | Topic::Found(_)
+            | Topic::Picked(_)
             | Topic::Named { .. }
             | Topic::File(_)
             | Topic::Pdf(_)
@@ -398,6 +402,7 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
+    pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
@@ -512,6 +517,7 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
+            file_picker: Default::default(),
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
@@ -842,6 +848,7 @@ impl App {
             (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
             (Some(Topic::Written(owner, id)), outcome) => self.hear_written(owner, id, outcome),
             (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
+            (Some(Topic::Picked(words)), outcome) => self.hear_picked(&words, outcome),
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
             (Some(Topic::Named { path, line }), outcome) => self.hear_named(path, line, outcome),
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
@@ -1356,6 +1363,7 @@ impl App {
                 (self.sheet, self.find, self.enlarged, self.icon_picker) = (None, None, None, None);
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
                 self.palette = Palette::default();
+                self.file_picker = Default::default();
             }
             3 => {
                 self.show_draft();
@@ -1455,7 +1463,14 @@ impl App {
             }
         }
         self.footer(ui, bottom);
-        if let Some(at) = ui.input(|input| input.pointer.press_origin().filter(|_| input.pointer.any_pressed())) {
+        // A quick click is pressed and let go between two pictures.
+        let pressed = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+                _ => None,
+            })
+        });
+        if let Some(at) = pressed {
             if self.terminals.shown && strip.contains(at) {
                 self.area = Area::Terminal;
             } else if self.viewers.shown() && views.contains(at) {
@@ -1471,6 +1486,7 @@ impl App {
         self.find_bar(ui, content);
         self.sheet_window(ui);
         self.palette_window(ui);
+        self.file_picker_window(ui);
         self.add_project_window(ui);
         self.icon_window(ui);
         self.idea_window(ui);

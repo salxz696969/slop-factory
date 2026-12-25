@@ -142,7 +142,7 @@ impl App {
 
     pub fn sheet_window(&mut self, ui: &mut Ui) {
         let Some(sheet) = self.sheet else { return };
-        let busy = self.idea.open || self.palette.open || self.question.is_some();
+        let busy = self.idea.open || self.palette.open || self.file_picker.open || self.question.is_some();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = (window.size() - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0)).max(vec2(420.0, 280.0));

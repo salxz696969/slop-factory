@@ -80,6 +80,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** a box over the window, like the command palette, with files, the found letters in bold and arrow keys. Enter opens `cart.ts`.
 - **Rust:** the panel opens at its tab Files with the word in the search field. Enter and the arrows do nothing, and the file must be clicked. The tab stays afterwards.
 - **Where:** `shortcuts.rs:243` (`filePicker.toggle`) and the search field in `viewers.rs`.
+- **State:** repaired, by a test and in the window. Ctrl+P opens a box of its own with the files, the found letters in bold, arrows and Enter
+  (`file_picker.rs`). Enter before the answer of the server opens the first file as soon as it is there.
 
 ### S7. Ctrl+Alt+B opens nothing, and forgets the tabs when it closes
 
@@ -87,6 +89,9 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the first time the panel opens with "Open a surface": Browser, Files, Diff, Pull request, Side chat, each with a letter as its key. Later the panel closes and comes back with all its tabs.
 - **Rust:** the first time nothing happens. Later the panel closes, and the second press does not bring it back.
 - **Where:** `shortcuts.rs:233`: it empties `viewers.tabs`, and it does nothing when no panel is shown.
+- **State:** repaired, by a test and in the window. Closing keeps the tabs (from another session), and without tabs the panel opens with "Open a
+  surface": Browser, Files, Diff and Side chat, with letters, arrows and Enter (`launcher.rs`). As in today's app the letters count
+  after a click on the panel, and go to the message box before that. "Pull request" is not there, because this version has none.
 
 ### S8. Find in a long thread shows the wrong place
 
@@ -94,6 +99,9 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** it says 1/1, goes to "Step 9" and marks the words.
 - **Rust:** it says 1/1 but stands at the first message, "Step 1". "Step 9" is below the window, and the words are not marked. It is still so after 2.5 seconds; pressing Enter goes there.
 - **Where:** `timeline.rs:589`: the scrolling is asked for once, probably while older messages are still being loaded above.
+- **State:** repaired, by tests and in the window. After each letter it went on to the next match of the words before that letter. It counts
+  each place now and not each message, marks them as today's app does with the one in front brighter, opens folded parts while
+  something is looked for, and brings a place far down in a long answer to the middle (`find.rs`).
 
 ### S9. The tree goes away when a file is open
 
@@ -101,6 +109,10 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the file is on the left and the tree with its search stays on the right, so that the next file is one click away. Above the file are its path (`demo-shop > README.md`) and buttons to open it in an editor, wrap lines, show it as a page, copy, download, and hide the tree.
 - **Rust:** a new tab with the file only. For the next one, go back to the tab Files. There is one button, for text or page.
 - **Where:** `viewers.rs`, the view of a file.
+- **State:** repaired, by a test and in the window (`file_tree.rs`). The tree with its search stays at the right of the file, can be made wider
+  and hidden, and a click there shows the next file in the same tab, unless the file was changed. Above the file are its path and
+  buttons to wrap lines, show a page, copy and hide the tree. Not there: opening it in an editor, because the Rust server
+  knows no editors, and downloading, because the file is on this computer already. The parts of the path open no menus yet.
 
 ### S10. Ctrl+Tab does not go back to the last thread
 

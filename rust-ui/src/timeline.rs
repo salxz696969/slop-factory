@@ -330,7 +330,7 @@ fn turn(
             let part = &rest[begin..end];
             let hides = !part.iter().all(stays);
             if let Row::Fold { run, open: is_open, .. } = &mut fold {
-                *is_open = opened.contains(run);
+                *is_open = opened.contains(run) || opened.contains(ALL_FOLDS);
                 let shown: Vec<usize> = part.iter().filter(|place| *is_open || stays(place)).copied().collect();
                 if hides || begin == 0 {
                     rows.push(fold);
@@ -582,6 +582,9 @@ fn summary(open: &Conversation, items: &[usize]) -> (Icon, String) {
     (icon, text)
 }
 
+/// Stands among the opened parts for all folds.
+const ALL_FOLDS: &str = "all folds";
+
 /// The height of the label above a message that joined a running turn.
 const DELIVERY: f32 = 16.0;
 
@@ -655,12 +658,17 @@ impl App {
     pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
         let up = ui.rect_contains_pointer(area) && ui.input(|input| input.smooth_scroll_delta().y > 0.0);
         let grew = self.load_older(up);
+        // What is looked for can be in a part that is folded.
+        match self.find.as_ref().is_some_and(crate::find::Find::finds) {
+            true => self.timeline.opened.insert(ALL_FOLDS.into()),
+            false => self.timeline.opened.remove(ALL_FOLDS),
+        };
         let rows = rows(&self.conversation, &self.timeline.opened);
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let mut goto = self.timeline.goto.take();
-        let target = self.target(&rows, &mut goto);
+        let target = self.target(&rows, &mut goto, area.height());
         if std::mem::take(&mut self.timeline.to_end) {
             self.timeline.place = None;
         }
@@ -700,15 +708,18 @@ impl App {
                     self.timeline.turns.push(Turn { item: *item, top: y - top });
                 }
                 if ui.is_rect_visible(rect) {
-                    if let Row::Person(item) | Row::Text(item) = row
-                        && self.is_match(*item)
-                    {
-                        let mark =
-                            Rect::from_min_max(rect.min - vec2(8.0, 0.0), pos2(rect.left() - 5.0, rect.bottom()));
-                        theme::fill(ui.painter(), mark, 1.0, theme::WARNING);
+                    let said = match row {
+                        Row::Person(item) | Row::Text(item) => Some(*item),
+                        _ => None,
+                    };
+                    if let Some(item) = said {
+                        self.begin_marks(ui, item);
                     }
                     self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
                     self.draw_safely(ui, row, rect);
+                    if said.is_some() {
+                        self.end_marks(ui, rect.top());
+                    }
                 }
                 y += height;
             }
@@ -741,17 +752,17 @@ impl App {
     }
 
     /// The row that was asked for and where its top is to be: some way down, or in the middle.
-    fn target(&mut self, rows: &[Row], goto: &mut Option<String>) -> Option<(usize, Option<f32>)> {
+    fn target(&mut self, rows: &[Row], goto: &mut Option<String>, high: f32) -> Option<(usize, Option<f32>)> {
         let items = &self.conversation.items;
         let find = |fits: &dyn Fn(&Item) -> bool| {
             rows.iter().position(|row| matches!(row, Row::Person(item) | Row::Text(item) if fits(&items[*item])))
         };
         if let Some(found) = self.find.as_mut()
-            && let Some(id) = &found.wanted
+            && let Some((id, _)) = &found.wanted
             && let Some(row) = find(&|item| item.id == *id)
         {
             found.wanted = None;
-            return Some((row, None));
+            return Some((row, found.within.map(|within| high / 2.0 - within)));
         }
         let id = goto.as_ref()?;
         let row = find(&|item| item.id == *id || item.message_id.as_ref() == Some(id))?;

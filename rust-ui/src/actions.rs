@@ -464,7 +464,11 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        let covered = self.palette.open || self.idea.open || self.new_project.is_some() || self.icon_picker.is_some();
+        let covered = self.palette.open
+            || self.file_picker.open
+            || self.idea.open
+            || self.new_project.is_some()
+            || self.icon_picker.is_some();
         if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered {
             return;
         }
@@ -491,6 +495,7 @@ impl App {
         if self.sheet.is_some() {
             return;
         }
+        self.launcher_keys(ui);
         self.catch_words(ui);
         for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
             // While a question is open these keys choose its answers.

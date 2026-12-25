@@ -274,7 +274,7 @@ impl App {
             }
             "terminal.toggle" => self.toggle_terminals(),
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
-            "rightPanel.toggle" if self.viewers.show_again() => {}
+            "rightPanel.toggle" => self.viewers.show_empty_or_again(),
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {
@@ -285,10 +285,7 @@ impl App {
             "preview.toggle" => self.toggle_view(View::Browser),
             preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
-            "filePicker.toggle" => {
-                self.open_view(View::Files);
-                self.viewers.find_file = true;
-            }
+            "filePicker.toggle" => self.open_file_picker(),
             "projectSearch.toggle" => self.open_contents(false),
             "usage.open" if self.sheet == Some(Sheet::Usage) => self.sheet = None,
             "usage.open" if self.sheet.is_none() => self.open_sheet(Sheet::Usage),

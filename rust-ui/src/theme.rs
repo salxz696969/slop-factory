@@ -292,6 +292,7 @@ pub mod icons {
         COPY '\u{e09e}'
         GIT_FORK '\u{e28d}'
         PAPERCLIP '\u{e12d}'
+        FOLDER_TREE '\u{e33c}'
         TEXT_WRAP '\u{e248}'
         PILCROW '\u{e3a3}'
         CHEVRONS_RIGHT '\u{e073}'
