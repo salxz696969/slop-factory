@@ -30,7 +30,7 @@ pub const WARNING: Color32 = rgb(0xe0af68);
 pub const WARNING_TEXT: Color32 = rgb(0xffb900);
 pub const INFO: Color32 = rgb(0x2b7fff);
 pub const INFO_TEXT: Color32 = rgb(0x51a2ff);
-pub const VIOLET: Color32 = rgb(0xa684ff);
+pub const GRAY: Color32 = rgb(0xa1a1a1);
 pub const ERROR: Color32 = rgb(0xdb4b4b);
 pub const ERROR_TEXT: Color32 = rgb(0xff6467);
 pub const LINK: Color32 = rgb(0x7aa2f7);
@@ -403,8 +403,8 @@ mod tests {
     #[test]
     fn colors_mix_as_in_css() {
         // The bar of a violet project, measured in the web app.
-        assert_eq!(mix(VIOLET, 0.24, CANVAS), rgb(0x2f2747));
-        assert_eq!(mix(VIOLET, 0.45, CANVAS), rgb(0x50417a));
+        assert_eq!(mix(rgb(0xa684ff), 0.24, CANVAS), rgb(0x2f2747));
+        assert_eq!(mix(rgb(0xa684ff), 0.45, CANVAS), rgb(0x50417a));
         assert_eq!(tint(TEXT, 0.5).a(), 128);
     }
 }

@@ -244,7 +244,16 @@ impl Stored {
         let missing = text.as_ref().is_err_and(|error| error.kind() == ErrorKind::NotFound);
         let unread = stored.is_none() && !missing && move_away(&file).is_err();
         let text = text.ok().filter(|_| stored.is_some()).unwrap_or_default();
-        Stored { file, folder: folder.to_owned(), written: text, unread, ..stored.unwrap_or_default() }
+        let mut stored =
+            Stored { file, folder: folder.to_owned(), written: text, unread, ..stored.unwrap_or_default() };
+        stored.close_archive();
+        stored
+    }
+
+    /// Archive is closed at each start, in all windows. The note says that it was opened.
+    fn close_archive(&mut self) {
+        self.collapsed.remove("Archive");
+        self.others.iter_mut().for_each(Stored::close_archive);
     }
 
     /// Writes the file if something changed, and gives whether it did. What could not be written counts as
@@ -315,6 +324,20 @@ mod tests {
         #[cfg(windows)]
         assert!(!again.written.contains("secret") && again.written.contains(SEALED));
         assert_eq!(again.drafts["t"], "ខ្មែរ");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn archive_is_closed_at_each_start() {
+        let folder = std::env::temp_dir().join(crate::app::new_id());
+        let mut stored = Stored::read(&folder);
+        stored.collapsed = ["Archive", "Done"].map(String::from).into();
+        stored.others.push(stored.as_other());
+        assert!(stored.save().unwrap());
+        let again = Stored::read(&folder);
+        for window in [&again, &again.others[0]] {
+            assert_eq!(window.collapsed.iter().collect::<Vec<_>>(), ["Done"]);
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

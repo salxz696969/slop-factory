@@ -23,7 +23,7 @@ fn look(group: Group) -> (Icon, Color32) {
         Group::Done => (icons::CHECK, theme::SUCCESS),
         Group::Input => (icons::MESSAGE_CIRCLE_QUESTION_MARK, theme::WARNING),
         Group::Working => (icons::LOADER, theme::INFO),
-        Group::Archive => (icons::ARCHIVE, theme::VIOLET),
+        Group::Archive => (icons::ARCHIVE, theme::GRAY),
     }
 }
 
