@@ -94,29 +94,49 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
 }
 
 impl App {
-    /// The account in use with its rings, from the right end of the bottom bar to `most_left`.
-    pub fn plan_rings(&self, ui: &Ui, right: f32, line: f32, most_left: f32) {
-        let instance = match self.open_thread() {
-            Some(thread) => thread.provider_instance_id.clone(),
-            None => self.new_model().instance_id,
-        };
-        let provider = match self.config.provider(&instance) {
-            Some(provider) if !provider["usageLimits"].is_null() => provider,
-            _ => return,
+    /// The account that is chosen in the message box with its rings, from the right end of the bottom bar to `most_left`. All of it is one
+    /// button for the usage page.
+    pub fn plan_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
+        let painter = ui.painter();
+        let behind = painter.add(egui::Shape::Noop);
+        let (left, about) = self.plan_rings(painter, right, line, most_left);
+        let button = Rect::from_min_max(pos2(left - 8.0, line - 6.0), pos2(right + 8.0, line + 22.0));
+        let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
+        let near = crate::motion::lit(ui, &response, response.hovered());
+        painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::HOVER, near)));
+        crate::keyboard::ring(painter, &response, 8.0);
+        let enabled = ui.is_enabled();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about);
+        if response.clicked() && self.run_command(ui, "usage.open") {
+            self.log_command("usage.open", None);
+        }
+    }
+
+    /// Gives where the words begin, and what they say in full.
+    fn plan_rings(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
+        let instance = self.chosen_model().instance_id;
+        let room = |right: f32| (right - most_left).max(0.0);
+        let provider = self.config.provider(&instance).filter(|provider| !provider["usageLimits"].is_null());
+        let Some(provider) = provider else {
+            let text = xs(MUTED).weight(500.0).lay(painter, "Usage", room(right));
+            let left = right - text.size().x;
+            painter.galley(pos2(left, line), text, MUTED);
+            return (left, "Open usage".into());
         };
         let limits = &provider["usageLimits"];
         let name = self.config.account_name(&instance);
-        let painter = ui.painter();
-        let room = |right: f32| (right - most_left).max(0.0);
         let readings = readings(limits, self.now);
         if readings.is_empty() {
-            let text = xs(MUTED).lay(painter, &format!("{name}: {}", notice(limits)), room(right));
-            painter.galley(pos2(right - text.size().x, line), text, MUTED);
-            return;
+            let words = format!("{name}: {}", notice(limits));
+            let text = xs(MUTED).lay(painter, &words, room(right));
+            let left = right - text.size().x;
+            painter.galley(pos2(left, line), text, MUTED);
+            return (left, words);
         }
         let mut x = right;
-        for (place, reading) in readings.iter().enumerate().rev() {
-            let end = x;
+        let mut about = Vec::new();
+        for reading in readings.iter().rev() {
             if let Some(left) = &reading.left {
                 let words = xs(MUTED).lay(painter, left, 80.0);
                 x -= words.size().x;
@@ -129,14 +149,11 @@ impl App {
             x -= 14.0;
             ring(painter, pos2(x, line + 8.0), reading.used);
             x -= 8.0;
-            let all = Rect::from_min_max(pos2(x, line), pos2(end, line + 16.0));
-            let mut words = format!("{}: {:.0}% used", reading.label, reading.used);
-            if let Some(left) = &reading.left {
-                words += &format!(", resets in {left}");
-            }
-            ui.interact(all, ui.scope_id().with(("ring", place)), Sense::hover()).on_hover_text(words);
+            let resets = reading.left.as_ref().map(|left| format!(", resets in {left}")).unwrap_or_default();
+            about.insert(0, format!("{}: {:.0}% used{resets}", reading.label, reading.used));
             x -= 14.0;
         }
+        about.insert(0, name.clone());
         let words = xs(TEXT).lay(painter, &name, room(x));
         let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
         if let Some(email) = email {
@@ -148,7 +165,9 @@ impl App {
                 x -= 6.0;
             }
         }
-        painter.galley(pos2(x - words.size().x, line), words, TEXT);
+        x -= words.size().x;
+        painter.galley(pos2(x, line), words, TEXT);
+        (x, about.join("\n"))
     }
 
     pub fn read_limits(&mut self, fresh: bool) {
@@ -173,7 +192,7 @@ impl App {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
                 let plan = provider["auth"]["label"].as_str().unwrap_or_default().trim_end_matches(" Subscription");
                 let driver = provider["driver"].as_str().unwrap_or_default();
-                accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings));
+                accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings, provider.clone()));
             } else if limits["unavailable"]["reason"] != "unsupported" || limits["unavailable"]["message"].is_string() {
                 notices.push(format!("{name}: {}", notice(limits)));
             }
@@ -191,8 +210,10 @@ impl App {
             let button = square(left + width - 28.0, y, 28.0);
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, MUTED).clicked();
             y += 40.0;
-            for (name, driver, plan, readings) in &accounts {
-                let card = Rect::from_min_size(pos2(left, y), vec2(width, 146.0));
+            for (name, driver, plan, readings, provider) in &accounts {
+                let more = self.resets_height(provider);
+                let high = 146.0 + if more > 0.0 { more + 6.0 } else { 0.0 };
+                let card = Rect::from_min_size(pos2(left, y), vec2(width, high));
                 theme::fill(&painter, card, 12.0, theme::PANEL);
                 let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
                 icon.brand_or_icon(&painter, card.min + vec2(28.0, 30.0), 16.0, tone);
@@ -216,7 +237,11 @@ impl App {
                         xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
                     }
                 }
-                y += 158.0;
+                if more > 0.0 {
+                    let place = Rect::from_min_max(card.min + vec2(20.0, 138.0), card.max - vec2(20.0, 8.0));
+                    self.resets(ui, place, provider);
+                }
+                y += high + 12.0;
             }
             if accounts.is_empty() && notices.is_empty() {
                 let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);
@@ -238,6 +263,64 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window with two accounts, drawn once, and what its bottom bar says.
+    fn bar_words(app: &mut App) -> String {
+        let ctx = app.ctx.clone();
+        let mut about = String::new();
+        ctx.run_ui(egui::RawInput::default(), |ui| about = app.plan_rings(ui.painter(), 900.0, 0.0, 0.0).1)
+            .textures_delta
+            .clear();
+        about
+    }
+
+    fn with_accounts() -> App {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let provider = |id: &str, name: &str, used: u32| {
+            json!({ "instanceId": id, "displayName": name, "driver": "codex", "enabled": true, "auth": {},
+                "usageLimits": { "windows": [{ "id": "w", "kind": "weekly", "label": "Week", "usedPercent": used }] } })
+        };
+        app.config.providers = vec![provider("i", "First", 20), provider("j", "Second", 70)];
+        app
+    }
+
+    #[test]
+    fn the_whole_account_at_the_right_opens_the_usage_page() {
+        // At its ends and between its parts.
+        for x in [1190.0, 1150.0, 1120.0, 1092.0] {
+            let mut app = with_accounts();
+            let ctx = app.ctx.clone();
+            let draw = |app: &mut App, events: Vec<egui::Event>| {
+                let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
+                let input = egui::RawInput { screen_rect, events, ..Default::default() };
+                ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+            };
+            let at = pos2(x, 783.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(&mut app, vec![egui::Event::PointerMoved(at)]);
+            draw(&mut app, vec![press(true)]);
+            draw(&mut app, vec![press(false)]);
+            assert_eq!(app.sheet, Some(crate::pages::Sheet::Usage), "{x}");
+        }
+    }
+
+    #[test]
+    fn the_bar_shows_the_account_of_the_message_box_at_once() {
+        let mut app = with_accounts();
+        assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
+        let choice = crate::model::ModelSelection { instance_id: "j".into(), model: "m".into(), options: None };
+        app.composer.put_choices("a", Some(choice), None, None);
+        assert_eq!(bar_words(&mut app), "Second\nWeek: 70% used");
+        // Another thread has its own.
+        app.show_thread("b");
+        assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
+    }
 
     #[test]
     fn an_account_without_limits_says_why() {

@@ -46,6 +46,13 @@ pub enum Question {
         id: String,
         title: String,
     },
+    /// The account, its name, one of its saved resets, and what that does.
+    UseReset {
+        id: String,
+        title: String,
+        credit: Option<String>,
+        about: String,
+    },
     /// An account that goes, or one that only gets its usual settings back.
     RemoveAccount {
         id: String,
@@ -300,6 +307,9 @@ impl App {
                 "This stops running threads that share this sign-in. Thread history is kept.",
                 "Confirm",
             ),
+            Question::UseReset { title, about, .. } => {
+                (format!("Use a saved reset of {title}?"), &**about, "Use reset")
+            }
             Question::RemoveAccount { title, removes, .. } => (
                 if *removes {
                     format!("Remove the {title} provider instance?")
@@ -311,7 +321,8 @@ impl App {
             ),
         };
         // Nothing is lost by these.
-        let harmless = matches!(question, Question::SignOut { .. } | Question::MoveThread { .. });
+        let harmless =
+            matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
         let color = if harmless { theme::PRIMARY } else { theme::ERROR };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
@@ -345,17 +356,22 @@ impl App {
                 answer = Some(true);
             }
         });
-        match answer {
-            Some(true) => match self.question.take() {
-                Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
-                Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
-                Some(Question::DeleteLog) => self.delete_log(),
-                Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
-                Some(Question::SignOut { id, .. }) => self.sign_out(&id),
-                Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
-                None => {}
-            },
-            Some(false) => self.question = None,
+        if let Some(yes) = answer {
+            self.answer_question_of_app(yes);
+        }
+    }
+
+    /// Does what was asked, or leaves it.
+    pub fn answer_question_of_app(&mut self, yes: bool) {
+        match self.question.take().filter(|_| yes) {
+            Some(Question::UseReset { id, credit, .. }) => self.use_reset(id, credit),
+
+            Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
+            Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
+            Some(Question::DeleteLog) => self.delete_log(),
+            Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
+            Some(Question::SignOut { id, .. }) => self.sign_out(&id),
+            Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
             None => {}
         }
     }
@@ -520,6 +536,12 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
+        if self.tab_drag.is_some()
+            && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+            && self.cancel_tab_drag()
+        {
+            return;
+        }
         let covered = self.palette.open
             || self.file_picker.open
             || self.idea.open

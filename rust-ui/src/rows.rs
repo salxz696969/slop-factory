@@ -34,7 +34,7 @@ struct Coming {
 #[derive(Default)]
 pub struct Rows {
     places: Option<Vec<Place>>,
-    /// Which groups are closed. Opening one moves nothing.
+    /// How far each group is open. While one opens, the list moves the rows itself.
     shelves: String,
     moves: HashMap<String, Glide>,
     coming: HashMap<String, Coming>,
@@ -61,6 +61,13 @@ impl Rows {
             (it.travel * (1.0 - shown), shown)
         });
         (move_ + coming.0, coming.1)
+    }
+
+    /// The tops of the heads of the groups.
+    #[cfg(test)]
+    pub fn heads(&self) -> Vec<f32> {
+        let is_head = |place: &&Place| place.key == format!("{:?}", place.group);
+        self.places.iter().flatten().filter(is_head).map(|place| place.top).collect()
     }
 
     pub fn moving(&self, time: f64) -> bool {

@@ -2,6 +2,7 @@
 
 use crate::actions::Question;
 use crate::app::{App, Topic};
+use crate::bar::HOME;
 use crate::clock;
 use crate::composer::{take_enter, take_shortcut};
 use crate::contents::Contents;
@@ -51,6 +52,8 @@ enum Run {
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 enum Inside {
     Projects,
+    /// All projects, to open one.
+    Open,
     Copy,
     /// Where a thread can go.
     Move,
@@ -117,6 +120,8 @@ pub struct Palette {
     moves: Option<String>,
     /// What was typed before the list behind an entry opened.
     before: String,
+    /// The list opened by itself, so there is none behind it.
+    alone: bool,
     place: usize,
     fresh: bool,
     pub messages: crate::search::Messages,
@@ -201,6 +206,8 @@ impl App {
             add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));
             add(icons::TRASH_2, "Delete", "", "", Run::Delete);
         }
+        let words = "write type focus message box main chat input keyboard";
+        add(icons::MESSAGE_SQUARE, "Write in the main chat", "chat.focus", words, Run::Keys("chat.focus"));
         let words = "go to file open file file picker find file quick open";
         add(icons::FILE_SEARCH, "Go to file", "filePicker.toggle", words, Run::Keys("filePicker.toggle"));
         let words = "search project find in files grep content search text search";
@@ -211,6 +218,15 @@ impl App {
             words,
             Run::Keys("projectSearch.toggle"),
         );
+        let words = "open existing project recent switch tab";
+        let name = "Open existing project";
+        add(icons::FOLDER_OPEN, name, "project.existing", words, Run::Keys("project.existing"));
+        let words = "open folder project directory disk";
+        add(icons::FOLDER_PLUS, "Open folder", "project.folder", words, Run::Keys("project.folder"));
+        if self.stored.active.is_some() {
+            add(icons::X, "Close project tab", "project.close", "close tab project", Run::Keys("project.close"));
+        }
+        add(icons::APP_WINDOW, "New window", "window.new", "new window open", Run::Keys("window.new"));
         if !self.config.new_projects.is_empty() {
             let words = "new project create project empty repository repo git init";
             add(icons::FOLDER_GIT_2, "New project", "", words, Run::NewProject);
@@ -269,7 +285,7 @@ impl App {
         Some(Command { below, ..Command::new(Sign::Project(id.to_owned()), &project.title, run) })
     }
 
-    /// The projects for a new thread: the one on the screen, "My laptop", and the others as they were used.
+    /// The projects for a new thread: the one on the screen, "Home", and the others as they were used.
     fn places_for_a_thread(&self) -> Vec<Command> {
         let mut ids: Vec<&str> = self.shell.projects.iter().map(|project| project.id.as_str()).collect();
         ids.retain(|id| !self.is_laptop(id) && self.shell.project(id).is_some_and(|it| it.archived_at.is_none()));
@@ -281,10 +297,31 @@ impl App {
         let mut all: Vec<_> =
             ids.into_iter().filter_map(|id| self.project_command(id, Run::NewThreadIn(id.to_owned()))).collect();
         let keys = self.shortcuts.label("chat.newWithoutProject");
-        let words = "my laptop computer no project without project";
-        let laptop = Command::new(Sign::Icon(icons::LAPTOP), "My laptop", Run::NewLaptopThread);
+        let words = "home my laptop computer no project without project";
+        let laptop = Command::new(Sign::Icon(icons::LAPTOP), HOME, Run::NewLaptopThread);
         all.insert(all.len().min(1), Command { keys, words, ..laptop });
         all
+    }
+
+    /// The list of all projects, to open the tab of one.
+    pub fn open_projects(&mut self) {
+        self.open_palette();
+        self.step_inside(Inside::Open);
+        self.palette.alone = true;
+    }
+
+    /// All projects, the one that was used last first.
+    fn projects_to_open(&self) -> Vec<Command> {
+        let mut used: std::collections::HashMap<&str, i64> =
+            self.stored.used.iter().map(|(id, at)| (&**id, *at)).collect();
+        for thread in self.shell.threads.values() {
+            let at = used.entry(&thread.project_id).or_default();
+            *at = thread.active_at().max(thread.last_visited_at.unwrap_or(0)).max(*at);
+        }
+        let all = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !self.is_laptop(&it.id));
+        let mut all: Vec<&str> = all.map(|it| it.id.as_str()).collect();
+        all.sort_by_key(|id| -used.get(id).copied().unwrap_or(0));
+        all.into_iter().filter_map(|id| self.project_command(id, Run::Project(id.to_owned()))).collect()
     }
 
     /// The list of the projects for one thread, from its menu.
@@ -306,8 +343,8 @@ impl App {
         });
         let mut all: Vec<_> = ids.into_iter().filter_map(|id| self.project_command(id, run(id))).collect();
         if let Some(laptop) = self.laptop.as_deref().filter(|laptop| *laptop != thread.project_id) {
-            let words = "my laptop computer no project without project";
-            all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), "My laptop", run(laptop)) });
+            let words = "home my laptop computer no project without project";
+            all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), HOME, run(laptop)) });
         }
         all
     }
@@ -362,6 +399,7 @@ impl App {
         if let Some(inside) = self.palette.inside {
             let (name, commands) = match inside {
                 Inside::Projects => ("Projects", self.places_for_a_thread()),
+                Inside::Open => ("Projects", self.projects_to_open()),
                 Inside::Copy => ("Copy other", self.copies()),
                 Inside::Move => ("Move to project", self.places_to_move()),
             };
@@ -451,8 +489,9 @@ impl App {
         let up = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp));
         let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         let mut escape = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-        let inside = self.palette.inside;
+        let (inside, alone) = (self.palette.inside, self.palette.alone);
         let back = inside.is_some()
+            && !self.palette.alone
             && (std::mem::take(&mut escape)
                 || self.palette.text.is_empty()
                     && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Backspace)));
@@ -484,7 +523,7 @@ impl App {
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(574.0, 88.0 + height), Sense::hover());
             let painter = ui.painter().clone();
-            if inside.is_some() {
+            if inside.is_some() && !alone {
                 let arrow = Rect::from_min_size(rect.min + vec2(11.0, 8.0), vec2(32.0, 32.0));
                 step_out = crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, MUTED).clicked();
             } else {
@@ -496,7 +535,13 @@ impl App {
             let edit = edit.id(field_id(ui, if inside.is_some() { "commands inside" } else { "commands" }));
             let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
             if self.palette.text.is_empty() {
-                let words = if inside.is_some() { "Search..." } else { "Search commands, projects, and threads..." };
+                let words = if alone {
+                    "Search projects..."
+                } else if inside.is_some() {
+                    "Search..."
+                } else {
+                    "Search commands, projects, and threads..."
+                };
                 sm(MUTED).at(&painter, field.min, words);
             }
             if edit.changed() {
@@ -505,8 +550,9 @@ impl App {
             if std::mem::take(&mut self.palette.fresh) || !edit.has_focus() {
                 edit.request_focus();
             }
-            let close = if inside.is_some() { "Back" } else { "Close" };
-            foot(ui, rect, if inside.is_some() { "Backspace" } else { "" }, "Select", close);
+            let steps = inside.is_some() && !alone;
+            let close = if steps { "Back" } else { "Close" };
+            foot(ui, rect, if steps { "Backspace" } else { "" }, "Select", close);
             if count == 0 {
                 let words = sm(MUTED).lay(&painter, "No matching commands, projects, or threads.", 540.0);
                 let at = pos2(rect.center().x - words.size().x / 2.0, rect.top() + 88.0);
@@ -560,6 +606,10 @@ impl App {
         }
         if run == Some(Run::Keys("projectSearch.toggle")) {
             return self.open_contents(true);
+        }
+        // The list of the projects takes the place of this one.
+        if run == Some(Run::Keys("project.existing")) {
+            return self.open_projects();
         }
         if escape || shown.backdrop_response.clicked() || run.is_some() {
             self.palette.open = false;
@@ -908,6 +958,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn existing_projects_are_listed_as_they_were_used_and_found_by_a_word() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.stored.used.clear();
+        app.shell.threads.values_mut().for_each(|thread| thread.last_visited_at = Some(5));
+        app.stored.used.insert("q".into(), 9);
+        app.close_tab("q");
+        app.open_projects();
+        let names = |app: &App| -> Vec<String> { app.found().remove(0).1.into_iter().map(|it| it.text).collect() };
+        assert_eq!(names(&app), ["q", "p"]);
+        app.stored.used.insert("p".into(), 10);
+        assert_eq!(names(&app), ["p", "q"]);
+        app.palette.text = "q".into();
+        assert_eq!(app.found()[0].1[0].run, Run::Project("q".into()));
+        // A project that has a tab only comes to the front.
+        app.show_project(Some("p".into()));
+        assert_eq!(app.stored.tabs, ["p"]);
+        app.show_project(Some("q".into()));
+        assert_eq!(app.stored.tabs, ["p", "q"]);
+    }
+
+    #[test]
     fn a_saved_idea_leaves_only_its_own_field() {
         let (mut app, _wire) = crate::app::fake::window();
         app.stored.sessions.insert(String::new(), "t3_session=x".into());
@@ -971,7 +1042,7 @@ mod tests {
         app.open_palette();
         app.palette.text = "in...".into();
         app.step_inside(Inside::Projects);
-        assert_eq!(names(&app), ["# Projects", "p", "My laptop", "q"]);
+        assert_eq!(names(&app), ["# Projects", "p", "Home", "q"]);
         app.palette.text = "q".into();
         assert_eq!(names(&app), ["# Projects", "q"]);
         app.step_out();
