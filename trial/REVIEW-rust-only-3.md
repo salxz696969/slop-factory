@@ -29,6 +29,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - The documented setup uses the publicly known key `measure`. Any local process can use that key to retrieve the authenticated session while measurement is enabled.
 - **Confidence:** High.
 - **Fix:** Generate a random key for every measurement run.
+- **State:** Fixed. The program refuses keys of less than 16 letters, so `measure` works no more, and NOTES.md says how a run makes its own. The settings of `measure.mjs` on `cloud/rust-compare` give no key at all, so no run was open.
 
 ## 2. Lost or damaged data
 
@@ -73,6 +74,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - On Linux, a project folder containing a newline makes the composite edit key ambiguous. Saving splits that key at the first newline, potentially writing into another folder containing a file with the same initial contents.
 - **Confidence:** High.
 - **Fix:** Store the workspace and relative path as separate fields.
+- **State:** Fixed. A character that no path can have stands between folder and path. Changes that earlier versions wrote down are still found.
 
 **9. High — Saving one idea can erase another idea.**
 
@@ -126,6 +128,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Modify an image during successive agent turns. Each refresh starts another download. If the older download finishes last, its texture overwrites the newer image.
 - **Confidence:** High.
 - **Fix:** Give each image refresh a generation number and discard superseded results.
+- **State:** Fixed. Every load of a picture has a number, and only the last one counts. An older question for its address is ended too. PDF files had this already.
 
 **15. Medium — Failed terminal pastes can leave the shell in paste mode.**
 
@@ -152,6 +155,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Open several large images and close the panel using Ctrl+Alt+B. Individual tab closure releases image textures, but bulk closure leaves them in `self.pictures`. Repeating this with different images accumulates memory until the thread is changed.
 - **Confidence:** High.
 - **Fix:** Release the file-picture cache when closing all views.
+- **State:** Fixed. All pictures of files go with the views, also when a thread gets another folder. Those of the conversation stay.
 
 **18. Medium — Answer deduplication introduces quadratic work in long conversations.**
 
@@ -159,6 +163,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - A conversation containing many asynchronous question answers performs a complete scan of its items for each such answer, every time the timeline is drawn. This can undermine the recent long-thread performance improvements.
 - **Confidence:** High for the algorithm. Runtime impact is unmeasured.
 - **Fix:** Collect answered request IDs once before constructing the timeline rows.
+- **State:** Fixed. The answered questions are collected once. With 4,000 questions and answers the lines took 9 ms instead of 650 ms in the slow debug build.
 
 ---
 

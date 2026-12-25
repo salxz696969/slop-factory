@@ -3,7 +3,7 @@
 
 use crate::app::{App, Topic};
 use crate::attach::{Attached, Kept};
-use crate::edit::Edit;
+use crate::edit::{Edit, from_earlier, path_in};
 use crate::model::ModelSelection;
 use crate::stored::Stored;
 use serde::{Deserialize, Serialize};
@@ -361,11 +361,13 @@ impl App {
                 self.attach_kept(&draft, name, path, own);
             }
         }
+        let edits = std::mem::take(&mut self.stored.edits).into_iter();
+        self.stored.edits = edits.map(|(place, unsaved)| (from_earlier(place), unsaved)).collect();
         for (place, unsaved) in &self.stored.edits {
             self.edits.entry(place.clone()).or_insert_with(|| Edit::from_unsaved(unsaved));
         }
         if let Some(place) = self.stored.edits.keys().next() {
-            let name = place.rsplit('\n').next().unwrap_or_default().to_owned();
+            let name = path_in(place).to_owned();
             let others = match self.stored.edits.len() - 1 {
                 0 => String::new(),
                 more => format!(" and {more} more"),
@@ -416,7 +418,7 @@ impl App {
         self.stored.aside.push((place.to_owned(), edit.unsaved()));
         self.write_aside();
         if !self.stored.aside.is_empty() {
-            let path = place.rsplit('\n').next().unwrap_or_default();
+            let path = path_in(&place);
             self.say(format!(
                 "{path} was changed in two windows. The text of the closed one could not be written down yet, and it is tried again."
             ));
@@ -427,7 +429,7 @@ impl App {
     pub fn write_aside(&mut self) {
         let folder = self.stored.folder.join("unsaved");
         for (place, unsaved) in std::mem::take(&mut self.stored.aside) {
-            let path = place.rsplit('\n').next().unwrap_or_default();
+            let path = path_in(&place);
             let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
             let file = folder.join(format!("{}-{name}", crate::app::new_id()));
             let contents = Edit::from_unsaved(&unsaved).contents();

@@ -209,6 +209,7 @@ impl App {
             return;
         }
         self.viewers.forget_contents();
+        self.forget_file_pictures();
         self.viewers.folder = folder;
         self.refresh_views();
     }
@@ -273,6 +274,12 @@ impl App {
         self.viewers.tabs.clear();
         self.viewers.full = false;
         self.viewers.forget_contents();
+        self.forget_file_pictures();
+    }
+
+    /// Gives the memory of the pictures among the files back. Those of the conversation stay.
+    fn forget_file_pictures(&mut self) {
+        self.pictures.keep(|key| !crate::edit::is_place(key));
     }
 
     /// The name of a picture among the files, with its folder.
@@ -298,6 +305,7 @@ impl App {
             } else {
                 // The old one stays until the new one is there.
                 let key = self.picture_key(path);
+                self.stop_topics(|topic| matches!(topic, Topic::Picture(asked) if *asked == key));
                 if self.pictures.get(&key).is_none() {
                     self.pictures.expect(&key);
                 }
@@ -1018,6 +1026,17 @@ pub fn border(ui: &Ui, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_all_views_gives_the_memory_of_their_pictures_back() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.open_view(View::File("a.png".into()));
+        app.pictures.expect("of the conversation");
+        let key = app.picture_key("a.png");
+        assert!(app.pictures.get(&key).is_some());
+        app.close_views();
+        assert!(app.pictures.get(&key).is_none() && app.pictures.get("of the conversation").is_some());
+    }
 
     #[test]
     fn lines_keep_their_colors_and_text() {

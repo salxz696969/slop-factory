@@ -201,9 +201,11 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 
 The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
 gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on
-without its own connection to the server. **To give it one, change two lines of `rust-only` in
-`trial/measure-versions.json` on `cloud/rust-compare`:** add `"--status-key", "measure"` to `args`, and let `session` be
-`http://127.0.0.1:{debug}/session?key=measure`. Programs before `cb959637` do not know `--status-key` and show their usage
+without its own connection to the server. **To give it one, every run needs a new key,** because each
+program on the computer could ask with a known one; the program refuses keys of less than 16 letters. So in `measure.mjs`
+on `cloud/rust-compare` add `key: NodeCrypto.randomUUID()` to the variables of a run, and in `trial/measure-versions.json`
+add `"--status-key", "{key}"` to `args` of `rust-only` and let `session` be
+`http://127.0.0.1:{debug}/session?key={key}`. Programs before `cb959637` do not know `--status-key` and show their usage
 instead of a window, so change it together with the program.
 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.

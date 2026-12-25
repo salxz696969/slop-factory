@@ -190,10 +190,9 @@ fn is_shown(item: &Item) -> bool {
 }
 
 /// The answer to a question comes as a message too, and already stands behind the question.
-fn repeats_answer(open: &Conversation, item: &Item) -> bool {
+fn repeats_answer(answered: &HashSet<&str>, item: &Item) -> bool {
     let request = item.message_id.as_deref().and_then(|id| id.strip_prefix("async-answer:"));
-    let is_answer = |other: &Item| is_answered(other) && other.request_id.as_deref() == request;
-    request.is_some() && open.items.iter().any(is_answer)
+    request.is_some_and(|request| answered.contains(request))
 }
 
 fn is_answered(item: &Item) -> bool {
@@ -203,10 +202,12 @@ fn is_answered(item: &Item) -> bool {
 /// The lines of a conversation, from its entries and what the person opened.
 pub fn rows(open: &Conversation, opened: &HashSet<String>) -> Vec<Row> {
     let mut rows = Vec::new();
+    let answers = open.items.iter().filter(|item| is_answered(item));
+    let answered: HashSet<&str> = answers.filter_map(|item| item.request_id.as_deref()).collect();
     let limit = open.limit();
     let shown: Vec<usize> = (0..open.items.len())
         .filter(|place| is_shown(&open.items[*place]) && !open.is_taken_back(&open.items[*place]))
-        .filter(|place| !repeats_answer(open, &open.items[*place]))
+        .filter(|place| !repeats_answer(&answered, &open.items[*place]))
         .filter(|place| limit.is_none_or(|limit| !open.repeats_limit(limit, &open.items[*place])))
         .collect();
     let newest = open.runs.values().filter(|run| run.status != "queued").max_by_key(|run| run.ordinal);

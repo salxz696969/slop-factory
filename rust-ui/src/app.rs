@@ -1694,7 +1694,7 @@ pub mod tests {
         app.finish(first, Ok(json!({ "contents": "of p" })));
         assert!(app.edits.is_empty());
         app.finish(second, Ok(json!({ "contents": "of q" })));
-        assert_eq!(app.edits.keys().collect::<Vec<_>>(), ["/q\nREADME.md"]);
+        assert_eq!(app.edits.keys().collect::<Vec<_>>(), ["/q\0README.md"]);
     }
 
     #[test]

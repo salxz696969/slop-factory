@@ -73,7 +73,8 @@ Options:
   --size <width>x<height>
   --text-size <percent>  Instead of the text size of Windows
   --status-port <number> Tells a measuring program on this computer what the window shows. Off unless given
-  --status-key <text>    With it that port also gives the session, to a program that asks with ?key=<text>";
+  --status-key <text>    With it that port also gives the session, to a program that asks with ?key=<text>.
+                         At least 16 letters, made anew for each run";
 
 pub enum Server {
     Inside { data_dir: PathBuf, port: u16 },
@@ -118,6 +119,9 @@ fn command() -> Result<Command, String> {
             "--state-dir" => state_dir = Some(PathBuf::from(value)),
             "--text-size" => text_scale = Some(text_size::scale_of(value.parse().map_err(|_| USAGE)?)),
             "--status-port" => status_port = Some(value.parse().map_err(|_| USAGE)?),
+            "--status-key" if value.len() < 16 => {
+                return Err("The text after --status-key opens the session to every program that knows it. Make a new one of at least 16 letters for each run.".into());
+            }
             "--status-key" => status_key = Some(value),
             "--size" => {
                 let (width, height) = value.split_once('x').ok_or(USAGE)?;

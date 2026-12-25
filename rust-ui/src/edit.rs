@@ -46,9 +46,27 @@ pub struct Unsaved {
     windows_lines: bool,
 }
 
+/// Stands between the folder and the path of a file, because no path has it.
+const BETWEEN: char = '\0';
+
 /// A file by its folder and its path in it, because every project has a README.md.
 pub fn place_of(folder: &str, path: &str) -> String {
-    format!("{folder}\n{path}")
+    format!("{folder}{BETWEEN}{path}")
+}
+
+/// Whether a key names a file in this way.
+pub fn is_place(key: &str) -> bool {
+    key.contains(BETWEEN)
+}
+
+/// The path of a file in its folder.
+pub fn path_in(place: &str) -> &str {
+    place.split_once(BETWEEN).map_or(place, |(_, path)| path)
+}
+
+/// A place as earlier versions wrote it down, with the end of a line in between.
+pub fn from_earlier(place: String) -> String {
+    if is_place(&place) { place } else { place.replacen('\n', &BETWEEN.to_string(), 1) }
 }
 
 /// How the server names the content of a file.
@@ -126,7 +144,7 @@ impl App {
     }
 
     fn save_file(&mut self, place: &str) {
-        let Some((folder, path)) = place.split_once('\n') else { return };
+        let Some((folder, path)) = place.split_once(BETWEEN) else { return };
         let Some(edit) = self.edits.get_mut(place).filter(|edit| edit.is_changed()) else { return };
         if edit.saving.is_some() {
             return;
@@ -146,7 +164,7 @@ impl App {
     pub fn file_saved(&mut self, place: &str, outcome: Result<Value, String>) {
         let shown = self.is_shown(place);
         let Some(edit) = self.edits.get_mut(place) else { return };
-        let path = place.rsplit('\n').next().unwrap_or_default();
+        let path = path_in(place);
         let saving = edit.saving.take();
         match outcome {
             Ok(_) => {
@@ -295,17 +313,32 @@ mod tests {
         app.go_to_thread("c");
         types(&mut app, "/q");
         app.finish(id, Ok(Value::Null));
-        assert!(!app.edits["/p\nREADME.md"].is_changed() && app.edits["/q\nREADME.md"].is_changed());
+        assert!(!app.edits["/p\0README.md"].is_changed() && app.edits["/q\0README.md"].is_changed());
         // A file that failed to save stays without a tab, and is written down for the next start.
         app.save_edits();
         let (id, _) = wire.asked("projects.writeFile");
         app.finish(id, Err(client::CHANGED_ON_DISK.into()));
         app.drop_old_edits();
         app.note_unsent();
-        assert_eq!(app.stored.edits.keys().collect::<Vec<_>>(), ["/q\nREADME.md"]);
+        assert_eq!(app.stored.edits.keys().collect::<Vec<_>>(), ["/q\0README.md"]);
         // It is not written over the other program's text without the person.
         app.save_edits();
         assert!(!app.waits());
+    }
+
+    #[test]
+    fn a_folder_can_have_the_end_of_a_line_in_its_name() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let place = place_of("/p\nq", "a.txt");
+        app.edits.insert(place.clone(), Edit { text: "new".into(), ..Edit::new("old").unwrap() });
+        app.save_file(&place);
+        let (id, sent) = wire.asked("projects.writeFile");
+        assert_eq!((sent["cwd"].as_str(), sent["relativePath"].as_str()), (Some("/p\nq"), Some("a.txt")));
+        app.finish(id, Err("No.".into()));
+        app.note_unsent();
+        assert_eq!(app.stored.edits.keys().next(), Some(&place));
+        assert_eq!(from_earlier("/p\na.txt".into()), place_of("/p", "a.txt"));
+        assert_eq!(from_earlier(place.clone()), place);
     }
 
     #[test]
