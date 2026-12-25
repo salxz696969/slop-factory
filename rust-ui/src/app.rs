@@ -1391,6 +1391,7 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.cover_keyboard(ui);
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);

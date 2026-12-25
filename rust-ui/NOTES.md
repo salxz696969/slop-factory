@@ -332,6 +332,8 @@ field for finding words, see below.
   its field. (The id of the field was not the cause; it stayed the same.) Now a report without a click is
   `Event::FocusAlone`, and while somebody writes or searches the app takes the keyboard back. That WebView2 really reports
   it then is concluded and not seen, so the app also gives the keyboard back to a field that lost it in any other way.
+- Menus and dialogs: what lies over the message box belongs in `App::is_covered`, or Enter sends the message behind it. Each line
+  of a menu goes through `keyboard::line`; a list below a search field uses `keyboard::list_keys`.
 - Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
   `every_field_keeps_what_is_written_in_it`. A field that loses the keyboard without a click or key gets it back. When it is
   gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.

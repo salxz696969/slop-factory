@@ -36,6 +36,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the cursor is in "Search models…". The list gets shorter, and Enter takes the model.
 - **Rust:** the cursor stays in the message box behind the picker. The word lands there, and Enter sends it as a message.
 - **Where:** `composer.rs`, the picker opened by `show_models`: its search field never asks for the focus.
+- **State:** repaired, by tests. The search field has the keyboard from the first picture on, Enter takes the marked model and goes on
+  with how much it thinks, the arrows move the mark, and Ctrl+Shift+M closes the list too.
 
 ### S2. A message sent during a reply is hidden after it, together with the first part of the reply
 
@@ -113,6 +115,10 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** "New worktree" is chosen.
 - **Rust:** the menu does not move, and Enter sends the message, so the thread starts in the wrong folder. With an empty box nothing happens and the menu stays open. The other menus opened by a key look the same in the source.
 - **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
+- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at the end
+  (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line. The same
+  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Escape at an open menu
+  stopped the reply behind it. Typing the first letter of a line does not go there yet, as it does in today's app.
 
 ## Medium
 

@@ -249,14 +249,21 @@ pub fn menu_label(ui: &mut Ui, text: &str) {
 /// One line of a menu. Without an icon its place stays empty for a picture.
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    if response.hovered() {
+    let response = crate::keyboard::line(ui, response);
+    let lit = response.hovered();
+    menu_words(ui, rect, icon, text, lit);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// What stands in a line of a menu.
+pub fn menu_words(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, lit: bool) {
+    if lit {
         theme::fill(ui.painter(), rect, 6.0, theme::HOVER);
     }
     if let Some(icon) = icon {
         icon.at(ui.painter(), rect.min + vec2(8.0, 7.0), 16.0, MUTED);
     }
     sm(TEXT).within(ui.painter(), rect.min + vec2(32.0, 5.0), text, rect.width() - 40.0);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

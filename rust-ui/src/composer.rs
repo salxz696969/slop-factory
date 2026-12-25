@@ -3,7 +3,7 @@
 use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::drafts::{Editing, Unsent, answer_key};
-use crate::keyboard::field_id;
+use crate::keyboard::{field_id, line as menu_line, list_keys};
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -39,6 +39,10 @@ pub struct Composer {
     pub worktrees: BTreeMap<String, String>,
     shown_provider: Option<String>,
     pub search: String,
+    /// The model that Enter takes. Nothing until the list is there, and then the chosen one.
+    marked: Option<usize>,
+    /// How many lines the list has.
+    models_shown: usize,
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
@@ -46,6 +50,8 @@ pub struct Composer {
     picks_mode: bool,
     /// The menu of the box that a key asked for: "mode", "workspace" or "branch".
     pub opens: Option<&'static str>,
+    /// The menu that a key opened begins at the line that is chosen now.
+    marks: bool,
     /// The next new thread starts behind the page for new ones.
     stays: bool,
     pub focus: bool,
@@ -411,7 +417,8 @@ impl App {
             let words = body(MUTED).wrap(ui.painter(), hint, area.width());
             ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
         }
-        if std::mem::take(&mut self.composer.focus) {
+        if self.composer.focus && !self.is_covered(ui.ctx()) {
+            self.composer.focus = false;
             self.box_takes_keyboard();
             output.inner.response.response.request_focus();
         }
@@ -1073,9 +1080,14 @@ impl App {
         if mode {
             self.composer.opens = None;
         }
+        let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         if std::mem::take(&mut self.composer.show_models) || mode {
             self.composer.picks_mode = mode;
-            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+            if is_open && !mode {
+                egui::Popup::close_all(ui.ctx());
+            } else {
+                self.open_popup(&response);
+            }
         }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         self.composer.picks_mode &= open;
@@ -1137,8 +1149,23 @@ impl App {
     pub fn open_menu(&mut self, response: &Response, name: &str) {
         if self.composer.opens == Some(name) {
             self.composer.opens = None;
-            egui::Popup::open_id(&response.ctx, egui::Popup::default_response_id(response));
+            self.open_popup(response);
         }
+    }
+
+    /// The keyboard begins at this line of the menu if it is the chosen one.
+    pub fn mark_chosen(&mut self, line: &Response, chosen: bool) {
+        if chosen && std::mem::take(&mut self.composer.marks) {
+            line.request_focus();
+        }
+    }
+
+    /// Opens a menu by a key. The next key is for the menu, so the message box loses the keyboard at once.
+    fn open_popup(&mut self, response: &Response) {
+        self.composer.marks = true;
+        egui::Popup::open_id(&response.ctx, egui::Popup::default_response_id(response));
+        response.ctx.memory_mut(egui::Memory::stop_text_input);
+        response.ctx.request_repaint();
     }
 
     fn choose(&mut self, choice: ModelSelection) {
@@ -1173,6 +1200,11 @@ impl App {
         });
         let first = if has_favorites { FAVORITES.to_owned() } else { choice.instance_id.clone() };
         let shown = self.composer.shown_provider.clone().unwrap_or(first);
+        let search_id = field_id(ui, "models");
+        if ui.ctx().read_response(search_id).is_none() {
+            self.composer.search.clear();
+            self.composer.marked = None;
+        }
         let mark = |center: egui::Pos2| {
             let bar = Rect::from_center_size(pos2(area.left() + 38.5, center.y), vec2(3.0, 20.0));
             theme::fill(&painter, bar, 2.0, PRIMARY);
@@ -1211,14 +1243,22 @@ impl App {
         icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.55));
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
         let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
+        let (mut moved, mut enter) = (false, false);
+        if let Some(marked) = self.composer.marked.as_mut().filter(|_| ui.memory(|memory| memory.has_focus(search_id)))
+        {
+            (moved, enter) = list_keys(ui, marked, self.composer.models_shown);
+        }
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
-        let edit = edit.id(field_id(ui, "models")).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
         let edit = ui.put(field, edit);
         if self.composer.search.is_empty() {
             sm(MUTED).at(&painter, field.min, "Search models...");
         }
-        if ui.memory(|memory| memory.focused().is_none()) {
+        if ui.memory(|memory| memory.focused().is_none()) && !self.composer.picks_mode {
             edit.request_focus();
+        }
+        if edit.changed() {
+            (self.composer.marked, moved) = (Some(0), true);
         }
         let wanted = self.composer.search.to_lowercase();
         let models: Vec<(String, String, Option<Value>)> = self
@@ -1247,9 +1287,20 @@ impl App {
         let mut models = models;
         models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
         models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
+        let has_old = wanted.is_empty() && shown != FAVORITES;
+        let is_chosen =
+            |instance: &str, slug: &str| instance == choice.instance_id.as_str() && slug == choice.model.as_str();
+        let count = models.len() + usize::from(has_old);
+        let marked = self
+            .composer
+            .marked
+            .unwrap_or_else(|| models.iter().position(|(instance, slug, _)| is_chosen(instance, slug)).unwrap_or(0));
+        let fresh = self.composer.marked.is_none();
+        (self.composer.marked, self.composer.models_shown) = (Some(marked), count);
+        // Enter goes on with how much the model thinks.
+        let mut to_effort = false;
         let below = self.newer_models(ui, &shown, &wanted, Rect::from_x_y_ranges(area.x_range(), area.top()..=foot));
         let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, below));
-        let has_old = wanted.is_empty() && shown != FAVORITES;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(3.0);
@@ -1258,12 +1309,18 @@ impl App {
                 let words = sm(MUTED).lay(ui.painter(), "No favorites yet", 200.0);
                 ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
             }
-            for (instance, slug, model) in models {
+            for (place, (instance, slug, model)) in models.into_iter().enumerate() {
                 let (row, response) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::click());
                 let row = row.with_max_y(row.bottom() - 2.0);
                 let hovered = response.hovered() || ui.rect_contains_pointer(row);
-                if hovered {
+                if hovered && ui.input(|input| input.pointer.is_moving()) {
+                    self.composer.marked = Some(place);
+                }
+                if place == marked {
                     theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
+                    if moved || fresh {
+                        response.scroll_to_me(None);
+                    }
                 }
                 let favorite = self.is_favorite_model(&instance, &slug);
                 if hovered || (favorite && shown != FAVORITES) {
@@ -1280,10 +1337,12 @@ impl App {
                 self.provider_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance, false);
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
                 let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
-                if instance == choice.instance_id && slug == choice.model {
+                if is_chosen(&instance, &slug) {
                     icons::CHECK.at(ui.painter(), row.min + vec2(40.0 + end, 9.0), 14.0, MUTED);
                 }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let takes = place == marked && enter;
+                to_effort |= takes;
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
                     // The same amount of thinking stays chosen where the new model knows it.
                     self.choose(ModelSelection { instance_id: instance, model: slug, options: choice.options.clone() });
                 }
@@ -1291,14 +1350,25 @@ impl App {
             if has_old {
                 let (row, response) = ui.allocate_exact_size(vec2(291.0, 32.0), Sense::click());
                 let words = if self.composer.all_models { "Show less" } else { "Show more" };
-                let color = if response.hovered() { TEXT } else { MUTED };
+                let on = marked + 1 == count;
+                if on && moved {
+                    response.scroll_to_me(None);
+                }
+                let color = if response.hovered() || on { TEXT } else { MUTED };
                 sm(color).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (on && enter) {
                     self.composer.all_models = !self.composer.all_models;
                 }
             }
         });
 
+        let now = self.chosen_model();
+        let choice = &now;
+        // From the end of the search field the arrow goes to the efforts too, and the other one back.
+        let left_pressed = ui.input(|input| input.key_pressed(Key::ArrowLeft));
+        let at_end = egui::TextEdit::load_state(ui.ctx(), search_id).and_then(|state| state.cursor.char_range());
+        let at_end = at_end.is_none_or(|range| range.primary.index.0 >= self.composer.search.chars().count());
+        to_effort |= edit.has_focus() && at_end && ui.input(|input| input.key_pressed(Key::ArrowRight));
         let left = area.left() + 373.0;
         let mut top = area.top() + 9.0;
         for option in self.choices(choice).into_iter().cloned().collect::<Vec<_>>() {
@@ -1316,6 +1386,14 @@ impl App {
                 let id = text_of(&value["id"]);
                 let row = Rect::from_min_size(pos2(left - 4.0, top), vec2(175.0, 32.0));
                 let response = ui.interact(row, ui.scope_id().with(("effort", &id)), Sense::click());
+                let response = menu_line(ui, response);
+                if to_effort && chosen.as_ref() == Some(&id) {
+                    to_effort = false;
+                    response.request_focus();
+                }
+                if response.has_focus() && left_pressed {
+                    edit.request_focus();
+                }
                 if response.hovered() {
                     theme::fill(&painter, row, 4.0, tint(TEXT, 0.09));
                 }
@@ -1401,9 +1479,14 @@ impl App {
             let at = row.min + vec2(2.0 + place as f32 * 67.0, 2.0);
             let part = Rect::from_min_size(at, vec2(67.0, 24.0));
             let response = ui.interact(part, ui.scope_id().with(("mode", place)), Sense::click());
+            let response = menu_line(ui, response);
             let chosen = *id == mode;
+            self.mark_chosen(&response, chosen);
             if chosen {
                 theme::fill(ui.painter(), part, 6.0, tint(rgb(0x2c2c3b), 0.72));
+            }
+            if response.has_focus() {
+                theme::outline(ui.painter(), part, 6.0, theme::FOCUS);
             }
             let color = if chosen || response.hovered() { TEXT } else { MUTED };
             icon.draw(ui.painter(), part.center(), 14.0, color);
@@ -1483,6 +1566,8 @@ impl App {
         let mut chosen = false;
         for (id, name, about, icon) in MODES {
             let (row, response) = ui.allocate_exact_size(vec2(330.0, 48.0), Sense::click());
+            let response = menu_line(ui, response);
+            self.mark_chosen(&response, id == mode);
             if response.hovered() {
                 theme::fill(ui.painter(), row, 6.0, theme::HOVER);
             }

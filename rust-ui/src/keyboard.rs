@@ -2,7 +2,12 @@
 //! that nobody takes go to the message box, where the next Enter would send them to the agent.
 
 use crate::app::App;
-use eframe::egui::{Event, Id, Key, Rect, TextEdit, Ui};
+use eframe::egui::containers::menu::MenuConfig;
+use eframe::egui::response::Flags;
+use eframe::egui::{
+    Context, Event, FocusDirection, Id, Key, Modifiers, PointerButton, Popup, PopupCloseBehavior, Rect, Response,
+    TextEdit, Ui,
+};
 
 /// Words that come so soon after a field was open may have been meant for it.
 const MOMENT: i64 = 3_000;
@@ -30,6 +35,11 @@ pub struct Keyboard {
     pub searched_at: i64,
     /// What is typed in the message box now may have been meant for another field.
     stray: bool,
+    /// What had the keyboard before something came over the window, and whether it waits for it.
+    below: Option<Id>,
+    /// What had it over the window last.
+    above: Option<Id>,
+    is_covered: bool,
 }
 
 /// The id of a text field. Without one of its own egui counts the parts drawn before it, and a field whose
@@ -46,6 +56,44 @@ pub fn pressed_in(ui: &Ui, place: Rect) -> bool {
     })
 }
 
+/// Up, Down and Enter for a list below a search field, which keeps the keyboard. To be asked before the field is
+/// drawn. Moves the mark, and gives whether it moved and whether Enter was pressed.
+pub fn list_keys(ui: &Ui, marked: &mut usize, count: usize) -> (bool, bool) {
+    let (up, down, enter) = ui.input_mut(|input| {
+        let mut taken = |key| input.consume_key(Modifiers::NONE, key);
+        (taken(Key::ArrowUp), taken(Key::ArrowDown), taken(Key::Enter))
+    });
+    if up || down {
+        // egui would go to another part of the window.
+        ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+        *marked = (*marked + if down { 1 } else { count.max(1) - 1 }) % count.max(1);
+    }
+    (up || down, enter)
+}
+
+/// A line of a menu for the keyboard: egui goes from line to line with the arrows, and Enter is a click. Only one line
+/// is lit, that of the mouse or that of the keyboard.
+pub fn line(ui: &Ui, mut response: Response) -> Response {
+    let writes = |id: Id| TextEdit::load_state(ui.ctx(), id).is_some();
+    if response.has_focus() {
+        response.flags |= Flags::HOVERED;
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        let closes = MenuConfig::find(ui).close_behavior == PopupCloseBehavior::CloseOnClick;
+        if closes && response.clicked() && !response.clicked_by(PointerButton::Primary) {
+            ui.close();
+        }
+    } else if response.hovered() && ui.memory(|memory| memory.focused()).is_some_and(|other| !writes(other)) {
+        if ui.input(|input| input.pointer.is_moving()) {
+            ui.memory_mut(|memory| memory.stop_text_input());
+        } else {
+            response.flags -= Flags::HOVERED;
+        }
+    }
+    response
+}
+
 /// The person leaves a field with this: a click, a shortcut, or a key that ends the writing.
 fn leaves(event: &Event) -> bool {
     match event {
@@ -58,6 +106,40 @@ fn leaves(event: &Event) -> bool {
 }
 
 impl App {
+    /// Whether something lies over the message box that takes the keys: a menu, a question or a dialog.
+    pub fn is_covered(&self, ctx: &Context) -> bool {
+        self.question.is_some()
+            || self.rewind.is_some()
+            || self.new_project.is_some()
+            || self.icon_picker.is_some()
+            || self.sheet.is_some()
+            || self.enlarged.is_some()
+            || self.palette.open
+            || self.idea.open
+            || Popup::is_any_open(ctx)
+    }
+
+    /// What is below a menu or a dialog has no keyboard meanwhile, so that Enter sends nothing behind it. It gets the
+    /// keyboard back afterwards, unless something else has it then.
+    pub fn cover_keyboard(&mut self, ui: &Ui) {
+        let covered = self.is_covered(ui.ctx());
+        let focused = ui.memory(|memory| memory.focused());
+        let was_covered = std::mem::replace(&mut self.keyboard.is_covered, covered);
+        if covered {
+            self.keyboard.above = focused;
+            if focused.is_some() && focused == self.keyboard.below {
+                ui.memory_mut(|memory| memory.stop_text_input());
+            }
+        } else if was_covered && (focused.is_none() || focused == self.keyboard.above) {
+            if let Some(below) = self.keyboard.below {
+                self.box_takes_keyboard();
+                ui.memory_mut(|memory| memory.request_focus(below));
+            }
+        } else {
+            self.keyboard.below = focused;
+        }
+    }
+
     /// Before anything listens to the keys: gives the keyboard back to a field that lost it by itself.
     pub fn watch_keyboard(&mut self, ui: &Ui) {
         let (left, clicked, typed, writes) = ui.input(|input| {
@@ -105,7 +187,7 @@ impl App {
         }
     }
 
-    /// The message box gets the keyboard from the app. When that is not the person's doing, somebody may
+    /// The message box, or what else is below, gets the keyboard from the app. When that is not the person's doing, somebody may
     /// still be writing in another field.
     pub fn box_takes_keyboard(&mut self) {
         if self.keyboard.field.take().is_some() {
@@ -142,6 +224,7 @@ mod tests {
     use super::*;
     use crate::app::fake;
     use eframe::egui::{Modifiers, RawInput, pos2};
+    use serde_json::json;
 
     fn draw(app: &mut App, events: Vec<Event>) {
         let ctx = app.ctx.clone();
@@ -238,5 +321,131 @@ mod tests {
             draw(&mut app, vec![enter()]);
             assert!(wire.has_asked("orchestration.dispatchCommand", "message.dispatch"), "{key:?}");
         }
+    }
+
+    fn key(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }
+    }
+
+    const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, shift: true, alt: false, command: true, mac_cmd: false };
+
+    fn press(app: &mut App, what: Key) {
+        draw(app, vec![key(what, Modifiers::NONE)]);
+        // egui moves the keyboard to the next line of a menu in the picture after the key.
+        draw(app, Vec::new());
+    }
+
+    fn sent(wire: &mut fake::Wire) -> bool {
+        wire.has_asked("orchestration.dispatchCommand", "message.dispatch")
+            || wire.open.iter().any(|(_, tag, _)| *tag == "orchestration.launchThread")
+    }
+
+    #[test]
+    fn the_list_of_models_takes_words_and_enter() {
+        let (mut app, mut wire) = window();
+        let model = |slug: &str, name: &str| json!({ "slug": slug, "name": name });
+        app.config.providers = vec![json!({
+            "instanceId": "i", "enabled": true, "driver": "codex", "displayName": "Codex",
+            "models": [model("m", "GPT-6 Sol"), model("t", "GPT-6 Terra"), model("l", "GPT-6 Luna")],
+        })];
+        draw(&mut app, vec![key(Key::M, CTRL_SHIFT)]);
+        write(&mut app, "luna");
+        assert_eq!((app.composer.search.as_str(), app.stored.draft("a")), ("luna", ""));
+        draw(&mut app, vec![enter()]);
+        assert_eq!(app.chosen_model().model, "l");
+        draw(&mut app, vec![key(Key::Escape, Modifiers::NONE)]);
+        draw(&mut app, Vec::new());
+        // The arrows begin at the model that is chosen.
+        draw(&mut app, vec![key(Key::M, CTRL_SHIFT)]);
+        assert_eq!(app.composer.search, "");
+        press(&mut app, Key::ArrowUp);
+        draw(&mut app, vec![enter()]);
+        assert_eq!(app.chosen_model().model, "t");
+        // The same keys close it, and the message box has the keyboard again.
+        draw(&mut app, vec![key(Key::M, CTRL_SHIFT)]);
+        draw(&mut app, Vec::new());
+        assert!(!eframe::egui::Popup::is_any_open(&app.ctx));
+        write(&mut app, "words");
+        assert_eq!(app.stored.draft("a"), "words");
+        assert!(!sent(&mut wire));
+    }
+
+    fn with_branches() -> (App, fake::Wire) {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        draw(&mut app, Vec::new());
+        draw(&mut app, Vec::new());
+        let (asked, _) = wire.asked("vcs.listRefs");
+        let branch = |name: &str, on: bool| json!({ "name": name, "current": on, "isDefault": on });
+        app.finish(asked, Ok(json!({ "refs": [branch("main", true), branch("cart", false), branch("cards", false)] })));
+        write(&mut app, "words");
+        (app, wire)
+    }
+
+    #[test]
+    fn a_menu_that_a_key_opened_takes_the_arrows_and_enter() {
+        let (mut app, mut wire) = with_branches();
+        draw(&mut app, vec![key(Key::X, CTRL_SHIFT)]);
+        press(&mut app, Key::ArrowDown);
+        draw(&mut app, vec![enter()]);
+        draw(&mut app, Vec::new());
+        assert_eq!(app.composer.worktrees.get("new:p").map(String::as_str), Some("main"));
+        assert!(!eframe::egui::Popup::is_any_open(&app.ctx));
+        assert!(!sent(&mut wire));
+        // The access, and the keyboard afterwards.
+        draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
+        press(&mut app, Key::ArrowUp);
+        draw(&mut app, vec![enter()]);
+        draw(&mut app, Vec::new());
+        assert_eq!(app.chosen_mode(), "auto");
+        write(&mut app, "!");
+        assert_eq!(app.stored.draft("new:p"), "words!");
+        assert!(!sent(&mut wire));
+    }
+
+    #[test]
+    fn the_list_of_branches_takes_words_arrows_and_enter() {
+        let (mut app, mut wire) = with_branches();
+        app.composer.worktrees.insert("new:p".into(), "main".into());
+        draw(&mut app, vec![key(Key::G, CTRL_SHIFT)]);
+        write(&mut app, "ca");
+        press(&mut app, Key::ArrowDown);
+        draw(&mut app, vec![enter()]);
+        draw(&mut app, Vec::new());
+        assert_eq!(app.composer.worktrees.get("new:p").map(String::as_str), Some("cards"));
+        assert_eq!(app.stored.draft("new:p"), "words");
+        assert!(!sent(&mut wire));
+    }
+
+    #[test]
+    fn escape_closes_only_the_menu() {
+        let (mut app, wire) = window();
+        let run = json!({ "id": "r", "status": "running", "ordinal": 1 });
+        let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} }, "runs": [run] });
+        let snapshot = json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection });
+        let _ = app.conversation.apply(snapshot);
+        assert!(app.ui_busy());
+        draw(&mut app, vec![key(Key::M, CTRL_SHIFT)]);
+        draw(&mut app, Vec::new());
+        press(&mut app, Key::Escape);
+        assert!(!eframe::egui::Popup::is_any_open(&app.ctx));
+        assert!(wire.open.iter().all(|(_, _, payload)| payload["type"] != "thread.stop"), "{:?}", wire.open);
+        write(&mut app, "x");
+        assert_eq!(app.stored.draft("a"), "x");
+    }
+
+    #[test]
+    fn enter_answers_the_question_over_the_window_and_does_not_send() {
+        let (mut app, mut wire) = window();
+        write(&mut app, "words");
+        app.question = Some(crate::actions::Question::DeleteThread { id: "b".into(), title: "b".into() });
+        draw(&mut app, Vec::new());
+        draw(&mut app, vec![enter()]);
+        assert!(app.question.is_none());
+        assert_eq!(app.stored.draft("a"), "words");
+        assert!(!sent(&mut wire));
+        draw(&mut app, Vec::new());
+        write(&mut app, "!");
+        assert_eq!(app.stored.draft("a"), "words!");
     }
 }

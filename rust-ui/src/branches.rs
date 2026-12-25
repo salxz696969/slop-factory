@@ -1,8 +1,8 @@
 //! Choosing a branch: for the folder of a new thread, and to compare changes with.
 
 use crate::app::{App, Topic};
-use crate::bar::menu_item;
-use crate::keyboard::field_id;
+use crate::bar::{menu_item, menu_words};
+use crate::keyboard::{field_id, list_keys};
 use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
@@ -22,6 +22,8 @@ pub struct Branches {
     all: Vec<Branch>,
     asked: Option<std::time::Instant>,
     search: String,
+    /// The one that Enter takes.
+    marked: usize,
 }
 
 /// Which changes are on screen.
@@ -64,6 +66,18 @@ fn quiet_button(ui: &Ui, left: f32, top: f32, icon: Icon, name: &str, id: &str, 
 }
 
 impl Branches {
+    /// The branches with the words of the search field.
+    fn found(&self) -> Vec<Branch> {
+        let search = self.search.trim().to_lowercase();
+        self.all.iter().filter(|branch| branch.name.to_lowercase().contains(&search)).cloned().collect()
+    }
+
+    /// The list is about to open, with this branch marked.
+    fn begin(&mut self, chosen: Option<&str>) {
+        self.search.clear();
+        self.marked = self.all.iter().position(|branch| chosen == Some(&*branch.name)).unwrap_or(0);
+    }
+
     /// The branch of a folder, if it is known.
     pub fn current_of(&self, folder: &str) -> Option<String> {
         let current = self.all.iter().find(|branch| branch.current && self.folder == folder)?;
@@ -112,29 +126,49 @@ impl App {
 
     /// The list of branches with a field to search in. Gives the one that was clicked.
     pub fn branch_list(&mut self, ui: &mut Ui, chosen: Option<&str>) -> Option<String> {
+        let id = field_id(ui, "branches");
+        if ui.ctx().read_response(id).is_none() {
+            self.branches.begin(chosen);
+        }
         ui.set_width(260.0);
         let (line, _) = ui.allocate_exact_size(vec2(260.0, 32.0), Sense::hover());
         icons::SEARCH.at(ui.painter(), line.min + vec2(8.0, 9.0), 14.0, MUTED);
         let field = Rect::from_min_size(line.min + vec2(30.0, 6.0), vec2(220.0, 20.0));
+        let count = self.branches.found().len();
+        let (mut moved, enter) = list_keys(ui, &mut self.branches.marked, count);
         let edit = egui::TextEdit::singleline(&mut self.branches.search).frame(egui::Frame::NONE);
-        let edit = edit.id(field_id(ui, "branches"));
+        let edit = edit.id(id);
         let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
         if self.branches.search.is_empty() {
             sm(MUTED).at(ui.painter(), field.min, "Search branches");
         }
-        edit.request_focus();
-        let search = self.branches.search.trim().to_lowercase();
-        let fits = |branch: &&Branch| branch.name.to_lowercase().contains(&search);
-        let shown: Vec<Branch> = self.branches.all.iter().filter(fits).cloned().collect();
+        if edit.changed() {
+            (self.branches.marked, moved) = (0, true);
+        }
+        if !edit.has_focus() {
+            edit.request_focus();
+        }
+        let shown = self.branches.found();
         let mut clicked = None;
         if shown.is_empty() {
             let (line, _) = ui.allocate_exact_size(vec2(260.0, 30.0), Sense::hover());
             sm(MUTED).at(ui.painter(), line.min + vec2(8.0, 5.0), "No branches");
         }
-        egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 30.0, shown.len(), |ui, range| {
-            for branch in &shown[range] {
-                let on = chosen == Some(branch.name.as_str());
-                if menu_item(ui, Some(if on { icons::CHECK } else { icons::GIT_BRANCH }), &branch.name).clicked() {
+        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            for (place, branch) in shown.iter().enumerate() {
+                let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+                    self.branches.marked = place;
+                }
+                let marked = place == self.branches.marked;
+                if marked && moved {
+                    response.scroll_to_me(None);
+                }
+                let icon = if chosen == Some(branch.name.as_str()) { icons::CHECK } else { icons::GIT_BRANCH };
+                if ui.is_rect_visible(row) {
+                    menu_words(ui, row, Some(icon), &branch.name, marked);
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (marked && enter) {
                     clicked = Some(branch.name.clone());
                 }
             }
@@ -165,11 +199,15 @@ impl App {
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
             ui.set_width(210.0);
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
-            if menu_item(ui, icon(chosen.is_none()), "Current checkout").clicked() {
+            let checkout = menu_item(ui, icon(chosen.is_none()), "Current checkout");
+            self.mark_chosen(&checkout, chosen.is_none());
+            if checkout.clicked() {
                 self.composer.worktrees.remove(&key);
                 self.composer.focus = true;
             }
-            if menu_item(ui, icon(chosen.is_some()), "New worktree").clicked()
+            let worktree = menu_item(ui, icon(chosen.is_some()), "New worktree");
+            self.mark_chosen(&worktree, chosen.is_some());
+            if worktree.clicked()
                 && let Some(branch) = self.usual_branch()
             {
                 self.composer.worktrees.insert(key.clone(), branch);
@@ -248,8 +286,8 @@ impl App {
             if !commits.is_empty() {
                 crate::bar::menu_label(ui, "Commits");
             }
-            egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 30.0, commits.len(), |ui, range| {
-                for (id, subject) in &commits[range] {
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (id, subject) in &commits {
                     let on = matches!(&compare, Compare::Commit(known, _) if known == id);
                     if menu_item(ui, on.then_some(icons::CHECK), subject).clicked() {
                         chosen = Some(Compare::Commit(id.clone(), subject.clone()));

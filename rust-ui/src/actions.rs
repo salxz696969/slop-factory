@@ -355,15 +355,7 @@ impl App {
         if focused.is_some() || self.is_side {
             return focused == Some(self.message_box());
         }
-        let covered = self.question.is_some()
-            || self.rewind.is_some()
-            || self.renaming.is_some()
-            || self.new_project.is_some()
-            || self.icon_picker.is_some()
-            || self.sheet.is_some()
-            || self.palette.open
-            || self.idea.open
-            || egui::Popup::is_any_open(ui.ctx());
+        let covered = self.renaming.is_some() || self.is_covered(ui.ctx());
         let hidden = self.choosing || (self.viewers.shown() && self.viewers.full);
         !(covered || hidden || (self.terminals.shown && self.area == Area::Terminal))
     }

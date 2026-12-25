@@ -244,6 +244,10 @@ impl App {
                 "isMac" => cfg!(target_os = "macos"),
                 _ => false,
             };
+            // Escape closes the menu and stops nothing behind it.
+            if !(modifiers.ctrl || modifiers.alt) && egui::Popup::is_any_open(ui.ctx()) {
+                continue;
+            }
             let Some(rule) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
             let (command, label) = (rule.command.clone(), rule.label());
             let on_page = command.starts_with("usage.");
