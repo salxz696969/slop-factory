@@ -115,8 +115,8 @@ pub struct Timeline {
     to_end: bool,
     /// The row that stays where it is, or none while the end is on the screen.
     pub place: Option<Place>,
-    /// The first row on the screen, also at the end.
-    top: Option<Place>,
+    /// Something was opened or closed, so the rows stay where they are, also at the end.
+    holds: bool,
     /// The conversation was drawn, so its place is known.
     placed: bool,
     /// Rows that could not be drawn, each with the version of its text. They are shown as plain text.
@@ -811,7 +811,8 @@ impl App {
                 (Some((row, Some(down))), ..) => top(row) - down,
                 (Some((row, None)), ..) => top(row) + sizes[row].1 / 2.0 - high / 2.0,
                 (None, Some((row, down)), _) => top(row) - down,
-                (None, None, None) => f32::INFINITY,
+                (None, None, None) if !self.timeline.holds => f32::INFINITY,
+                (None, None, None) => self.timeline.offset,
                 (None, None, Some(_)) if grew => self.timeline.offset + total - known,
                 (None, None, Some(_)) => self.timeline.offset,
             };
@@ -885,18 +886,18 @@ impl App {
     /// Notes the first row on the screen, so that it stays there. At the end the end stays instead.
     fn keep_place(&mut self, rows: &[Row], sizes: &[(f32, f32)], high: f32) {
         let offset = self.timeline.offset;
-        let at_end = offset >= self.timeline.total + END - high - 1.0;
+        let holds = std::mem::take(&mut self.timeline.holds);
+        let at_end = !holds && offset >= self.timeline.total + END - high - 1.0;
         if at_end {
             self.timeline.place = None;
+            return;
         }
         let mut y = 0.0;
         for (row, (gap, height)) in rows.iter().zip(sizes) {
             y += gap;
             if y + height > offset {
                 let (kind, name) = row.name(&self.conversation.items);
-                let top = Place { row: (kind, name.to_owned()), down: y - offset };
-                self.timeline.place = (!at_end).then(|| top.clone());
-                self.timeline.top = Some(top);
+                self.timeline.place = Some(Place { row: (kind, name.to_owned()), down: y - offset });
                 return;
             }
             y += height;
@@ -1310,9 +1311,7 @@ impl App {
             self.timeline.opened.insert(key.to_owned());
         }
         // What was clicked stays under the mouse, also at the end of the conversation.
-        if self.timeline.place.is_none() {
-            self.timeline.place = self.timeline.top.clone();
-        }
+        self.timeline.holds = true;
     }
 
     fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32) {
@@ -1737,6 +1736,15 @@ mod tests {
         assert!(app.conversation.apply(change).is_ok());
         frame(&mut app, 0.0);
         assert!(end(&app).abs() < 1.0);
+        // What opens at the end leaves the line that was clicked where it is.
+        let before = app.timeline.offset;
+        app.toggle("r");
+        let more = json!({ "kind": "text-delta", "target": "turn-item", "id": "assistant_message-999", "offset": 1400, "chunk": "- more\n".repeat(50), "sequence": 3 });
+        assert!(app.conversation.apply(more).is_ok());
+        for _ in 0..3 {
+            frame(&mut app, 0.0);
+            assert!((app.timeline.offset - before).abs() < 1.0 && end(&app) > 100.0);
+        }
         app.timeline.goto = Some("user_message-500".into());
         frame(&mut app, 0.0);
         let down = |app: &App| app.timeline.turns[500].top - app.timeline.offset;

@@ -607,7 +607,7 @@ impl<'a> Builder<'a> {
                             _ => {}
                         }
                     }
-                    self.code(&name, title, code.trim_end_matches('\n'), left);
+                    self.code(&name, title, &code, left);
                 }
                 Some(Event::Start(Tag::List(start))) => {
                     self.list(events, start, left);
@@ -759,7 +759,8 @@ impl<'a> Builder<'a> {
         words
     }
 
-    fn code(&mut self, name: &str, title: Option<String>, code: &str, left: f32) {
+    fn code(&mut self, name: &str, title: Option<String>, whole: &str, left: f32) {
+        let code = whole.trim_end_matches('\n');
         let width = self.room(left);
         let base = sm(TEXT).size(13.0, 17.875).mono();
         let mut job = LayoutJob::default();
@@ -791,7 +792,7 @@ impl<'a> Builder<'a> {
         }
         self.parts.push(Part::Text { at: vec2(left + 15.39, self.top + 43.36), galley, links: Vec::new() });
         self.parts.push(Part::Copy { at: vec2(left + width - 31.0, self.top + 7.0), text: code.to_owned() });
-        if let Some(command) = command_of(name, code) {
+        if let Some(command) = command_of(name, whole) {
             self.parts.push(Part::Run { at: vec2(left + width - 57.0, self.top + 7.0), command: command.to_owned() });
         }
         self.top += height;
@@ -1095,6 +1096,11 @@ pub mod tests {
         near(shares(100.0, &[10.0, 990.0], &[20.0, 30.0]), &[20.0, 80.0]);
         near(shares(100.0, &[10.0, 10.0, 980.0], &[20.0, 20.0, 500.0]), &[20.0, 20.0, 60.0]);
         let long = "a long text about it ".repeat(20);
+        let run = |text: &str| {
+            let document = laid_out(text);
+            document.blocks.iter().flat_map(|block| &block.parts).any(|part| matches!(part, Part::Run { .. }))
+        };
+        assert!(run("```sh\nnpm test\n```") && !run("```sh\nnpm test"));
         let document = laid_out(&format!("| Finding | About |\n| --- | --- |\n| 1 | {long} |"));
         let words = document.blocks.iter().flat_map(|block| &block.parts).filter_map(|part| match part {
             Part::Text { galley, .. } => Some(galley),

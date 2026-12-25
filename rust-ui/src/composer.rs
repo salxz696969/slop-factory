@@ -1732,7 +1732,7 @@ impl App {
             {
                 self.edit_waiting(run);
             }
-            let wide = if place == 0 { 88.86 + 50.0 } else { 88.86 };
+            let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
             let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
             let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
             if response.hovered() {
@@ -1741,7 +1741,7 @@ impl App {
             icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
             xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
             if place == 0 {
-                let end = crate::palette::key_cap(ui, send.min + vec2(80.0, 2.0), "Ctrl", MUTED);
+                let end = crate::palette::key_cap(ui, send.min + vec2(86.0, 2.0), "Ctrl", MUTED);
                 crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

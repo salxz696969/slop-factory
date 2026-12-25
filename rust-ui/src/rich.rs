@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// Longer texts are shown as they are, because they are laid out again with each letter.
 const MOST: usize = 30_000;
 /// The room for the icon of a chip.
-const ICON: f32 = 17.0;
+const ICON: f32 = 20.0;
 
 /// A block of code between its two fences, in bytes. Without an end it goes on to the end of the text.
 #[derive(Clone, Debug, PartialEq)]
@@ -461,8 +461,10 @@ impl Laid {
                 Extra::Chip(chip) => {
                     let words = row(chip.label.start);
                     let place = Rect::from_min_max(pos2(words.left() - ICON, words.top()), words.left_bottom());
-                    let place = place.shrink2(vec2(0.0, 2.0)).expand2(vec2(3.0, 0.0));
-                    shapes.push(Shape::rect_filled(place, 3.0, tint(theme::PRIMARY, 0.3)));
+                    // The words have their own color behind them, which begins 3 points before them.
+                    let place = place.with_max_x(words.left() - 3.0);
+                    let round = egui::CornerRadius { nw: 3, sw: 3, ..egui::CornerRadius::ZERO };
+                    shapes.push(Shape::rect_filled(place, round, tint(theme::PRIMARY, 0.3)));
                 }
                 Extra::Quote(line) => {
                     let (first, last) = (row(line.start), row(line.end));
@@ -511,7 +513,7 @@ impl Laid {
             if let Extra::Chip(chip) = extra {
                 let cursor = CCursor::new(letters_of(&self.text, chip.label.start));
                 let words = self.galley.pos_from_cursor(cursor).translate(at.to_vec2());
-                let place = pos2(words.left() - ICON, words.center().y - 7.0);
+                let place = pos2(words.left() - 17.0, words.center().y - 7.0);
                 let target = &self.text[chip.label.end + 2..chip.all.end - 1];
                 match crate::markdown::named(target) {
                     Some((icon, color)) => icon.at(ui.painter(), place, 14.0, color),
