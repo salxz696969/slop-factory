@@ -3,6 +3,7 @@
 use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::drafts::{Editing, Unsent, answer_key};
+use crate::keyboard::field_id;
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -32,13 +33,12 @@ pub struct Composer {
     /// Choices for the next message, by thread or by project for a new thread.
     models: BTreeMap<String, ModelSelection>,
     modes: BTreeMap<String, String>,
-    /// Threads whose access is being changed: how many answers are missing, and the `other` of a message
-    /// that waits for them.
-    changing: BTreeMap<String, (u32, Option<bool>)>,
+    /// Threads whose access is being changed: how many answers are missing, and what was sent meanwhile.
+    changing: BTreeMap<String, (u32, Vec<Held>)>,
     /// The branch a new thread starts a worktree from, by project.
     pub worktrees: BTreeMap<String, String>,
     shown_provider: Option<String>,
-    search: String,
+    pub search: String,
     all_models: bool,
     /// The list of models opens in the next picture.
     pub show_models: bool,
@@ -56,7 +56,39 @@ pub struct Composer {
     pub height: f32,
 }
 
+/// A message as it was when the person sent it, which waits until the access of its thread is changed.
+pub struct Held {
+    pub unsent: Unsent,
+    /// What it says about its files.
+    pub files: Vec<Value>,
+    pub model: ModelSelection,
+    pub queued: bool,
+    pub kind: Kind,
+}
+
+/// What a message that waits does.
+pub enum Kind {
+    Message,
+    /// It starts a side chat.
+    Side,
+    /// It goes on with this reply, which ended at a limit.
+    GoOn(String),
+}
+
 impl Composer {
+    /// Keeps a message until the access of its thread is changed. Gives it back when nothing is changing.
+    pub fn hold(&mut self, thread: &str, held: Held) -> Option<Held> {
+        match self.changing.get_mut(thread) {
+            Some((_, waiting)) => waiting.push(held),
+            None => return Some(held),
+        }
+        None
+    }
+
+    pub fn held(&self) -> impl Iterator<Item = (&String, &Unsent)> {
+        self.changing.iter().flat_map(|(thread, (_, held))| held.iter().map(move |held| (thread, &held.unsent)))
+    }
+
     /// The choices for a new thread that did not start.
     pub fn put_choices(
         &mut self,
@@ -347,7 +379,7 @@ impl App {
         let mut sends = None;
         if ui.memory(|memory| memory.has_focus(id)) {
             // Enter sends, with Shift it starts a new line. An input method takes its own Enter first.
-            sends = ui.input_mut(take_enter);
+            sends = ui.input_mut(take_enter).filter(|_| !self.holds_enter());
         }
         if ui.memory(|memory| memory.has_focus(id)) {
             crate::chips::delete_key(ui, id, text);
@@ -380,6 +412,7 @@ impl App {
             ui.painter().galley(area.min - vec2(0.0, 0.4), words, MUTED);
         }
         if std::mem::take(&mut self.composer.focus) {
+            self.box_takes_keyboard();
             output.inner.response.response.request_focus();
         }
         if output.inner.response.response.changed() || !text.is_empty() {
@@ -579,11 +612,6 @@ impl App {
             self.start_command(command.trim());
             return;
         }
-        // The message must not run with the access that is being taken away.
-        if let Some((_, waits)) = self.composer.changing.get_mut(&key) {
-            *waits = Some(other);
-            return;
-        }
         if self.run_own_command(&text) {
             return;
         }
@@ -621,6 +649,9 @@ impl App {
         model: &ModelSelection,
         queued: bool,
     ) {
+        // The message must not run with the access that is being taken away.
+        let held = Held { unsent, files, model: model.clone(), queued, kind: Kind::Message };
+        let Some(Held { unsent, files, .. }) = self.composer.hold(&thread, held) else { return };
         if !queued && self.open.as_deref() == Some(&*thread) {
             self.timeline.place = None;
         }
@@ -714,7 +745,9 @@ impl App {
                 // The person may be somewhere else by now, and stays there.
                 let waits = launch && !stays && self.draft_key() == draft;
                 if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
-                    self.show_thread(thread);
+                    // What was typed meanwhile is for the thread that comes to the screen now.
+                    self.move_draft(draft, thread);
+                    self.go_on_as(thread);
                 }
             }
             Err(problem) => {
@@ -1179,7 +1212,7 @@ impl App {
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
         let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
-        let edit = edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
+        let edit = edit.id(field_id(ui, "models")).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
         let edit = ui.put(field, edit);
         if self.composer.search.is_empty() {
             sm(MUTED).at(&painter, field.min, "Search models...");
@@ -1487,19 +1520,26 @@ impl App {
             *left -= 1;
             return;
         }
-        let waits = self.composer.changing.remove(thread).and_then(|(_, waits)| waits);
+        let waits = self.composer.changing.remove(thread).map(|(_, waits)| waits).unwrap_or_default();
         self.composer.modes.remove(thread);
         match outcome {
             Ok(_) => {
                 if let Some(known) = self.shell.threads.get_mut(thread) {
                     mode.clone_into(&mut known.runtime_mode);
                 }
-                if let Some(other) = waits.filter(|_| self.open.as_deref() == Some(thread)) {
-                    self.send(other);
+                for Held { unsent, files, model, queued, kind } in waits {
+                    match kind {
+                        Kind::Message => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
+                        Kind::Side => self.ask_for_side(thread, unsent, files, model),
+                        Kind::GoOn(run) => self.ask_to_go_on(thread, &run, &model),
+                    }
                 }
             }
             Err(problem) => {
-                let more = if waits.is_some() { " Your message was not sent and is still in the box." } else { "" };
+                let more = if waits.is_empty() { "" } else { " Your message was not sent and is in the box again." };
+                for held in waits {
+                    self.put_back(thread, held.unsent);
+                }
                 self.say(format!("The access was not changed. {problem}{more}"));
             }
         }

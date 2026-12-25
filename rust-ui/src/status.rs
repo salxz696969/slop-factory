@@ -6,6 +6,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,6 +44,7 @@ impl Status {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .map_err(|error| format!("The status port {port} cannot be used: {error}"))?;
         let port = listener.local_addr().map_err(|error| error.to_string())?.port();
+        PORT.store(port, Ordering::Relaxed);
         let seen = Arc::new(Mutex::new(Seen::default()));
         let (shared, ctx) = (seen.clone(), ctx.clone());
         let answer_all = move || {
@@ -81,6 +83,13 @@ impl Status {
         }
     }
 }
+
+/// The port of the status, which web pages must not reach.
+pub fn port() -> Option<u16> {
+    Some(PORT.load(Ordering::Relaxed)).filter(|port| *port != 0)
+}
+
+static PORT: AtomicU16 = AtomicU16::new(0);
 
 fn answer(
     stream: TcpStream,

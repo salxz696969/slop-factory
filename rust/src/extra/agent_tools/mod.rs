@@ -2,6 +2,7 @@
 //! is `apps/server/src/mcp`.
 
 mod access;
+mod browser;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the core gives a key to each agent it starts")

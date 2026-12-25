@@ -4,6 +4,7 @@
 use crate::actions::Question;
 use crate::app::{App, Page, Topic, new_id};
 use crate::bar::{icon_button, square};
+use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
@@ -67,16 +68,25 @@ impl App {
             Ok(files) => files,
             Err(why) => return self.say(why),
         };
-        let (id, parent, model) = (new_id(), self.draft_key(), self.chosen_model());
+        let (parent, model) = (self.draft_key(), self.chosen_model());
         let whole = self.stored.draft(&parent).to_owned();
-        let unsent = Box::new(self.take_draft(&parent, &whole));
+        let unsent = self.take_draft(&parent, &whole);
+        // The copy has the access that its thread has then.
+        let held = Held { unsent, files, model, queued: false, kind: Kind::Side };
+        if let Some(Held { unsent, files, model, .. }) = self.composer.hold(&parent, held) {
+            self.ask_for_side(&parent, unsent, files, model);
+        }
+    }
+
+    pub fn ask_for_side(&mut self, parent: &str, unsent: Unsent, files: Vec<Value>, model: ModelSelection) {
+        let id = new_id();
         let command = json!({
             "type": "thread.fork", "commandId": new_id(), "createdBy": "user", "creationSource": "web",
-            "sourceThreadId": self.open, "targetThreadId": id, "sourcePoint": { "type": "latest_stable" },
+            "sourceThreadId": parent, "targetThreadId": id, "sourcePoint": { "type": "latest_stable" },
             "title": "Side chat", "sideChat": true,
         });
         self.log_command("side-chat", None);
-        let topic = Topic::Side { id, parent, unsent, files, model };
+        let topic = Topic::Side { id, parent: parent.to_owned(), unsent: Box::new(unsent), files, model };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 

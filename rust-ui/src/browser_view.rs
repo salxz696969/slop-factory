@@ -1,0 +1,652 @@
+//! What is around a web page: the address field with its buttons, the menu, the start page, what is said
+//! when a page cannot load, and the field for finding words in it.
+
+use crate::addresses;
+use crate::app::App;
+use crate::bar::{icon_button, square};
+use crate::browser::{DEFAULT, INCOGNITO, Tab};
+use crate::composer::{button, take_shortcut};
+use crate::covers;
+use crate::keyboard::{field_id, pressed_in};
+use crate::log::Area;
+use crate::theme::{
+    self, BORDER, CANVAS, CONTROL, ERROR_TEXT, INPUT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs,
+};
+use crate::title_menu;
+use crate::viewers::View;
+use crate::webview::Action;
+use eframe::egui::{
+    self, Color32, Key, Modifiers, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextureHandle, Ui, pos2,
+    vec2,
+};
+
+/// How long the zoom is shown after it changed.
+const ZOOM_SHOWN: f64 = 1.5;
+
+/// What a person reads for the names that Chromium has.
+fn said(reason: &str) -> &str {
+    match reason {
+        "ERR_NAME_NOT_RESOLVED" => "DNS address could not be found",
+        "ERR_CONNECTION_REFUSED" => "Connection refused",
+        "ERR_CONNECTION_RESET" => "Connection was reset",
+        "ERR_CONNECTION_TIMED_OUT" => "Connection timed out",
+        "ERR_INTERNET_DISCONNECTED" => "No internet connection",
+        "ERR_CERT_COMMON_NAME_INVALID" => "Certificate hostname mismatch",
+        "ERR_CERT_DATE_INVALID" => "Certificate is expired or not yet valid",
+        "ERR_TOO_MANY_REDIRECTS" => "Too many redirects",
+        reason => reason,
+    }
+}
+
+/// How much of the line is there after this time: fast at first, and never whole while the page loads.
+fn progress(seconds: f64) -> f32 {
+    (0.9 - 0.86 * (-seconds / 0.9).exp()) as f32
+}
+
+/// The icon of a page, or a globe.
+pub fn draw_icon(painter: &Painter, rect: Rect, icon: Option<&TextureHandle>, color: Color32) {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    match icon {
+        Some(icon) => drop(painter.image(icon.id(), rect, whole, Color32::WHITE)),
+        None => icons::GLOBE.draw(painter, rect.center(), rect.width(), color),
+    }
+}
+
+/// A button that does nothing and is dim while there is nothing to do.
+fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool) -> bool {
+    if !on {
+        icon.draw(ui.painter(), rect.center(), 14.0, tint(TEXT, 0.4));
+        return false;
+    }
+    icon_button(ui, rect, name, icon, 14.0, TEXT).on_hover_text(name).clicked()
+}
+
+fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if on && response.hovered() {
+        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
+    }
+    let color = if on { TEXT } else { tint(TEXT, 0.64) };
+    sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
+    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
+    let clicked = response.clicked();
+    if on {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    on && clicked
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    theme::rule(ui.painter(), rect.left() + 8.0, rect.right() - 8.0, rect.top() + 4.0, BORDER);
+}
+
+impl App {
+    pub fn page_name(&self, id: &str) -> String {
+        self.browser.tabs.get(id).map_or("Browser".into(), Tab::name)
+    }
+
+    /// The browser in `area`, below the tabs of the views.
+    pub fn page_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        let Some(tab) = self.browser.tabs.get(id) else { return };
+        let row = Rect::from_min_size(area.min + vec2(0.0, 3.5), vec2(area.width(), 28.0));
+        let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
+        let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
+        self.address_row(ui, row, id);
+        if loading {
+            let time = ui.input(|input| input.time) - since;
+            let bar =
+                Rect::from_min_size(pos2(area.left(), row.bottom() + 1.0), vec2(area.width() * progress(time), 2.0));
+            theme::fill(ui.painter(), bar, 1.0, PRIMARY);
+            // It stands still after some seconds, so that a slow page does not keep the window drawing.
+            if time < 5.3 {
+                ui.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+        let mut body = area.with_min_y(row.bottom() + 12.0);
+        if self.browser.tabs.get(id).is_some_and(|tab| !tab.wanted.is_empty()) {
+            let (question, rest) = body.split_top_bottom_at_y(body.top() + 44.0);
+            self.download_row(ui, question, id);
+            body = rest;
+        }
+        if is_empty {
+            self.start_page(ui, body, id);
+        } else if let Some(reason) = gone {
+            let words = format!("The page is not there. {reason}");
+            self.no_page(ui, body, id, "This page can\u{2019}t be shown", &words, None);
+        } else if let Some(reason) = failed {
+            let host = addresses::host(&url).unwrap_or(url);
+            let words = format!("{host}: {}.", said(&reason));
+            self.no_page(ui, body, id, "This site can\u{2019}t be reached", &words, Some(&reason));
+        } else {
+            self.page_place(ui, body, id);
+        }
+    }
+
+    fn page_place(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        self.browser.shown = Some((id.to_owned(), area));
+        let Some(tab) = self.browser.tabs.get(id) else { return };
+        if let Some(picture) = &tab.picture {
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(picture.id(), area, whole, Color32::WHITE);
+        }
+        #[cfg(not(windows))]
+        if let Some(page) = tab.page {
+            stand_in(ui, area, page, &tab.name());
+        }
+        let left = tab.zoomed + ZOOM_SHOWN - ui.input(|input| input.time);
+        if left > 0.0 {
+            let painter = ui.ctx().layer_painter(covers::layer()).with_clip_rect(area);
+            let words = xs(TEXT).weight(500.0).lay(&painter, &format!("{:.0}%", tab.zoom * 100.0), 80.0);
+            let size = words.size() + vec2(20.0, 8.0);
+            let place = Rect::from_min_size(area.right_top() + vec2(-12.0 - size.x, 12.0), size);
+            theme::fill(&painter, place, 12.0, rgb(0x0b0809));
+            theme::outline(&painter, place, 12.0, BORDER);
+            painter.galley(place.min + vec2(10.0, 4.0), words, TEXT);
+            ui.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        self.page_find_bar(ui, area, id);
+    }
+
+    fn address_row(&mut self, ui: &mut Ui, row: Rect, id: &str) {
+        let Some(tab) = self.browser.tabs.get(id) else { return };
+        let (back, forward, loading, live) = (tab.can_go_back, tab.can_go_forward, tab.loading, !tab.url.is_empty());
+        let (url, profile) = (tab.url.clone(), tab.profile.clone());
+        let top = row.top() + 2.0;
+        let at = |place: f32| square(row.left() + 8.0 + place * 26.0, top, 24.0);
+        if small_button(ui, at(0.0), "Back", icons::ARROW_LEFT, back) {
+            self.act_on_page(id, Action::Back);
+        }
+        if small_button(ui, at(1.0), "Forward", icons::ARROW_RIGHT, forward) {
+            self.act_on_page(id, Action::Forward);
+        }
+        let (name, icon) = if loading { ("Stop", icons::X) } else { ("Refresh", icons::REFRESH_CW) };
+        if small_button(ui, at(2.0), name, icon, live) {
+            self.act_on_page(id, if loading { Action::Stop } else { Action::Reload });
+        }
+        let mut left = at(2.0).right() + 4.0;
+        if profile != DEFAULT {
+            let names = self.browser_profiles();
+            let name = names.iter().find(|(id, _)| *id == profile).map_or("Removed profile", |(_, name)| name);
+            let words = xs(TEXT).weight(500.0).lay(ui.painter(), name, 96.0);
+            let badge = Rect::from_min_size(pos2(left, row.top() + 4.0), vec2(words.size().x + 12.0, 20.0));
+            theme::outline(ui.painter(), badge, 6.0, INPUT);
+            ui.painter().galley(badge.min + vec2(6.0, 2.0), words, TEXT);
+            left = badge.right() + 4.0;
+        }
+        let menu = square(row.right() - 32.0, top, 24.0);
+        self.address_field(
+            ui,
+            Rect::from_min_max(pos2(left, row.top()), pos2(menu.left() - 4.0, row.bottom())),
+            id,
+            &url,
+        );
+        let more = icon_button(ui, menu, "Preview menu", icons::ELLIPSIS_VERTICAL, 14.0, TEXT);
+        egui::Popup::menu(&more)
+            .align(egui::RectAlign::BOTTOM_END)
+            .gap(6.0)
+            .frame(title_menu::frame())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.page_menu(ui, id));
+    }
+
+    fn address_field(&mut self, ui: &mut Ui, field: Rect, id: &str, url: &str) {
+        let name = ui.scope_id().with(("address", id));
+        let had_focus = ui.memory(|memory| memory.has_focus(name));
+        let over = ui.rect_contains_pointer(field);
+        if had_focus {
+            theme::fill(ui.painter(), field, 8.0, CANVAS);
+            theme::outline(ui.painter(), field, 8.0, theme::FOCUS);
+        } else if over {
+            theme::fill(ui.painter(), field, 8.0, tint(theme::HOVER, 0.6));
+        }
+        let mut text = self.browser.typed.clone().filter(|_| had_focus).unwrap_or_else(|| url.to_owned());
+        let shows_link = over && !had_focus && !url.is_empty();
+        let end = if shows_link { 34.0 } else { 10.0 };
+        let inside = Rect::from_min_max(field.min + vec2(10.0, 4.0), field.max - vec2(end, 4.0));
+        let edit = egui::TextEdit::singleline(&mut text)
+            .id(name)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(sm(TEXT).format().font_id);
+        let edit = ui.put(inside, edit);
+        if text.is_empty() {
+            sm(MUTED).within(ui.painter(), inside.min, "Search or enter URL", inside.width());
+        }
+        if std::mem::take(&mut self.browser.to_address) {
+            edit.request_focus();
+            self.area = Area::View;
+        }
+        let (enter, escape) = ui.input(|input| (input.key_pressed(Key::Enter), input.key_pressed(Key::Escape)));
+        if edit.gained_focus() {
+            // The whole address is chosen, so that typing takes its place.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), name).unwrap_or_default();
+            let all = egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(text.chars().count()),
+            );
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), name);
+        }
+        if edit.has_focus() {
+            self.browser.typed = Some(text);
+        } else if edit.lost_focus() {
+            self.browser.typed = None;
+            if enter && !escape && !text.trim().is_empty() {
+                self.open_typed(id, &text);
+            }
+        }
+        if shows_link {
+            let place = square(field.right() - 28.0, field.top() + 2.0, 24.0);
+            if small_button(ui, place, "Open in system browser", icons::EXTERNAL_LINK, true) {
+                ui.open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    }
+
+    pub fn open_typed(&mut self, id: &str, text: &str) {
+        match addresses::typed(text) {
+            Some(url) if self.is_own_server(&url) => {
+                self.say("This is the address of Slop Factory itself, which the browser does not open.");
+            }
+            Some(url) => self.go_to_page(id, url),
+            None => self.say(format!("Could not open this address. {}", addresses::ONLY_WEB)),
+        }
+    }
+
+    fn page_menu(&mut self, ui: &mut Ui, id: &str) {
+        ui.set_width(232.0);
+        let Some(tab) = self.browser.tabs.get(id) else { return };
+        let (live, zoom, profile) = (tab.is_live(), tab.zoom, tab.profile.clone());
+        let mut done = false;
+        if line(ui, "Find on page", &self.shortcuts.label("preview.find"), live) {
+            done = self.page_command("preview.find");
+        }
+        if line(ui, "Hard reload", "", live) {
+            done = self.page_command("preview.hardReload");
+        }
+        divider(ui);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+        let on = if live { TEXT } else { tint(TEXT, 0.64) };
+        sm(on).at(ui.painter(), rect.min + vec2(8.0, 6.0), "Zoom");
+        let top = rect.top() + 4.0;
+        for (from_right, name, icon, command) in [
+            (132.0, "Zoom out", icons::MINUS, "preview.zoomOut"),
+            (56.0, "Zoom in", icons::PLUS, "preview.zoomIn"),
+            (28.0, "Reset zoom", icons::ROTATE_CCW, "preview.resetZoom"),
+        ] {
+            let place = square(rect.right() - from_right, top, 24.0);
+            if name != "Reset zoom" {
+                theme::outline(ui.painter(), place, 8.0, INPUT);
+            }
+            if small_button(ui, place, name, icon, live) {
+                self.page_command(command);
+            }
+        }
+        let words = xs(MUTED).lay(ui.painter(), &format!("{:.0}%", zoom * 100.0), 48.0);
+        let middle = pos2(rect.right() - 82.0, rect.center().y);
+        ui.painter().galley(middle - words.size() / 2.0, words, MUTED);
+        divider(ui);
+        let names = self.browser_profiles();
+        let own = !matches!(&*profile, DEFAULT | INCOGNITO);
+        let name = names.into_iter().find(|(id, _)| *id == profile).map_or("Removed profile".into(), |(_, name)| name);
+        crate::bar::menu_label(ui, &format!("Profile: {name}"));
+        for (text, action) in [("Clear cookies", Action::ClearCookies), ("Clear cache", Action::ClearCache)] {
+            if line(ui, text, "", live) {
+                self.act_on_page(id, action);
+                done = true;
+            }
+        }
+        if own && line(ui, "Remove profile", "", live) {
+            self.remove_profile(id, &profile);
+            done = true;
+        }
+        if done {
+            ui.close();
+        }
+    }
+
+    /// The words of a page that is not there, with buttons below them.
+    fn no_page(&mut self, ui: &mut Ui, area: Rect, id: &str, title: &str, words: &str, reason: Option<&str>) {
+        let width = (area.width() - 64.0).clamp(120.0, 512.0);
+        let left = area.center().x - width / 2.0;
+        let painter = ui.painter().with_clip_rect(area);
+        let mut top = area.top() + if area.height() > 420.0 { 64.0 } else { 24.0 };
+        broken_page(&painter, pos2(left, top), 48.0, tint(MUTED, 0.7));
+        top += 72.0;
+        let title = sm(TEXT).size(24.0, 30.0).weight(600.0).wrap(&painter, title, width);
+        painter.galley(pos2(left, top), title.clone(), TEXT);
+        top += title.size().y + 12.0;
+        let words = sm(MUTED).size(14.0, 22.75).wrap(&painter, words, width);
+        painter.galley(pos2(left, top), words.clone(), MUTED);
+        top += words.size().y;
+        let details = self.browser.tabs.get(id).is_some_and(|tab| tab.details);
+        if let Some(reason) = reason {
+            if details {
+                let frame = Rect::from_min_size(pos2(left, top + 24.0), vec2(width, 120.0));
+                theme::fill(&painter, frame, 8.0, tint(theme::HOVER, 0.4));
+                theme::outline(&painter, frame, 8.0, BORDER);
+                sm(TEXT).weight(500.0).at(&painter, frame.min + vec2(16.0, 16.0), "Try:");
+                for (place, text) in [
+                    "Checking your connection",
+                    "Confirming the dev server is running",
+                    "Checking the proxy and the firewall",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let at = frame.min + vec2(16.0, 40.0 + place as f32 * 22.0);
+                    sm(MUTED).at(&painter, at, &format!("•  {text}"));
+                }
+                top = frame.bottom();
+            }
+            xs(tint(MUTED, 0.7)).at(&painter, pos2(left, top + 32.0), reason);
+            top += 48.0;
+        }
+        let buttons = (area.bottom() - 60.0).max(top + 24.0);
+        if reason.is_some() {
+            let name = if details { "Hide details" } else { "Details" };
+            let wide = if details { 104.0 } else { 72.0 };
+            let place = Rect::from_min_size(pos2(left, buttons), vec2(wide, 28.0));
+            if button(ui, place, name, "details", false).clicked()
+                && let Some(tab) = self.browser.tabs.get_mut(id)
+            {
+                tab.details = !details;
+            }
+        }
+        let place = Rect::from_min_size(pos2(left + width - 72.0, buttons), vec2(72.0, 28.0));
+        if button(ui, place, "Reload", "reload", true).clicked() {
+            self.act_on_page(id, Action::Reload);
+        }
+    }
+
+    /// What was visited in this project, or a few words when that is nothing.
+    fn start_page(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        let visits = self.visits();
+        if visits.is_empty() {
+            let painter = ui.painter().with_clip_rect(area);
+            let middle = area.center();
+            let tile = Rect::from_center_size(middle - vec2(0.0, 58.0), vec2(36.0, 36.0));
+            theme::fill(&painter, tile, 8.0, CONTROL);
+            theme::outline(&painter, tile, 8.0, BORDER);
+            icons::GLOBE.draw(&painter, tile.center(), 18.0, MUTED);
+            let title = sm(TEXT).size(20.0, 28.0).weight(600.0).lay(&painter, "No preview yet", area.width());
+            painter.galley(pos2(middle.x - title.size().x / 2.0, middle.y - 16.0), title, TEXT);
+            let words = "Type a URL above, or search for words. Pages that you open show up here.";
+            let words = sm(MUTED).wrap(&painter, words, (area.width() - 48.0).clamp(120.0, 384.0));
+            painter.galley(pos2(middle.x - words.size().x / 2.0, middle.y + 18.0), words, MUTED);
+            return;
+        }
+        let width = (area.width() - 40.0).clamp(120.0, 576.0);
+        let left = area.center().x - width / 2.0;
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let (mut opens, mut forgets) = (None, None);
+        egui::ScrollArea::vertical().id_salt("start page").auto_shrink(false).show(&mut inside, |ui| {
+            let high = 32.0 + 32.0 + visits.len() as f32 * 61.0 + 32.0;
+            let (space, _) = ui.allocate_exact_size(vec2(area.width(), high), Sense::hover());
+            let painter = ui.painter().clone();
+            let top = space.top() + 32.0;
+            icons::HISTORY.at(&painter, pos2(left, top + 2.0), 16.0, MUTED);
+            sm(MUTED).weight(500.0).at(&painter, pos2(left + 24.0, top), "Recently used");
+            let list = Rect::from_min_size(pos2(left, top + 32.0), vec2(width, visits.len() as f32 * 61.0));
+            for (place, visit) in visits.iter().enumerate() {
+                let row = Rect::from_min_size(list.min + vec2(0.0, place as f32 * 61.0), vec2(width, 60.0));
+                let response = ui.interact(row, ui.scope_id().with(("visit", place)), Sense::click());
+                if response.hovered() || ui.rect_contains_pointer(row) {
+                    theme::fill(
+                        &painter,
+                        row.shrink(1.0),
+                        if place == 0 { 11.0 } else { 0.0 },
+                        tint(theme::HOVER, 0.6),
+                    );
+                    let cross = square(row.right() - 34.0, row.center().y - 11.0, 22.0);
+                    if icon_button(ui, cross, &format!("Remove {} from history", visit.url), icons::X, 14.0, MUTED)
+                        .clicked()
+                    {
+                        forgets = Some(visit.url.clone());
+                    }
+                }
+                if place > 0 {
+                    theme::rule(&painter, row.left(), row.right(), row.top() - 1.0, tint(BORDER, 0.8));
+                }
+                let known = self.browser.tabs.values().find(|tab| same_site(&tab.url, &visit.url));
+                let icon = known.and_then(|tab| tab.icon.as_ref());
+                draw_icon(&painter, square(row.left() + 12.0, row.center().y - 8.0, 16.0), icon, MUTED);
+                let short = addresses::short(&visit.url);
+                let title = if visit.title.is_empty() { &short } else { &visit.title };
+                let text = pos2(row.left() + 40.0, row.top() + 12.0);
+                let room = width - 80.0;
+                sm(TEXT).weight(500.0).within(&painter, text, title, room);
+                let ago = crate::clock::ago(self.now, visit.at);
+                let below = if visit.title.is_empty() { ago } else { format!("{short} · {ago}") };
+                xs(MUTED).within(&painter, text + vec2(0.0, 20.0), &below, room);
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    opens = Some(visit.url.clone());
+                }
+            }
+            theme::outline(&painter, list, 12.0, BORDER);
+        });
+        if let Some(url) = forgets {
+            self.forget_visit(&url);
+        } else if let Some(url) = opens {
+            self.go_to_page(id, url);
+        }
+    }
+
+    /// Asks before a page may save a file. Until then it has written nothing.
+    fn download_row(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        let Some(wanted) = self.browser.tabs.get(id).and_then(|tab| tab.wanted.front().cloned()) else { return };
+        let painter = ui.painter().clone();
+        let bar = Rect::from_min_max(area.min + vec2(8.0, 0.0), area.max - vec2(8.0, 8.0));
+        theme::fill(&painter, bar, 8.0, CONTROL);
+        theme::outline(&painter, bar, 8.0, BORDER);
+        icons::DOWNLOAD.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, MUTED);
+        let host = addresses::host(&wanted.from).filter(|host| !host.is_empty()).unwrap_or_else(|| "This page".into());
+        let words = format!("{host} wants to save \u{201c}{}\u{201d}", wanted.name);
+        sm(TEXT).within(&painter, bar.min + vec2(34.0, 8.0), &words, bar.width() - 210.0);
+        let at = |from_right: f32, wide: f32| {
+            Rect::from_min_size(pos2(bar.right() - from_right, bar.top() + 4.0), vec2(wide, 28.0))
+        };
+        if button(ui, at(170.0, 70.0), "Not now", "refuse", false).clicked() {
+            self.answer_download(id, false);
+        } else if button(ui, at(94.0, 90.0), "Download", "download", true).clicked() {
+            self.answer_download(id, true);
+        }
+    }
+
+    fn page_find_bar(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+        if self.browser.find.as_ref().is_none_or(|find| find.tab != id) {
+            return;
+        }
+        let close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
+        let width = (area.width() - 24.0).min(352.0);
+        let bar = Rect::from_min_size(pos2(area.right() - 12.0 - width, area.top() + 12.0), vec2(width, 36.0));
+        let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(covers::layer()).max_rect(bar));
+        let painter = ui.painter().clone();
+        theme::fill(&painter, bar, 16.0, rgb(0x0b0809));
+        theme::outline(&painter, bar, 16.0, tint(TEXT, 0.1));
+        let Some(find) = &mut self.browser.find else { return };
+        let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
+        let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
+        let edit =
+            ui.put(field, edit.id(field_id(&ui, "find in page")).char_limit(200).font(sm(TEXT).format().font_id));
+        if find.text.is_empty() {
+            sm(MUTED).within(&painter, field.min, "Find in page", field.width());
+        }
+        let (words, found) = (find.text.clone(), find.found.filter(|_| !find.text.is_empty()));
+        let mut action = edit.changed().then(|| Action::Find(words.clone()));
+        if edit.changed() && words.is_empty() {
+            find.found = None;
+        }
+        // A click beside the field, but still in the bar, does not end the writing.
+        find.fresh |= pressed_in(&ui, bar);
+        if edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+            action = Some(Action::FindNext { back: ui.input(|input| input.modifiers.shift) });
+            edit.request_focus();
+        }
+        if std::mem::take(&mut find.fresh) {
+            edit.request_focus();
+        }
+        if let Some((place, count)) = found {
+            let color = if count == 0 { ERROR_TEXT } else { MUTED };
+            let text = xs(color).lay(&painter, &format!("{}/{count}", if count == 0 { 0 } else { place }), 60.0);
+            painter.galley(pos2(bar.right() - 106.0 - text.size().x / 2.0, bar.top() + 10.0), text, color);
+        }
+        let steps = found.is_some_and(|(_, count)| count > 0);
+        let mut shut = close;
+        for (from_right, name, icon, does) in [
+            (84.0, "Previous match", icons::CHEVRON_UP, Some(true)),
+            (57.0, "Next match", icons::CHEVRON_DOWN, Some(false)),
+            (30.0, "Close find", icons::X, None),
+        ] {
+            if small_button(
+                &ui,
+                square(bar.right() - from_right, bar.top() + 6.0, 24.0),
+                name,
+                icon,
+                steps || does.is_none(),
+            ) {
+                match does {
+                    Some(back) => {
+                        action = Some(Action::FindNext { back });
+                        find.fresh = true;
+                    }
+                    None => shut = true,
+                }
+            }
+        }
+        if let Some(action) = action {
+            self.act_on_page(id, action);
+        }
+        if shut {
+            self.close_page_find();
+        }
+    }
+
+    /// The lines of a menu that begin with the browser: one for each profile.
+    pub fn profile_lines(&mut self, ui: &mut Ui) {
+        for (id, name) in self.browser_profiles() {
+            if line(ui, &name, "", true) {
+                self.open_page_tab("", &id);
+            }
+        }
+        divider(ui);
+        if line(ui, "New profile", "", true) {
+            self.open_in_new_profile();
+        }
+    }
+
+    /// The menu of a tab of the browser, with the right mouse button.
+    pub fn page_tab_menu(&mut self, ui: &mut Ui, place: usize, id: &str) {
+        ui.set_width(180.0);
+        let Some(tab) = self.browser.tabs.get(id) else { return };
+        let (url, profile, muted, live) = (tab.url.clone(), tab.profile.clone(), tab.muted, tab.page.is_some());
+        let count = self.viewers.tabs.len();
+        if line(ui, "Duplicate", "", true) {
+            self.open_page_tab(&url, &profile);
+        }
+        if line(ui, if muted { "Unmute tab" } else { "Mute tab" }, "", live) {
+            self.act_on_page(id, Action::Mute(!muted));
+        }
+        let mut closes = None;
+        if line(ui, "Close", "", true) {
+            closes = Some(place..place + 1);
+        }
+        if line(ui, "Close others", "", count > 1) {
+            self.close_view_range(place + 1..count);
+            closes = Some(0..place);
+        }
+        if line(ui, "Close to the right", "", place + 1 < count) {
+            closes = Some(place + 1..count);
+        }
+        if line(ui, "Close all", "", true) {
+            closes = Some(0..count);
+        }
+        if let Some(range) = closes {
+            self.close_view_range(range);
+        }
+    }
+
+    fn close_view_range(&mut self, range: std::ops::Range<usize>) {
+        range.rev().for_each(|place| self.close_view(place));
+    }
+
+    /// The icon and perhaps the loudspeaker of a tab. Gives how much room the loudspeaker takes.
+    pub fn page_tab_icon(&self, painter: &Painter, rect: Rect, id: &str, color: Color32) {
+        let icon = self.browser.tabs.get(id).and_then(|tab| tab.icon.as_ref());
+        draw_icon(painter, rect, icon, color);
+    }
+
+    /// A tab that makes a sound has a button that stops it.
+    pub fn sound_button(&mut self, ui: &Ui, rect: Rect, id: &str) -> Option<Response> {
+        let tab = self.browser.tabs.get(id).filter(|tab| tab.audible)?;
+        let (icon, name) = match tab.muted {
+            true => (icons::VOLUME_X, "Unmute tab"),
+            false => (icons::VOLUME_2, "Mute tab"),
+        };
+        let muted = tab.muted;
+        let response = icon_button(ui, rect, &format!("{name} {id}"), icon, 12.0, TEXT);
+        if response.clicked() {
+            self.act_on_page(id, Action::Mute(!muted));
+        }
+        Some(response)
+    }
+
+    pub fn view_name(&self, view: &View) -> Option<String> {
+        match view {
+            View::Page(id) => Some(self.page_name(id)),
+            _ => None,
+        }
+    }
+}
+
+fn same_site(one: &str, other: &str) -> bool {
+    !one.is_empty() && addresses::host(one) == addresses::host(other)
+}
+
+/// A sheet of paper that is crossed out.
+fn broken_page(painter: &Painter, at: egui::Pos2, size: f32, color: Color32) {
+    let point = |x: f32, y: f32| at + vec2(x, y) * size / 64.0;
+    let stroke = Stroke::new(2.5 * size / 64.0, color);
+    let paper = Rect::from_min_max(point(16.0, 12.0), point(48.0, 52.0));
+    painter.rect_stroke(paper, 0.0, stroke, StrokeKind::Middle);
+    for (from, to) in [
+        ((22.0, 22.0), (42.0, 22.0)),
+        ((22.0, 30.0), (36.0, 30.0)),
+        ((22.0, 38.0), (40.0, 38.0)),
+        ((52.0, 8.0), (12.0, 56.0)),
+    ] {
+        painter.add(Shape::line_segment([point(from.0, from.1), point(to.0, to.1)], stroke));
+    }
+}
+
+/// Where there is no WebView2, a gray sheet shows where the page would be, and lines show its holes.
+#[cfg(not(windows))]
+fn stand_in(ui: &Ui, area: Rect, page: crate::webview::PageId, name: &str) {
+    let Some(page) = crate::webview::page(page) else { return };
+    let scale = ui.ctx().pixels_per_point();
+    if !page.place.covered {
+        theme::fill(ui.painter(), area, 0.0, rgb(0xe8e8ee));
+        sm(rgb(0x333344)).at(ui.painter(), area.min + vec2(16.0, 16.0), &format!("{name} — {}", page.state.url));
+    }
+    let painter = ui.ctx().debug_painter();
+    for hole in &page.place.holes {
+        let corner = pos2(hole.area.x as f32, hole.area.y as f32) / scale;
+        let size = vec2(hole.area.width as f32, hole.area.height as f32) / scale;
+        let place = Rect::from_min_size(corner, size);
+        let radius = hole.radius as f32 / scale;
+        painter.rect_stroke(place, radius, Stroke::new(1.0, Color32::RED), StrokeKind::Outside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_grows_and_never_ends_by_itself() {
+        assert!((progress(0.0) - 0.04).abs() < 0.001);
+        assert!(progress(1.0) > 0.5 && progress(100.0) <= 0.9);
+    }
+}

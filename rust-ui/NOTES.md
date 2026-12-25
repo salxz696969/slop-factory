@@ -73,6 +73,13 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                               |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                              |
+| `keyboard.rs`      | Which text field has the keyboard, and what happens when it loses it          |
+| `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong   |
+| `browser_view.rs`  | What is around a page: address field, menu, start page, finding words         |
+| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages        |
+| `covers.rs`        | Finds what is drawn over a page, for the holes in it                          |
+| `addresses.rs`     | What is typed in the address field: an address or words to search for         |
+| `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`  |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -93,6 +100,11 @@ These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had
   closes (`adopt`).
 - **The box holds `box_key`, not always the draft:** the words for an open question are kept under `answer_key`. Fields that
   show different texts need different ids or `clear_undoer`, because egui keeps what can be undone by the id.
+- **What is sent goes as it was when Enter was pressed.** If it has to wait, as for a change of the access, it waits whole
+  (`Composer::hold`), and never as "send again later". An answer empties only the field it came from, and only when that
+  still holds the same words (`save_idea`).
+- **What is on its way is written down too** (`UnderWay`), so a crash loses nothing. A new topic with text in it belongs there.
+- A file is named by its folder and path with a NUL in between (`place_of`), because both can hold any other letter.
 - When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
   it can be there twice, but never not at all.
 - Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.
@@ -156,7 +168,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
   shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
-- No in-app browser: its tab says so.
+- The browser: see "The browser" below for what it lacks.
 
 ## Speed and memory
 
@@ -247,9 +259,11 @@ Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` 
 
 The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
 gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on
-without its own connection to the server. **To give it one, change two lines of `rust-only` in
-`trial/measure-versions.json` on `cloud/rust-compare`:** add `"--status-key", "measure"` to `args`, and let `session` be
-`http://127.0.0.1:{debug}/session?key=measure`. Programs before `cb959637` do not know `--status-key` and show their usage
+without its own connection to the server. **To give it one, every run needs a new key,** because each
+program on the computer could ask with a known one; the program refuses keys of less than 16 letters. So in `measure.mjs`
+on `cloud/rust-compare` add `key: NodeCrypto.randomUUID()` to the variables of a run, and in `trial/measure-versions.json`
+add `"--status-key", "{key}"` to `args` of `rust-only` and let `session` be
+`http://127.0.0.1:{debug}/session?key={key}`. Programs before `cb959637` do not know `--status-key` and show their usage
 instead of a window, so change it together with the program.
 
 "On the screen" is said when the picture after the one with the rows begins, so it is never too early.
@@ -286,6 +300,84 @@ the program from `99ea09cb`:
 
 Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
 (next area), Ctrl+Shift+L (last worktree), Ctrl+O (open the editor).
+
+## The browser
+
+Each tab is a real page of WebView2 in a child window above the picture that egui draws, as in `tauri/` on
+`cloud/tauri-app`, but without Tauri. **It is part of the program** on `cloud/rust-full` since 25 December. The cloud has no
+WebView2, so real pages are only seen on the laptop.
+
+Seen on the laptop with the program from `b1b26084`, at 120 percent, with real keys and clicks: a page opens after Alt+2 and
+an address, sharp, with 60 pictures a second, and a click shows after 7 ms; the menu and the idea box lie over the page;
+typing in the message box after a click there; Ctrl+Alt+B hides the panel and brings the same page back; the port of the
+app is refused; after the last tab closes no process of WebView2 is left; the app closes in 0.2 s. Wrong was only the
+field for finding words, see below.
+
+- `webview/src/webview2.rs` is the only part that talks to WebView2. It follows `tauri/src/pages.rs`, which works on
+  the laptop. New in it, and so the first places to look when something is wrong: the loader inside the program
+  (`loader.rs`), the window found through OpenGL (`window_being_drawn`), the keyboard going back to the app after a
+  click beside the page (`window_procedure`), pages that keep their opener, finding words, icons, the question before
+  a download, and requests to the servers of the app being refused.
+- `webview/src/stand_in.rs` takes its place on other systems and in all tests. With `SLOP_FACTORY_STAND_IN_PAGES=1`
+  the window on Linux shows a gray sheet where the page would be, and red lines around its holes.
+- Nothing of WebView2 is loaded before the first page. The last page that closes ends its processes; its library
+  stays in the program until that ends.
+- Every picture ends with `place_pages`: it looks at what egui painted above the page and gives the page a hole for
+  each part. **A new `layer_painter` over the views must be named in `covers.rs`.** Behind a dialog, a picture of the
+  page takes its place, so that it is dimmed like the rest.
+- **A page can take the keyboard by itself.** On the laptop the field for finding words kept two letters, and the rest went to
+  the message box, where Enter sent it. A stand-in page that reports the keyboard (`GotFocus`) when the second search takes
+  the place of the first does exactly that: the app took every such report for a click into the page and dropped the focus of
+  its field. (The id of the field was not the cause; it stayed the same.) Now a report without a click is
+  `Event::FocusAlone`, and while somebody writes or searches the app takes the keyboard back. That WebView2 really reports
+  it then is concluded and not seen, so the app also gives the keyboard back to a field that lost it in any other way.
+- Text fields: give each an id with `field_id` (`keyboard.rs`), and a line in the test
+  `every_field_keeps_what_is_written_in_it`. A field that loses the keyboard without a click or key gets it back. When it is
+  gone, its letters stay in the message box, but Enter sends them only after a pause of 1.5 seconds, and a notice says so.
+- Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
+  http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
+  only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
+- Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
+
+- **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
+  `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
+  the window that has the page (`page_host.rs`), which passes each step to WebView2 as a command of the protocol for
+  developers. No port is open for it. An agent waits while the person has the keyboard in that page. It is offered these
+  tools when a window is open as it starts and "Agent browser access" is on, which is the usual setting.
+- With `--server` and the TypeScript server, agents have the browser of that server, and its pages do not show here.
+
+Tried: tests with stand-in pages; the window on Linux with them, at 100 and 120 percent; an agent's key through a real
+server and window to such a page; `page.js` in Chromium (`rust/bench/check-page-script.mjs`); and in Wine the program
+finds its window, starts Microsoft's loader and says that WebView2 is missing. Not tried with a real WebView2 yet: agents,
+and what "The browser on the laptop" names beyond the list above.
+
+Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
+elements. Agents cannot upload files, answer dialogs of a page, resize or record. While the window is minimized, pictures
+of a page can fail. The tabs of a new thread that was never sent are gone when another thread is opened.
+
+Memory on the laptop: 61 MB before the first page, about 242 MB with one page together with the processes
+`msedgewebview2.exe`, which are the large part, as in the Tauri version.
+
+### The browser on the laptop
+
+1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
+   in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
+2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
+   Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
+3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
+   goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
+   arrows of the field, and with a new word after them. This is what went wrong before.
+4. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
+5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
+   place. Then Alt+Tab away and back.
+6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+7. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
+   with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
+8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
+9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
+10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
+   what you see" (with any dev server). The page moves in the panel, and your keyboard stays where it is.
+11. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
 
 ## The review, 25 December
 

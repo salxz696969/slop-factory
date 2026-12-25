@@ -3,12 +3,14 @@
 use crate::actions::{Question, Renaming, Undo};
 use crate::attach::Attachments;
 use crate::branches::Branches;
+use crate::browser::Browser;
 use crate::client::{self, Client, Event};
 use crate::composer::Composer;
 use crate::dialogs::{Find, NewProject};
 use crate::drafts::Unsent;
 use crate::edit::Edit;
 use crate::inside::Inside;
+use crate::keyboard::{Keyboard, field_id};
 use crate::log::{Area, Log};
 use crate::menu::{Menu, Runs};
 use crate::model::{Conversation, ModelSelection, Shell, Thread};
@@ -81,7 +83,11 @@ pub enum Topic {
     SwitchedBranch(String),
     /// The folders inside a path, for a new project.
     Folders(String),
-    NewProject(String),
+    /// A project that is being added, and the page the person was on.
+    NewProject {
+        id: String,
+        page: String,
+    },
     /// Costs and tokens: the number of the question, its days and their names, and whether to ask again.
     Spend {
         asked: u64,
@@ -89,6 +95,14 @@ pub enum Topic {
         periods: Vec<String>,
         again: bool,
     },
+    /// A tab of the browser that the server takes on.
+    PageOffered(String),
+    /// What a tab of the browser shows now.
+    PageReported(String),
+    /// What happens to the tabs of the browser elsewhere.
+    PageEvents,
+    /// What agents want from the pages of this window.
+    PageQuestions,
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -168,12 +182,23 @@ impl Topic {
                 | Topic::Answered { .. }
                 | Topic::Rewound { .. }
                 | Topic::Saved(_)
+                // Messages can wait for it.
+                | Topic::Access { .. }
         )
     }
 
     /// Streams start again with each connection.
     fn is_stream(&self) -> bool {
-        matches!(self, Topic::Shell | Topic::Config | Topic::TerminalList | Topic::Thread(_) | Topic::Terminal(..))
+        matches!(
+            self,
+            Topic::Shell
+                | Topic::Config
+                | Topic::TerminalList
+                | Topic::Thread(_)
+                | Topic::Terminal(..)
+                | Topic::PageEvents
+                | Topic::PageQuestions
+        )
     }
 
     /// Whether the answer still belongs on the screen. What names its owner itself always does.
@@ -311,6 +336,7 @@ pub struct App {
     pub conversation: Conversation,
     pub timeline: Timeline,
     pub composer: Composer,
+    pub keyboard: Keyboard,
     pub all_done: bool,
     /// What the message box took of the height in the last picture.
     pub room: f32,
@@ -322,6 +348,7 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
+    pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
     other_viewers: HashMap<String, Viewers>,
     /// Where the person left threads that they had scrolled.
@@ -443,6 +470,7 @@ impl App {
             conversation: Conversation::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
+            keyboard: Keyboard::default(),
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
@@ -450,6 +478,7 @@ impl App {
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
+            browser: Browser::default(),
             other_viewers: HashMap::new(),
             places: HashMap::new(),
             edits: HashMap::new(),
@@ -679,6 +708,8 @@ impl App {
             self.terminals.forget();
         }
         self.bring_unsent();
+        self.attachments.lost.clear();
+        self.follow_page_questions();
         self.fetch_restoring();
     }
 
@@ -737,6 +768,8 @@ impl App {
                 self.hear_terminal(&owner, &terminal, &values);
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
+            Some(Topic::PageEvents) => values.iter().for_each(|value| self.hear_page_event(value)),
+            Some(Topic::PageQuestions) => values.iter().for_each(|value| self.hear_page_question(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
                 let worked = self.conversation.live_run().is_some();
                 let fits = values.into_iter().all(|value| self.conversation.apply(value).is_ok());
@@ -816,7 +849,13 @@ impl App {
             (Some(Topic::Branches(folder)), outcome) => self.hear_branches(&folder, outcome),
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
-            (Some(Topic::NewProject(id)), outcome) => match outcome {
+            (Some(Topic::NewProject { id, page }), outcome) => match outcome {
+                // The person went on somewhere else, so it only gets its tab.
+                Ok(_) if self.draft_key() != page => {
+                    if !self.stored.tabs.contains(&id) {
+                        self.stored.tabs.push(id);
+                    }
+                }
                 Ok(_) => self.show_project(Some(id)),
                 Err(problem) => self.say(format!("The project was not added. {problem}")),
             },
@@ -849,6 +888,8 @@ impl App {
                     self.say(format!("The side chat did not start. {problem}"));
                 }
             },
+            (Some(Topic::PageOffered(tab)), outcome) => self.tab_taken_on(&tab, outcome),
+            (Some(Topic::PageReported(tab)), Err(_)) => self.tab_forgotten(&tab),
             (Some(Topic::Restore(draft, file)), outcome) => self.hear_restore(&draft, file, outcome),
             (Some(Topic::Mention(query)), outcome) => self.hear_mention(&query, outcome),
             (Some(Topic::Forked(id)), outcome) => match outcome {
@@ -972,6 +1013,54 @@ impl App {
             self.other_viewers.insert(open, old);
         }
         self.pictures.clear();
+        self.bring_page_tabs();
+        self.settle_page_tabs();
+    }
+
+    /// The views of a thread that is not on the screen, by a page that they hold.
+    pub fn other_viewers_with(&mut self, page: &str) -> Option<&mut Viewers> {
+        let page = View::Page(page.to_owned());
+        self.other_viewers.values_mut().find(|views| views.tabs.contains(&page))
+    }
+
+    /// The thread that has a tab of the browser: the open one or another. None on the page of a new thread.
+    pub fn thread_of_page(&self, page: &str) -> Option<String> {
+        let page = View::Page(page.to_owned());
+        if self.viewers.tabs.contains(&page) {
+            return self.open.clone();
+        }
+        self.other_viewers.iter().find(|(_, views)| views.tabs.contains(&page)).map(|(thread, _)| thread.clone())
+    }
+
+    /// The views of a thread, on the screen or not.
+    pub fn viewers_of(&mut self, thread: &str) -> &mut Viewers {
+        if self.open.as_deref() == Some(thread) {
+            return &mut self.viewers;
+        }
+        let stored = &self.stored.views;
+        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| {
+            let (tabs, active) = stored.get(thread).cloned().unwrap_or_default();
+            Viewers::with(tabs, active)
+        })
+    }
+
+    pub fn has_viewers_of(&self, thread: &str) -> bool {
+        self.open.as_deref() == Some(thread) || self.other_viewers.contains_key(thread)
+    }
+
+    /// Opens the thread that this page of a new thread became. Its views stay.
+    pub fn go_on_as(&mut self, thread: &str) {
+        if self.open.is_none() && self.viewers.is_worth_keeping() {
+            let views = std::mem::take(&mut self.viewers);
+            self.other_viewers.insert(thread.to_owned(), views);
+        }
+        self.show_thread(thread);
+    }
+
+    fn settle_page_tabs(&mut self) {
+        let others = std::mem::take(&mut self.other_viewers);
+        self.keep_page_tabs(&others);
+        self.other_viewers = others;
     }
 
     /// Writes down what the next start brings back, at most once a second.
@@ -994,6 +1083,7 @@ impl App {
             safe::note_opening(&self.stored.folder, open, true);
         }
         self.drop_old_edits();
+        self.settle_page_tabs();
         let (size, full) = ui.input(|input| {
             let window = input.viewport();
             (window.inner_rect.map(|rect| rect.size()), window.maximized.unwrap_or(false))
@@ -1010,6 +1100,7 @@ impl App {
             return;
         }
         self.checked = self.now;
+        self.write_aside();
         self.note_unsent();
         match self.stored.save() {
             Ok(_) => self.told_unwritten = false,
@@ -1028,12 +1119,13 @@ impl App {
         self.put_views_away(None);
         let model = self.open.is_some().then(|| self.chosen_model());
         self.open = None;
+        // A question that is open there says nothing about what was typed here.
+        self.conversation = Conversation::default();
         // What was typed there keeps what was chosen for it.
         if let Some(model) = model.filter(|_| !self.has_text() && !self.has_files()) {
             let model = self.set_model().is_none().then_some(model);
             self.composer.start_over(&self.draft_key(), model);
         }
-        self.conversation = Conversation::default();
         self.timeline = Timeline::default();
         self.find = None;
         self.composer.focus = true;
@@ -1106,7 +1198,7 @@ impl App {
         let counts = self.shell.threads.values().any(Thread::is_running);
         let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
         self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
-        let focused = self.ctx.input(|input| input.focused);
+        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
         }
@@ -1165,6 +1257,7 @@ impl App {
             theme::fill(&painter, field, 8.0, theme::CONTROL);
             theme::outline(&painter, field, 8.0, theme::INPUT);
             let edit = egui::TextEdit::singleline(link)
+                .id(field_id(ui, "link"))
                 .frame(egui::Frame::NONE)
                 .hint_text("http://127.0.0.1:13773/pair#token=…");
             let typed = ui.put(field.shrink2(egui::vec2(10.0, 8.0)), edit);
@@ -1194,11 +1287,17 @@ impl App {
         std::mem::swap(&mut self.status, &mut other.status);
         std::mem::swap(&mut self.is_guest, &mut other.is_guest);
         std::mem::swap(&mut self.text_scale, &mut other.text_scale);
+        // The windows of the system stay where they are, and the pages come along.
+        std::mem::swap(&mut self.browser.window, &mut other.browser.window);
         self.stored.take_place_of(&mut other.stored);
     }
 
     /// The window closes, or the whole program ends.
     pub fn leave(&mut self) {
+        for tab in self.browser.tabs.keys().cloned().collect::<Vec<_>>() {
+            self.withdraw_tab(&tab);
+        }
+        self.browser.close_all();
         // Another program can have this folder open, and then its state counts and not the one read here.
         if !self.brought {
             (self.client, self.inside) = (None, None);
@@ -1260,12 +1359,14 @@ impl App {
         self.tell_status();
         self.hear_inside();
         self.listen();
+        self.hear_pages(ui.ctx());
+        self.offer_tabs();
         self.keep_time();
         self.keep_text_size();
         self.hear_activity();
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
-        let active = ui.input(|input| input.focused && input.events.iter().any(did));
+        let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
         self.keep_log(active);
         if active {
             self.used = self.now;
@@ -1281,13 +1382,16 @@ impl App {
             };
             let text = theme::sm(color).wrap(ui.painter(), &words, 520.0);
             ui.painter().galley(area.center() - text.size() / 2.0, text, color);
+            self.hide_pages();
             return;
         }
         if matches!(self.page, Page::SignIn { .. }) {
             self.sign_in_page(ui);
+            self.hide_pages();
             self.remember(ui);
             return;
         }
+        self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
         let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
@@ -1315,6 +1419,7 @@ impl App {
         if side > 0.0 {
             self.sidebar(ui, left);
         }
+        self.end_lost_rename();
         if self.viewers.shown() {
             self.view_panel(ui, views);
         }
@@ -1363,6 +1468,7 @@ impl App {
         self.follow_thread_links(ui.ctx());
         let front = self.viewers.tabs.get(self.viewers.active).cloned();
         self.put_sides_away(|id| matches!(&front, Some(View::Side(shown)) if shown == id));
+        self.place_pages(ui);
         self.remember(ui);
         self.status.end(&self.ctx);
     }
@@ -1405,6 +1511,18 @@ pub mod fake {
             let place = self.open.iter().position(|(_, known, _)| *known == tag);
             let (id, _, payload) = self.open.remove(place.unwrap_or_else(|| panic!("{tag} was not asked for")));
             (id, payload)
+        }
+
+        /// Whether a command of this type was asked for since the last question.
+        pub fn has_asked(&mut self, tag: &str, kind: &str) -> bool {
+            while let Ok(order) = self.orders.try_recv() {
+                if let Order::Request { id, tag, payload } = order {
+                    self.open.push((id, tag, payload));
+                }
+            }
+            let before = self.open.len();
+            self.open.retain(|(_, known, payload)| *known != tag || payload["type"] != kind);
+            self.open.len() < before
         }
 
         /// The next command, without those that only say what the person has seen.
@@ -1559,7 +1677,7 @@ pub mod tests {
         app.fetch_restoring();
         let (id, _) = wire.asked("assets.createUrl");
         app.finish(id, failed());
-        assert!(app.stored.restoring.is_empty());
+        assert!(app.files_to_send().is_err());
     }
 
     #[test]
@@ -1595,6 +1713,33 @@ pub mod tests {
     }
 
     #[test]
+    fn a_new_project_does_not_take_the_person_away() {
+        let (mut app, _wire) = window();
+        let topic = || Topic::NewProject { id: "q".into(), page: "a".into() };
+        app.show_thread("b");
+        app.conclude(topic(), Ok(Value::Null));
+        assert_eq!(app.open.as_deref(), Some("b"));
+        app.show_thread("a");
+        app.conclude(topic(), Ok(Value::Null));
+        assert_eq!(app.stored.active.as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn words_typed_while_a_thread_starts_go_along_with_it() {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        app.stored.set_draft("new:p", "start".into());
+        app.send(false);
+        app.stored.set_draft("new:p", "and then".into());
+        let (id, _) = wire.asked("orchestration.launchThread");
+        app.finish(id, Ok(json!({ "threadId": "a" })));
+        assert_eq!(
+            (app.open.as_deref(), app.stored.draft("a"), app.stored.draft("new:p")),
+            (Some("a"), "and then", "")
+        );
+    }
+
+    #[test]
     fn a_new_thread_starts_with_the_model_of_the_open_one_and_the_usual_access() {
         let (mut app, mut wire) = window();
         app.show_draft();
@@ -1616,6 +1761,32 @@ pub mod tests {
         app.show_thread("b");
         app.show_draft();
         assert_eq!(app.chosen_mode(), "full-access");
+    }
+
+    #[test]
+    fn an_open_question_does_not_reset_a_draft_that_waits() {
+        let (mut app, _wire) = window();
+        app.show_draft();
+        app.change_mode("approval-required");
+        app.stored.set_draft("new:p", "careful".into());
+        app.show_thread("a");
+        asks(&mut app, "user_input");
+        app.show_draft();
+        assert_eq!((app.chosen_mode().as_str(), app.stored.draft("new:p")), ("approval-required", "careful"));
+    }
+
+    #[test]
+    fn a_closed_window_leaves_its_further_answers() {
+        let of = |picked: &[&str], question: usize| {
+            let picked: serde_json::Map<_, _> = picked.iter().map(|id| ((*id).to_owned(), json!([id]))).collect();
+            serde_json::from_value::<crate::drafts::Answers>(json!({ "picked": picked, "question": question })).unwrap()
+        };
+        let ((mut first, _one), (mut second, _two)) = (window(), window());
+        let key = crate::drafts::answer_key("a", "r1");
+        first.stored.answers.insert(key.clone(), of(&["q1"], 0));
+        second.stored.answers.insert(key.clone(), of(&["q1", "q2"], 2));
+        first.adopt(&mut second);
+        assert_eq!(first.stored.answers[&key], of(&["q1", "q2"], 2));
     }
 
     #[test]
@@ -1664,7 +1835,7 @@ pub mod tests {
         app.finish(first, Ok(json!({ "contents": "of p" })));
         assert!(app.edits.is_empty());
         app.finish(second, Ok(json!({ "contents": "of q" })));
-        assert_eq!(app.edits.keys().collect::<Vec<_>>(), ["/q\nREADME.md"]);
+        assert_eq!(app.edits.keys().collect::<Vec<_>>(), ["/q\0README.md"]);
     }
 
     #[test]
@@ -1674,10 +1845,32 @@ pub mod tests {
         let (id, _) = wire.command();
         app.stored.set_draft("a", "careful".into());
         app.send(false);
-        assert!(!app.waits());
+        assert_eq!(app.stored.draft("a"), "");
+        // What is typed after Enter is not sent, and the message goes also when another thread is open.
+        app.stored.set_draft("a", "never sent".into());
+        app.show_thread("b");
         app.finish(id, Ok(Value::Null));
-        assert_eq!(wire.command().1["text"], "careful");
+        let sent = wire.command().1;
+        assert_eq!((sent["threadId"].as_str(), sent["text"].as_str()), (Some("a"), Some("careful")));
+        app.show_thread("a");
+        assert_eq!(app.stored.draft("a"), "never sent");
+        app.stored.set_draft("a", String::new());
         assert_eq!(app.open_thread().unwrap().runtime_mode, "approval-required");
+        // The output of a command and a side chat wait for it as well.
+        app.change_mode("auto");
+        let (id, _) = wire.command();
+        app.send_text_to("a", "output".into());
+        app.stored.set_draft("a", "/side why".into());
+        app.send(false);
+        app.stored.set_draft("a", "more".into());
+        app.finish(id, Ok(Value::Null));
+        assert_eq!(wire.command().1["text"], "output");
+        let (fork, sent) = wire.command();
+        assert_eq!((sent["type"].as_str(), sent["sourceThreadId"].as_str()), (Some("thread.fork"), Some("a")));
+        app.finish(fork, Ok(Value::Null));
+        assert_eq!(wire.command().1["text"], "why");
+        assert_eq!(app.stored.draft("a"), "more");
+        app.stored.set_draft("a", String::new());
         // A refused change leaves the old access on the screen and the message in the box.
         app.change_mode("full-access");
         let (id, _) = wire.command();
@@ -1685,7 +1878,7 @@ pub mod tests {
         app.send(false);
         app.finish(id, failed());
         assert_eq!(app.stored.draft("a"), "again");
-        assert_eq!(app.chosen_mode(), "approval-required");
+        assert_eq!(app.chosen_mode(), "auto");
     }
 
     #[test]

@@ -90,8 +90,7 @@ impl Windows {
         }
         self.restored = true;
         let files = std::iter::once(&self.main.stored).chain(&self.main.stored.others);
-        let files = files.flat_map(|stored| stored.files.values().flatten());
-        let mut named: Vec<_> = files.map(|file| file.path.clone()).collect();
+        let mut named: Vec<_> = files.flat_map(Stored::named_files).collect();
         named.extend(self.main.attachments.kept().into_values().flatten().map(|file| file.path));
         crate::attach::delete_forgotten(&self.main.stored.folder, &named);
         let mut near = ctx.input(|input| input.viewport().outer_rect);
@@ -121,11 +120,18 @@ impl Windows {
 
 impl eframe::App for Windows {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let is_hidden = |id| ctx.input_for(id, |input| input.viewport().visible()) == Some(false);
         self.main.listen_hidden();
+        // Agents go on using their pages while a window is hidden and nothing is drawn.
+        if is_hidden(ViewportId::ROOT) {
+            self.main.serve_agents(ctx);
+        }
         for extra in &self.extras {
             // Those that can be seen are drawn when they have news, and listen then.
-            if ctx.input_for(extra.id, |input| input.viewport().visible()) == Some(false) {
-                extra.app.lock().unwrap_or_else(PoisonError::into_inner).listen_hidden();
+            if is_hidden(extra.id) {
+                let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+                app.listen_hidden();
+                app.serve_agents(ctx);
             }
         }
     }

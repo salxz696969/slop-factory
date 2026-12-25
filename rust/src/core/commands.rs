@@ -367,6 +367,7 @@ pub async fn carry_out(app: &App, thread: &str, then: Vec<Then>) {
             }
             Then::Rewind(request) => rewind::carry_out(app, thread, &request),
             Then::DeleteTerminals => {
+                app.shared::<crate::previews::Tabs>().close_thread(thread);
                 let terminals = app.shared::<crate::terminal::Terminals>();
                 let thread = thread.to_owned();
                 tokio::task::spawn_blocking(move || terminals.close_for_good(&thread));

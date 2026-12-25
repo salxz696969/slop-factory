@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::composer::{button, take_shortcut};
 use crate::drafts::Unsent;
+use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, sm, tint};
@@ -19,6 +20,8 @@ pub struct Renaming {
     pub text: String,
     /// The field has the focus since the last picture.
     pub started: bool,
+    /// In how many pictures the list had no row for it.
+    pub tries: u8,
 }
 
 /// Something that cannot be undone and waits for a yes.
@@ -116,7 +119,8 @@ impl App {
         }
         divider(ui);
         if choice(ui, "Rename…", TEXT).clicked() {
-            self.renaming = Some(Renaming { thread: id.to_owned(), text: thread.title.clone(), started: false });
+            self.renaming =
+                Some(Renaming { thread: id.to_owned(), text: thread.title.clone(), started: false, tries: 0 });
         }
         if choice(ui, "Regenerate title", TEXT).clicked() {
             let command = json!({ "type": "thread.metadata.update", "threadId": id, "regenerateTitle": true });
@@ -145,6 +149,7 @@ impl App {
         theme::fill(ui.painter(), rect, 4.0, theme::SURFACE);
         theme::outline(ui.painter(), rect, 4.0, TEXT);
         let edit = egui::TextEdit::singleline(&mut renaming.text)
+            .id(field_id(ui, "title"))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).format().font_id);
@@ -171,6 +176,19 @@ impl App {
             }
         }
         true
+    }
+
+    /// Without a row for the thread there is no field, and no key would do anything until it is there.
+    pub fn end_lost_rename(&mut self) {
+        let Some(renaming) = self.renaming.as_mut().filter(|renaming| !renaming.started) else { return };
+        renaming.tries += 1;
+        match renaming.tries {
+            1 => {}
+            // The list shows what was searched for and not all threads.
+            2 if self.search.open => self.search = Default::default(),
+            2 | 3 => {}
+            _ => self.renaming = None,
+        }
     }
 
     /// A question over the whole window. Nothing else can be used until it is answered.
@@ -366,6 +384,7 @@ impl App {
             input.events.iter().any(is_word)
         });
         if writes {
+            self.words_go_to_box();
             let id = self.message_box();
             ui.memory_mut(|memory| memory.request_focus(id));
         }
@@ -381,7 +400,7 @@ impl App {
         if let Some(thread) = self.open_thread() {
             let (thread, text) = (thread.id.clone(), thread.title.clone());
             self.stored.sidebar_hidden = false;
-            self.renaming = Some(Renaming { thread, text, started: false });
+            self.renaming = Some(Renaming { thread, text, started: false, tries: 0 });
         }
     }
 

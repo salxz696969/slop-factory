@@ -6,6 +6,7 @@ use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
+use crate::keyboard::field_id;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
@@ -25,7 +26,10 @@ pub enum View {
     Files,
     Changes,
     File(String),
+    /// Asks for the browser. What is open are its pages.
     Browser,
+    /// A tab of the browser, by its id.
+    Page(String),
     /// A side chat, by its thread.
     Side(String),
 }
@@ -35,7 +39,7 @@ impl View {
         match self {
             View::Files => (icons::FILES, "Files".into()),
             View::Changes => (icons::FILE_DIFF, "Diff".into()),
-            View::Browser => (icons::GLOBE, "Browser".into()),
+            View::Browser | View::Page(_) => (icons::GLOBE, "Browser".into()),
             View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),
             View::File(path) => (icons::FILE_TEXT, path.rsplit('/').next().unwrap_or(path).to_owned()),
         }
@@ -72,9 +76,11 @@ pub struct Viewers {
     pub goto: Option<(String, usize)>,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
+    /// The person closed the views as a whole. Their tabs are still there.
+    away: bool,
     folders: BTreeMap<String, Option<Vec<Entry>>>,
     open_folders: BTreeSet<String>,
-    search: String,
+    pub search: String,
     searched: String,
     found: Vec<Entry>,
     files: HashMap<String, Content>,
@@ -102,16 +108,23 @@ pub struct Viewers {
 impl Viewers {
     /// The views of an earlier start. What they show is read when their thread opens.
     pub fn with(tabs: Vec<View>, active: usize) -> Self {
+        // An earlier version kept a tab for a browser that was not there.
+        let tabs: Vec<View> = tabs.into_iter().filter(|view| *view != View::Browser).collect();
         Viewers { active: active.min(tabs.len().saturating_sub(1)), tabs, ..Viewers::default() }
     }
 
     pub fn shown(&self) -> bool {
-        !self.tabs.is_empty()
+        !self.tabs.is_empty() && !self.away
+    }
+
+    /// Brings the views back that were closed as a whole. Gives whether there were some.
+    pub fn show_again(&mut self) -> bool {
+        std::mem::take(&mut self.away) && !self.tabs.is_empty()
     }
 
     /// There are tabs, or a comment that is being written.
     pub fn is_worth_keeping(&self) -> bool {
-        self.shown() || self.comment.is_some()
+        !self.tabs.is_empty() || self.comment.is_some()
     }
 
     /// Keeps the tabs and what was chosen in them, and gives the memory of all that was read back.
@@ -121,6 +134,7 @@ impl Viewers {
             active: self.active,
             closed: std::mem::take(&mut self.closed),
             full: self.full,
+            away: self.away,
             open_folders: std::mem::take(&mut self.open_folders),
             as_source: std::mem::take(&mut self.as_source),
             open_changes: std::mem::take(&mut self.open_changes),
@@ -209,13 +223,17 @@ impl App {
             return;
         }
         self.viewers.forget_contents();
+        self.forget_file_pictures();
         self.viewers.folder = folder;
         self.refresh_views();
     }
 
     /// Opens a view, or closes it when it is the one on screen.
     pub fn toggle_view(&mut self, view: View) {
-        let place = self.viewers.tabs.iter().position(|tab| *tab == view);
+        if view == View::Browser {
+            return self.toggle_browser();
+        }
+        let place = self.viewers.tabs.iter().position(|tab| *tab == view).filter(|_| self.viewers.shown());
         match place {
             Some(place) if place == self.viewers.active => self.close_view(place),
             _ => self.open_view(view),
@@ -224,6 +242,11 @@ impl App {
 
     pub fn open_view(&mut self, view: View) {
         self.settle_folder();
+        self.viewers.show_again();
+        if view == View::Browser {
+            self.open_page_tab("", crate::browser::DEFAULT);
+            return;
+        }
         let place = self.viewers.tabs.iter().position(|tab| *tab == view);
         self.viewers.active = place.unwrap_or_else(|| {
             self.viewers.tabs.push(view.clone());
@@ -238,8 +261,9 @@ impl App {
                 }
                 self.load_file(&path);
             }
-            View::Browser | View::Side(_) => {}
+            View::Browser | View::Page(_) | View::Side(_) => {}
         }
+        self.bring_page_tabs();
     }
 
     pub fn close_view(&mut self, place: usize) {
@@ -267,12 +291,18 @@ impl App {
         }
     }
 
-    /// Closes all views at once. Their tabs do not come back, but a comment that is being written does.
+    /// Closes all views at once. They come back with the same key, or when one of them is opened.
     pub fn close_views(&mut self) {
         self.save_edits();
-        self.viewers.tabs.clear();
         self.viewers.full = false;
+        self.viewers.away = true;
         self.viewers.forget_contents();
+        self.forget_file_pictures();
+    }
+
+    /// Gives the memory of the pictures among the files back. Those of the conversation stay.
+    fn forget_file_pictures(&mut self) {
+        self.pictures.keep(|key| !crate::edit::is_place(key));
     }
 
     /// The name of a picture among the files, with its folder.
@@ -298,6 +328,7 @@ impl App {
             } else {
                 // The old one stays until the new one is there.
                 let key = self.picture_key(path);
+                self.stop_topics(|topic| matches!(topic, Topic::Picture(asked) if *asked == key));
                 if self.pictures.get(&key).is_none() {
                     self.pictures.expect(&key);
                 }
@@ -446,6 +477,7 @@ impl App {
         let (mut front, mut closes, mut opens) = (None, None, None);
         for (place, view) in self.viewers.tabs.clone().into_iter().enumerate() {
             let (icon, name) = view.look();
+            let name = self.view_name(&view).unwrap_or(name);
             let words = xs(TEXT).lay(&painter, &name, 160.0);
             let on = place == self.viewers.active;
             let tab = Rect::from_min_size(pos2(left, top), vec2(24.0 + words.size().x + 8.0, 24.0));
@@ -461,6 +493,8 @@ impl App {
                 icons::X.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, TEXT);
             } else if let View::File(path) = &view {
                 file_icons::draw(&painter, tab.min + vec2(8.0, 6.0), 12.0, path);
+            } else if let View::Page(id) = &view {
+                self.page_tab_icon(&painter, square(tab.left() + 8.0, tab.top() + 6.0, 12.0), id, color);
             } else {
                 icon.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, color);
             }
@@ -469,9 +503,16 @@ impl App {
             if response.middle_clicked() || (response.clicked() && on_cross) {
                 closes = Some(place);
             } else if response.clicked() {
-                opens = Some(view);
+                opens = Some(view.clone());
             }
             left = tab.right() + 4.0;
+            if let View::Page(id) = &view {
+                if self.sound_button(ui, square(left, top + 4.0, 16.0), id).is_some() {
+                    left += 20.0;
+                }
+                let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
+                menu.show(|ui| self.page_tab_menu(ui, place, id));
+            }
         }
         let left = strip.end(ui, left, front);
         let painter = ui.painter().clone();
@@ -482,9 +523,13 @@ impl App {
             self.close_view(place);
             return;
         }
+        if !self.viewers.shown() {
+            return;
+        }
         let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
+            ui.menu_button("Browser in a profile", |ui| self.profile_lines(ui));
             for (view, icon, name) in [
                 (View::Files, icons::FOLDER, "Files"),
                 (View::Changes, icons::FILE_DIFF, "Diff"),
@@ -520,12 +565,8 @@ impl App {
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::File(path)) => self.file_view(ui, body, &path),
             Some(View::Side(thread)) => self.side_view(ui, body, &thread),
-            Some(View::Browser) => middle_words(
-                ui,
-                body,
-                "The browser is not in this version, because it needs a web view. Open pages in your own browser.",
-            ),
-            None => {}
+            Some(View::Page(id)) => self.page_view(ui, body, &id),
+            Some(View::Browser) | None => {}
         }
     }
 
@@ -537,6 +578,7 @@ impl App {
         }
         let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(area.right() - 8.0, area.top() + 31.5));
         let edit = egui::TextEdit::singleline(&mut self.viewers.search)
+            .id(field_id(ui, "files"))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
             .font(sm(TEXT).size(13.0, 20.0).format().font_id);
@@ -1018,6 +1060,17 @@ pub fn border(ui: &Ui, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_all_views_gives_the_memory_of_their_pictures_back() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.open_view(View::File("a.png".into()));
+        app.pictures.expect("of the conversation");
+        let key = app.picture_key("a.png");
+        assert!(app.pictures.get(&key).is_some());
+        app.close_views();
+        assert!(app.pictures.get(&key).is_none() && app.pictures.get("of the conversation").is_some());
+    }
 
     #[test]
     fn lines_keep_their_colors_and_text() {

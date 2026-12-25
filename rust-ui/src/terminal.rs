@@ -171,8 +171,10 @@ impl Terminal {
 #[derive(Default)]
 pub struct Writes {
     waiting: VecDeque<(String, Option<&'static str>, &'static str)>,
-    /// The kind of the text whose first piece went and whose last one did not.
+    /// The kind of the text whose first piece went and whose last one did not arrive.
     open: Option<&'static str>,
+    /// That last one is on its way.
+    ends: bool,
 }
 
 /// Cuts a text where the server's limit is, never inside a letter.
@@ -207,12 +209,16 @@ impl Writes {
         }
     }
 
+    /// The piece after the one that arrived.
     fn next(&mut self) -> Option<Value> {
+        if std::mem::take(&mut self.ends) {
+            self.open = None;
+        }
         let (data, phase, kind) = self.waiting.pop_front()?;
         let mut write = json!({ "data": data });
         if let Some(phase) = phase {
             write[kind] = phase.into();
-            self.open = (phase != "end").then_some(kind);
+            (self.open, self.ends) = (Some(kind), phase == "end");
         }
         Some(write)
     }
@@ -220,7 +226,8 @@ impl Writes {
     /// Forgets what waits. Gives what tells the shell that a paste ends here.
     fn stop(&mut self) -> Option<Value> {
         self.waiting.clear();
-        let kind = self.open.take()?;
+        let ends = std::mem::take(&mut self.ends);
+        let kind = self.open.take().filter(|_| !ends)?;
         let data = if kind == "bracketedPaste" { PASTE[1] } else { "" };
         Some(json!({ "data": data, kind: "abort" }))
     }
@@ -462,7 +469,11 @@ impl App {
     pub fn hear_written(&mut self, owner: String, id: String, outcome: Result<Value, String>) {
         let key = (owner, id);
         if let Err(problem) = outcome {
-            if let Some(end) = self.writes.remove(&key).and_then(|mut writes| writes.stop()) {
+            let end = self.writes.remove(&key).and_then(|mut writes| {
+                writes.ends = false;
+                writes.stop()
+            });
+            if let Some(end) = end {
                 self.write_piece(&key, end, Topic::Quiet);
             }
             return self.say(format!("The terminal did not get all of what you pasted. {problem}"));
@@ -830,6 +841,26 @@ fn paint(ui: &Ui, area: Rect, cell: f32, terminal: &Terminal, focused: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paste_whose_last_piece_failed_is_ended() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let paste = format!("{}{}{}", PASTE[0], "x".repeat(MOST_AT_ONCE + 10), PASTE[1]);
+        app.write_terminal("a", "term-1", &paste);
+        let (id, _) = wire.asked("terminal.write");
+        app.finish(id, Ok(Value::Null));
+        let (id, sent) = wire.asked("terminal.write");
+        assert_eq!(sent["bracketedPaste"], "end");
+        app.finish(id, Err("Busy.".into()));
+        assert_eq!(wire.asked("terminal.write").1["bracketedPaste"], "abort");
+        // One that arrived whole needs no end.
+        app.write_terminal("a", "term-1", &paste);
+        for _ in 0..2 {
+            let (id, _) = wire.asked("terminal.write");
+            app.finish(id, Ok(Value::Null));
+        }
+        assert!(app.writes.is_empty());
+    }
 
     #[test]
     fn keys_send_what_xterm_sends() {

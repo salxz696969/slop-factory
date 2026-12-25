@@ -25,6 +25,7 @@
 | `reservations.rs`   | Who works in which folder, so that no agent starts while files go back                                          |
 | `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
+| `previews.rs`       | The tabs of the in-app browser, and what the window with their pages is asked for                              |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
 | `usage/`            | The page Usage: `read.rs` transcripts, `cache.rs` what is kept of them, `prices.rs`, `sum.rs`                   |
 | `time.rs`           | Times, random bytes and ids                                                                                     |

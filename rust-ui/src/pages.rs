@@ -202,9 +202,8 @@ impl App {
         idea_field(ui, field, &mut self.pages.new_idea, false);
         let hint = "Press Enter to add it. Alt+N opens a box for this from anywhere in the app.";
         xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), hint);
-        if enter && !self.pages.new_idea.trim().is_empty() && !self.idea.saving {
-            let text = self.pages.new_idea.trim().to_owned();
-            self.save_idea(&text, "activity");
+        if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
+            self.save_idea(true);
         }
         let mut change = None;
         let list = area.with_min_y(field.bottom() + 36.0);

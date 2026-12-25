@@ -15,12 +15,16 @@ pub enum Picture {
     Broken(String),
 }
 
-type Loaded = (String, Result<ColorImage, String>);
+/// The key, which load it was, and the picture.
+type Loaded = (String, u64, Result<ColorImage, String>);
 
 pub struct Pictures {
     all: HashMap<String, Picture>,
     /// How large those were that gave their memory back, so that they get the same space again.
     sizes: HashMap<String, Vec2>,
+    /// The last load of each. What an earlier one brings is old.
+    latest: HashMap<String, u64>,
+    loads: u64,
     /// Pictures that were to be drawn and are not here.
     pub missed: RefCell<BTreeSet<String>>,
     send: mpsc::Sender<Loaded>,
@@ -30,7 +34,8 @@ pub struct Pictures {
 impl Default for Pictures {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        Pictures { all: HashMap::new(), sizes: HashMap::new(), missed: RefCell::default(), send, receive }
+        let (all, sizes, latest) = (HashMap::new(), HashMap::new(), HashMap::new());
+        Pictures { all, sizes, latest, loads: 0, missed: RefCell::default(), send, receive }
     }
 }
 
@@ -74,6 +79,7 @@ impl Pictures {
 
     pub fn fail(&mut self, key: &str, why: String) {
         self.all.insert(key.to_owned(), Picture::Broken(why));
+        self.latest.remove(key);
     }
 
     pub fn load(&mut self, ctx: &egui::Context, key: String, address: String) {
@@ -88,9 +94,12 @@ impl Pictures {
         read: impl FnOnce() -> Result<ColorImage, String> + Send + 'static,
     ) {
         let (send, wake) = (self.send.clone(), crate::windows::waker(ctx));
+        self.loads += 1;
+        let load = self.loads;
+        self.latest.insert(key.clone(), load);
         std::thread::spawn(move || {
             let picture = crate::safe::tried(read).unwrap_or_else(|| Err("The picture is damaged.".into()));
-            let _ = send.send((key, picture));
+            let _ = send.send((key, load, picture));
             wake();
         });
     }
@@ -111,18 +120,21 @@ impl Pictures {
     /// Gives the memory of the others back.
     pub fn keep(&mut self, wanted: impl Fn(&str) -> bool) {
         self.all.retain(|key, _| wanted(key));
+        self.latest.retain(|key, _| wanted(key));
     }
 
     pub fn forget(&mut self, key: &str) {
         self.all.remove(key);
+        self.latest.remove(key);
     }
 
     pub fn take_loaded(&mut self, ctx: &egui::Context) {
-        for (key, outcome) in self.receive.try_iter() {
-            // Nobody waits for it any more.
-            if !self.all.contains_key(&key) {
+        for (key, load, outcome) in self.receive.try_iter() {
+            // Nobody waits for it any more, or a newer one is on its way.
+            if self.latest.get(&key) != Some(&load) {
                 continue;
             }
+            self.latest.remove(&key);
             let picture = match outcome {
                 Ok(image) => {
                     let texture = ctx.load_texture(&key, image, egui::TextureOptions::LINEAR);
@@ -139,12 +151,44 @@ impl Pictures {
     pub fn clear(&mut self) {
         self.all.clear();
         self.sizes.clear();
+        self.latest.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_load_does_not_replace_a_newer_one() {
+        let (ctx, mut pictures) = (egui::Context::default(), Pictures::default());
+        let (hold, held) = mpsc::channel::<()>();
+        let size = |side: usize| Ok(ColorImage::filled([side, side], egui::Color32::RED));
+        pictures.expect("a");
+        pictures.load_with(&ctx, "a".into(), move || {
+            let _ = held.recv();
+            size(1)
+        });
+        pictures.load_with(&ctx, "a".into(), move || size(2));
+        let side = |pictures: &Pictures| match pictures.get("a") {
+            Some(Picture::Ready(texture)) => texture.resolution()[0],
+            _ => 0,
+        };
+        let mut wait = |wanted: &dyn Fn(&Pictures) -> bool| {
+            for _ in 0..500 {
+                pictures.take_loaded(&ctx);
+                if wanted(&pictures) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            side(&pictures)
+        };
+        assert_eq!(wait(&|pictures| side(pictures) > 0), 2);
+        hold.send(()).unwrap();
+        // The first one is ready now, and is not taken.
+        assert_eq!(wait(&|pictures| side(pictures) == 1), 2);
+    }
 
     #[test]
     fn large_pictures_are_made_smaller_and_broken_ones_say_so() {
