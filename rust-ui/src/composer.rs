@@ -179,6 +179,12 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     }
 }
 
+/// The logo of a provider beside the name of a model, without the color of an account.
+fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
+    let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+    icon.brand_or_icon(painter, center, 16.0, if color == TEXT { ICON } else { color });
+}
+
 impl App {
     /// The key under which the text and choices of the open page are kept.
     pub fn draft_key(&self) -> String {
@@ -1407,9 +1413,7 @@ impl App {
             let known = models.iter().find(|one| is_chosen(one)).and_then(|(.., known)| known.as_ref());
             let name = known.and_then(|known| known["name"].as_str());
             let name = name.unwrap_or(if model.is_empty() { "No model found" } else { &model });
-            let (icon, color) = brand(&shown).unwrap_or((icons::BOT, MUTED));
-            let color = if color == TEXT { ICON } else { color };
-            icon.brand_or_icon(&painter, pos2(left - 16.0, middle), 16.0, color);
+            provider_logo(&painter, pos2(left - 16.0, middle), &shown);
             sm(TEXT).weight(500.0).within(&painter, pos2(left, middle - 10.0), name, field.width());
         }
         let count = models.len() + usize::from(has_old);
@@ -1651,11 +1655,13 @@ impl App {
                         star(ui.painter(), spot.center(), 6.5, theme::WARNING);
                     }
                 }
-                let mut left = row.left() + 8.0;
+                let logo = row.min + vec2(16.0, 16.0);
                 if favorites {
-                    self.quiet_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance);
-                    left += 24.0;
+                    self.quiet_mark(ui.painter(), logo, 16.0, &instance);
+                } else {
+                    provider_logo(ui.painter(), logo, &self.driver_of(&instance).unwrap_or_default());
                 }
+                let mut left = row.left() + 32.0;
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
                 left += sm(TEXT).within(ui.painter(), pos2(left, row.top() + 6.0), &name, 230.0) + 8.0;
                 if slug == chosen.model && (!favorites || instance == chosen.instance_id) {
