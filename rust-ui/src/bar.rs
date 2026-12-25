@@ -264,7 +264,10 @@ impl App {
         let source = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));
         let source = source.filter(|it| !it.lineage.side_chat).and_then(|it| it.lineage.parent_thread_id.as_ref());
         if let Some((id, title)) = source.and_then(|id| Some((id.clone(), self.shell.threads.get(id)?.title.clone()))) {
-            let words = sm(MUTED).weight(500.0).lay(ui.painter(), &title, ((area.right() - x) * 0.4).min(240.0));
+            let room = area.right() - x - 60.0;
+            // The own title is more important where there is little room.
+            let shown = if room < 340.0 { "..." } else { &title };
+            let words = sm(MUTED).weight(500.0).lay(ui.painter(), shown, (room * 0.4).min(240.0));
             let place = Rect::from_min_size(pos2(x, line), words.size());
             let response = ui.interact(place, ui.scope_id().with("source"), Sense::click());
             let color = if response.hovered() { TEXT } else { MUTED };
