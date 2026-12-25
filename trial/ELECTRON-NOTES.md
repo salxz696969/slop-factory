@@ -12,13 +12,14 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
   the server asks at each start, so it waited until its limit. The real Codex answers. That is fixed on
   `cloud/rust-compare`, so measure again.
 - The builds after that one start faster the first time, see "Start time". They were not tried on real Windows yet.
-- `trial/REVIEW.md` was worked through on 25 December. Ten findings are fixed, one was wrong. Each has its state there.
+- `trial/REVIEW.md` was worked through on 25 December, both rounds. What is fixed, wrong or left as it is stands under
+  each finding. The build of `1c986af3` has all of it.
 
 ## How it differs from the original desktop app
 
 - **Data and port.** `--data-dir=<folder>` and `--port=<number>`, or `T3CODE_HOME` and `T3CODE_PORT`. The
   command line wins. Defaults: `~/.slop-factory-electron` and 13973. `~/.t3` and everything in it is
-  refused, also through links on `userdata` or `window` (`apps/desktop/src/launchOptions.logic.ts`). The database and settings are in
+  refused, also through links inside the folder and hard links to the database (`apps/desktop/src/launchOptions.logic.ts`). The database and settings are in
   `<folder>/userdata`, the files of the window itself in `<folder>/window`.
 - **Updater and telemetry** are off, set in `launchOptions.ts`. Sign-in to T3 services is not built in. The
   `t3` command is no longer added to the PATH on the first start.
@@ -29,7 +30,8 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 - **Closing on Windows.** The app ends the pipe `desktopTelemetryFd`, and the server then stops by itself
   (`launcherWatch.ts`). Without that, Windows would only kill it.
 - **Permissions.** Pages in a frame, such as MCP apps, get no microphone, camera or location. Chrome asks instead.
-- **WSL**, if somebody turns it on, keeps its data in `~/.slop-factory-electron` of the Linux account.
+- **WSL**, if somebody turns it on, keeps its data in `~/.slop-factory-electron` of the Linux account. When that folder
+  cannot be used or leads to `~/.t3`, the server there does not start. Never tried in a real WSL.
 - **Browser panel.** A real web page inside the window, not a picture from a Chrome run by the server.
   One window at a time can draw a page; another window that shows the same tab offers "Show it here", and the
   page loads again there (`apps/web/src/browser/browserTabHost.ts`).
@@ -71,7 +73,8 @@ Server only, under Wine, from its start until it accepts work. These are for com
   version on the same server.
 - Two copies with their own data and ports run at the same time. A taken port gives a clear message.
 - 25 December, on Linux: three windows that come back in their places, frames that ask for a window or the
-  location, a taken port with network access on, and a linked `userdata`. Under Wine: the server of the packed
+  location, a taken port with network access on, a linked `userdata`, a hard link to a database, and a window that is
+  moved and closed at once (its place was kept 26 of 26 times). Under Wine: the server of the packed
   program stops by itself, which each build checks again.
 - The Windows build under Wine: the app starts its server and the server answers, `~/.t3` is refused, all 46
   native parts are Windows x64, and they load except the passkey part, which needs a Windows file that Wine
