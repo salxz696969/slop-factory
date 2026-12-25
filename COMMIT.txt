@@ -1,2 +1,2 @@
-Built from commit ba6aef413f1574437824b4f0fe4891d8a1f53f80 of cloud/rust-app with
+Built from commit 6dded68822decfe526beb24e1c1b1030094bc462 of cloud/rust-app with
 cargo build --release --target x86_64-pc-windows-gnu
