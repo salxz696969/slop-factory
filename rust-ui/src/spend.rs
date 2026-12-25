@@ -265,6 +265,13 @@ fn period_name(name: &str) -> String {
     hour.map(|at| at.format("%-I %p").to_string()).unwrap_or_default()
 }
 
+impl Spend {
+    /// What was read before may count another account now.
+    pub fn forget(&mut self) {
+        self.summary = None;
+    }
+}
+
 impl App {
     pub fn usage_days(&self) -> u16 {
         PERIODS.iter().map(|(days, _)| *days).find(|days| *days == self.stored.usage_days).unwrap_or(30)

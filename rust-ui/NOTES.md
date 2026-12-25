@@ -51,7 +51,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                           |
 | `dialogs.rs`       | Add a project                                                                 |
 | `pages.rs`         | The pages over the window; ideas                                              |
-| `accounts.rs`      | The settings                                                                  |
+| `accounts.rs`      | The settings: accounts                                                        |
+| `machine.rs`       | The settings: version, clients, pairing links; the choice of a color          |
 | `activity.rs`      | The activity page                                                             |
 | `light.rs`         | The light over the words of what runs now                                     |
 | `limits.rs`        | Rings and the usage page                                                      |

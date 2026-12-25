@@ -36,6 +36,7 @@ mod limited;
 mod limits;
 mod links;
 mod log;
+mod machine;
 mod markdown;
 mod menu;
 mod minimap;

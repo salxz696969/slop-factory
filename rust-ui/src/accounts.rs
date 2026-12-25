@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::composer::{brand, button};
+use crate::machine::{color_field, color_of, name_of};
 use crate::pages::switch;
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -29,6 +30,12 @@ const CLAUDE: &[Field] = &[
 const CODEX: &[Field] = &[
     field("binaryPath", "Binary path", "Path to the Codex binary used by this instance.", "codex"),
     field("homePath", "CODEX_HOME path", "Custom Codex home and config directory.", "~/.codex"),
+    field(
+        "shadowHomePath",
+        "Shadow home path",
+        "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
+        "~/.codex-t3/personal",
+    ),
     field(
         "launchArgs",
         "Launch arguments",
@@ -72,6 +79,8 @@ impl App {
             let corner = ui.max_rect().min;
             let area = Rect::from_min_size(corner, area.size());
             let bottom = self.accounts(ui, area);
+            let width = (area.width() - 40.0).min(848.0);
+            let bottom = self.machine_page(ui, area.center().x - width / 2.0, width, bottom + 32.0);
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
     }
@@ -107,6 +116,7 @@ impl App {
 
         let top = area.top() + 62.0;
         let card = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
+        let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 2.0).max(top + 240.0);
         // The frame lies below the rest, and its height is known at the end.
         let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
         let mut y = top + 1.0;
@@ -120,6 +130,9 @@ impl App {
             }
             let (icon, color) = brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, MUTED));
             icon.brand_or_icon(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
+            if let Some(color) = self.account_color(&id) {
+                account_dot(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
+            }
             let name = self.config.account_name(&id);
             let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, 110.0);
             xs(MUTED).mono().within(&painter, row.min + vec2(56.0 + end, 14.0), &version_of(provider), 80.0);
@@ -136,10 +149,17 @@ impl App {
             y += 83.0;
         }
         if let Some(provider) = providers.iter().find(|it| it["instanceId"].as_str() == chosen.as_deref()) {
-            let place = Rect::from_min_size(pos2(card.left() + 273.0, top), vec2(width - 273.0, 0.0));
-            y = y.max(self.account_page(ui, place, provider));
+            // The accounts stay beside it while the settings of one are scrolled.
+            let place = Rect::from_min_max(pos2(card.left() + 273.0, top + 1.0), pos2(card.right() - 1.0, end - 1.0));
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            let scroll = egui::ScrollArea::vertical().id_salt(("account", chosen.as_deref())).auto_shrink(false);
+            scroll.show(&mut inside, |ui| {
+                let place = Rect::from_min_size(ui.max_rect().min, vec2(place.width(), 0.0));
+                let bottom = self.account_page(ui, place, provider);
+                ui.allocate_rect(Rect::from_min_max(place.min, pos2(place.right() - 16.0, bottom)), Sense::hover());
+            });
         }
-        let card = card.with_max_y(y.max(area.bottom() - 6.0));
+        let card = card.with_max_y(end);
         let line = tint(rgb(0x1c1c2a), 0.6);
         painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, tint(theme::SURFACE, 0.4)));
         let stroke = egui::Stroke::new(1.0, line);
@@ -174,7 +194,28 @@ impl App {
         let instance = self.instance(&id, &driver);
         theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
         let display = Field { name: "displayName", title: "Display name", about: "", usual: "" };
+        self.color_choice(ui, pos2(area.right() - 276.0, y + 12.0), &id, &instance);
         y = self.setting(ui, area, y, &id, &instance, &display, &name);
+        if matches!(driver.as_str(), "claudeAgent" | "codex") {
+            theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
+            sm(TEXT).weight(500.0).at(&painter, pos2(left, y + 12.0), "Usage access");
+            let about = match driver.as_str() {
+                "claudeAgent" => {
+                    "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits."
+                }
+                _ => "Reads its session history.",
+            };
+            let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, about, area.width() - 110.0);
+            let height = 48.0 + about.size().y;
+            painter.galley(pos2(left, y + 36.0), about, MUTED);
+            let on = instance["usageAccess"] == "allowed";
+            if switch(ui, pos2(right - 30.0, y + height / 2.0 - 9.0), "usage access", on).clicked() {
+                let answer = if on { "denied" } else { "allowed" };
+                self.change_account(&id, |instance| instance["usageAccess"] = answer.into());
+                self.pages.spend.forget();
+            }
+            y += height;
+        }
         let fields = match driver.as_str() {
             "claudeAgent" => CLAUDE,
             "codex" => CODEX,
@@ -184,7 +225,10 @@ impl App {
             head("Runtime", pos2(left, y + 24.0));
             y += 58.0;
         }
-        for (place, field) in fields.iter().enumerate() {
+        // The Rust server has no shadow home, so with it the field would do nothing.
+        let known = |field: &&Field| field.name != "shadowHomePath" || self.inside.is_none();
+        let fields: Vec<&Field> = fields.iter().filter(known).collect();
+        for (place, field) in fields.into_iter().enumerate() {
             if place > 0 {
                 theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
             }
@@ -194,9 +238,65 @@ impl App {
         y = self.variables(ui, area, y + 58.0, &id, &instance);
         head("Models", pos2(left, y + 24.0));
         y = self.models(ui, area, y + 62.0, &id, provider);
-        let words = "Sign in and out in a terminal. More settings are in the web app.";
+        let words = "Sign in and out in a terminal.";
         xs(MUTED).at(&painter, pos2(left, y + 14.0), words);
         y + 48.0
+    }
+
+    /// The color the person gave an account, to tell several of one kind apart.
+    pub fn account_color(&self, id: &str) -> Option<Color32> {
+        color_of(self.config.settings["providerInstances"][id]["accentColor"].as_str()?)
+    }
+
+    /// The button for the color of an account, with what it opens.
+    fn color_choice(&mut self, ui: &mut Ui, at: egui::Pos2, id: &str, instance: &Value) {
+        let now = instance["accentColor"].as_str().and_then(color_of);
+        let place = square(at.x, at.y, 28.0);
+        let response = ui.interact(place, ui.scope_id().with("account color"), Sense::click());
+        if let Some(color) = now {
+            theme::fill(ui.painter(), place.shrink(2.0), 6.0, color);
+        } else {
+            if response.hovered() {
+                theme::fill(ui.painter(), place, 8.0, theme::HOVER);
+            }
+            icons::PLUS.draw(ui.painter(), place.center(), 16.0, MUTED);
+        }
+        let known = egui::Id::unique(("account color", id));
+        let words = if now.is_some() { "Change accent color" } else { "Add accent color" };
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words);
+        if response.clicked() {
+            // It begins with the color that is there, and not with one that was looked at before.
+            ui.data_mut(|data| data.remove::<egui::ecolor::HsvaGamma>(known));
+            ui.data_mut(|data| data.remove::<String>(known.with("typed")));
+        }
+        let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame().inner_margin(0));
+        let menu = menu.gap(6.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let mut chosen = None;
+        menu.show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(color) = color_field(ui, known, now.unwrap_or(rgb(0x2563eb))) {
+                chosen = Some(Some(name_of(color)));
+                ui.close();
+            }
+            if now.is_some() {
+                let (row, response) = ui.allocate_exact_size(vec2(224.0, 32.0), Sense::click());
+                if response.hovered() {
+                    theme::fill(ui.painter(), row.shrink(4.0), 4.0, theme::HOVER);
+                }
+                icons::X.at(ui.painter(), row.min + vec2(12.0, 9.0), 14.0, MUTED);
+                sm(MUTED).at(ui.painter(), row.min + vec2(34.0, 6.0), "Clear color");
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    chosen = Some(None);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(color) = chosen {
+            self.change_account(id, |instance| match color {
+                Some(color) => instance["accentColor"] = color.into(),
+                None => drop(instance.as_object_mut().map(|instance| instance.remove("accentColor"))),
+            });
+        }
     }
 
     /// One setting with its field. It is saved when the field is left. Gives where it ends.
@@ -415,6 +515,13 @@ impl App {
         let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
         self.ask("server.updateSettings", payload, Topic::Action("The setting was not saved"));
     }
+}
+
+/// The color of an account at the corner of its icon.
+pub fn account_dot(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Color32) {
+    let at = center + egui::Vec2::splat(size * 0.42);
+    painter.circle_filled(at, size * 0.28 + 1.0, theme::CANVAS);
+    painter.circle_filled(at, size * 0.28, color);
 }
 
 /// A name that a system takes for a variable.

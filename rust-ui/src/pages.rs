@@ -132,6 +132,12 @@ impl App {
                         self.pages.ideas = Some(list_of(outcome, "ideas"));
                     }
                 }
+                Answer::Link(outcome) => self.hear_link(outcome),
+                Answer::Revoked(outcome) => {
+                    if let Err(problem) = outcome {
+                        self.say(format!("The access was not taken back. {problem}"));
+                    }
+                }
                 Answer::Cleared(outcome) => match outcome {
                     Ok(_) => self.load_activity(),
                     Err(_) => self.say("The activity log could not be deleted"),
@@ -141,8 +147,17 @@ impl App {
     }
 
     pub fn sheet_window(&mut self, ui: &mut Ui) {
+        self.follow_access();
+        self.link_window(ui);
         let Some(sheet) = self.sheet else { return };
-        let busy = self.idea.open || self.palette.open || self.file_picker.open || self.question.is_some();
+        // Escape closes only the menu that is open over the page.
+        let menu = egui::Popup::is_any_open(ui.ctx());
+        let busy = menu
+            || self.machine.makes_link()
+            || self.idea.open
+            || self.palette.open
+            || self.file_picker.open
+            || self.question.is_some();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = (window.size() - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0)).max(vec2(420.0, 280.0));

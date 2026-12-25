@@ -102,6 +102,8 @@ pub enum Topic {
     PageOffered(String),
     /// What a tab of the browser shows now.
     PageReported(String),
+    /// Who is signed in, and the links that let others in.
+    Clients,
     /// The copies of repositories that are being made.
     Clones,
     /// What happens to the tabs of the browser elsewhere.
@@ -207,6 +209,7 @@ impl Topic {
                 | Topic::TerminalList
                 | Topic::Thread(_)
                 | Topic::Terminal(..)
+                | Topic::Clients
                 | Topic::Clones
                 | Topic::PageEvents
                 | Topic::PageQuestions
@@ -256,6 +259,8 @@ pub struct Config {
     pub home: String,
     /// Where new projects go that have only a name. Empty when the server makes none.
     pub new_projects: String,
+    /// The version of the server.
+    pub version: String,
     /// The name of the computer the server runs on.
     pub machine: String,
     /// The id of the server, which links to its threads carry.
@@ -334,7 +339,7 @@ pub struct App {
     pub page: Page,
     pub client: Option<Client>,
     /// The server inside this program. It ends when this is dropped.
-    inside: Option<Inside>,
+    pub inside: Option<Inside>,
     /// The link of the server inside, for when the window has no session with it.
     own_link: Option<String>,
     pub connected: bool,
@@ -414,6 +419,7 @@ pub struct App {
     pub idea: IdeaBox,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
+    pub machine: crate::machine::Machine,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
     /// The ones whose card the person closed: the project and when it began.
@@ -535,6 +541,7 @@ impl App {
             idea: IdeaBox::default(),
             find: None,
             new_project: None,
+            machine: Default::default(),
             clones: Vec::new(),
             clones_seen: HashSet::new(),
             log: Log::default(),
@@ -720,6 +727,7 @@ impl App {
         }
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
         self.stop_topics(Topic::is_stream);
+        self.machine.start_over();
         self.viewers.folder.clear();
         self.timeline.older_failed = None;
         self.favicons.clear();
@@ -800,6 +808,7 @@ impl App {
                 self.hear_terminal(&owner, &terminal, &values);
             }
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
+            Some(Topic::Clients) => values.iter().for_each(|value| self.machine.hear(value)),
             Some(Topic::Clones) => values.iter().for_each(|value| self.hear_clones(value)),
             Some(Topic::PageEvents) => values.iter().for_each(|value| self.hear_page_event(value)),
             Some(Topic::PageQuestions) => values.iter().for_each(|value| self.hear_page_question(value)),
@@ -826,6 +835,7 @@ impl App {
                 self.config.environment = environment.to_owned();
                 self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
                 self.config.home = config["homeDirectory"].as_str().unwrap_or_default().to_owned();
+                self.config.version = config["environment"]["serverVersion"].as_str().unwrap_or_default().to_owned();
                 self.config.new_projects = config["newProjectsRoot"].as_str().unwrap_or_default().to_owned();
                 if let Value::Array(providers) = config["providers"].take() {
                     self.config.providers = providers;
@@ -906,6 +916,7 @@ impl App {
                     self.say(format!("The thread did not go back. {problem}"));
                 }
             },
+            (Some(Topic::Clients), _) => self.access_ended(),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),

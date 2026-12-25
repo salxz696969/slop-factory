@@ -1143,6 +1143,9 @@ impl App {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
         icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
+        if let Some(color) = self.account_color(instance) {
+            crate::accounts::account_dot(painter, center, size, color);
+        }
     }
 
     fn choose_option(&mut self, choice: &ModelSelection, option: &Value, value: impl Into<Value>) {

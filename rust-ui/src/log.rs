@@ -19,6 +19,10 @@ pub enum Answer {
     Saved(Result<Value, String>),
     Events(Result<Value, String>),
     Cleared(Result<Value, String>),
+    /// A new pairing link.
+    Link(Result<Value, String>),
+    /// Rights that were taken back.
+    Revoked(Result<Value, String>),
 }
 
 pub struct Log {
@@ -188,10 +192,20 @@ impl App {
     }
 
     pub fn post_activity(&self, body: Value, answer: fn(Result<Value, String>) -> Option<Answer>) -> Option<()> {
+        self.post_to("/api/activity", body, answer)
+    }
+
+    /// Asks the server for something beside the connection of the window.
+    pub fn post_to(
+        &self,
+        path: &'static str,
+        body: Value,
+        answer: fn(Result<Value, String>) -> Option<Answer>,
+    ) -> Option<()> {
         let cookie = self.stored.sessions.get(&self.address)?.clone();
         let (address, send, wake) = (self.address.clone(), self.log.send.clone(), crate::windows::waker(&self.ctx));
         let work = move || {
-            if let Some(answer) = answer(client::post(&address, &cookie, "/api/activity", &body)) {
+            if let Some(answer) = answer(client::post(&address, &cookie, path, &body)) {
                 let _ = send.send(answer);
                 wake();
             }
