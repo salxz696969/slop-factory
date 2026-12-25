@@ -154,7 +154,25 @@ pub fn install(ctx: &egui::Context) {
             egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq;
         style.spacing.item_spacing = Vec2::ZERO;
         style.interaction.selectable_labels = true;
-        style.spacing.scroll = egui::style::ScrollStyle::thin();
+        // The scroll bars of the web app: 6 wide, always there, and brighter under the mouse.
+        style.spacing.scroll = egui::style::ScrollStyle {
+            bar_width: 6.0,
+            floating_width: 6.0,
+            bar_inner_margin: 0.0,
+            bar_outer_margin: 0.0,
+            foreground_color: false,
+            dormant_handle_opacity: 1.0,
+            active_handle_opacity: 1.0,
+            interact_handle_opacity: 1.0,
+            ..egui::style::ScrollStyle::floating()
+        };
+        let widgets = &mut style.visuals.widgets;
+        for (widget, light) in
+            [(&mut widgets.inactive, 0.36), (&mut widgets.hovered, 0.45), (&mut widgets.active, 0.45)]
+        {
+            widget.bg_fill = tint(Color32::WHITE, light);
+            widget.corner_radius = CornerRadius::same(3);
+        }
         // Lists end where they end. The bounce would also pull the text away when older messages are added.
         style.spacing.scroll.kinetic.rubber_band = false;
         // egui must not fade what `motion.rs` moves.

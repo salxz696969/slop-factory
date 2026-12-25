@@ -15,7 +15,7 @@ use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How high the list of entries can get.
-const LIST: f32 = 330.0;
+pub const LIST: f32 = 330.0;
 /// So many of the threads used last stand below the actions.
 const RECENT: usize = 12;
 

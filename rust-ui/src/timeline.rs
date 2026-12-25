@@ -661,7 +661,8 @@ impl App {
         false
     }
 
-    pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
+    /// `area` ends at the message box, and the conversation goes on `below` it, as in the web app.
+    pub fn timeline(&mut self, ui: &mut Ui, area: Rect, below: f32) {
         let up = ui.rect_contains_pointer(area) && ui.input(|input| input.smooth_scroll_delta().y > 0.0);
         let grew = self.load_older(up);
         // What is looked for can be in a part that is folded.
@@ -672,7 +673,10 @@ impl App {
         let rows = rows(&self.conversation, &self.timeline.opened);
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let whole = area.with_max_y(area.bottom() + below);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
+        // The wheel over the box moves the text in it.
+        let boxed = Rect::from_min_max(pos2(left, area.bottom()), pos2(left + width, whole.bottom()));
         let mut goto = self.timeline.goto.take();
         let target = self.target(&rows, &mut goto, area.height());
         if std::mem::take(&mut self.timeline.to_end) {
@@ -685,6 +689,10 @@ impl App {
             .auto_shrink(false)
             // A slow move would end in the wrong place when older messages arrive meanwhile.
             .animated(false);
+        let covered = ui.rect_contains_pointer(boxed);
+        if covered {
+            scroll = scroll.scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR);
+        }
         if !self.timeline.placed || (offset - self.timeline.offset).abs() > 0.01 {
             scroll = scroll.vertical_scroll_offset(offset);
         }
@@ -704,7 +712,7 @@ impl App {
                     Row::Text(item) => message = Some(*item),
                     _ => {}
                 }
-                if ui.rect_contains_pointer(rect.expand2(vec2(0.0, gap.max(0.0)))) {
+                if !covered && ui.rect_contains_pointer(rect.expand2(vec2(0.0, gap.max(0.0)))) {
                     near = match row {
                         Row::Foot { item, .. } | Row::Person(item) | Row::Text(item) => Some(*item),
                         _ => message,
@@ -730,7 +738,7 @@ impl App {
                 y += height;
             }
             self.timeline.near = near;
-            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + END)), Sense::hover());
+            ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + END + below)), Sense::hover());
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         if self.conversation.loaded {
@@ -1559,7 +1567,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 theme::install(ui.ctx());
                 let area = ui.max_rect();
-                app.timeline(ui, area);
+                app.timeline(ui, area, 0.0);
             });
             out.textures_delta.clear();
         }
@@ -1716,7 +1724,7 @@ mod tests {
                 input.events.push(egui::Event::MouseWheel { unit, delta, phase, modifiers, source });
             }
             let ctx = app.ctx.clone();
-            ctx.run_ui(input, |ui| app.timeline(ui, area)).textures_delta.clear();
+            ctx.run_ui(input, |ui| app.timeline(ui, area, 0.0)).textures_delta.clear();
         };
         (app, frame)
     }

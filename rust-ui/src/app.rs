@@ -1548,7 +1548,7 @@ impl App {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
             if self.open.is_some() {
-                self.timeline(ui, content.with_max_y(box_top));
+                self.timeline(ui, content.with_max_y(box_top), self.room);
                 self.run_clicked();
             }
             self.room = self.composer(ui, content);

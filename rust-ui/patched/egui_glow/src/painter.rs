@@ -124,6 +124,9 @@ pub struct Painter {
 
     /// ClearType: each color is blended for itself, see `epaint::lcd`.
     lcd: bool,
+
+    /// What is behind a dialog. Made with the first one; `None` inside when the driver cannot do it.
+    blur: Option<Option<crate::blur::Blur>>,
     vbo: glow::Buffer,
     element_array_buffer: glow::Buffer,
 
@@ -304,6 +307,7 @@ impl Painter {
                 srgb_textures,
                 supports_srgb_framebuffer,
                 lcd,
+                blur: None,
                 vbo,
                 element_array_buffer,
                 textures: Default::default(),
@@ -448,6 +452,9 @@ impl Painter {
         profiling::function_scope!();
         self.assert_not_destroyed();
 
+        if let Some(Some(blur)) = &mut self.blur {
+            blur.forget_old(&self.gl);
+        }
         unsafe { self.prepare_painting(screen_size_px, pixels_per_point) };
 
         for egui::ClippedPrimitive {
@@ -459,6 +466,13 @@ impl Painter {
 
             match primitive {
                 Primitive::Mesh(mesh) => {
+                    if crate::blur::is_behind(mesh.texture_id)
+                        && let Some(blur) = self.blur.get_or_insert_with(|| crate::blur::Blur::new(&self.gl))
+                        && blur.take(&self.gl, mesh.texture_id, screen_size_px, crate::blur::WIDTH * pixels_per_point)
+                    {
+                        unsafe { self.prepare_painting(screen_size_px, pixels_per_point) };
+                        set_clip_rect(&self.gl, screen_size_px, pixels_per_point, *clip_rect);
+                    }
                     self.paint_mesh(mesh);
                 }
                 Primitive::Clear(rect) => {
@@ -691,6 +705,9 @@ impl Painter {
 
     /// Get the [`glow::Texture`] bound to a [`egui::TextureId`].
     pub fn texture(&self, texture_id: egui::TextureId) -> Option<glow::Texture> {
+        if crate::blur::is_behind(texture_id) {
+            return self.blur.as_ref()?.as_ref()?.texture(texture_id);
+        }
         self.textures.get(&texture_id).copied()
     }
 
@@ -766,6 +783,9 @@ impl Painter {
     /// that should be deleted.
     pub fn destroy(&mut self) {
         if !self.destroyed {
+            if let Some(Some(blur)) = &mut self.blur {
+                blur.destroy(&self.gl);
+            }
             unsafe {
                 self.destroy_gl();
             }

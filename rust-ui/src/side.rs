@@ -226,7 +226,7 @@ impl App {
         if !matches!(self.page, Page::Main) {
             return;
         }
-        self.timeline(ui, area.with_max_y(area.bottom() - self.room));
+        self.timeline(ui, area.with_max_y(area.bottom() - self.room), self.room);
         self.room = self.composer(ui, area);
         self.turn_map(ui, area);
         self.show_notice(ui, area);

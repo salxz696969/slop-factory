@@ -160,6 +160,8 @@ struct Layer {
     /// Where it grows from.
     origin: Pos2,
     shapes: Vec<ClippedShape>,
+    /// Names the picture of what is behind it, which is taken as it opens.
+    behind: u64,
 }
 
 #[derive(Default)]
@@ -286,6 +288,16 @@ pub fn fade(shape: &mut Shape, by: f32) {
     }
 }
 
+/// What is behind a dialog gets blurred, and dark over that. `key` stays the same while the dialog is open.
+fn soften(shape: &mut Shape, screen: Rect, shown: f32, key: u64) {
+    let mut behind = egui::Mesh::with_texture(eframe::egui_glow::blur::behind(key));
+    // OpenGL counts from the lower edge.
+    let whole = Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0));
+    behind.add_rect_with_uv(screen, whole, egui::Color32::from_white_alpha((shown * 255.0).round() as u8));
+    let dark = std::mem::replace(shape, Shape::Noop);
+    *shape = Shape::Vec(vec![Shape::mesh(behind), dark]);
+}
+
 fn is_there(shape: &Shape) -> bool {
     match shape {
         Shape::Noop => false,
@@ -311,7 +323,7 @@ impl Layer {
     fn new(kind: Kind, now: f64) -> Self {
         let shown = Glide::from(0.0, 1.0, Self::timing(kind, true), now);
         let backdrop = Glide::from(0.0, 1.0, BACKDROP, now);
-        Layer { kind, shown, backdrop, closing: false, origin: Pos2::ZERO, shapes: Vec::new() }
+        Layer { kind, shown, backdrop, closing: false, origin: Pos2::ZERO, shapes: Vec::new(), behind: 0 }
     }
 
     fn timing(kind: Kind, open: bool) -> Motion {
@@ -393,10 +405,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
         moving.pressed = Some((pos, now));
     }
     moving.values.retain(|_, (_, seen)| *seen >= now);
-    if still(ctx) {
-        moving.layers.clear();
-        return;
-    }
+    let still = still(ctx);
     let media = Id::unique("enlarged");
     let known: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     let known = known.into_iter().filter_map(|layer| match layer.order {
@@ -409,6 +418,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     kinds.extend(loose());
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
     let mut again = false;
+    let ctx_window = ctx.viewport_id();
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
             let list = graphics.get(layer);
@@ -421,6 +431,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
             if there {
                 let new = !moving.layers.contains_key(&layer);
                 let known = moving.layers.entry(layer).or_insert_with(|| Layer::new(kind, now));
+                if new {
+                    known.behind = Id::unique("behind").with((ctx_window, layer, now.to_bits())).value();
+                }
                 known.go(true, now);
                 known.shapes = list.map(|list| list.all_entries().cloned().collect()).unwrap_or_default();
                 if new {
@@ -436,7 +449,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                         _ => place.center(),
                     };
                 }
-                if known.moves(now) && over(&known.shapes) {
+                if known.moves(now) && (still || over(&known.shapes)) {
                     (known.shown, known.backdrop) = (Glide::at(1.0), Glide::at(1.0));
                 }
                 if known.moves(now) {
@@ -447,11 +460,18 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                         list.mutate_shape(ShapeIdx(place), |it| known.move_shape(it, seen, screen, change, shown));
                     }
                 }
+                let dark = known.shapes.iter().position(|it| is_backdrop(&it.shape, screen));
+                if let Some(dark) = dark.filter(|_| known.kind == Kind::Popup) {
+                    let shown = known.backdrop.value(seen);
+                    graphics
+                        .entry(layer)
+                        .mutate_shape(ShapeIdx(dark), |it| soften(&mut it.shape, screen, shown, known.behind));
+                }
             } else if let Some(known) = moving.layers.get_mut(&layer) {
                 if !known.closing {
                     known.go(false, now);
                 }
-                if known.kind == Kind::Appears || !known.moves(now) || over(&known.shapes) {
+                if known.kind == Kind::Appears || !known.moves(now) || still || over(&known.shapes) {
                     moving.layers.remove(&layer);
                     continue;
                 }
@@ -460,6 +480,9 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 let list = graphics.entry(layer);
                 for mut it in known.shapes.iter().cloned() {
                     known.move_shape(&mut it, seen, screen, change, shown);
+                    if known.kind == Kind::Popup && is_backdrop(&it.shape, screen) {
+                        soften(&mut it.shape, screen, known.backdrop.value(seen), known.behind);
+                    }
                     let place = list.add(it.clip_rect, it.shape);
                     list.mutate_shape(place, |added| {
                         added.transform_after_tessellation = it.transform_after_tessellation;

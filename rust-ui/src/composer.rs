@@ -5,7 +5,7 @@ use crate::bar::{icon_button, square};
 use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::{field_id, line as menu_line, list_keys};
 use crate::model::{ModelSelection, Request, Thread};
-use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
+use crate::theme::{self, ICON, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -241,7 +241,7 @@ impl App {
         };
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
         // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
-        if ui.interact(frame, ui.scope_id().with("box"), Sense::click()).clicked() {
+        if ui.interact(frame, ui.scope_id().with("box"), Sense::click_and_drag()).clicked() {
             self.composer.focus = true;
         }
         let mut taken = area.bottom() - frame.top();
@@ -258,7 +258,7 @@ impl App {
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
-        theme::outline(&painter, frame, 16.0, tint(TEXT, 0.05));
+        theme::outline(&painter, frame, 16.0, rgb(0x14141b));
 
         let hint = match &request {
             Some(request) if request.kind == "user_input" => {
@@ -322,7 +322,9 @@ impl App {
                 let goal = if on { 1.0 } else { 0.5 };
                 let shown = crate::motion::toward(ui.ctx(), response.id.with("on"), goal, crate::motion::COLORS);
                 painter.circle_filled(round.center(), 18.0, tint(fill, shown));
-                icons::ARROW_UP.draw(&painter, round.center(), 20.0, tint(TEXT, shown));
+                // The arrow is as see-through as the circle, so the box shows through it and not the blue.
+                let arrow = theme::mix(TEXT, shown, theme::COMPOSER);
+                icons::ARROW_UP.draw(&painter, round.center(), 20.0, arrow);
                 if on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.send(false);
                     return taken;
@@ -1125,7 +1127,7 @@ impl App {
         if response.hovered() || open {
             theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
         }
-        self.provider_mark(&painter, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id, false);
+        self.quiet_mark(&painter, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id);
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
@@ -1146,6 +1148,18 @@ impl App {
         let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
         let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
         icon.brand_or_icon(painter, center, size, if dim { tint(color, 0.6) } else { color });
+        if let Some(color) = self.account_color(instance) {
+            crate::accounts::account_dot(painter, center, size, color);
+        }
+    }
+
+    /// Beside the name of a model a white mark is as quiet as other icons.
+    pub fn quiet_mark(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, instance: &str) {
+        let driver = self.config.provider(instance).and_then(|provider| provider["driver"].as_str()).unwrap_or("");
+        match brand(driver) {
+            Some((icon, TEXT)) => icon.brand_or_icon(painter, center, size, ICON),
+            _ => return self.provider_mark(painter, center, size, instance, false),
+        }
         if let Some(color) = self.account_color(instance) {
             crate::accounts::account_dot(painter, center, size, color);
         }
@@ -1365,7 +1379,7 @@ impl App {
                         star(ui.painter(), spot.center(), 6.5, theme::WARNING);
                     }
                 }
-                self.provider_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance, false);
+                self.quiet_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance);
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
                 let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
                 if is_chosen(&instance, &slug) {

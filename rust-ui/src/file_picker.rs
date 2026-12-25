@@ -105,7 +105,7 @@ impl App {
         picker.takes_first |= enter && picker.waits;
         let mut chosen = picker.found.get(picker.marked).filter(|_| enter && !picker.waits).cloned();
         let window = ui.ctx().content_rect();
-        let most = (window.height() * 0.76).min(544.0);
+        let most = crate::palette::LIST;
         let whole = 44.0 + picker.found.len() as f32 * ROW;
         let list_height = if picker.found.is_empty() { 100.0 } else { whole.min(most) };
         // The scroll bar has its own place beside the entries.

@@ -304,7 +304,9 @@ impl GlyphAtlas {
         let allocation = *outline_glyphs.entry(key).or_insert_with(|| {
             face.rasterize_glyph(metrics, glyph_id, bin)
                 .and_then(|bitmap| {
-                    let transfer = Self::transfer_function(atlas, bitmap.is_color);
+                    // Icons are drawings, which a browser does not make bolder. See `lcd`.
+                    let is_icon = face.tweak().hinting_target == super::HintingTarget::Mono;
+                    let transfer = Self::transfer_function(atlas, bitmap.is_color || is_icon);
                     let mut uv_rect =
                         Self::allocate_bitmap(atlas, &bitmap, metrics.pixels_per_point, transfer)?;
                     uv_rect.offset.y += metrics.y_offset_in_points;

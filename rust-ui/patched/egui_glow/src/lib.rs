@@ -10,6 +10,7 @@
 
 #![expect(clippy::undocumented_unsafe_blocks)]
 
+pub mod blur;
 pub mod painter;
 pub use glow;
 pub use painter::{CallbackFn, Painter, PainterError};
