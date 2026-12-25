@@ -355,6 +355,12 @@ Without `--server` the program starts agents itself, so start it only through `t
 `Xvfb` with `xdotool` and `import` works. Without a window manager the window gets no focus, so call
 `xdotool search --name "Slop Factory" windowfocus` before typing.
 
+Stand-ins: `STANDIN_EMAIL`, `STANDIN_PLAN` and `STANDIN_USED` in the environment of an account give each its own email and limits, and the message "spell /tmp/reply.md"
+answers with that file in small pieces. Needs `libxkbcommon-x11-0`.
+
+**Pictures in replies:** `reply_pictures` in `timeline.rs` loads them, and `paragraph` in `markdown.rs` gives them their place. Only replies set `Document::all_pictures`; in files a
+picture among words stays a link. `windows_path` reads a path from the source, because the parser takes backslashes out.
+
 ## The Windows program in Wine
 
 Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of

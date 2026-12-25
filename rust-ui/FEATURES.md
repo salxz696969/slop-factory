@@ -22,8 +22,6 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 9     | Small windows                                      | Done                                        |
 | 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
-**The last changes** (round arrow, pictures in replies, the new list of models, the hand on links, code on its line) are being built and tested now.
-
 ## New shortcuts
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
@@ -395,11 +393,29 @@ work that began before the click, small windows. The whole program was tried on 
    No window of Git may come up. If it says that Git may not write, sign in with any push first.
 3. A choice without internet, then a new start with internet.
 
+## The last changes
+
+Written on the laptop without Rust, and built, tested and repaired in the cloud on 25 December 2026.
+
+- **The round button** has an arrow and a triangle with soft ends.
+- **Pictures in replies** are shown when they are files on this computer, also while the reply is written. Pictures from the web stay links. Repaired: a picture among
+  words, in a list or in a table stayed a link; `C:\Users\me\.t3\a.png` was not found, because Markdown takes the backslash before a dot away; a file that is gone
+  now says "(picture not available)"; and a picture that came together with new words no longer writes the whole reply again.
+- **The list of models** has the providers at the left, the model at the top and the accounts with their limits below. Dragging changes only
+  the order there (`account_order` in `window.json`), never who takes over from whom. With several accounts a model of another provider counts once its account is chosen.
+  Repaired: a hint covered the next account with the keyboard, and each provider keeps its own place in the list.
+- **The mouse is a hand on links**, and **code stands on the line of its words**, in the chat and in the message box.
+- **The bottom bar** drew the limits over RAM and CPU in small windows. Now the times go first, then the rings.
+
+Looked at with stand-ins at 1200x800, 640x480, 480x320 and zoomed: three accounts of two providers, one account, one that is not signed in, a long email, favorites.
+
+To try on the laptop: ask an agent for a screenshot and to show it in its reply; Ctrl+Shift+M, choose a model and an account, and drag an account.
+
 ## Programs
 
 The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is made from `e80a5ad5`, SHA-256 `2f1743b6a99a5ac642aeda3cda777a9de8e46dd48b4903940139e849351cc6ef`.
+The last one is made from `a19c667b`, SHA-256 `2c7211e0b25496e213cd29bd73d144ed05ad2d292fe6e3fd537cc2082e193554`.
 
 On `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
