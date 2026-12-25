@@ -1,6 +1,7 @@
 //! The terminals below a conversation. The server runs the shells; this draws them and sends keys.
 
 use crate::app::{App, Topic};
+use crate::log::Area;
 use crate::mouse::{self, Mouse};
 use crate::panes::{self, Click, Wish};
 use crate::theme::{self, MUTED, TEXT, rgb, sm, tint};
@@ -490,11 +491,13 @@ impl App {
         self.terminals.shown = !self.terminals.shown;
         if self.terminals.shown {
             self.terminals.focus = true;
+            self.area = Area::Terminal;
             if self.terminals.list.is_empty() {
                 self.reopen_terminals();
             }
         } else {
             self.composer.focus = true;
+            self.area = Area::Chat;
         }
     }
 

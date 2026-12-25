@@ -6,6 +6,7 @@ use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
+use crate::log::Area;
 use crate::markdown::Document;
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
@@ -197,7 +198,7 @@ impl App {
         own.unwrap_or_default()
     }
 
-    fn root_of(&self, project: &str) -> Option<String> {
+    pub fn root_of(&self, project: &str) -> Option<String> {
         self.shell.project(project).map(|project| project.workspace_root.clone())
     }
 
@@ -224,6 +225,7 @@ impl App {
 
     pub fn open_view(&mut self, view: View) {
         self.settle_folder();
+        self.area = Area::View;
         let place = self.viewers.tabs.iter().position(|tab| *tab == view);
         self.viewers.active = place.unwrap_or_else(|| {
             self.viewers.tabs.push(view.clone());
@@ -264,6 +266,7 @@ impl App {
         if self.viewers.tabs.is_empty() {
             self.viewers.full = false;
             self.composer.focus = true;
+            self.area = Area::Chat;
         }
     }
 
@@ -271,6 +274,7 @@ impl App {
     pub fn close_views(&mut self) {
         self.save_edits();
         self.viewers.tabs.clear();
+        self.area = Area::Chat;
         self.viewers.full = false;
         self.viewers.forget_contents();
     }
@@ -715,6 +719,9 @@ impl App {
         }
         let body = area.with_min_y(area.top() + 40.0);
         let files = match &self.viewers.changes {
+            Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
+                return middle_words(ui, body, "No net changes in this selection.");
+            }
             Some(Ok(files)) if files.is_empty() => return middle_words(ui, body, "No changes"),
             Some(Ok(files)) => files,
             Some(Err(problem)) => return middle_words(ui, body, problem),

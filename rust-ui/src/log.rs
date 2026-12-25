@@ -98,7 +98,7 @@ impl Log {
 }
 
 impl App {
-    fn log_place(&self) -> Map<String, Value> {
+    pub fn log_place(&self) -> Map<String, Value> {
         let mut place = Map::new();
         if let Some(page) = &self.sheet {
             place.insert("page".into(), page.name().to_lowercase().into());

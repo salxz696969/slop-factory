@@ -3,6 +3,7 @@
 use crate::app::{App, Topic};
 use crate::bar::menu_item;
 use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::title_menu;
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -30,6 +31,8 @@ pub enum Compare {
     #[default]
     Branch,
     Uncommitted,
+    /// What the reply with this number did.
+    Turn(i64),
     /// What one commit did: its id and its first line.
     Commit(String, String),
 }
@@ -154,7 +157,12 @@ impl App {
             self.look_for_branches();
         }
         let chosen = self.composer.worktrees.get(&key).cloned();
-        let name = if chosen.is_some() { "New worktree" } else { "Current checkout" };
+        let beside = self.composer.folders.contains_key(&key);
+        let name = match (beside, chosen.is_some()) {
+            (true, _) => "Current worktree",
+            (_, true) => "New worktree",
+            _ => "Current checkout",
+        };
         let (response, right) = quiet_button(ui, left, top, icons::FOLDER, name, "workspace", 180.0);
         if !has_branches {
             return;
@@ -163,17 +171,26 @@ impl App {
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).show(|ui| {
             ui.set_width(210.0);
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
-            if menu_item(ui, icon(chosen.is_none()), "Current checkout").clicked() {
+            if beside {
+                let _ = menu_item(ui, icon(true), "Current worktree");
+            }
+            if menu_item(ui, icon(chosen.is_none() && !beside), "Current checkout").clicked() {
+                self.composer.folders.remove(&key);
                 self.composer.worktrees.remove(&key);
                 self.composer.focus = true;
             }
             if menu_item(ui, icon(chosen.is_some()), "New worktree").clicked()
                 && let Some(branch) = self.usual_branch()
             {
+                self.composer.folders.remove(&key);
                 self.composer.worktrees.insert(key.clone(), branch);
                 self.composer.focus = true;
             }
         });
+        // The branch of another folder is not known here.
+        if beside {
+            return;
+        }
         let current = self.branches.all.iter().find(|branch| branch.current).map(|branch| branch.name.clone());
         let Some(branch) = chosen.clone().or(current) else { return };
         let words = if chosen.is_some() { format!("From {branch}") } else { branch.clone() };
@@ -212,7 +229,11 @@ impl App {
 
     /// How the server makes the folder of a new thread.
     pub fn workspace_strategy(&mut self) -> Value {
-        match self.composer.worktrees.remove(&self.draft_key()) {
+        let key = self.draft_key();
+        if let Some(folder) = self.composer.folders.get(&key) {
+            return json!({ "type": "existing_worktree", "worktreePath": folder });
+        }
+        match self.composer.worktrees.remove(&key) {
             Some(branch) => {
                 let fresh = self.config.settings["newWorktreesStartFromOrigin"] == true;
                 json!({ "type": "worktree", "baseRef": branch, "startFromOrigin": fresh })
@@ -227,6 +248,10 @@ impl App {
         let name = match &compare {
             Compare::Branch => "Changes".to_owned(),
             Compare::Uncommitted => "Uncommitted".to_owned(),
+            Compare::Turn(turn) if self.turns_with_changes().first().is_some_and(|(last, _)| last == turn) => {
+                "Latest turn".to_owned()
+            }
+            Compare::Turn(turn) => format!("Turn {turn}"),
             Compare::Commit(_, subject) => subject.clone(),
         };
         let look = xs(TEXT).weight(500.0);
@@ -234,26 +259,48 @@ impl App {
         if response.clicked() {
             self.load_commits();
         }
-        egui::Popup::menu(&response).show(|ui| {
-            ui.set_width(300.0);
+        egui::Popup::menu(&response).frame(title_menu::frame()).gap(4.0).show(|ui| {
+            ui.set_width(150.0);
             let mut chosen = None;
-            for (one, name) in [(Compare::Branch, "Changes"), (Compare::Uncommitted, "Uncommitted")] {
-                if menu_item(ui, (one == compare).then_some(icons::CHECK), name).clicked() {
+            let turns = self.turns_with_changes();
+            let mut kinds = vec![(Compare::Branch, "Changes"), (Compare::Uncommitted, "Uncommitted")];
+            kinds.extend(turns.first().map(|(turn, _)| (Compare::Turn(*turn), "Latest turn")));
+            for (one, name) in kinds {
+                if title_menu::option(ui, name, "", one == compare).clicked() {
                     chosen = Some(one);
                 }
             }
+            if !turns.is_empty() {
+                title_menu::more(ui, "Turn", |ui| {
+                    ui.set_width(148.0);
+                    egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 28.0, turns.len(), |ui, range| {
+                        for (turn, at) in &turns[range] {
+                            let one = Compare::Turn(*turn);
+                            let at = at.map(|at| crate::clock::stamp(at, self.now)).unwrap_or_default();
+                            if title_menu::option(ui, &format!("Turn {turn}"), &at, one == compare).clicked() {
+                                chosen = Some(one);
+                            }
+                        }
+                    });
+                });
+            }
             let commits = self.viewers.commits.clone();
             if !commits.is_empty() {
-                crate::bar::menu_label(ui, "Commits");
+                title_menu::more(ui, "Commits", |ui| {
+                    ui.set_width(300.0);
+                    egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 28.0, commits.len(), |ui, range| {
+                        for (id, subject) in &commits[range] {
+                            let on = matches!(&compare, Compare::Commit(known, _) if known == id);
+                            if title_menu::option(ui, subject, "", on).clicked() {
+                                chosen = Some(Compare::Commit(id.clone(), subject.clone()));
+                            }
+                        }
+                    });
+                });
             }
-            egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, 30.0, commits.len(), |ui, range| {
-                for (id, subject) in &commits[range] {
-                    let on = matches!(&compare, Compare::Commit(known, _) if known == id);
-                    if menu_item(ui, on.then_some(icons::CHECK), subject).clicked() {
-                        chosen = Some(Compare::Commit(id.clone(), subject.clone()));
-                    }
-                }
-            });
+            if chosen.is_some() {
+                ui.close();
+            }
             if let Some(chosen) = chosen {
                 self.viewers.compare = chosen;
                 self.viewers.changes = None;
@@ -290,6 +337,16 @@ impl App {
         }
     }
 
+    /// The replies of the open thread that have ended and whose changes are known, the last one first.
+    fn turns_with_changes(&self) -> Vec<(i64, Option<i64>)> {
+        let open = &self.conversation;
+        let ended = open.runs.values().filter(|run| run.completed_at.is_some());
+        let known = ended.filter(|run| open.snapshot_after(run.ordinal).is_some());
+        let mut turns: Vec<_> = known.map(|run| (run.ordinal, run.completed_at)).collect();
+        turns.sort_by_key(|(turn, _)| std::cmp::Reverse(*turn));
+        turns
+    }
+
     fn load_commits(&mut self) {
         let mut payload = json!({ "cwd": self.view_folder() });
         if let Some(base) = &self.viewers.base {
@@ -310,13 +367,23 @@ impl App {
             return;
         }
         let mut payload = json!({ "cwd": self.view_folder(), "ignoreWhitespace": !self.viewers.whitespace });
+        if let Compare::Turn(turn) = self.viewers.compare {
+            let payload = json!({
+                "threadId": self.open, "fromTurnCount": turn - 1, "toTurnCount": turn,
+                "ignoreWhitespace": !self.viewers.whitespace,
+            });
+            self.asked_changes += 1;
+            self.viewers.asked_changes = self.asked_changes;
+            self.ask("orchestration.getTurnDiff", payload, Topic::Changes(self.viewers.asked_changes));
+            return;
+        }
         match &self.viewers.compare {
             Compare::Branch => {
                 if let Some(base) = &self.viewers.base {
                     payload["baseRef"] = base.clone().into();
                 }
             }
-            Compare::Uncommitted => {}
+            Compare::Uncommitted | Compare::Turn(_) => {}
             Compare::Commit(id, _) => payload["commitSha"] = id.clone().into(),
         }
         self.asked_changes += 1;
@@ -333,13 +400,16 @@ impl App {
             Compare::Branch => "branch-range",
             Compare::Uncommitted => "working-tree",
             Compare::Commit(..) => "commit",
+            Compare::Turn(_) => "turn",
         };
         let mut with = None;
         let changes = outcome.map(|answer| {
             let sources = answer["sources"].as_array().cloned().unwrap_or_default();
             let source = sources.iter().find(|source| source["kind"] == kind).or(sources.first());
             with = source.and_then(|source| source["baseRef"].as_str()).map(str::to_owned);
-            crate::diff::read(source.and_then(|source| source["diff"].as_str()).unwrap_or_default())
+            // The changes of a reply are the whole answer.
+            let diff = source.unwrap_or(&answer)["diff"].as_str();
+            crate::diff::read(diff.unwrap_or_default())
         });
         if kind == "branch-range" {
             self.viewers.compared_with = with;

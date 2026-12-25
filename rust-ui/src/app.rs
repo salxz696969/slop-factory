@@ -938,6 +938,7 @@ impl App {
         self.timeline = Timeline::at(self.places.get(id).cloned());
         self.find = None;
         self.composer.focus = true;
+        self.area = Area::Chat;
         // The list does not know a thread yet that was started just now, in the project on the screen.
         let project = self.shell.threads.get(id).map(|thread| thread.project_id.clone());
         if let Some(project) = project.or_else(|| self.project_id()) {
@@ -1036,6 +1037,7 @@ impl App {
         self.timeline = Timeline::default();
         self.find = None;
         self.composer.focus = true;
+        self.area = Area::Chat;
         if let Some(project) = self.project_id() {
             self.stored.open.remove(&project);
         }
@@ -1628,6 +1630,24 @@ pub mod tests {
         assert!(!app.undo_last());
         app.settle_open();
         assert!(app.undo.list(app.now + 6_000).is_empty());
+    }
+
+    #[test]
+    fn the_log_knows_the_part_that_a_key_opened() {
+        let (mut app, _wire) = window();
+        let mut seen = Vec::new();
+        for step in 0..5 {
+            match step {
+                0 => app.open_view(View::Files),
+                1 => app.open_view(View::Changes),
+                2 => app.toggle_terminals(),
+                3 => app.toggle_terminals(),
+                _ => app.show_thread("b"),
+            }
+            let place = app.log_place();
+            seen.push(place["panel"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(seen, ["files", "diff", "terminal", "chat", "chat"]);
     }
 
     #[test]

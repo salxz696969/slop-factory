@@ -23,10 +23,17 @@ seen in both apps side by side before and after, unless it says something else.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
+- **M12. The map of a long thread knows only what is loaded. State:** not a difference here. In "A long talk", opened for
+  the first time, today's app also shows 10 marks for the newest turns, and more after scrolling up.
+- **M13. The thread menus have less. State:** done, in the list and behind the title. "New thread on main" starts in the
+  folder of that thread, also when it is a worktree. "Move to project…" is missing.
+- **M14. The menu of what to compare has less. State:** done: "Latest turn" and "Turn", with the commits behind "Commits".
 - **M16. A command with `!` looks like a message. State:** done: a small terminal with the output, "Exit 3" or "Timed out".
 - **M17. A written web address is no link. State:** done, also `www.` and mail addresses, which are blue but open nothing.
 - **M18. The list does not show pinned threads and drafts. State:** done. A click on the pin takes it away, and a thread
   with a draft has a cross that throws the draft away, with Ctrl+Z to undo.
+- **M19. The page Activity counts all time as Chat. State:** done, by a test: a panel counts once a key opens it, and the
+  chat again once something is typed there.
 - **M20. The buttons of a narrow message box lie over each other. State:** done. The access becomes its icon first, then
   the name of the model gets short, as in today's app, and at the end the circle goes.
 
