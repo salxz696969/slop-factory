@@ -347,18 +347,13 @@ impl App {
         // The words, in what the buttons leave.
         let room = (end - left - 10.0).max(110.0);
         let mut bottom = y + 36.0;
-        if let Some(mail) = mail.map(str::to_owned) {
-            let wide = xs(MUTED).size(12.0, 18.0).at(&painter, pos2(left, bottom), "Signed in as") + 4.0;
-            let beside = room - wide > 150.0;
-            let at = if beside { pos2(left + wide, bottom) } else { pos2(left, bottom + 18.0) };
-            xs(MUTED).size(12.0, 18.0).within(&painter, at, &mail, if beside { room - wide } else { room });
-            bottom += if beside { 18.0 } else { 36.0 };
-        } else {
-            let words = description(&state, signed_in, &machine);
-            let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &words, room);
-            painter.galley(pos2(left, bottom), words.clone(), MUTED);
-            bottom += words.size().y;
-        }
+        let words = match mail {
+            Some(mail) => format!("Signed in as {mail}"),
+            None => description(&state, signed_in, &machine),
+        };
+        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &words, room);
+        painter.galley(pos2(left, bottom), words.clone(), MUTED);
+        bottom += words.size().y;
         if let Some(failed) = failed {
             let words = xs(MUTED).size(12.0, 16.0).wrap(&painter, failed, room);
             painter.galley(pos2(left, bottom + 4.0), words.clone(), MUTED);

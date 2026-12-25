@@ -16,6 +16,7 @@ use crate::theme::{self, BORDER, ERROR_TEXT, Icon, MUTED, SUCCESS, TEXT, Type, i
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::mpsc;
 
 const CODE_LINE: f32 = 20.0;
 const ADDED: Color32 = rgb(0x00d492);
@@ -93,6 +94,8 @@ pub struct Viewers {
     pub folder: String,
     documents: HashMap<String, Document>,
     pdfs: HashMap<String, Pdf>,
+    /// Files over a megabyte that are being read as a whole.
+    whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
     /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
@@ -186,6 +189,17 @@ pub fn is_markdown(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".md")
 }
 
+/// The server gives at most a megabyte of a file as text. The whole of a larger one comes like a picture.
+const MOST_TEXT: u64 = 64 * 1024 * 1024;
+const LONGEST_LINE: usize = 20_000;
+
+fn read_whole(address: &str, path: &str) -> Option<Content> {
+    let mut answer = crate::client::PLAIN.get(address).call().ok()?;
+    let bytes = answer.body_mut().with_config().limit(MOST_TEXT).read_to_vec().ok()?;
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+    Some(code(text, path, false))
+}
+
 fn code(text: String, path: &str, cut: bool) -> Content {
     // Tabs have no width of their own in a galley, so they become spaces.
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
@@ -208,6 +222,8 @@ fn code(text: String, path: &str, cut: bool) -> Content {
 /// One line of code out of a longer text, in its colors.
 fn code_line(text: &str, range: &std::ops::Range<usize>, colors: &[highlight::Piece], base: Type) -> LayoutJob {
     let mut job = LayoutJob::default();
+    // A file without line ends can be one line of many megabytes.
+    let range = range.start..range.end.min(text.floor_char_boundary(range.start + LONGEST_LINE));
     job.wrap.max_width = f32::INFINITY;
     let first = colors.partition_point(|(piece, ..)| piece.end <= range.start);
     for (piece, color, slanted) in &colors[first..] {
@@ -309,6 +325,7 @@ impl App {
         if let View::File(path) = view {
             self.viewers.pdfs.remove(&path);
             self.viewers.files.remove(&path);
+            self.viewers.whole.remove(&path);
             self.viewers.documents.remove(&path);
             let picture = self.picture_key(&path);
             self.pictures.forget(&picture);
@@ -453,8 +470,50 @@ impl App {
             },
             Err(problem) => Content::Problem(problem),
         };
+        self.viewers.whole.remove(&path);
+        if matches!(content, Content::Code { cut: true, .. }) {
+            let folder = self.view_folder();
+            // As a download, because only then the server gives a file of any type.
+            let resource =
+                json!({ "_tag": "draft-workspace-file", "cwd": folder, "path": path, "disposition": "attachment" });
+            self.ask("assets.createUrl", json!({ "resource": resource }), Topic::Whole(path.clone()));
+            // What is on the screen stays until all of the new one is there.
+            if matches!(self.viewers.files.get(&path), Some(Content::Code { cut: false, .. })) {
+                return;
+            }
+        }
         self.viewers.documents.remove(&path);
         self.viewers.files.insert(path, content);
+    }
+
+    pub fn hear_whole(&mut self, path: String, outcome: Result<Value, String>) {
+        let answer = outcome.unwrap_or_default();
+        let Some(relative) = answer["relativeUrl"].as_str().filter(|_| self.has_file(&path)) else { return };
+        let (address, name) = (format!("{}{relative}", self.address), path.clone());
+        let (send, news) = mpsc::channel();
+        let wake = crate::windows::waker(&self.ctx);
+        let read = move || {
+            let _ = send.send(read_whole(&address, &name));
+            wake();
+        };
+        if std::thread::Builder::new().name("file".into()).spawn(read).is_ok() {
+            self.viewers.whole.insert(path, news);
+        }
+    }
+
+    /// Takes the whole of a large file when it is there.
+    fn take_whole(&mut self, path: &str) {
+        let Some(news) = self.viewers.whole.get(path) else { return };
+        let read = match news.try_recv() {
+            Ok(read) => read,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.viewers.whole.remove(path);
+        if let Some(content) = read {
+            self.viewers.documents.remove(path);
+            self.viewers.files.insert(path.to_owned(), content);
+        }
     }
 
     pub fn hear_picture(&mut self, key: String, outcome: Result<Value, String>) {
@@ -618,6 +677,7 @@ impl App {
     }
 
     fn file_view(&mut self, ui: &mut Ui, area: Rect, path: &str) {
+        self.take_whole(path);
         let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
         let markdown = is_markdown(path);
         let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
@@ -648,6 +708,8 @@ impl App {
         if self.edit_view(ui, area, right - if markdown { 28.0 } else { 0.0 }, path) {
             return;
         }
+        let asked = |topic: &Topic| matches!(topic, Topic::Whole(asked) if asked == path);
+        let loads = self.viewers.whole.contains_key(path) || self.topics.values().any(|it| asked(&it.topic));
         match self.viewers.files.get(path) {
             Some(Content::Code { text, lines, colors, cut }) => {
                 let base = sm(TEXT).size(13.0, CODE_LINE).mono();
@@ -660,7 +722,11 @@ impl App {
                 scroll.show_rows(&mut inside, CODE_LINE, lines.len() + 1, |ui, range| {
                     for number in range {
                         let Some(line) = lines.get(number) else {
-                            let words = if *cut { "The rest of this large file is not shown." } else { "" };
+                            let words = match (*cut, loads) {
+                                (false, _) => "",
+                                (true, true) => "Loading the rest of this large file…",
+                                (true, false) => "The rest of this large file is not shown.",
+                            };
                             let (row, _) = ui.allocate_exact_size(vec2(320.0, CODE_LINE), Sense::hover());
                             xs(MUTED).at(ui.painter(), row.min + vec2(16.0, 2.0), words);
                             continue;
@@ -1103,6 +1169,46 @@ mod tests {
         asked.sort();
         assert_eq!(asked, ["docs/one.png", "two.png"]);
         assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
+    }
+
+    #[test]
+    fn a_file_over_a_megabyte_is_shown_whole() {
+        use std::io::{Read, Write};
+        let (mut app, mut wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let (first, whole) = ("one\ntw", format!("one\ntwo\n{}\nend", "é".repeat(LONGEST_LINE)));
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        app.address = format!("http://{}", server.local_addr().unwrap());
+        let text = whole.clone();
+        let serves = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{text}", text.len()).unwrap();
+        });
+        app.open_view(View::File("big.log".into()));
+        let (id, _) = wire.asked("projects.readFile");
+        app.finish(id, Ok(json!({ "contents": first, "truncated": true })));
+        assert!(app.edits.is_empty() && app.viewers.text_of("big.log") == Some(first));
+        let (id, asked) = wire.asked("assets.createUrl");
+        assert_eq!(asked["resource"]["disposition"], "attachment");
+        app.finish(id, Ok(json!({ "relativeUrl": "/big.log" })));
+        serves.join().unwrap();
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.viewers.whole.contains_key("big.log") && std::time::Instant::now() < end {
+            let input = egui::RawInput { screen_rect: Some(area), ..Default::default() };
+            let ctx = app.ctx.clone();
+            ctx.run_ui(input, |ui| app.file_view(ui, area, "big.log")).textures_delta.clear();
+        }
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
+        // It is read again after a turn, and stays on the screen meanwhile.
+        app.reload_file("big.log");
+        let (id, _) = wire.asked("projects.readFile");
+        app.finish(id, Ok(json!({ "contents": first, "truncated": true })));
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
+        let (id, _) = wire.asked("assets.createUrl");
+        app.finish(id, Err("No.".into()));
+        assert_eq!(app.viewers.text_of("big.log"), Some(&*whole));
     }
 
     #[test]
