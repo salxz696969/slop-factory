@@ -885,7 +885,7 @@ impl App {
             self.make_page(id, window);
         }
         self.make_agent_pages();
-        let scale = ui.ctx().pixels_per_point();
+        let sight = crate::lens::sight(ui.ctx());
         let mut focus = None;
         for (id, tab) in &mut self.browser.tabs {
             let Some(page) = tab.page else { continue };
@@ -897,17 +897,19 @@ impl App {
                 continue;
             };
             on_screen = Some(area);
-            let covers = covers::find(ui.ctx(), area);
+            let mut covers = covers::find(ui.ctx(), area);
             if !covers.dimmed {
                 (tab.picture, tab.picture_asked) = (None, false);
             } else if !std::mem::replace(&mut tab.picture_asked, true) {
                 webview::act(page, Action::Picture);
             }
             let covered = tab.picture.is_some();
-            let holes = if covered { Vec::new() } else { covers::holes(&covers, scale) };
-            let area = covers::in_pixels(area, scale);
+            covers.holes.iter_mut().for_each(|(hole, _)| *hole = hole.translate(-sight.corner));
+            let holes = if covered { Vec::new() } else { covers::holes(&covers, sight.dots) };
+            let area = covers::in_pixels(area.translate(-sight.corner), sight.dots);
+            let grown = (sight.grown * 1000.0).round() as u32;
             tab.place = area;
-            webview::place(page, window, Place { area, shown: true, covered, holes });
+            webview::place(page, window, Place { area, shown: true, covered, holes, grown });
             if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
                 focus = Some(page);
             }

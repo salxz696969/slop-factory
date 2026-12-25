@@ -631,17 +631,17 @@ fn broken_page(painter: &Painter, at: egui::Pos2, size: f32, color: Color32) {
 #[cfg(not(windows))]
 fn stand_in(ui: &Ui, area: Rect, page: crate::webview::PageId, name: &str) {
     let Some(page) = crate::webview::page(page) else { return };
-    let scale = ui.ctx().pixels_per_point();
+    let sight = crate::lens::sight(ui.ctx());
     if !page.place.covered {
         theme::fill(ui.painter(), area, 0.0, rgb(0xe8e8ee));
         sm(rgb(0x333344)).at(ui.painter(), area.min + vec2(16.0, 16.0), &format!("{name} — {}", page.state.url));
     }
     let painter = ui.ctx().debug_painter();
     for hole in &page.place.holes {
-        let corner = pos2(hole.area.x as f32, hole.area.y as f32) / scale;
-        let size = vec2(hole.area.width as f32, hole.area.height as f32) / scale;
+        let corner = pos2(hole.area.x as f32, hole.area.y as f32) / sight.dots + sight.corner;
+        let size = vec2(hole.area.width as f32, hole.area.height as f32) / sight.dots;
         let place = Rect::from_min_size(corner, size);
-        let radius = hole.radius as f32 / scale;
+        let radius = hole.radius as f32 / sight.dots;
         painter.rect_stroke(place, radius, Stroke::new(1.0, Color32::RED), StrokeKind::Outside);
     }
 }
