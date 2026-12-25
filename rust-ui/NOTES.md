@@ -210,6 +210,9 @@ the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read 
 has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
 returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
+**The processor time in Wine says nothing.** The program uses half a core there, also the first one of 24 December. It asks to
+sleep for seconds (`MsgWaitForMultipleObjectsEx`), and Wine wakes it at once for a message that is not there.
+
 - 25 December: everything is drawn as much larger as the text size of Windows says (`text_size.rs`,
   tried in Wine with the registry value 120), and messages of other days are dated as in the web app.
 - 25 December: turn map; answer a reply; edit from an earlier message; search in the list and over all

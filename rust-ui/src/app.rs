@@ -608,6 +608,7 @@ impl App {
         self.now = clock::now();
         self.listen();
         self.sides.values_mut().for_each(|side| side.listen_hidden());
+        self.settle_stopped();
     }
 
     pub fn take_event(&mut self, event: Event) {
