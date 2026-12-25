@@ -305,7 +305,9 @@ const startLocalBackend = Effect.gen(function* () {
   const backendConfig = yield* serverExposure.backendConfig;
   // With network access on, the server listens on every address, not only the one checked above.
   const { canListenOnHost } = yield* NetService.NetService;
-  if (!(yield* canListenOnHost(backendPort, backendConfig.bindHost))) {
+  // A server in WSL listens inside Linux, where this check cannot look.
+  const inWsl = settings.wslOnly && settings.wslBackendEnabled;
+  if (!inWsl && !(yield* canListenOnHost(backendPort, backendConfig.bindHost))) {
     return yield* refusePort(
       new DesktopBackendPortUnavailableError({
         startPort: backendPort,

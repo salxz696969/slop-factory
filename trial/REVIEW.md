@@ -204,6 +204,8 @@ A socket read error now triggers backend shutdown. Previously, telemetry failure
 
 **Smallest fix** Use an explicit shutdown message and preserve telemetry error handling.
 
+**State** Fixed. Only the end of the pipe stops the server now, an error on it does not. A separate message is not needed: the pipe ends when the desktop closes it, and in no other case that leaves the desktop running.
+
 ### 13. Medium — Closing the last window can lose its latest position
 
 **Location** `apps/desktop/src/window/DesktopWindow.ts:1139–1141`, `1371`, `1575–1579`
@@ -217,6 +219,8 @@ Moving a window and immediately closing it can restore its previous position on 
 **Confidence** High in the missing wait, medium in reproducibility.
 
 **Smallest fix** Retain pending settings writes until they finish and await them during shutdown.
+
+**State** Fixed. A closed window stays in the list until its place is stored, and quitting waits for it. A new test fails without the change. On Linux the real app kept the last place in 26 of 26 tries where the window was moved and closed 20 ms later.
 
 ### 14. Medium — WSL-only startup can reject an available port
 
@@ -232,6 +236,8 @@ With WSL2 NAT networking, a Windows listener on a separate interface can prevent
 
 **Smallest fix** Check the port in the selected backend's network environment.
 
+**State** Fixed by leaving the added check out when only WSL runs the server, as in the everyday app. A port that is taken inside Linux is still reported by the server there. Not tried, there is no WSL here.
+
 ### 15. Low — The packaging check accepts unsuccessful server shutdowns
 
 **Location** `trial/start-server-once.cjs:58–67`
@@ -246,6 +252,8 @@ A build can therefore pass its shutdown check despite the server forcibly termin
 
 **Smallest fix** Require a successful exit code within the desktop's actual shutdown deadline.
 
+**State** Fixed. The build needs exit code 130, which a server gives that closed everything, within the five seconds the app waits.
+
 ### Earlier review findings still open
 
 | Finding                        | Remaining issue                                                                                                                                                                                       |
@@ -256,6 +264,15 @@ A build can therefore pass its shutdown check despite the server forcibly termin
 | **5 — WSL data isolation**     | Partial. `DesktopWslEnvironment.ts:468` selects a dedicated folder without resolving links. That folder could itself point to `~/.t3`. Validate its resolved destination within Linux.                |
 | **8 — Window placement**       | Partial. Individual placements are implemented, but the shutdown race in finding 13 remains.                                                                                                          |
 | **9 — Build identification**   | Partial. `trial/build-electron.sh:25–28` can replace a build and fail before replacing its existing `COMMIT.txt`. Packing then uses the previous commit. Remove the old marker before rebuilding.     |
+
+**State of these**
+
+- **1** Fixed. Everything directly in the data folder and in `userdata` is checked after following links, and a database that has a second name somewhere (a hard link) is refused. Links deeper than that are not looked for: they would have to be made by hand inside the folders of the server.
+- **3** Partly. A permission-check handler with the same rule is there now, so frames are refused in both. The app's own page still gets every permission except opening other programs. A list would add little, because that page can already do more through the desktop bridge, and a forgotten entry would break the microphone, fonts or a later feature without a message. In the running app the local server, images, fonts, clipboard and notifications still work.
+- **4** Not changed. Before the stop is registered there are only a few steps without waiting, and the server has not opened its data by then. Registering it earlier would end the readers of the server's output first, which can block a server that is still writing. In WSL the server runs on Linux and stops by itself when its parent is gone, as in the everyday app. That was not tried here.
+- **5** Fixed. The links are followed inside Linux, and a folder that leads to `~/.t3` is refused. The check also showed something worse: when the folder could not be read at all, the server in WSL would have used `~/.t3`. Now it does not start. The shell part was tried with six kinds of folders on Linux, not in WSL.
+- **8** Fixed with 13.
+- **9** Fixed. `COMMIT.txt` is removed before the build starts.
 
 Findings **2, 6, 7 and 11** have source-level fixes for their original reported problems. Finding **10** was withdrawn in the previous review, and I found no new source evidence supporting it.
 

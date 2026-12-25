@@ -571,9 +571,10 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     const readable = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          new NodeNet.Socket({ fd, readable: true, writable: false })
-            .once("end", reportLauncherPipeEnd)
-            .once("error", reportLauncherPipeEnd),
+          new NodeNet.Socket({ fd, readable: true, writable: false }).once(
+            "end",
+            reportLauncherPipeEnd,
+          ),
         catch: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
       }),
       (stream) =>

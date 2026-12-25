@@ -465,7 +465,16 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
 // A folder of its own, whatever T3CODE_HOME says there: the everyday app may use the distro's ~/.t3.
-const T3_HOME_LINE = `printf 't3Home:%s\\n' "$HOME/.slop-factory-electron"`;
+// Nothing is printed when a link leads there after all, and then the server does not start.
+const T3_HOME_LINE = [
+  `(everyday="$(readlink -f "$HOME/.t3")"; data="$HOME/.slop-factory-electron"`,
+  `for part in "$data" "$data/userdata" "$data/userdata/statev2.sqlite"; do`,
+  `  [ -e "$part" ] || [ -L "$part" ] || continue`,
+  `  case "$(readlink -f "$part")/" in "$everyday"/*|/) exit 0;; esac`,
+  `done; printf 't3Home:%s\\n' "$data")`,
+].join("\n");
+const NO_DATA_FOLDER_REASON =
+  "The folder ~/.slop-factory-electron in the WSL distro could not be used, or it leads to the data of the everyday app.";
 
 const NODE_PTY_PROBE_SCRIPT = (
   linuxServerDir: string,
@@ -636,7 +645,10 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
     } as const;
   }
-  return { ok: true, resolvedPath, t3Home: parseT3Home(probe.stdout) } as const;
+  const t3Home = parseT3Home(probe.stdout);
+  // Without a folder the server would take ~/.t3, which belongs to the everyday app.
+  if (t3Home === null) return { ok: false, reason: NO_DATA_FOLDER_REASON } as const;
+  return { ok: true, resolvedPath, t3Home } as const;
 });
 
 const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(function* (
@@ -698,6 +710,10 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
       fatal: true,
     } as const;
+  }
+
+  if (t3Home === null) {
+    return { ok: false, reason: NO_DATA_FOLDER_REASON, fatal: true } as const;
   }
 
   if (probe.exitCode === 3) {

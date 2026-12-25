@@ -8,6 +8,7 @@ const resolve = (
   args: readonly string[],
   env: Record<string, string> = {},
   realPath = (path: string) => path,
+  hasOtherName = false,
 ) =>
   resolveLaunchOptions({
     args,
@@ -15,6 +16,9 @@ const resolve = (
     homeDirectory: "C:\\Users\\me",
     path: NodePath.win32,
     realPath,
+    written: (folder) =>
+      ["", "\\window", "\\userdata", "\\userdata\\logs"].map((part) => folder + part),
+    hasOtherName: () => hasOtherName,
   });
 
 describe("resolveLaunchOptions", () => {
@@ -38,10 +42,11 @@ describe("resolveLaunchOptions", () => {
       assert.property(resolve([], { T3CODE_HOME: folder }, realPath), "refused", folder);
     }
     assert.notProperty(resolve(["--data-dir", "C:\\Users\\me\\.t3-copy"]), "refused");
-    for (const link of ["D:\\trial\\userdata", "D:\\trial\\window"]) {
+    for (const link of ["D:\\trial\\userdata", "D:\\trial\\userdata\\logs", "D:\\trial\\window"]) {
       const realPath = (path: string) => path.replace(link, "C:\\Users\\me\\.t3\\dev");
       assert.property(resolve(["--data-dir=D:\\trial"], {}, realPath), "refused", link);
     }
+    assert.property(resolve(["--data-dir=D:\\trial"], {}, undefined, true), "refused");
   });
 
   it("refuses an empty folder and a port that is not one", () => {

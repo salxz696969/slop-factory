@@ -953,18 +953,21 @@ export const make = Effect.gen(function* () {
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only. Files and MCP
     // apps in a frame get only what their `allow` attribute limits already, as Chrome would ask.
+    const mayUse = (permission: string, isMainFrame: boolean, requestingUrl: string | undefined) =>
+      permission === "fullscreen" ||
+      permission === "clipboard-sanitized-write" ||
+      (permission !== "openExternal" &&
+        isMainFrame &&
+        requestingUrl !== undefined &&
+        isSameOriginRendererNavigation({ applicationUrl, navigationUrl: requestingUrl }));
     window.webContents.session.setPermissionRequestHandler(
       (_contents, permission, callback, details) =>
-        callback(
-          permission === "fullscreen" ||
-            permission === "clipboard-sanitized-write" ||
-            (permission !== "openExternal" &&
-              details.isMainFrame &&
-              isSameOriginRendererNavigation({
-                applicationUrl,
-                navigationUrl: details.requestingUrl,
-              })),
-        ),
+        callback(mayUse(permission, details.isMainFrame, details.requestingUrl)),
+    );
+    // Some uses, such as a notification, only look whether they may and never ask.
+    window.webContents.session.setPermissionCheckHandler(
+      (_contents, permission, requestingOrigin, details) =>
+        mayUse(permission, details.isMainFrame, details.requestingUrl ?? requestingOrigin),
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
@@ -1368,7 +1371,12 @@ export const make = Effect.gen(function* () {
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
       appWebContentsIds.delete(webContentsId);
-      openWindows.delete(webContentsId);
+      // Quitting waits for the windows in this list, so this one stays until its place is stored.
+      runFork(
+        flushBoundsPersist.pipe(
+          Effect.ensuring(Effect.sync(() => openWindows.delete(webContentsId))),
+        ),
+      );
       if (appWebContentsIds.size === 0) detachRemoteRequestHeaders();
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });

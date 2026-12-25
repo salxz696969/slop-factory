@@ -44,6 +44,7 @@ server.stdio[4].write(
 );
 let answer = "";
 let ready = false;
+let asked = 0;
 server.stdio[5].on("data", (chunk) => {
   answer += chunk;
   if (ready || !answer.includes('"serverReady"')) return;
@@ -52,6 +53,7 @@ server.stdio[5].on("data", (chunk) => {
   // The server writes its compiled code just after it is ready.
   setTimeout(() => {
     say("Pipe ended");
+    asked = Date.now();
     server.stdio[4].end();
   }, 4000);
 });
@@ -63,5 +65,6 @@ const late = setTimeout(() => {
 server.on("exit", (code) => {
   clearTimeout(late);
   say(`Server ended with ${code}`);
-  if (!ready) process.exitCode = 1;
+  // 130 is a server that closed everything. The app kills one that needs more than five seconds.
+  if (!asked || code !== 130 || Date.now() - asked > 5000) process.exitCode = 1;
 });

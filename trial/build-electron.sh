@@ -10,6 +10,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   exit 1
 fi
 commit=$(git rev-parse HEAD)
+rm -f "$out/COMMIT.txt"
 
 export WINEDEBUG=-all
 # The builder expects the MSVC target. The GNU one needs no Microsoft files and runs the same.

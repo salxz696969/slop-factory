@@ -16,12 +16,22 @@ const realPath = (path: string): string => {
   }
 };
 
+const entries = (folder: string): readonly string[] => {
+  try {
+    return NodeFS.readdirSync(folder).map((name) => NodePath.join(folder, name));
+  } catch {
+    return [];
+  }
+};
+
 const options = resolveLaunchOptions({
   args: process.argv.slice(1),
   env: process.env,
   homeDirectory: NodeOS.homedir(),
   path: NodePath,
   realPath,
+  written: (folder) => [folder, ...entries(folder), ...entries(NodePath.join(folder, "userdata"))],
+  hasOtherName: (path) => (NodeFS.statSync(path, { throwIfNoEntry: false })?.nlink ?? 1) > 1,
 });
 
 if ("refused" in options) {
