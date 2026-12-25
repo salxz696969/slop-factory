@@ -461,6 +461,10 @@ class Turn {
       "thread/tokenUsage/updated",
       this.scope({ tokenUsage: { total: last, last, modelContextWindow: 258400 } }),
     );
+    if (process.env.STANDIN_PLAN)
+      notify("account/rateLimits/updated", {
+        rateLimits: { limitId: "codex", primary: { ...plan.rateLimits.primary, usedPercent: 35 } },
+      });
     notify("thread/status/changed", { threadId: this.threadId, status: { type: "idle" } });
     notify("turn/completed", {
       threadId: this.threadId,
@@ -477,6 +481,27 @@ const turns = new Map();
 const terminals = new Map();
 class Refused extends Error {}
 
+// STANDIN_PLAN: an account with limits. Without it, one that reports none.
+const plan = {
+  rateLimits: {
+    limitId: "codex",
+    primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1893466800 },
+    secondary: { usedPercent: 64, windowDurationMins: 10080, resetsAt: 1893812400 },
+    individualLimit: { limit: "100", used: "75", remainingPercent: 25, resetsAt: 1896000000 },
+    planType: "prolite",
+  },
+  rateLimitsByLimitId: null,
+  rateLimitResetCredits: {
+    availableCount: 2,
+    credits: [
+      { status: "available", expiresAt: 1896100000 },
+      { status: "redeemed", expiresAt: 1893500000 },
+      { status: "available", expiresAt: 1896000000 },
+    ].map((credit, id) => ({ id: `${id}`, grantedAt: 1, resetType: "codexRateLimits", ...credit })),
+  },
+  accountId: "acc-1",
+};
+
 const methods = {
   initialize: () => ({
     userAgent: "standin/0.159.0 (Linux; x86_64)",
@@ -489,18 +514,21 @@ const methods = {
     account: { type: "chatgpt", email: "standin@example.com", planType: "pro" },
     requiresOpenaiAuth: true,
   }),
-  "account/rateLimits/read": () => ({
-    rateLimits: {
-      limitId: "codex",
-      limitName: null,
-      primary: null,
-      secondary: null,
-      credits: null,
-      planType: "pro",
-      rateLimitReachedType: null,
-    },
-    rateLimitsByLimitId: null,
-  }),
+  "account/rateLimits/read": () =>
+    process.env.STANDIN_PLAN
+      ? plan
+      : {
+          rateLimits: {
+            limitId: "codex",
+            limitName: null,
+            primary: null,
+            secondary: null,
+            credits: null,
+            planType: "pro",
+            rateLimitReachedType: null,
+          },
+          rateLimitsByLimitId: null,
+        },
   "model/list": () => ({
     data: [model("gpt-6-luna", "GPT-6 Luna", true), model("gpt-6-sol", "GPT-6 Sol", false)],
     nextCursor: null,

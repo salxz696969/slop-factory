@@ -47,6 +47,16 @@ let mode = option("--permission-mode") ?? "default";
 const partial = args.includes("--include-partial-messages");
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const event = (message) => send({ ...message, uuid: NodeCrypto.randomUUID(), session_id: session });
+const plan = {
+  five_hour: { utilization: 41.5, resets_at: "2030-01-01T03:00:00.123456+00:00" },
+  seven_day: { utilization: 12, resets_at: "2030-01-05T03:00:00Z" },
+  seven_day_opus: { utilization: 99, resets_at: null },
+  model_scoped: [
+    { display_name: "Fable 5 (big)", utilization: 77, resets_at: null },
+    { display_name: "Unknown", utilization: null, resets_at: null },
+  ],
+  extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 1234, utilization: 1 },
+};
 const usage = {
   input_tokens: 3,
   cache_creation_input_tokens: 200,
@@ -405,7 +415,19 @@ async function turn(message, uuid) {
       result: undefined,
       terminal_reason: "aborted_streaming",
     });
-  } else event(result);
+  } else {
+    if (process.env.STANDIN_PLAN)
+      event({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed",
+          rateLimitType: "five_hour",
+          utilization: 0.5,
+          resetsAt: 1893466800,
+        },
+      });
+    event(result);
+  }
 }
 async function work() {
   if (busy) return;
@@ -455,6 +477,10 @@ lines(
           pid: process.pid,
         },
         set_permission_mode: { mode },
+        // STANDIN_PLAN: an account with limits. Without it, one that has none.
+        get_usage: process.env.STANDIN_PLAN
+          ? { rate_limits_available: true, rate_limits: plan }
+          : { rate_limits_available: false, rate_limits: null },
         mcp_set_servers: {
           added: Object.keys(message.request.servers ?? {}),
           removed: [],

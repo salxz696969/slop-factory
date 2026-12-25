@@ -130,10 +130,16 @@ impl Shared {
             gone: AtomicBool::new(false),
             unused: Lock::default(),
         });
-        let listening = shared.clone();
+        let (listening, app) = (shared.clone(), app.clone());
         tokio::spawn(async move {
+            let mut limits = super::limits::Heard::default();
             while let Ok(Some(line)) = output.next_line().await {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                    if message["method"] == "account/rateLimits/updated" {
+                        let changed = limits.take(&message["params"]["rateLimits"]);
+                        let account = &listening.launch.account.id;
+                        super::providers::limits_changed(&app, account, changed);
+                    }
                     listening.route(message);
                 }
             }

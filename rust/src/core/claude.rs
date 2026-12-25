@@ -599,6 +599,10 @@ impl Session {
         if !message["parent_tool_use_id"].is_null() {
             return Ok(());
         }
+        if message["type"] == "rate_limit_event" {
+            let account = &self.launch.account.id;
+            super::providers::claude_limits(app, account, &message["rate_limit_info"]);
+        }
         let speaks = message["type"] == "assistant"
             || (message["type"] == "stream_event" && message["event"]["type"] == "message_start");
         if state.turn.is_none() {

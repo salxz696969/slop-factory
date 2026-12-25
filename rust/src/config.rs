@@ -84,6 +84,8 @@ impl Identity {
                 "commandOutputStreaming": true,
                 "projectSettingsOverrides": true,
                 "threadPullRequests": true,
+                "usagePriceOverrides": true,
+                "usageModelAliases": true,
                 "projectOrganization": true,
                 "threadGroups": true,
                 "shellThreadFamilies": true,
@@ -91,6 +93,10 @@ impl Identity {
                 "wsAckWindow": 4,
             },
         })
+    }
+
+    pub fn hostname(&self) -> &str {
+        &self.hostname
     }
 
     pub fn cookie_name(&self) -> &str {
@@ -275,6 +281,10 @@ impl Config {
     /// Sends one event of `ServerConfigStreamEvent`, such as `settingsUpdated`, to every window.
     pub fn send(&self, event: &Value) {
         let _ = self.changes.send(event.to_string().into());
+    }
+
+    pub fn has_windows(&self) -> bool {
+        self.changes.receiver_count() > 0
     }
 
     fn whole(&self, app: &App, session: &Session, sparse: bool) -> Value {

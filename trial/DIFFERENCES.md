@@ -18,14 +18,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** `apps/server/src/preview/`; the capability `serverBrowser` is not reported.
 - **Check:** `30-browser`, and `11-files` for the PDF.
 
-#### 3. The page Usage says that everything cost $0.00
-
-- **Steps:** the button "Usage" at the bottom of the thread list, then "Cost" or "Tokens".
-- **Today:** the question "Show agent usage?" for each agent, and after that what its sessions used.
-- **Rust:** no question. It says "$0.00" and "0 sessions" at once, as if that were the truth, whatever the agents did. A page that says it cannot do this would be better than a wrong number.
-- **Where:** the method `server.getUsageSummary` is not there, and accounts do not report whether their usage may be read (`usageAccess`). `trial/MISSING.md` calls the method unused, but the page still asks for it.
-- **Check:** `29-usage`.
-
 ### Medium
 
 #### 4. A fork is a new conversation for the agent
@@ -37,13 +29,6 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **After "Edit from here"** it is the same: the original goes on in the same conversation of Claude up to that point, Rust starts a new one with that text.
 - **Not seen:** the stand-in of Codex cannot copy a conversation, so only the way without it was compared.
 - **Check:** `08-fork`, `19-edit`.
-
-#### 5. No plan limits
-
-- **Steps:** look at the right end of the bar at the bottom, then at the Usage page.
-- **Today:** the limits of the account in use, or "Codex: No limits reported." and "Claude: This account has no subscription limits."
-- **Rust:** the bar is empty, and Usage says "None of your agents reports a plan limit."
-- **Where:** `rust/src/core/providers.rs`: the accounts have no `usageLimits`, and `server.refreshProviders` ignores `usageLimitsCommand`.
 
 #### 6. Signing in and out is missing in Settings
 
@@ -122,6 +107,8 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 25. **What an agent reads when it takes over** is the same text as in the original, without its sentence about `t3_thread_read`. That is a tool of the original with which the agent can read what did not fit, and this server does not have it. Pasted text that was put into a file is not named either (`18-switch-agent`).
 
 ### Fixed since the first list
+
+On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up.
 
 Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; a thread that ended with an error stays at its end; threads that went to the Archive before the newest 25 there are only counted when the app opens, and come when somebody opens the Archive or searches; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 

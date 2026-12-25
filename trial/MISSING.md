@@ -311,7 +311,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `server.getResourceTelemetryHistory`       | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.getStorageCleanupReport`           | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.getTraceDiagnostics`               | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
-| `server.getUsageSummary`                   | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
+| `server.getUsageSummary`                   | web: the page Usage                     | Only Claude and Codex                                                 | nobody  | done    |
 | `server.importAcpRegistrySession`          | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
 | `server.listAcpRegistryProviders`          | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
 | `server.listAcpRegistrySessions`           | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
@@ -320,7 +320,7 @@ Made on 2026-12-24 for the Rust trial. It covers all 283 RPC methods, the HTTP r
 | `server.prepareAcpRegistryAgent`           | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
 | `server.prepareTriage`                     | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.reclaimDatabaseSpace`              | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
-| `server.refreshUsageRates`                 | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
+| `server.refreshUsageRates`                 | web: the page Usage                     |                                                                       | nobody  | done    |
 | `server.retryResourceTelemetry`            | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.runStorageCleanup`                 | nothing any more                        | The page or feature is hidden                                         | nobody  | missing |
 | `server.searchAcpRegistry`                 | web, only for agents from the ACP list  | Those agents cannot be added                                          | nobody  | missing |
