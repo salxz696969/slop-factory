@@ -382,6 +382,68 @@ const checks = {
     NodeAssert.match(name, /^t3\/[0-9a-f]{8}$/);
     NodeAssert.deepEqual(notices, ["Branch not renamed"]);
   },
+  async threadsMoveBetweenProjects() {
+    const [from, to] = [await project("from"), await project("to")];
+    const move = (thread, target) =>
+      client.call("threads.moveWorkspace", { threadId: thread.id, target });
+    const there = { type: "project", projectId: to.projectId };
+    const files = (folder) => NodeFS.readdirSync(folder).toSorted();
+    await Promise.all(
+      ["claudeAgent", "codex"].map(async (driver) => {
+        const thread = new Thread(driver, "full-access", from.projectId);
+        const { projection } = await thread.launch("hello", {
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        });
+        const own = projection.thread.worktreePath;
+        await thread.finished(1);
+        NodeFS.writeFileSync(NodePath.join(own, "not-committed.txt"), "mine\n");
+        await thread.say("slow please");
+        await refused(move(thread, there), /Finish or stop/);
+        await thread.command({ type: "thread.stop" });
+        await thread.finished(2);
+        NodeAssert.deepEqual(await move(thread, there), { projectId: to.projectId, cwd: to.folder });
+        const [moved] = thread.rows("threads");
+        NodeAssert.deepEqual(
+          [moved.projectId, moved.worktreePath, moved.branch],
+          [to.projectId, null, null],
+        );
+        // The worktree, its branch and what was not committed stay.
+        NodeAssert.ok(files(own).includes("not-committed.txt"));
+        NodeAssert.ok(from.git("worktree", "list").includes(NodePath.basename(own)));
+        // The agent goes on in the other folder, and still knows what was said.
+        await thread.say("recall");
+        const [, , next] = await thread.finished(3);
+        NodeAssert.equal(next.status, "completed");
+        // Claude has its conversations by folder, so there it reads what was said.
+        const read = heard(({ kind }) => kind === "in")
+          .map(({ value }) => JSON.stringify(value))
+          .filter((line) => line.includes("recall") && line.includes("hello"));
+        const knows = driver === "codex" ? /hello/.test(thread.answers().at(-1)) : read.length > 0;
+        NodeAssert.ok(knows, `${driver} forgot what was said`);
+        NodeAssert.equal(
+          thread.rows("checkpoint_scopes").find((scope) => scope.kind === "root_run").cwd,
+          to.folder,
+        );
+        // And to "My laptop", with a folder of its own.
+        const { cwd } = await move(thread, { type: "scratch" });
+        NodeAssert.deepEqual(files(cwd), []);
+        NodeAssert.deepEqual(await move(thread, { type: "scratch" }), { projectId: scratch, cwd });
+        NodeAssert.equal(thread.rows("threads")[0].worktreePath, cwd);
+      }),
+    );
+    NodeAssert.deepEqual(files(from.folder), [".git", "a.txt"]);
+    NodeAssert.deepEqual(files(to.folder), [".git", "a.txt"]);
+    const other = new Thread("codex", "full-access", from.projectId);
+    await refused(move(other, there), /unavailable/);
+    await other.launch("hello");
+    await other.finished(1);
+    await refused(move(other, { type: "project", projectId: uuid() }), /destination project/);
+    await refused(other.command({ type: "thread.workspace.move" }), /does not do this yet/);
+    NodeFS.renameSync(to.folder, `${to.folder}-away`);
+    await refused(move(other, there), /directory is unavailable/);
+    NodeFS.renameSync(`${to.folder}-away`, to.folder);
+    NodeAssert.equal(other.rows("threads")[0].projectId, from.projectId);
+  },
   async pastedSecretsBecomeFiles() {
     const store = (value) => client.call("secrets.storePasted", { threadId: uuid(), value });
     const [one, two] = [await store(" first "), await store("second")];

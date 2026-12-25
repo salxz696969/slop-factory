@@ -83,6 +83,7 @@ impl Identity {
                 "threadPinning": true,
                 "threadSnooze": true,
                 "threadStop": true,
+                "threadWorkspaceMoves": true,
                 "commandOutputStreaming": true,
                 "projectSettingsOverrides": true,
                 "threadPullRequests": true,

@@ -70,7 +70,7 @@ fn words(message: &str) -> String {
 }
 
 /// A folder of its own for a thread that belongs to no project.
-async fn scratch_folder(root: &Path, message: &str, thread: &str) -> Result<PathBuf, Failure> {
+pub async fn scratch_folder(root: &Path, message: &str, thread: &str) -> Result<PathBuf, Failure> {
     let id: String = thread
         .to_lowercase()
         .chars()

@@ -22,6 +22,7 @@ mod launch;
 mod limited;
 mod limits;
 mod models;
+mod moves;
 mod program;
 mod projects;
 mod prompt;
@@ -174,6 +175,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     registry.share(Arc::new(Core::default()));
     commands::register(registry);
     launch::register(registry);
+    moves::register(registry);
     projects::register(registry);
     clones::register(registry, config);
     providers::register(registry, config);

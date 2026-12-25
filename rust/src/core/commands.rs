@@ -797,6 +797,45 @@ pub fn new_conversation(
     })
 }
 
+/// Why a thread cannot go on in another project now.
+pub fn cannot_move(tx: &Transaction, command: &Value) -> Result<Result<(), String>, Failure> {
+    let id = text(command, "threadId");
+    let refuse = |message: &str| Ok(Err(message.to_owned()));
+    let known = get(tx, Table::Threads, id)?;
+    let Some(thread) =
+        known.filter(|known| known["deletedAt"].is_null() && known["archivedAt"].is_null())
+    else {
+        return refuse("Thread is unavailable.");
+    };
+    if thread["projectId"] != command["expectedProjectId"]
+        || thread["worktreePath"] != command["expectedWorktreePath"]
+    {
+        return refuse("The thread's workspace changed. Try again.");
+    }
+    if thread["lineage"]["sideChat"] == true {
+        return refuse("Side chats cannot change projects.");
+    }
+    if thread["lineage"]["relationshipToParent"] == "subagent"
+        || matches!(
+            text(&thread["handoff"], "state"),
+            "pending" | "departing" | "departed"
+        )
+    {
+        return refuse("This thread cannot change workspace.");
+    }
+    let open = "AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting') LIMIT 1";
+    if !list(tx, Table::Runs, id, open)?.is_empty()
+        || !list(tx, Table::Requests, id, "AND status = 'pending' LIMIT 1")?.is_empty()
+        || rewind::is_pending(tx, id, None)?
+    {
+        return refuse("Finish or stop the thread's current work before moving it.");
+    }
+    if !super::recovery::open_captures(tx, Some(id))?.is_empty() {
+        return refuse("This thread is still saving a checkpoint. Try again after it finishes.");
+    }
+    Ok(Ok(()))
+}
+
 const KNOWN: [&str; 34] = [
     "checkpoint.rollback",
     "thread.fork",
@@ -1155,6 +1194,21 @@ impl Deciding<'_> {
                     return Ok(Err(rewind::WAIT.to_owned()));
                 }
                 self.select(&selection);
+            }
+            // Not in `KNOWN`: only `moves.rs` asks for it, which knows that the folder is there.
+            "thread.workspace.move" => {
+                if let Err(message) = cannot_move(self.tx, self.command)? {
+                    return Ok(Err(message));
+                }
+                let mut fields = json!({
+                    "projectId": self.asked("projectId"), "worktreePath": self.asked("worktreePath"),
+                    "branch": null,
+                });
+                if self.is("branchPullRequest") {
+                    fields["branchPullRequest"] = Value::Null;
+                }
+                self.change("thread.metadata-updated", &fields, true);
+                self.close_agent("client-requested", &mut then)?;
             }
             "provider-session.detach" => {
                 self.close_agent("client-requested", &mut then)?;
