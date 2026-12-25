@@ -54,7 +54,12 @@ let said = "";
 let server, ended;
 function begin() {
   server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
-    env: { ...process.env, STANDIN_LOG: log },
+    env: {
+      ...process.env,
+      STANDIN_LOG: log,
+      STANDIN_MEMORY: "1",
+      CLAUDE_CONFIG_DIR: NodePath.join(work, "claude-home"),
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [server.stdout, server.stderr])
@@ -134,6 +139,20 @@ class Thread {
       deliveryIntent: "auto",
       ...more,
     });
+  }
+  /** A new thread that goes on from a run of this one. */
+  async fork(run) {
+    const next = new Thread(this.model.instanceId, this.mode, this.project);
+    await client.call("orchestration.dispatchCommand", {
+      type: "thread.fork",
+      commandId: uuid(),
+      sourceThreadId: this.id,
+      targetThreadId: next.id,
+      sourcePoint: { type: "run", threadId: this.id, runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return next;
   }
   queue(text, more) {
     const dispatchMode = { type: "queue_after_active" };
@@ -640,14 +659,14 @@ const checks = {
     await refused(thread.command({ type: "thread.model-selection.set", modelSelection }), wait);
     await refused(thread.say("hello", { modelSelection }), wait);
     // With the same account it comes right after.
-    await thread.say("which one");
+    await thread.say("recall");
     const runs = await until("the reply", () => {
       const all = thread.runs();
       return all.length === 3 && all[2].status === "completed" && all;
     });
     NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
     NodeAssert.equal(runs[1].status, "rolled_back");
-    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which one/);
+    NodeAssert.match(thread.answers().at(-1), /the number is 41/);
     NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
   },
   async anotherThreadWaitsWhileFilesGoBack() {
@@ -680,18 +699,7 @@ const checks = {
     await thread.finished(1);
     await thread.say("the number is 41");
     await thread.finished(2);
-    const next = new Thread("codex");
-    await client.call("orchestration.dispatchCommand", {
-      type: "thread.fork",
-      commandId: uuid(),
-      sourceThreadId: thread.id,
-      targetThreadId: next.id,
-      sourcePoint: { type: "run", runId: thread.runs()[1].id },
-      title: "a fork",
-      createdBy: "user",
-      creationSource: "web",
-      modelSelection: next.model,
-    });
+    const next = await thread.fork(thread.runs()[1]);
     const back = await until("the first snapshot", () =>
       thread.rows("checkpoints").find((one) => one.ordinalWithinScope === 1),
     );
@@ -702,9 +710,34 @@ const checks = {
       restoreFiles: false,
     });
     await until("the way back", () => thread.runs()[1].status === "rolled_back");
-    await next.say("which number");
+    await next.say("recall");
     await next.finished(1);
-    NodeAssert.match(next.answers()[0], /the number is 41[^]*which number/);
+    NodeAssert.match(next.answers()[0], /the number is 41/);
+  },
+  async forkIsCopiedByTheAgent() {
+    for (const agent of ["codex", "claudeAgent"]) {
+      const thread = new Thread(agent);
+      await thread.launch("the number is 41");
+      await thread.finished(1);
+      await thread.say("the secret is 99");
+      await thread.finished(2);
+      const next = await thread.fork(thread.runs()[0]);
+      await next.say("recall");
+      await next.finished(1);
+      NodeAssert.equal(next.answers()[0], "I know: the number is 41");
+      // One that the agent lost is told instead, and the thread says so.
+      const lost = new Thread(agent);
+      await lost.launch("forget it");
+      await lost.finished(1);
+      const told = await lost.fork(lost.runs()[0]);
+      await told.say("recall");
+      await told.finished(1);
+      await told.say("recall");
+      await told.finished(2);
+      NodeAssert.match(told.answers()[1], /Context handoff[^]*forget it/);
+      const notice = told.rows("turn_items").filter((item) => item.type === "system_notice");
+      NodeAssert.match(notice[0]?.message, /Could not fork the source conversation natively/);
+    }
   },
   async sharedFoldersGoBackWithoutFiles() {
     const { folder, projectId } = await project("shared");
@@ -881,9 +914,10 @@ const checks = {
       return next;
     };
     const second = await fork(first);
-    await second.say("hello");
+    await second.say("recall");
     await second.finished(1);
-    NodeAssert.match(injected(second)[0], /the number is 41/);
+    NodeAssert.match(second.answers()[0], /the number is 41/);
+    NodeAssert.equal(injected(second).length, 0);
     NodeAssert.equal(second.items("handoff").length, 0);
     // With another agent the thread says in front of the message where it comes from.
     const other = await fork(first);

@@ -390,6 +390,31 @@ pub async fn begin(
         // Codex can have lost it. Then a new conversation starts with what was said.
         opened = shared.ask("thread/resume", &params).await.ok();
     }
+    let mut changed = None;
+    if let (None, Some(copy)) = (&opened, &plan.copy) {
+        let mut params = params.clone();
+        merge(
+            &mut params,
+            &permissions_to_open(text(&plan.thread, "runtimeMode"))?,
+        );
+        merge(
+            &mut params,
+            &json!({ "threadId": copy.native, "excludeTurns": true }),
+        );
+        if let Some(until) = &copy.until {
+            params["lastTurnId"] = json!(until);
+        }
+        match shared.ask("thread/fork", &params).await {
+            Ok(copied) => opened = Some(copied),
+            Err(error) => {
+                eprintln!("Codex could not copy a conversation: {error}");
+                let mut without = plan.clone();
+                without.without_copy();
+                changed = Some(without);
+            }
+        }
+    }
+    let plan = changed.as_ref().unwrap_or(plan);
     let opened = match opened {
         Some(opened) => opened,
         None => {

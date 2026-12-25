@@ -166,7 +166,7 @@ fn start(
     app: &App,
     launch: &Launch,
     thread: &str,
-    identity: &str,
+    identity: &[String],
 ) -> Result<(Program, Output), Failure> {
     let mut command = program::command(&launch.program);
     launch.account.prepare(&mut command);
@@ -184,7 +184,7 @@ fn start(
         .args(["--thinking=adaptive", "--thinking-display=summarized"])
         .arg(format!("--model={}", launch.model))
         .arg("--permission-prompt-tool=stdio")
-        .arg(identity)
+        .args(identity)
         .arg(format!("--allowedTools=mcp__{TOOLS_SERVER}__*"))
         .args([
             "--tools=default",
@@ -255,11 +255,20 @@ async fn open(
 ) -> Result<Arc<Session>, Failure> {
     let thread = plan.turn.thread.clone();
     let native = resume.clone().unwrap_or_else(time::uuid);
-    let identity = if resume.is_some() {
-        format!("--resume={native}")
+    let mut identity = Vec::new();
+    if resume.is_some() {
+        identity.push(format!("--resume={native}"));
     } else {
-        format!("--session-id={native}")
-    };
+        identity.push(format!("--session-id={native}"));
+        if let Some(copy) = &plan.copy {
+            identity.extend([
+                format!("--resume={}", copy.native),
+                "--fork-session".to_owned(),
+            ]);
+            let until = copy.until.as_ref();
+            identity.extend(until.map(|until| format!("--resume-session-at={until}")));
+        }
+    }
     let (program, output) = start(app, &launch, &thread, &identity)?;
     let issued = app
         .shared::<Credentials>()
@@ -294,7 +303,7 @@ async fn open(
         launch,
         credential: issued.session_id,
         state: Mutex::new(State {
-            reopening: resume.is_some().then(|| Box::new(plan.clone())),
+            reopening: (resume.is_some() || plan.copy.is_some()).then(|| Box::new(plan.clone())),
             session: record.clone(),
             ..State::default()
         }),
@@ -470,9 +479,18 @@ impl Session {
         let mut plan = Plan {
             run,
             turn,
-            lost: true,
+            lost: plan.copy.is_none(),
             ..plan
         };
+        if plan.copy.is_some() {
+            let complaint = self.program.complaint();
+            let last = complaint.lines().rev().find(|line| !line.trim().is_empty());
+            eprintln!(
+                "Claude could not copy a conversation: {}",
+                last.unwrap_or("no reason given").trim()
+            );
+            plan.without_copy();
+        }
         plan.provider_thread["nativeThreadRef"] = Value::Null;
         match Box::pin(open(app, &plan, self.launch.clone(), None)).await {
             Ok(session) => {
@@ -577,7 +595,11 @@ impl Session {
         if message["type"] == "result"
             && state.reopening.is_some()
             && !state.heard
-            && message.to_string().contains("No conversation found")
+            && (state
+                .reopening
+                .as_ref()
+                .is_some_and(|plan| plan.copy.is_some())
+                || message.to_string().contains("No conversation found"))
         {
             return Ok(());
         }

@@ -417,6 +417,13 @@ class Turn {
         await Promise.race([this.say(words(40), 100), sleep(600)]);
         process.stderr.write("The stand-in ends here, as asked.\n");
         process.exit(1);
+      case "recall":
+        return this.sayText(`I know: ${this.known.join(" | ") || "nothing"}`);
+      case "forget":
+        await this.sayText("Forgotten.");
+        threads.delete(this.threadId);
+        histories.delete(this.threadId);
+        return;
       default:
         return this.sayText(`You said: ${text}`);
     }
@@ -442,6 +449,10 @@ class Turn {
     });
     notify("turn/started", { threadId: this.threadId, turn: this.value("inProgress") });
     this.user(this.params.input, this.params.clientUserMessageId);
+    const history = histories.get(this.threadId) ?? [];
+    histories.set(this.threadId, history);
+    this.known = history.map((turn) => turn.text);
+    history.push({ id: this.id, text: text(this.params.input) });
     await this.run(text(this.params.input));
     while (!this.stopped && this.steers.length) {
       const steer = this.steers.shift();
@@ -478,6 +489,8 @@ class Turn {
   }
 }
 const turns = new Map();
+/** What was said in each conversation, by turn. */
+const histories = new Map();
 const terminals = new Map();
 class Refused extends Error {}
 
@@ -541,12 +554,31 @@ const methods = {
     setImmediate(() => notify("thread/started", { thread: value }));
     return threadAnswer(value, params);
   },
+  "thread/fork": (params) => {
+    const history = histories.get(params.threadId);
+    if (!history) throw new Refused(`no rollout found for thread id ${params.threadId}`);
+    const last = history.findIndex(({ id }) => id === params.lastTurnId);
+    if (params.lastTurnId && last === -1)
+      throw new Refused(`turn ${params.lastTurnId} was not found in thread ${params.threadId}`);
+    const value = {
+      ...thread(NodeCrypto.randomUUID(), params),
+      forkedFromId: params.threadId,
+    };
+    threads.set(value.id, value);
+    histories.set(value.id, params.lastTurnId ? history.slice(0, last + 1) : [...history]);
+    setImmediate(() => notify("thread/started", { thread: value }));
+    return threadAnswer(value, params);
+  },
   "thread/resume": (params) => {
     const value = threads.get(params.threadId) ?? thread(params.threadId, params);
     threads.set(value.id, value);
     return threadAnswer(value, params);
   },
-  "thread/inject_items": () => ({}),
+  "thread/inject_items": ({ threadId, items }) => {
+    const said = items.map((item) => item.content?.[0]?.text ?? "").join("\n");
+    histories.set(threadId, [...(histories.get(threadId) ?? []), { id: "told", text: said }]);
+    return {};
+  },
   "thread/name/set": (params) => {
     setImmediate(() =>
       notify("thread/name/updated", { threadId: params.threadId, threadName: params.name }),

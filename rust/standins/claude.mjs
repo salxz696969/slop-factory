@@ -2,6 +2,7 @@
 // Speaks the streaming JSON of `claude`, as the recorded transcripts in apps/server/testkit show it.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
@@ -41,12 +42,76 @@ if (args.includes("-p")) {
   process.exit(0);
 }
 
-const session = option("--resume") ?? option("--session-id") ?? NodeCrypto.randomUUID();
+const resumed = option("--resume");
+const session =
+  (args.includes("--fork-session") ? undefined : resumed) ??
+  option("--session-id") ??
+  NodeCrypto.randomUUID();
+// STANDIN_MEMORY: like the real program it keeps each conversation in a file, copies one on demand,
+// and refuses to go on with one that has no file.
+const home = process.env.CLAUDE_CONFIG_DIR || NodePath.join(NodeOS.homedir(), ".claude");
+const folder = NodePath.join(home, "projects", process.cwd().replaceAll(/[^A-Za-z0-9]/g, "-"));
+const file = (id) => NodePath.join(folder, `${id}.jsonl`);
+let memory = [];
+function remember(entry) {
+  if (!process.env.STANDIN_MEMORY) return;
+  const parentUuid = memory.at(-1)?.uuid ?? null;
+  const line = {
+    parentUuid,
+    isSidechain: false,
+    cwd: process.cwd(),
+    sessionId: session,
+    timestamp: new Date().toISOString(),
+    ...entry,
+  };
+  memory.push(line);
+  NodeFS.mkdirSync(folder, { recursive: true });
+  NodeFS.appendFileSync(file(session), `${JSON.stringify(line)}\n`);
+}
+function refuse(reason) {
+  console.log(
+    JSON.stringify({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      duration_ms: 0,
+      num_turns: 0,
+      session_id: resumed,
+      errors: [reason],
+    }),
+  );
+  console.error(reason);
+  process.exit(1);
+}
+if (process.env.STANDIN_MEMORY && resumed) {
+  if (!NodeFS.existsSync(file(resumed)))
+    refuse(`No conversation found with session ID: ${resumed}`);
+  memory = NodeFS.readFileSync(file(resumed), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((line) => line.type === "user" || line.type === "assistant");
+  const until = option("--resume-session-at");
+  if (until) {
+    const last = memory.findIndex(({ uuid }) => uuid === until);
+    if (last === -1) refuse(`No message found with message.uuid of: ${until}`);
+    memory.length = last + 1;
+  }
+  if (session !== resumed) {
+    const copied = memory;
+    memory = [];
+    for (const { parentUuid: _, sessionId: __, ...entry } of copied) remember(entry);
+  }
+}
 let model = option("--model") ?? "claude-sonnet-5-6";
 let mode = option("--permission-mode") ?? "default";
 const partial = args.includes("--include-partial-messages");
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
-const event = (message) => send({ ...message, uuid: NodeCrypto.randomUUID(), session_id: session });
+const event = (message) => {
+  const uuid = NodeCrypto.randomUUID();
+  if (message.type === "assistant") remember({ type: "assistant", uuid, message: message.message });
+  send({ ...message, uuid, session_id: session });
+};
 const plan = {
   five_hour: { utilization: 41.5, resets_at: "2030-01-01T03:00:00.123456+00:00" },
   seven_day: { utilization: 12, resets_at: "2030-01-05T03:00:00Z" },
@@ -207,6 +272,11 @@ const heldBack = (command, held) => async () => {
 };
 
 const scenarios = {
+  recall: ({ known }) => say([{ type: "text", text: `I know: ${known.join(" | ") || "nothing"}` }]),
+  forget: async () => {
+    await say([{ type: "text", text: "Forgotten." }]);
+    NodeFS.rmSync(file(session), { force: true });
+  },
   async tools() {
     await say([
       {
@@ -336,6 +406,8 @@ async function turn(message, uuid) {
   const text = content(message);
   const scenario = choose(text.split("\n").at(-1));
   stopped = false;
+  const known = memory.filter(({ type }) => type === "user").map((line) => content(line.message));
+  remember({ type: "user", uuid: uuid ?? NodeCrypto.randomUUID(), message });
   event({
     type: "system",
     subtype: "init",
@@ -398,7 +470,7 @@ async function turn(message, uuid) {
     });
     return;
   }
-  await (scenarios[scenario.name]?.(scenario) ??
+  await (scenarios[scenario.name]?.({ ...scenario, known }) ??
     say([{ type: "text", text: `You said: ${text}` }]));
   if (stopped) {
     event({

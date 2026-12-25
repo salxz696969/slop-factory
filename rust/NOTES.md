@@ -120,8 +120,9 @@ for a command that goes on after a stop, and `deaf` for a message it never reads
 the name: a login shell in the cloud finds the real `claude` first. `drive.mjs` holds the same
 conversations on either server and writes down the events, so `diff` shows what is not the same.
 
-With `STANDIN_PLAN` in the variables of an account, the stand-ins have a plan with limits.
-`trial/compare/usage.mjs` and `accounts.mjs` compare the answers of both servers without a browser.
+With `STANDIN_MEMORY` the stand-in of Claude keeps conversations in files as the real one; `recall` says what
+either agent remembers and `forget` loses it. With `STANDIN_PLAN` in the variables of an account, the stand-ins have a plan with limits.
+`trial/compare/usage.mjs`, `accounts.mjs` and `conversations.mjs` compare both servers without a browser.
 
 **Settings that the app may change** are those with a default in `settings-defaults.json`, except the
 list `NOT_HERE` in `preferences.rs`. That file is `DEFAULT_SERVER_SETTINGS` of `packages/contracts`

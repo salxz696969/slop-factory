@@ -20,15 +20,13 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Medium
 
-#### 4. A fork is a new conversation for the agent
+#### 4. Going back starts a new conversation for Claude
 
-- **Steps:** "Fork from this response" under a reply of Codex, then send a message.
-- **Today:** Codex itself is asked to copy its conversation (`thread/fork`), so the copy knows everything. Only when that fails, the thread says so and the messages are handed over. A model then also makes a title for the copy.
-- **Rust:** the copy is never asked for, so it always gets a text with the messages, the commands and the changed files. The title stays "… fork". The circle with the used context is missing until the first answer, also in a side chat.
-- **Where:** nothing in `rust/src` uses `thread/fork`, nor `forkSession` of Claude.
-- **After "Edit from here"** it is the same: the original goes on in the same conversation of Claude up to that point, Rust starts a new one with that text.
-- **Not seen:** the stand-in of Codex cannot copy a conversation, so only the way without it was compared.
-- **Check:** `08-fork`, `19-edit`.
+- **Steps:** "Edit from here" on a message of Claude.
+- **Today:** Claude goes on in the same conversation, up to that point.
+- **Rust:** a new conversation begins, and Claude reads what was said, as after a change of agent.
+- **Where:** `rust/src/core/rewind.rs`. For a fork this is fixed: `core/fork.rs`.
+- **Check:** `19-edit`.
 
 #### 6. Signing in and out is missing in Settings
 
@@ -108,7 +106,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Fixed since the first list
 
-On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up.
+On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since.
 
 Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; a thread that ended with an error stays at its end; threads that went to the Archive before the newest 25 there are only counted when the app opens, and come when somebody opens the Archive or searches; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 

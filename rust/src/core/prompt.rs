@@ -430,9 +430,14 @@ pub fn earlier(tx: &Connection, plan: &Plan, native: &str) -> Result<Before, Fai
     }
     let earlier = match handoff::stored(tx, &plan.run, native, knows)? {
         Some(stored) => stored,
-        None => handoff::whole(tx, &plan.run, plan.lost || plan.native_thread().is_some())?,
+        // It knows all of it from the conversation that it copied.
+        None if plan.copy.is_some() => Earlier::default(),
+        None => {
+            let lost = plan.lost || plan.native_thread().is_some();
+            handoff::whole(tx, &plan.run, lost, plan.not_copied.is_some())?
+        }
     };
-    if plan.thread["lineage"]["sideChat"] == true && !earlier.is_empty() {
+    if plan.thread["lineage"]["sideChat"] == true && (!earlier.is_empty() || plan.copy.is_some()) {
         note = format!("{SIDE_CHAT}\n\n{note}");
     }
     Ok(Before { note, earlier })

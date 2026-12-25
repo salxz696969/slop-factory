@@ -42,12 +42,23 @@ pub struct Plan {
     pub earlier_turns: bool,
     /// The agent does not have it any more, as it said itself.
     pub lost: bool,
+    /// For the first run of a fork: what its agent can copy by itself.
+    pub copy: Option<super::fork::Copy>,
+    /// The record of the conversation that it could not copy.
+    pub not_copied: Option<String>,
 }
 
 impl Plan {
     /// The conversation the agent already knows, if it has one.
     pub fn native_thread(&self) -> Option<&str> {
         self.provider_thread["nativeThreadRef"]["nativeId"].as_str()
+    }
+
+    /// The agent did not copy its conversation, so it will read what was said.
+    pub fn without_copy(&mut self) {
+        if let Some(copy) = self.copy.take() {
+            self.not_copied = Some(text(&copy.from, "providerThreadId").to_owned());
+        }
     }
 }
 
@@ -88,6 +99,11 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
     };
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
     let attempt = owned(&run, "activeAttemptId");
+    let copy = if provider_thread["nativeThreadRef"].is_null() {
+        super::fork::to_copy(tx, &run)?
+    } else {
+        None
+    };
     Ok(Some(Plan {
         turn: Turn {
             thread: thread_id.to_owned(),
@@ -110,6 +126,8 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
         message,
         earlier_turns: turns > 0,
         lost: false,
+        copy,
+        not_copied: None,
     }))
 }
 
@@ -232,6 +250,9 @@ pub fn running(
         }
     }
     merge(&mut conversation, more);
+    if let Some(copy) = &plan.copy {
+        conversation["forkedFrom"] = copy.from.clone();
+    }
     events.push(Event::new("provider-thread.updated", conversation, agent));
     let mut run = plan.run.clone();
     merge(&mut run, &json!({ "status": "running", "startedAt": now }));
@@ -265,6 +286,25 @@ pub async fn store_running(
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
     let turn = plan.turn.clone();
+    let copied = plan.copy.is_some().then(|| turn.reference(native_thread));
+    if let Some(from) = &plan.not_copied {
+        events.push(super::fork::not_copied(plan, from));
+    }
+    // The conversation remembers what it was told.
+    let told = events
+        .iter()
+        .find(|event| event.kind == "context-handoff.updated");
+    let handoff = told.map(|event| text(&event.payload, "id").to_owned());
+    if let Some(handoff) = &handoff {
+        for event in &mut events {
+            if event.kind == "provider-thread.updated"
+                && let Some(ids) = event.payload["handoffIds"].as_array_mut()
+                && !ids.contains(&json!(handoff))
+            {
+                ids.push(json!(handoff));
+            }
+        }
+    }
     let modes = json!({
         "nativeThreadId": native_thread,
         "startedModes": {
@@ -283,6 +323,8 @@ pub async fn store_running(
                 &turn.thread,
                 &turn.run,
                 &turn.instance,
+                copied.as_ref(),
+                handoff.as_deref(),
             )?);
             events::append(tx, &turn.thread, None, events).map(|_| ())
         })

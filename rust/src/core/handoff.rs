@@ -821,7 +821,6 @@ fn records(
         ),
     ];
     if title == FORK {
-        // The fork has a transfer of its own, which `fork::told` closes.
         events.remove(0);
     }
     Ok((id, handoff, events))
@@ -829,7 +828,13 @@ fn records(
 
 /// Everything that was said and done before a run, for an agent that has no conversation of its
 /// own to go on with: it lost it, or the thread is a fork. The thread gets a line that says so.
-pub fn whole(tx: &Connection, run: &Value, lost: bool) -> Result<Earlier, Failure> {
+/// `not_copied`: the agent could not copy the conversation, which the thread says in another line.
+pub fn whole(
+    tx: &Connection,
+    run: &Value,
+    lost: bool,
+    not_copied: bool,
+) -> Result<Earlier, Failure> {
     let (thread, before) = (text(run, "threadId"), run["ordinal"].as_i64().unwrap_or(1));
     let past = past(tx, thread, 0, before)?;
     if past.messages.is_empty() {
@@ -843,7 +848,9 @@ pub fn whole(tx: &Connection, run: &Value, lost: bool) -> Result<Earlier, Failur
     } else if own.is_empty() && known["lineage"]["sideChat"] != true {
         let source = get(tx, Table::Runs, text(&known["forkedFrom"], "runId"))?;
         // With the same agent the original copies its conversation, and says nothing of it.
-        let other = |source: &Value| source["providerInstanceId"] != run["providerInstanceId"];
+        let other = |source: &Value| {
+            not_copied || source["providerInstanceId"] != run["providerInstanceId"]
+        };
         (source.into_iter().filter(other).collect(), FORK)
     } else {
         // After going back to an earlier message, and in side chats, the thread says it already.
@@ -855,7 +862,23 @@ pub fn whole(tx: &Connection, run: &Value, lost: bool) -> Result<Earlier, Failur
     }
     let from = text(covered.last().unwrap_or(&Value::Null), "providerInstanceId").to_owned();
     let now = time::now();
-    let (_, handoff, news) = records(tx, run, &from, &covered, past, None, true, &now, title)?;
+    let (_, mut handoff, mut news) =
+        records(tx, run, &from, &covered, past, None, true, &now, title)?;
+    if title == FORK {
+        // The fork has a transfer of its own, which `fork::told` closes.
+        let own = super::fork::pending(tx, thread)?;
+        if let Some(own) = own.iter().find(|open| open["type"] == "fork") {
+            handoff["transferId"] = own["id"].clone();
+        }
+        if not_copied {
+            news.retain(|event| event.kind == "context-handoff.updated");
+        }
+        for event in &mut news {
+            if event.kind == "context-handoff.updated" {
+                event.payload["transferId"] = handoff["transferId"].clone();
+            }
+        }
+    }
     let mut earlier = reading(handoff);
     earlier.news = news;
     Ok(earlier)
