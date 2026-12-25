@@ -227,10 +227,11 @@ impl App {
         let half = (card.width() - 80.0) / 2.0;
         for (place, reading) in readings.iter().enumerate() {
             let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), 56.0);
-            sm(MUTED).within(&painter, at + vec2(0.0, 9.0), reading.name(), half - 120.0);
             let used = sm(MUTED).lay(&painter, "used", 60.0);
             let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &format!("{:.0}%", reading.used), 90.0);
             let x = at.x + half - used.size().x;
+            let room = x - 15.0 - number.size().x - at.x;
+            sm(MUTED).within(&painter, at + vec2(0.0, 9.0), reading.name(), room);
             painter.galley(pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
             painter.galley(pos2(x, at.y + 9.0), used, MUTED);
             let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));

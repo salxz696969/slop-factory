@@ -118,7 +118,7 @@ impl App {
         if self.needs_access(id) {
             // The same as the switch "Usage access" in the settings of the account.
             let place = Rect::from_min_size(pos2(area.right() - 56.0, y + 2.0), vec2(56.0, 26.0));
-            let words = "Saved resets are not read. Allow usage access, which asks Anthropic with this sign-in.";
+            let words = "Allow usage access to see and use its saved resets.";
             xs(MUTED).within(&painter, pos2(area.left(), y + 7.0), words, area.width() - 68.0);
             if button(ui, place, "Allow", &format!("Allow usage access for {id}"), false).clicked() {
                 self.change_account(id, |instance| instance["usageAccess"] = "allowed".into());
