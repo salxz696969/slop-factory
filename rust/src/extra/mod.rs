@@ -7,7 +7,7 @@ mod paths;
 pub mod permissions;
 pub mod process;
 mod shell_command;
-mod thread_lookups;
+pub mod thread_lookups;
 
 use crate::registry::{Call, Outcome, Registry};
 use serde::de::DeserializeOwned;

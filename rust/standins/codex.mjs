@@ -12,9 +12,18 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
+if (args.includes("--help")) {
+  // The original asks this at each start, and waits five seconds when there is no end.
+  console.log("Run the app server");
+  process.exit(0);
+}
+
 if (args.includes("exec")) {
   // As the real one with a model that has no Daybreak.
-  if (args.includes("daybreak=true") && args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")) {
+  if (
+    args.includes("daybreak=true") &&
+    args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")
+  ) {
     console.error("This model does not support Daybreak.");
     process.exit(1);
   }
@@ -408,6 +417,13 @@ class Turn {
         await Promise.race([this.say(words(40), 100), sleep(600)]);
         process.stderr.write("The stand-in ends here, as asked.\n");
         process.exit(1);
+      case "recall":
+        return this.sayText(`I know: ${this.known.join(" | ") || "nothing"}`);
+      case "forget":
+        await this.sayText("Forgotten.");
+        threads.delete(this.threadId);
+        histories.delete(this.threadId);
+        return;
       default:
         return this.sayText(`You said: ${text}`);
     }
@@ -433,6 +449,10 @@ class Turn {
     });
     notify("turn/started", { threadId: this.threadId, turn: this.value("inProgress") });
     this.user(this.params.input, this.params.clientUserMessageId);
+    const history = histories.get(this.threadId) ?? [];
+    histories.set(this.threadId, history);
+    this.known = history.map((turn) => turn.text);
+    history.push({ id: this.id, text: text(this.params.input) });
     await this.run(text(this.params.input));
     while (!this.stopped && this.steers.length) {
       const steer = this.steers.shift();
@@ -452,6 +472,10 @@ class Turn {
       "thread/tokenUsage/updated",
       this.scope({ tokenUsage: { total: last, last, modelContextWindow: 258400 } }),
     );
+    if (process.env.STANDIN_PLAN)
+      notify("account/rateLimits/updated", {
+        rateLimits: { limitId: "codex", primary: { ...plan.rateLimits.primary, usedPercent: 35 } },
+      });
     notify("thread/status/changed", { threadId: this.threadId, status: { type: "idle" } });
     notify("turn/completed", {
       threadId: this.threadId,
@@ -465,8 +489,39 @@ class Turn {
   }
 }
 const turns = new Map();
+/** What was said in each conversation, by turn. */
+const histories = new Map();
 const terminals = new Map();
 class Refused extends Error {}
+
+// Signed in with ChatGPT until something else happens in a home of its own.
+const chatgpt = { type: "chatgpt", email: "standin@example.com", planType: "pro" };
+const signInFile =
+  process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-account");
+const signIn = () =>
+  signInFile && NodeFS.existsSync(signInFile) ? NodeFS.readFileSync(signInFile, "utf8") : "chatgpt";
+const remember = (account) => signInFile && NodeFS.writeFileSync(signInFile, account);
+const logins = new Map();
+// STANDIN_PLAN: an account with limits. Without it, one that reports none.
+const plan = {
+  rateLimits: {
+    limitId: "codex",
+    primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1893466800 },
+    secondary: { usedPercent: 64, windowDurationMins: 10080, resetsAt: 1893812400 },
+    individualLimit: { limit: "100", used: "75", remainingPercent: 25, resetsAt: 1896000000 },
+    planType: "prolite",
+  },
+  rateLimitsByLimitId: null,
+  rateLimitResetCredits: {
+    availableCount: 2,
+    credits: [
+      { status: "available", expiresAt: 1896100000 },
+      { status: "redeemed", expiresAt: 1893500000 },
+      { status: "available", expiresAt: 1896000000 },
+    ].map((credit, id) => ({ id: `${id}`, grantedAt: 1, resetType: "codexRateLimits", ...credit })),
+  },
+  accountId: "acc-1",
+};
 
 const methods = {
   initialize: () => ({
@@ -477,21 +532,62 @@ const methods = {
   }),
   "config/read": () => ({ config: {}, origins: {} }),
   "account/read": () => ({
-    account: { type: "chatgpt", email: "standin@example.com", planType: "pro" },
+    account: { chatgpt, apiKey: { type: "apiKey" }, out: null }[signIn()],
     requiresOpenaiAuth: true,
   }),
-  "account/rateLimits/read": () => ({
-    rateLimits: {
-      limitId: "codex",
-      limitName: null,
-      primary: null,
-      secondary: null,
-      credits: null,
-      planType: "pro",
-      rateLimitReachedType: null,
-    },
-    rateLimitsByLimitId: null,
-  }),
+  "feedback/upload": ({ threadId, reason }) => {
+    if (reason === "fail") throw new Refused("the report was not taken");
+    return { threadId };
+  },
+  "account/logout": () => {
+    remember("out");
+    return {};
+  },
+  // The key "sk-good" is taken. A device code is refused with STANDIN_NO_DEVICE_CODE.
+  "account/login/start": ({ type, apiKey }) => {
+    if (type === "apiKey") {
+      if (apiKey !== "sk-good") throw new Refused(`This key is wrong: ${apiKey}`);
+      remember("apiKey");
+      return { type };
+    }
+    if (type === "chatgptDeviceCode" && process.env.STANDIN_NO_DEVICE_CODE)
+      throw new Refused("device code login is not enabled for this server");
+    const loginId = NodeCrypto.randomUUID();
+    logins.set(
+      loginId,
+      setTimeout(() => {
+        remember("chatgpt");
+        notify("account/login/completed", { loginId, success: true, error: null });
+      }, 1500),
+    );
+    return type === "chatgpt"
+      ? { type, loginId, authUrl: "https://auth.openai.com/oauth/authorize?standin=1" }
+      : {
+          type,
+          loginId,
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "ABCD-1234",
+        };
+  },
+  "account/login/cancel": ({ loginId }) => {
+    clearTimeout(logins.get(loginId));
+    return { status: "canceled" };
+  },
+  "account/rateLimits/read": () =>
+    process.env.STANDIN_PLAN
+      ? plan
+      : {
+          rateLimits: {
+            limitId: "codex",
+            limitName: null,
+            primary: null,
+            secondary: null,
+            credits: null,
+            planType: "pro",
+            rateLimitReachedType: null,
+          },
+          rateLimitsByLimitId: null,
+        },
   "model/list": () => ({
     data: [model("gpt-6-luna", "GPT-6 Luna", true), model("gpt-6-sol", "GPT-6 Sol", false)],
     nextCursor: null,
@@ -504,12 +600,31 @@ const methods = {
     setImmediate(() => notify("thread/started", { thread: value }));
     return threadAnswer(value, params);
   },
+  "thread/fork": (params) => {
+    const history = histories.get(params.threadId);
+    if (!history) throw new Refused(`no rollout found for thread id ${params.threadId}`);
+    const last = history.findIndex(({ id }) => id === params.lastTurnId);
+    if (params.lastTurnId && last === -1)
+      throw new Refused(`turn ${params.lastTurnId} was not found in thread ${params.threadId}`);
+    const value = {
+      ...thread(NodeCrypto.randomUUID(), params),
+      forkedFromId: params.threadId,
+    };
+    threads.set(value.id, value);
+    histories.set(value.id, params.lastTurnId ? history.slice(0, last + 1) : [...history]);
+    setImmediate(() => notify("thread/started", { thread: value }));
+    return threadAnswer(value, params);
+  },
   "thread/resume": (params) => {
     const value = threads.get(params.threadId) ?? thread(params.threadId, params);
     threads.set(value.id, value);
     return threadAnswer(value, params);
   },
-  "thread/inject_items": () => ({}),
+  "thread/inject_items": ({ threadId, items }) => {
+    const said = items.map((item) => item.content?.[0]?.text ?? "").join("\n");
+    histories.set(threadId, [...(histories.get(threadId) ?? []), { id: "told", text: said }]);
+    return {};
+  },
   "thread/name/set": (params) => {
     setImmediate(() =>
       notify("thread/name/updated", { threadId: params.threadId, threadName: params.name }),

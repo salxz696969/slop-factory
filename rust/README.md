@@ -54,7 +54,7 @@ Stop the server with Ctrl+C. It uses your real Claude and Codex, with your accou
 | 9   | Images and files                     | works   | Tried: a picture and a text file with a message                                                                                                                                                                                                                                                         |
 | 10  | Terminal                             | works   | Tried: open, type, output. **Not tried in a real Windows console**                                                                                                                                                                                                                                      |
 | 11  | Files and changes                    | partly  | Tried: code, Markdown, a picture, finding a file, searching in files, a PDF, uncommitted changes, the last turn, one commit, and a new thread in a worktree of its own. Missing: "Open in editor", worktrees of several repositories (the app says so)                                                  |
-| 12  | Settings                             | partly  | Tried: an account on and off, its name, variables, and that they stay after a restart. Models and shortcuts are read and kept. Missing: signing in and out, installing an agent, adding a Codex account through ChatGPT, spreading work by "Account priority", the numbers under "Usage limits"         |
+| 12  | Settings                             | partly  | Tried: an account on and off, its name, variables, and that they stay after a restart. Models and shortcuts are read and kept. Signing in and out was tested without the screen. Missing: installing an agent, adding a Codex account through ChatGPT, spreading work by "Account priority"             |
 | 13  | Restart                              | works   | Tried with the window open and the server killed during a reply: the thread goes on by itself, waiting messages stay, and no agent is left behind                                                                                                                                                       |
 | 14  | Activity log and idea box            | works   | Tried: Alt+N, the page Activity. The files are the same as those of the original                                                                                                                                                                                                                        |
 | 15  | In-app browser                       | missing | In a browser the app itself says that this needs the desktop app, with every server. The desktop app does not know this server                                                                                                                                                                          |
@@ -117,11 +117,11 @@ Missing parts make a program look lighter than it is, so this list is complete a
 
 - The in-app browser, and links that open in it.
 - Pull requests: the panel, the list, comments, checks, making one, starting a thread from one.
-- Moving a thread to another folder or making a project from it, groups and tags. A fork or side chat works, but its agent reads what was said before as text instead of taking over the conversation, which costs some more tokens.
-- "Edit from here" works, but the agent then reads what was said before as text, as after a fork. Files go back only in a thread with a worktree of its own, as in the original.
+- Moving a thread to another folder or making a project from it, groups and tags.
+- "Edit from here" works, but the agent then reads what was said before as text, which costs some more tokens. Files go back only in a thread with a worktree of its own, as in the original.
 - Tools of this app for the agents: starting other threads and looking at the browser. The two that read projects work. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
 - Helper agents shown apart, and stopping one of them.
-- Suggested next messages, summarizing a long conversation by itself, "Account priority", usage limits, and waiting for a limit to end.
+- Suggested next messages, summarizing a long conversation by itself, "Account priority", and waiting for a limit to end. The resets that a Claude plan has saved up are not shown, and a saved reset cannot be used.
 - Signing in and out of an account, installing or updating an agent, `/feedback`.
 - Speech, also reading aloud.
 - Scheduled tasks and workflows.

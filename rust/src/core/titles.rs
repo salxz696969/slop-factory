@@ -19,7 +19,7 @@ pub const WORK: &str = "thread-title.generate";
 /// The row shimmers until then, so a slow model has no longer than this for a first title.
 const FIRST_LIMIT: Duration = Duration::from_secs(45);
 const LIMIT: Duration = Duration::from_secs(180);
-const MOST_TEXT: usize = 8_000;
+pub const MOST_TEXT: usize = 8_000;
 const MOST_OUTPUT: usize = 4 * 1024 * 1024;
 const LONGEST: usize = 120;
 
@@ -128,26 +128,26 @@ fn read(
     let first = kind["type"] == "initial";
     let (said, files) = if first {
         let message = get(tx, Table::Messages, text(&kind, "messageId"))?.unwrap_or_default();
-        let files = message["attachments"].as_array().into_iter().flatten();
-        let files: Vec<_> = files
-            .map(|file| {
-                format!(
-                    "- {} ({}, {} bytes)",
-                    text(file, "name"),
-                    text(file, "mimeType"),
-                    file["sizeBytes"]
-                )
-            })
-            .collect();
-        (shorten(text(&message, "text"), MOST_TEXT), files.join("\n"))
+        let files = files_of(&message);
+        (shorten(text(&message, "text"), MOST_TEXT), files)
     } else {
         (conversation(tx, id)?, String::new())
     };
     let before = text(&thread, "title").to_owned();
-    let prompt = if said.trim().is_empty() && files.is_empty() {
+    let source = super::fork::said_before(tx, &thread)?;
+    let source = source.map(|(title, said)| (title, formatted(&said)));
+    let prompt = if said.trim().is_empty() && files.is_empty() && source.is_none() {
         String::new()
     } else {
-        prompt(first, &said, &files, &before, &project, instructions)
+        prompt(
+            first,
+            &said,
+            &files,
+            &before,
+            &project,
+            instructions,
+            source.as_ref(),
+        )
     };
     Ok(Some(Asked {
         first,
@@ -156,8 +156,24 @@ fn read(
     }))
 }
 
+/// The files with a message, one on each line.
+pub fn files_of(message: &Value) -> String {
+    let files = message["attachments"].as_array().into_iter().flatten();
+    let files: Vec<_> = files
+        .map(|file| {
+            format!(
+                "- {} ({}, {} bytes)",
+                text(file, "name"),
+                text(file, "mimeType"),
+                file["sizeBytes"]
+            )
+        })
+        .collect();
+    files.join("\n")
+}
+
 /// Keeps the start and the end of a long text.
-fn shorten(text: &str, most: usize) -> String {
+pub fn shorten(text: &str, most: usize) -> String {
     const LEFT_OUT: &str = "\n[…]\n";
     if text.len() <= most {
         return text.to_owned();
@@ -184,6 +200,10 @@ fn conversation(tx: &Connection, thread: &str) -> Result<String, Failure> {
     let all: Vec<(String, String)> = statement
         .query_map([thread], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    Ok(formatted(&all))
+}
+
+fn formatted(all: &[(String, String)]) -> String {
     let people = all.iter().filter(|(role, _)| role == "user").count().max(1);
     let share = ((MOST_TEXT - 2_000) / people).clamp(120, 2_000);
     let mut left = MOST_TEXT;
@@ -202,7 +222,7 @@ fn conversation(tx: &Connection, thread: &str) -> Result<String, Failure> {
             parts[index] = Some(part);
         }
     }
-    Ok(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 fn prompt(
@@ -212,6 +232,7 @@ fn prompt(
     before: &str,
     project: &str,
     instructions: &str,
+    source: Option<&(String, String)>,
 ) -> String {
     let mut out = if first {
         include_str!("title-new.txt")
@@ -232,6 +253,16 @@ fn prompt(
     out = out
         .replace("\"{PROJECT}\"", &json!(project).to_string())
         .replace("\"{BEFORE}\"", &json!(before).to_string());
+    // The template ends with what the text below it is, and the text.
+    if let (Some((title, history)), Some((rules, label))) = (source, out.rsplit_once("\n\n")) {
+        let label = label.replacen(":\n", " after the fork:\n", 1);
+        let source = format!(
+            include_str!("title-fork.txt"),
+            title = json!(title),
+            history = history.replace("{MESSAGE}", "{ MESSAGE }"),
+        );
+        out = format!("{rules}\n\n{}\n\n{label}", source.trim_end());
+    }
     // Last, because a message can hold such a mark too.
     out = out.replacen("{MESSAGE}", said, 1);
     if !instructions.is_empty() {
@@ -278,12 +309,13 @@ fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
 }
 
 /// Asks a model for a small object with these fields. `chosen` is the model that a setting names
-/// for this; without one it is the model for all small texts.
+/// for this; without one it is the model for all small texts. `what` tells Codex what it is for.
 pub async fn small_text(
     app: &App,
     chosen: &Value,
     prompt: &str,
     schema: &Value,
+    what: &str,
 ) -> Result<Value, String> {
     let (account, choice) = writer(app, chosen)?;
     // One folder, because Claude Code keeps a record of every folder it runs in.
@@ -292,7 +324,7 @@ pub async fn small_text(
     if account.driver == CLAUDE {
         claude(&account, &choice, prompt, schema, &folder).await
     } else {
-        codex(app, &account, &choice, prompt, schema, &folder).await
+        codex(app, &account, &choice, (prompt, what), schema, &folder).await
     }
 }
 
@@ -301,7 +333,7 @@ async fn generate(app: &App, prompt: &str) -> Result<String, String> {
         "type": "object", "additionalProperties": false, "required": ["title", "needsRefinement"],
         "properties": { "title": { "type": "string" }, "needsRefinement": { "type": "boolean" } },
     });
-    let made = small_text(app, &Value::Null, prompt, &schema).await?;
+    let made = small_text(app, &Value::Null, prompt, &schema, "thread_title").await?;
     let title = made["title"].as_str();
     let title = tidy(title.ok_or("The model returned no title.")?);
     if title.eq_ignore_ascii_case("title") {
@@ -407,7 +439,7 @@ async fn codex(
     app: &App,
     account: &Account,
     choice: &Value,
-    prompt: &str,
+    (prompt, what): (&str, &str),
     schema: &Value,
     folder: &Path,
 ) -> Result<Value, String> {
@@ -489,7 +521,7 @@ async fn codex(
     arguments.extend(words(&[
         "--ephemeral",
         "--thread-source",
-        "thread_title",
+        what,
         "--skip-git-repo-check",
         "-s",
         "read-only",
@@ -634,15 +666,20 @@ mod tests {
             "",
             "My \"app\"",
             "",
+            None,
         );
         assert!(plain.ends_with("User message:\nFix {MESSAGE} \"{PROJECT}\""));
         assert!(plain.contains(r#"(\"My \\\"app\\\"\")"#) || plain.contains(r#"("My \"app\"")"#));
-        let own = prompt(false, "x", "", "Old", "P", "In Dutch");
+        let own = prompt(false, "x", "", "Old", "P", "In Dutch", None);
         assert!(own.contains("The previous title was \"Old\"."));
         assert!(
             !own.contains("Aim for 24 characters")
                 && own.ends_with("Title instructions from the user:\nIn Dutch")
         );
+        let source = ("Old \"one\"".to_owned(), "USER:\n{MESSAGE}".to_owned());
+        let fork = prompt(true, "new way", "", "", "P", "", Some(&source));
+        assert!(fork.contains("a fork of the thread \"Old \\\"one\\\"\"."));
+        assert!(fork.ends_with("USER:\n{ MESSAGE }\n\nUser message after the fork:\nnew way"));
         assert!(shorten(&"é".repeat(9000), 100).len() <= 100);
     }
 }

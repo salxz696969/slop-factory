@@ -26,6 +26,9 @@ fn held<T>(lock: &Lock<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|held| held.into_inner())
 }
 
+/// The answer to a question that this Codex is too old for.
+const UNKNOWN_METHOD: &str = "Codex does not know this method.";
+
 /// The programs that run, by account.
 #[derive(Default)]
 pub struct Programs {
@@ -102,6 +105,16 @@ impl Programs {
         }
     }
 
+    /// Ends the programs of some accounts, because they know an old sign-in.
+    pub async fn forget(&self, accounts: &[String]) {
+        let mut open = self.open.lock().await;
+        for id in accounts {
+            if let Some(shared) = open.remove(id) {
+                shared.program.kill().await;
+            }
+        }
+    }
+
     pub async fn close(&self) {
         for (_, shared) in self.open.lock().await.drain() {
             shared.program.kill().await;
@@ -127,10 +140,16 @@ impl Shared {
             gone: AtomicBool::new(false),
             unused: Lock::default(),
         });
-        let listening = shared.clone();
+        let (listening, app) = (shared.clone(), app.clone());
         tokio::spawn(async move {
+            let mut limits = super::limits::Heard::default();
             while let Ok(Some(line)) = output.next_line().await {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                    if message["method"] == "account/rateLimits/updated" {
+                        let changed = limits.take(&message["params"]["rateLimits"]);
+                        let account = &listening.launch.account.id;
+                        super::providers::limits_changed(&app, account, changed);
+                    }
                     listening.route(message);
                 }
             }
@@ -166,6 +185,8 @@ impl Shared {
             if let Some(waiting) = held(&self.answers).remove(&id) {
                 let _ = waiting.send(if message["error"].is_null() {
                     Ok(message["result"].clone())
+                } else if message["error"]["code"] == -32601 {
+                    Err(UNKNOWN_METHOD.to_owned())
                 } else {
                     Err(message["error"]["message"]
                         .as_str()
@@ -195,6 +216,16 @@ impl Shared {
     }
 
     async fn ask(&self, method: &str, params: &Value) -> Result<Value, Failure> {
+        let limit = Duration::from_secs(60);
+        self.ask_within(method, params, limit).await
+    }
+
+    async fn ask_within(
+        &self,
+        method: &str,
+        params: &Value,
+        limit: Duration,
+    ) -> Result<Value, Failure> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, answer) = oneshot::channel();
         held(&self.answers).insert(id, send);
@@ -205,7 +236,7 @@ impl Shared {
         {
             return Err("Codex is not running.".into());
         }
-        match tokio::time::timeout(Duration::from_secs(60), answer).await {
+        match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(message))) => Err(message.into()),
             Ok(Err(_)) => Err("Codex ended before it answered.".into()),
@@ -379,6 +410,31 @@ pub async fn begin(
         // Codex can have lost it. Then a new conversation starts with what was said.
         opened = shared.ask("thread/resume", &params).await.ok();
     }
+    let mut changed = None;
+    if let (None, Some(copy)) = (&opened, &plan.copy) {
+        let mut params = params.clone();
+        merge(
+            &mut params,
+            &permissions_to_open(text(&plan.thread, "runtimeMode"))?,
+        );
+        merge(
+            &mut params,
+            &json!({ "threadId": copy.native, "excludeTurns": true }),
+        );
+        if let Some(until) = &copy.until {
+            params["lastTurnId"] = json!(until);
+        }
+        match shared.ask("thread/fork", &params).await {
+            Ok(copied) => opened = Some(copied),
+            Err(error) => {
+                eprintln!("Codex could not copy a conversation: {error}");
+                let mut without = plan.clone();
+                without.without_copy();
+                changed = Some(without);
+            }
+        }
+    }
+    let plan = changed.as_ref().unwrap_or(plan);
     let opened = match opened {
         Some(opened) => opened,
         None => {
@@ -426,17 +482,30 @@ impl Conversation {
             text(&plan.thread, "projectId").to_owned(),
             plan.turn.cwd.clone(),
         );
-        let (earlier, computer) = app
+        let (before, computer) = app
             .db
             .read(move |tx| {
-                let earlier = prompt::earlier(tx, &whole, &native)?;
+                let before = prompt::earlier(tx, &whole, &native)?;
                 Ok((
-                    earlier,
+                    before,
                     prompt::whole_computer(tx, &scratch, &project, &cwd)?,
                 ))
             })
             .await?;
-        message.text = earlier + &message.text;
+        // Codex takes it into its own record, so that the message stays as it was written.
+        let mut delivery = "injected";
+        if !before.earlier.is_empty() {
+            let history = json!({ "threadId": self.native, "items": before.earlier.items() });
+            if let Err(error) = self.shared.ask("thread/inject_items", &history).await {
+                // An older Codex does not know this. After another mistake it may have it already.
+                if error.to_string() != UNKNOWN_METHOD {
+                    return Err(error);
+                }
+                delivery = "inline";
+                message.text = before.earlier.before(&message.text);
+            }
+        }
+        message.text = before.note + &message.text;
         let mode = text(&plan.thread, "runtimeMode");
         let (model, effort) = (&plan.run["modelSelection"]["model"], effort(plan));
         let mut params = permissions(mode)?;
@@ -478,7 +547,9 @@ impl Conversation {
                 state.allowed.clear();
                 mode.clone_into(&mut state.allowed_in);
             }
-            let events = runs::running(plan, &self.native, record, &json!({}));
+            let mut events = runs::running(plan, &self.native, record, &json!({}));
+            let meta = plan.turn.run_meta();
+            events.extend(before.earlier.delivered(&self.native, delivery, &meta));
             runs::store_running(app, plan, &self.native, events).await?;
             state.turn = Some(Active {
                 turn: plan.turn.clone(),
@@ -1023,6 +1094,28 @@ impl Conversation {
         tokio::time::timeout(Duration::from_secs(10), ending)
             .await
             .unwrap_or(false)
+    }
+
+    pub fn account(&self) -> &str {
+        &self.shared.launch.account.id
+    }
+
+    /// Sends the conversation and the logs of Codex to OpenAI, and gives the id of the report.
+    pub async fn send_feedback(&self, reason: Option<&str>) -> Result<Value, Failure> {
+        let mut params = json!({
+            "classification": "bug", "includeLogs": true, "threadId": self.native,
+        });
+        if let Some(reason) = reason {
+            params["reason"] = json!(reason);
+        }
+        let limit = Duration::from_mins(10);
+        let sent = self.shared.ask_within("feedback/upload", &params, limit);
+        let id = sent.await?["threadId"].clone();
+        if id.is_string() {
+            Ok(id)
+        } else {
+            Err("Codex did not name the report.".into())
+        }
     }
 
     /// `codex resume` lists the conversation by this name. An older Codex cannot do it.

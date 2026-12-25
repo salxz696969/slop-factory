@@ -54,7 +54,12 @@ let said = "";
 let server, ended;
 function begin() {
   server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
-    env: { ...process.env, STANDIN_LOG: log },
+    env: {
+      ...process.env,
+      STANDIN_LOG: log,
+      STANDIN_MEMORY: "1",
+      CLAUDE_CONFIG_DIR: NodePath.join(work, "claude-home"),
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [server.stdout, server.stderr])
@@ -135,6 +140,20 @@ class Thread {
       ...more,
     });
   }
+  /** A new thread that goes on from a run of this one. */
+  async fork(run) {
+    const next = new Thread(this.model.instanceId, this.mode, this.project);
+    await client.call("orchestration.dispatchCommand", {
+      type: "thread.fork",
+      commandId: uuid(),
+      sourceThreadId: this.id,
+      targetThreadId: next.id,
+      sourcePoint: { type: "run", threadId: this.id, runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return next;
+  }
   queue(text, more) {
     const dispatchMode = { type: "queue_after_active" };
     return this.say(text, { deliveryIntent: undefined, dispatchMode, ...more });
@@ -197,6 +216,16 @@ const heard = (test) =>
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter(test);
+/** What Codex was given of the past, for each time. */
+const injected = (thread) => {
+  const known = thread.rows("provider_threads").map((one) => one.nativeThreadRef?.nativeId);
+  return heard(
+    ({ kind, value }) =>
+      kind === "in" &&
+      value.method === "thread/inject_items" &&
+      known.includes(value.params.threadId),
+  ).map(({ value }) => value.params.items.map((item) => item.content[0].text).join("\n"));
+};
 /** A project with a repository of one commit. */
 async function project(name) {
   const folder = NodePath.join(work, name);
@@ -226,11 +255,13 @@ const points = (thread, count) =>
     const all = thread.rows("checkpoints").filter((one) => one.status === "ready");
     return (
       all.length === count &&
-      all.toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope).map((one) => ({
-        type: "checkpoint.rollback",
-        scopeId: one.scopeId,
-        checkpointId: one.id,
-      }))
+      all
+        .toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope)
+        .map((one) => ({
+          type: "checkpoint.rollback",
+          scopeId: one.scopeId,
+          checkpointId: one.id,
+        }))
     );
   });
 const inWorktree = { workspaceStrategy: { type: "worktree", baseRef: "main" } };
@@ -239,6 +270,60 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async feedbackGoesOnlyToCodex() {
+    const thread = new Thread("codex");
+    const send = (of, reason) =>
+      client.call("provider.uploadFeedback", { threadId: of.id, reason });
+    await refused(send(thread), /No provider session has run/);
+    await thread.launch("hello");
+    await thread.finished(1);
+    const [{ nativeThreadRef }] = thread.rows("provider_threads");
+    const { nativeId } = nativeThreadRef;
+    NodeAssert.deepEqual(await send(thread, "It was slow"), { feedbackId: nativeId });
+    const [{ value }] = heard(({ value }) => value.method === "feedback/upload");
+    NodeAssert.deepEqual(value.params, {
+      classification: "bug",
+      includeLogs: true,
+      threadId: nativeId,
+      reason: "It was slow",
+    });
+    await refused(send(thread, "fail"), /the report was not taken/);
+    const other = new Thread("claudeAgent");
+    await other.launch("hello");
+    await other.finished(1);
+    await refused(send(other), /does not support feedback uploads/);
+  },
+  async aNewBranchGetsAName() {
+    const { git, projectId } = await project("names");
+    const start = async (text, branch) => {
+      const thread = new Thread("codex", "full-access", projectId);
+      const strategy = { ...inWorktree.workspaceStrategy, ...(branch && { branch }) };
+      await thread.launch(text, { workspaceStrategy: strategy });
+      await thread.finished(1);
+      const [{ branch: name }] = thread.rows("threads");
+      NodeAssert.match(git("branch", "--list", name).toString(), /\S/);
+      return { name, notices: thread.items("system_notice").map(({ title }) => title) };
+    };
+    const made = [await start("Ein Größe"), await start("Ein Größe"), await start("x", "my/own")];
+    NodeAssert.deepEqual(
+      made.map(({ name }) => name),
+      ["t3/work-on-ein-grosse", "t3/work-on-ein-grosse-1", "my/own"],
+    );
+    const { name, notices } = await start("notitle");
+    NodeAssert.match(name, /^t3\/[0-9a-f]{8}$/);
+    NodeAssert.deepEqual(notices, ["Branch not renamed"]);
+  },
+  async pastedSecretsBecomeFiles() {
+    const store = (value) => client.call("secrets.storePasted", { threadId: uuid(), value });
+    const [one, two] = [await store(" first "), await store("second")];
+    NodeAssert.notEqual(one.file, two.file);
+    NodeAssert.equal(NodePath.dirname(one.file), NodePath.join(data, "secrets", "files"));
+    NodeAssert.match(NodePath.basename(one.file), /^[0-9a-f]{32}$/);
+    NodeAssert.equal(NodeFS.readFileSync(one.file, "utf8"), "first");
+    NodeAssert.equal(NodeFS.statSync(one.file).mode & 0o777, 0o600);
+    await refused(store("  "), /./);
+    await refused(client.call("projects.readFile", { cwd: data, relativePath: "secrets" }), /./);
+  },
   async removalIsHeldBack() {
     const thread = new Thread("claudeAgent");
     await thread.launch("removal");
@@ -568,8 +653,10 @@ const checks = {
       runs.map((run) => run.status),
       ["completed", "rolled_back", "completed"],
     );
-    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which number/);
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /tools/);
+    // Claude reads it before the message, Codex takes it into its own record.
+    const told = `${injected(thread).at(-1) ?? ""}\n${thread.answers().at(-1)}`;
+    NodeAssert.match(told, /the number is 41[^]*which number/);
+    NodeAssert.doesNotMatch(told, /use tools/);
     await until("the new snapshot", () =>
       thread
         .rows("checkpoints")
@@ -610,7 +697,7 @@ const checks = {
       return all.length === 4 && all[3].status === "completed" && all;
     });
     NodeAssert.equal(runs[3].providerInstanceId, "claudeAgent");
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /secret is 99/);
   },
   async nothingOvertakesGoingBack() {
     const { projectId } = await project("overtaken");
@@ -626,15 +713,15 @@ const checks = {
     await refused(thread.command({ type: "thread.model-selection.set", modelSelection }), wait);
     await refused(thread.say("hello", { modelSelection }), wait);
     // With the same account it comes right after.
-    await thread.say("which one");
+    await thread.say("recall");
     const runs = await until("the reply", () => {
       const all = thread.runs();
       return all.length === 3 && all[2].status === "completed" && all;
     });
     NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
     NodeAssert.equal(runs[1].status, "rolled_back");
-    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which one/);
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+    NodeAssert.match(thread.answers().at(-1), /the number is 41/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /secret is 99/);
   },
   async anotherThreadWaitsWhileFilesGoBack() {
     const { folder, git, projectId } = await project("slow-files");
@@ -666,18 +753,7 @@ const checks = {
     await thread.finished(1);
     await thread.say("the number is 41");
     await thread.finished(2);
-    const next = new Thread("codex");
-    await client.call("orchestration.dispatchCommand", {
-      type: "thread.fork",
-      commandId: uuid(),
-      sourceThreadId: thread.id,
-      targetThreadId: next.id,
-      sourcePoint: { type: "run", runId: thread.runs()[1].id },
-      title: "a fork",
-      createdBy: "user",
-      creationSource: "web",
-      modelSelection: next.model,
-    });
+    const next = await thread.fork(thread.runs()[1]);
     const back = await until("the first snapshot", () =>
       thread.rows("checkpoints").find((one) => one.ordinalWithinScope === 1),
     );
@@ -688,9 +764,34 @@ const checks = {
       restoreFiles: false,
     });
     await until("the way back", () => thread.runs()[1].status === "rolled_back");
-    await next.say("which number");
+    await next.say("recall");
     await next.finished(1);
-    NodeAssert.match(next.answers()[0], /the number is 41[^]*which number/);
+    NodeAssert.match(next.answers()[0], /the number is 41/);
+  },
+  async forkIsCopiedByTheAgent() {
+    for (const agent of ["codex", "claudeAgent"]) {
+      const thread = new Thread(agent);
+      await thread.launch("the number is 41");
+      await thread.finished(1);
+      await thread.say("the secret is 99");
+      await thread.finished(2);
+      const next = await thread.fork(thread.runs()[0]);
+      await next.say("recall");
+      await next.finished(1);
+      NodeAssert.equal(next.answers()[0], "I know: the number is 41");
+      // One that the agent lost is told instead, and the thread says so.
+      const lost = new Thread(agent);
+      await lost.launch("forget it");
+      await lost.finished(1);
+      const told = await lost.fork(lost.runs()[0]);
+      await told.say("recall");
+      await told.finished(1);
+      await told.say("recall");
+      await told.finished(2);
+      NodeAssert.match(told.answers()[1], /Context handoff[^]*forget it/);
+      const notice = told.rows("turn_items").filter((item) => item.type === "system_notice");
+      NodeAssert.match(notice[0]?.message, /Could not fork the source conversation natively/);
+    }
   },
   async sharedFoldersGoBackWithoutFiles() {
     const { folder, projectId } = await project("shared");
@@ -800,6 +901,53 @@ const checks = {
     await refused(run("create_pr"), /cannot make pull requests yet/);
     await refused(run("push", { expectedBranch: "main" }), /no longer checked out/);
   },
+  async anotherAgentKnowsWhatWasDone() {
+    const thread = new Thread("codex");
+    await thread.launch("use tools");
+    await thread.finished(1);
+    const [codex, claude] = [thread.model, new Thread("claudeAgent").model];
+    thread.model = claude;
+    await thread.say("hello claude");
+    await thread.finished(2);
+    // Claude reads it before the message: the talk, the command with its output, and the files.
+    const told = thread.answers().at(-1);
+    NodeAssert.match(told, /Context handoff \(full_thread_summary\)[^]*use tools[^]*Exit code: 0/);
+    NodeAssert.match(told, /File change: [^]*User message:\nhello claude$/);
+    thread.model = codex;
+    await thread.say("back again");
+    await thread.finished(3);
+    // Codex goes on with its own conversation, and only gets what it missed.
+    NodeAssert.equal(thread.answers().at(-1), "You said: back again");
+    NodeAssert.equal(injected(thread).length, 1);
+    NodeAssert.match(injected(thread)[0], /delta_since_target_last_seen[^]*hello claude/);
+    const lines = thread.items("handoff");
+    NodeAssert.deepEqual(
+      lines.map((line) => [line.fromProviderInstanceIds[0], line.toProviderInstanceId]),
+      [
+        ["codex", "claudeAgent"],
+        ["claudeAgent", "codex"],
+      ],
+    );
+    const kept = thread.rows("context_handoffs");
+    NodeAssert.deepEqual(
+      kept.map((one) => [
+        one.coveredRunOrdinals.from,
+        one.coveredRunOrdinals.to,
+        one.delivery.status,
+      ]),
+      [
+        [1, 1, "inline"],
+        [2, 2, "injected"],
+      ],
+    );
+    NodeAssert.deepEqual(
+      thread.runs().map((run) => run.contextHandoffId),
+      [null, kept[0].id, kept[1].id],
+    );
+    await thread.say("and now");
+    await thread.finished(4);
+    NodeAssert.equal(injected(thread).length, 1);
+  },
   async forkOfAForkKeepsItsHistory() {
     const first = new Thread("codex");
     await first.launch("the number is 41");
@@ -820,8 +968,21 @@ const checks = {
       return next;
     };
     const second = await fork(first);
-    await second.say("hello");
+    await second.say("recall");
     await second.finished(1);
+    NodeAssert.match(second.answers()[0], /the number is 41/);
+    NodeAssert.equal(injected(second).length, 0);
+    NodeAssert.equal(second.items("handoff").length, 0);
+    // With another agent the thread says in front of the message where it comes from.
+    const other = await fork(first);
+    other.model = new Thread("claudeAgent").model;
+    await other.say("hello");
+    await other.finished(1);
+    NodeAssert.match(other.answers()[0], /the number is 41/);
+    const [line] = other.items("handoff");
+    NodeAssert.equal(line.title, "Fork context");
+    NodeAssert.ok(line.ordinal < other.items("user_message")[0].ordinal);
+    await other.command({ type: "thread.delete" });
     const third = await fork(second);
     await second.command({ type: "thread.delete" });
     await first.command({ type: "thread.delete" });
@@ -851,7 +1012,8 @@ const checks = {
             initialMessage: { messageId: uuid(), text: "hello", attachments: [] },
           })
           .catch(() => {});
-        for (const end = performance.now() + index * 2; performance.now() < end; ) await null;
+        for (const end = performance.now() + index * 2; performance.now() < end;)
+          await Promise.resolve();
         window.close();
       }),
     );

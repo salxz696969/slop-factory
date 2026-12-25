@@ -88,7 +88,15 @@ pub fn register(registry: &mut Registry) {
     registry.method(
         "server.getHostResources",
         "orchestration:read",
-        |_| async move { Ok(Ok(host_resources().await?.to_string())) },
+        |call| async move {
+            let folder = call.app.identity.data_dir.clone();
+            let mut found = host_resources().await?;
+            let disk = tokio::task::spawn_blocking(move || crate::pressure::disk(&folder));
+            let (free, total) = disk.await?.unzip();
+            found["diskFreeBytes"] = json!(free);
+            found["diskTotalBytes"] = json!(total);
+            Ok(Ok(found.to_string()))
+        },
     );
 }
 

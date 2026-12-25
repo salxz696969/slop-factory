@@ -1,5 +1,5 @@
 // The words of a message choose what the stand-in agents do: tools, approve, question, todo, slow,
-// error, limit, die, removal, rule, network, linger, refuse, deaf, propose, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
+// error, limit, die, removal, rule, network, linger, refuse, deaf, propose, recall, forget, or "stream 400 20" for 400 words, one every 20 ms. NOTES.md explains them.
 import * as NodeFS from "node:fs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,6 +33,8 @@ export function choose(text) {
     "refuse",
     "deaf",
     "propose",
+    "recall",
+    "forget",
   ]) {
     if (new RegExp(`\\b${name}\\b`).test(words)) return { name };
   }
@@ -56,12 +58,16 @@ export function lines(input, onMessage, onEnd) {
   input.on("end", onEnd);
 }
 
-/** The answer to a request for a title: the first words of the message. "notitle" gives an error. */
+/** The answer to a request for a small text, such as a title: the first words of the message.
+ * "notitle" gives an error. */
 export async function title(prompt) {
+  log("text", prompt);
   await sleep(300);
   const said = /(?:User message|USER):\n(.*)/.exec(prompt)?.[1] ?? "";
   if (/\bnotitle\b/.test(prompt)) return undefined;
   if (prompt.startsWith("You write concise git commit messages."))
     return { subject: "Add what is new.", body: "- one thing", branch: "new things" };
+  if (prompt.startsWith("You generate concise git branch names."))
+    return { branch: `Work on ${said.split(/\s+/).slice(0, 4).join(" ")}!` };
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

@@ -4,17 +4,21 @@
 //! as starting an agent, happens afterwards, for one thread in one order (`runs.rs`). What an
 //! agent reports comes back through the same writer (`events.rs`).
 
-mod accounts;
+pub mod accounts;
+mod branch_names;
 mod claude;
 mod claude_end;
 mod codex;
 mod commands;
 pub mod events;
+mod feedback;
 mod find;
 mod fork;
+mod handoff;
 mod idle;
 mod ids;
 mod launch;
+mod limits;
 mod models;
 mod program;
 mod projects;
@@ -25,6 +29,7 @@ mod recovery;
 mod rewind;
 mod runs;
 mod settle;
+mod signin;
 mod streaming;
 mod titles;
 mod turn;
@@ -39,7 +44,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use idle::close_idle_agents;
-pub use providers::refresh as refresh_providers;
+pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
 pub use titles::small_text;
@@ -84,6 +89,13 @@ impl Agent {
         match self {
             Agent::Claude(session) => session.rename(title),
             Agent::Codex(conversation) => conversation.rename(title).await,
+        }
+    }
+
+    fn account(&self) -> &str {
+        match self {
+            Agent::Claude(session) => session.account(),
+            Agent::Codex(conversation) => conversation.account(),
         }
     }
 
@@ -134,12 +146,34 @@ impl Core {
     }
 }
 
+/// Stops and ends all agents of some accounts, whose sign-in changes.
+async fn leave(app: &App, accounts: &[String]) {
+    let core = app.shared::<Core>();
+    let slots: Vec<(String, Slot)> = {
+        let slots = core.slots.lock().unwrap_or_else(|held| held.into_inner());
+        let all = slots.iter();
+        all.map(|(thread, slot)| (thread.clone(), slot.clone()))
+            .collect()
+    };
+    for (thread, slot) in slots {
+        let agent = slot.lock().await;
+        let is_one = |agent: &Agent| accounts.iter().any(|id| id == agent.account());
+        if agent.as_ref().is_some_and(is_one) {
+            drop(agent);
+            commands::leave(app, &thread).await;
+        }
+    }
+    core.codex.forget(accounts).await;
+}
+
 pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     registry.share(Arc::new(Core::default()));
     commands::register(registry);
     launch::register(registry);
     projects::register(registry);
     providers::register(registry, config);
+    signin::register(registry);
+    feedback::register(registry);
     questions::register(registry);
     find::register(registry);
 }

@@ -3,19 +3,20 @@
 use crate::App;
 use crate::auth::Session;
 use crate::db::{Db, Failure, KNOWN_MIGRATION};
+use crate::pressure::Pressure;
 use crate::registry::{Outcome, Registry};
 use crate::rpc::Reply;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast, watch};
 
 pub const ORCHESTRATION_PROTOCOL: u64 = 2;
 
 /// The version of Slop Factory that this server stands in for.
-static VERSION: LazyLock<String> = LazyLock::new(|| {
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
     let package = include_str!("../../apps/server/package.json");
     let package: Value = serde_json::from_str(package).expect("valid JSON");
     package["version"].as_str().unwrap_or_default().to_owned()
@@ -77,6 +78,7 @@ impl Identity {
                 "threadVisitedTracking": true,
                 "threadActiveReorder": true,
                 "threadForceStop": true,
+                "hostPressure": true,
                 "threadPinReorder": true,
                 "threadPinning": true,
                 "threadSnooze": true,
@@ -84,12 +86,19 @@ impl Identity {
                 "commandOutputStreaming": true,
                 "projectSettingsOverrides": true,
                 "threadPullRequests": true,
+                "usagePriceOverrides": true,
+                "usageModelAliases": true,
                 "projectOrganization": true,
                 "threadGroups": true,
                 "shellThreadFamilies": true,
+                "shellOlderSettled": true,
                 "wsAckWindow": 4,
             },
         })
+    }
+
+    pub fn hostname(&self) -> &str {
+        &self.hostname
     }
 
     pub fn cookie_name(&self) -> &str {
@@ -149,6 +158,7 @@ impl Identity {
                 },
                 "shellResumeCompletionMarker": true,
                 "shellThreadFamilies": true,
+                "shellOlderSettled": true,
                 "threadResumeCompletionMarker": true,
                 "threadSnapshotPagination": true,
                 "threadFind": true,
@@ -275,6 +285,15 @@ impl Config {
         let _ = self.changes.send(event.to_string().into());
     }
 
+    /// Hears the events that go to every window.
+    pub fn listen(&self) -> broadcast::Receiver<Arc<str>> {
+        self.changes.subscribe()
+    }
+
+    pub fn has_windows(&self) -> bool {
+        self.changes.receiver_count() > 0
+    }
+
     fn whole(&self, app: &App, session: &Session, sparse: bool) -> Value {
         let mut config = app.identity.server_config(session, crate::time::now());
         for add in self.parts.iter() {
@@ -291,12 +310,20 @@ impl Config {
         json!({ "version": 1, "type": "compactSnapshot", "config": config }).to_string()
     }
 
-    async fn follow(&self, app: &App, session: &Session, sparse: bool, reply: &Reply) -> Outcome {
+    async fn follow(&self, app: &App, session: &Session, asked: &Value, reply: &Reply) -> Outcome {
+        let sparse = asked["sparseSettings"] == true;
+        // An older app does not know this event.
+        let mut pressure =
+            (asked["hostPressure"] == true).then(|| app.shared::<Pressure>().follow());
         // Listening first, so a change during the snapshot is not lost.
         let mut changes = self.changes.subscribe();
         let mut open = reply.chunk(&self.snapshot(app, session, sparse)).await;
         while open {
-            open = match changes.recv().await {
+            let change = tokio::select! {
+                change = changes.recv() => change,
+                Some(event) = next(&mut pressure) => Ok(event),
+            };
+            open = match change {
                 Ok(event) => reply.chunk(&event).await,
                 Err(RecvError::Lagged(_)) => {
                     reply.chunk(&self.snapshot(app, session, sparse)).await
@@ -308,7 +335,24 @@ impl Config {
     }
 }
 
-pub fn register(registry: &mut Registry) {
+/// The next look at the computer, or never for a window that did not ask.
+async fn next(pressure: &mut Option<watch::Receiver<Option<Arc<str>>>>) -> Option<Arc<str>> {
+    let Some(pressure) = pressure else {
+        return std::future::pending().await;
+    };
+    loop {
+        if pressure.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+        let event = pressure.borrow_and_update().clone();
+        if event.is_some() {
+            return event;
+        }
+    }
+}
+
+pub fn register(registry: &mut Registry, data_dir: &Path) {
+    registry.share(Pressure::start(data_dir));
     registry.method(
         "server.getConfig",
         "orchestration:read",
@@ -321,10 +365,9 @@ pub fn register(registry: &mut Registry) {
         "subscribeServerConfig",
         "orchestration:read",
         |call| async move {
-            let sparse = call.payload["sparseSettings"] == true;
             call.app
                 .config
-                .follow(&call.app, &call.session, sparse, &call.reply)
+                .follow(&call.app, &call.session, &call.payload, &call.reply)
                 .await
         },
     );

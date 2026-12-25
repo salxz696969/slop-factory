@@ -669,8 +669,10 @@ pub async fn commits(app: &App, input: &Value) -> Result<String, Value> {
         .map_err(wrong)?;
     let fields: Vec<_> = log.text.split('\0').collect();
     let mut commits: Vec<_> = fields
-        .chunks_exact(3)
-        .map(|field| json!({ "sha": field[0], "subject": field[1], "committedAt": field[2] }))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|[sha, subject, at]| json!({ "sha": sha, "subject": subject, "committedAt": at }))
         .collect();
     let truncated = commits.len() > MAX_COMMITS;
     commits.truncate(MAX_COMMITS);

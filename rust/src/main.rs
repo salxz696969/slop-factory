@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod paths;
 mod preferences;
+mod pressure;
 mod previews;
 mod registry;
 mod removals;
@@ -24,12 +25,14 @@ mod reservations;
 mod review;
 mod rpc;
 mod search;
+mod secrets;
 mod settings;
 mod shell;
 mod shortcuts;
 mod terminal;
 mod thread;
 mod time;
+mod usage;
 mod web;
 mod wire;
 mod workspaces;
@@ -81,7 +84,7 @@ fn modules(
     previews::register(registry);
     activity::register(registry);
     clients::register(registry);
-    config::register(registry);
+    config::register(registry, data_dir);
     files::register(registry);
     search::register(registry);
     review::register(registry);
@@ -94,7 +97,9 @@ fn modules(
     attachments::register(registry);
     preferences::register(registry, config);
     shortcuts::register(config);
+    secrets::register(registry, config);
     core::register(registry, config);
+    usage::register(registry);
     Ok(())
 }
 
@@ -528,10 +533,14 @@ async fn serve(options: Options) -> Result<(), Failure> {
     tokio::spawn(activity::follow_threads(app.clone()));
     tokio::spawn(preferences::follow(app.clone()));
     tokio::spawn(shortcuts::follow(app.clone()));
+    tokio::spawn(secrets::sweep(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));
     let looking = app.clone();
-    tokio::spawn(async move { core::refresh_providers(&looking).await });
+    tokio::spawn(async move {
+        core::refresh_providers(&looking).await;
+        core::follow_accounts(looking).await;
+    });
     let closing = app.clone();
     let web_dir = options.web_dir.as_deref().map(Arc::from);
     let routes = routes
