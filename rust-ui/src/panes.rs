@@ -158,17 +158,14 @@ impl App {
                         theme::fill(ui.painter(), row, 6.0, tint(theme::HOVER, if on { 1.0 } else { 0.6 }));
                     }
                     let color = if on || near { TEXT } else { MUTED };
-                    let cross = Rect::from_min_size(row.min + vec2(6.0, 4.0), vec2(16.0, 16.0));
+                    let cross = Rect::from_min_size(pos2(row.right() - 20.0, row.top() + 4.0), vec2(16.0, 16.0));
                     let label = name_of(&self.terminals, id);
-                    if near {
-                        let name = format!("Close {label}");
-                        if icon_button(ui, cross, &name, icons::X, 12.0, color).on_hover_text(&name).clicked() {
-                            click = Click::Close(id.clone());
-                        }
-                    } else {
-                        icons::SQUARE_TERMINAL.draw(ui.painter(), cross.center(), 12.0, color);
+                    icons::SQUARE_TERMINAL.at(ui.painter(), row.min + vec2(6.0, 6.0), 12.0, color);
+                    xs(color).within(ui.painter(), row.min + vec2(22.0, 4.0), &label, row.width() - 46.0);
+                    let name = format!("Close {label}");
+                    if icon_button(ui, cross, &name, icons::X, 12.0, tint(color, 0.6)).on_hover_text(&name).clicked() {
+                        click = Click::Close(id.clone());
                     }
-                    xs(color).within(ui.painter(), row.min + vec2(24.0, 4.0), &label, row.width() - 32.0);
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if click == Click::None && response.clicked() {
                         click = Click::Show(id.clone());

@@ -516,7 +516,7 @@ impl App {
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
             let words = if glance { slanted(&painter, &name) } else { xs(TEXT).lay(&painter, &name, 160.0) };
             let on = place == self.viewers.active;
-            let tab = Rect::from_min_size(pos2(left, top), vec2(24.0 + words.size().x + 8.0, 24.0));
+            let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             if on || response.hovered() {
                 theme::fill(&painter, tab, 6.0, if on { rgb(0x202330) } else { theme::HOVER });
@@ -525,17 +525,21 @@ impl App {
                 front = Some((place, tab));
             }
             let color = if on { TEXT } else { MUTED };
-            if response.hovered() {
-                icons::X.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, TEXT);
-            } else if let View::File(path) = &view {
-                file_icons::draw(&painter, tab.min + vec2(8.0, 6.0), 12.0, path);
+            if let View::File(path) = &view {
+                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
             } else if let View::Page(id) = &view {
-                self.page_tab_icon(&painter, square(tab.left() + 8.0, tab.top() + 6.0, 12.0), id, color);
+                self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
-                icon.at(&painter, tab.min + vec2(8.0, 6.0), 12.0, color);
+                icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
             }
-            painter.galley_with_override_text_color(tab.min + vec2(24.0, 4.0), words, color);
-            let on_cross = response.interact_pointer_pos().is_some_and(|at| at.x < tab.left() + 22.0);
+            painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
+            let cross = square(tab.right() - 20.0, top + 4.0, 16.0);
+            let over_cross = response.hover_pos().is_some_and(|at| cross.contains(at));
+            if over_cross {
+                theme::fill(&painter, cross, 4.0, theme::HOVER);
+            }
+            icons::X.draw(&painter, cross.center(), 12.0, if over_cross { TEXT } else { tint(color, 0.6) });
+            let on_cross = response.interact_pointer_pos().is_some_and(|at| cross.contains(at));
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
             }

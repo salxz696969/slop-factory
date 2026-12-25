@@ -281,8 +281,9 @@ async fn look(app: &App, account: &Account) -> Value {
         ".claude"
     };
     let folder = account
-        .home
+        .shared
         .clone()
+        .or_else(|| account.home.clone())
         .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(home));
     let group = if driver == "codex" { "codex" } else { "claude" };
     let mut out = json!({

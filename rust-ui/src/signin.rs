@@ -33,8 +33,6 @@ struct SignIn {
 #[derive(Default)]
 pub struct SignIns {
     all: HashMap<String, SignIn>,
-    /// The mail address of accounts can be read.
-    pub revealed: bool,
 }
 
 impl SignIns {
@@ -246,20 +244,6 @@ impl App {
         self.ask_sign_in(id, "provider.auth.logout", json!({}));
     }
 
-    /// The mail address of an account, which shows only after a click. Gives how wide it is.
-    pub fn mail(&mut self, ui: &Ui, at: egui::Pos2, name: &str, mail: &str, room: f32) -> f32 {
-        let words = if self.sign_ins.revealed { mail } else { "••••••••••••" };
-        let words = xs(MUTED).size(12.0, 18.0).lay(ui.painter(), words, room);
-        let place = Rect::from_min_size(at, words.size());
-        let response = ui.interact(place, ui.scope_id().with(("mail", name)), Sense::click());
-        ui.painter().galley(at, words, MUTED);
-        let hint = if self.sign_ins.revealed { "Click to hide email" } else { "Click to reveal email" };
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
-            self.sign_ins.revealed = !self.sign_ins.revealed;
-        }
-        place.width()
-    }
-
     /// The account with its buttons, and what a sign-in asks for. Gives where it ends.
     pub fn sign_in_section(&mut self, ui: &mut Ui, area: Rect, y: f32, id: &str, provider: &Value) -> f32 {
         let painter = ui.painter().clone();
@@ -367,7 +351,7 @@ impl App {
             let wide = xs(MUTED).size(12.0, 18.0).at(&painter, pos2(left, bottom), "Signed in as") + 4.0;
             let beside = room - wide > 150.0;
             let at = if beside { pos2(left + wide, bottom) } else { pos2(left, bottom + 18.0) };
-            self.mail(ui, at, "account", &mail, if beside { room - wide } else { room });
+            xs(MUTED).size(12.0, 18.0).within(&painter, at, &mail, if beside { room - wide } else { room });
             bottom += if beside { 18.0 } else { 36.0 };
         } else {
             let words = description(&state, signed_in, &machine);

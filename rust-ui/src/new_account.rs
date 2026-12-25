@@ -67,7 +67,7 @@ impl NewAccount {
     }
 
     /// The account as the settings keep it.
-    fn instance(&self) -> Value {
+    fn instance(&self, id: &str) -> Value {
         let (driver, _) = AGENTS[self.agent];
         let draft = self.draft();
         let mut config: Map<String, Value> = draft
@@ -79,6 +79,13 @@ impl NewAccount {
             .collect();
         if driver == "codex" {
             config.insert("setupMode".into(), "existing".into());
+        }
+        // The first account owns the usual folder, so one without its own would replace that sign-in. The shadow home
+        // of Codex holds only the sign-in, so that threads can go on with either account.
+        let (field, start) =
+            if driver == "codex" { ("shadowHomePath", "~/.codex-") } else { ("homePath", "~/.claude-") };
+        if !["homePath", field].iter().any(|name| config.contains_key(*name)) {
+            config.insert(field.into(), format!("{start}{id}").into());
         }
         let mut instance = json!({ "driver": driver, "enabled": true });
         if !draft.label.trim().is_empty() {
@@ -164,7 +171,7 @@ impl App {
             return;
         }
         new.saving = true;
-        let mutation = json!({ "operation": "create", "instanceId": id, "instance": new.instance() });
+        let mutation = json!({ "operation": "create", "instanceId": id, "instance": new.instance(&id) });
         let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
         self.ask("server.updateSettings", payload, Topic::AccountAdded { id, sign_in });
     }
@@ -235,7 +242,7 @@ impl App {
                 match new.step {
                     0 => self.agent_step(ui, area.with_min_x(left).with_max_x(rect.right() - 24.0), &mut new),
                     1 => identity_step(ui, area, &mut new, &id, problem.as_deref()),
-                    _ => config_step(ui, area, &mut new, self.inside.is_some()),
+                    _ => config_step(ui, area, &mut new),
                 }
             } + 16.0;
             theme::rule(&painter, rect.left(), rect.right(), bottom, theme::BORDER);
@@ -402,12 +409,12 @@ fn identity_step(ui: &mut Ui, area: Rect, new: &mut NewAccount, id: &str, proble
     y
 }
 
-fn config_step(ui: &mut Ui, area: Rect, new: &mut NewAccount, rust: bool) -> f32 {
+fn config_step(ui: &mut Ui, area: Rect, new: &mut NewAccount) -> f32 {
     let (driver, _) = AGENTS[new.agent];
     new.fresh = false;
     let draft = &mut new.drafts[new.agent];
     let mut y = area.top();
-    for Field { name, title, about, usual } in fields_of(driver, rust) {
+    for Field { name, title, about, usual } in fields_of(driver) {
         let (middle, next) = row(ui, area, y, title, about, None);
         let place = Rect::from_min_size(pos2(area.right() - 224.0, middle - 14.0), vec2(224.0, 28.0));
         let text = draft.config.entry(name).or_default();
@@ -444,7 +451,8 @@ mod tests {
         let (id, payload) = wire.asked("server.updateSettings");
         let mutation = &payload["providerInstanceMutation"];
         assert_eq!((&mutation["operation"], &mutation["instanceId"]), (&json!("create"), &json!("codex_3")));
-        assert_eq!(mutation["instance"]["config"], json!({ "setupMode": "existing" }));
+        let config = json!({ "setupMode": "existing", "shadowHomePath": "~/.codex-codex_3" });
+        assert_eq!(mutation["instance"]["config"], config);
         app.finish(id, Err("No.".into()));
         assert!(!app.new_account.as_ref().unwrap().saving);
         app.create_account(true);
@@ -452,5 +460,16 @@ mod tests {
         app.finish(id, Ok(json!({})));
         assert_eq!(app.new_account.as_ref().unwrap().created.as_deref(), Some("codex_3"));
         assert_eq!(app.pages.account.as_deref(), Some("codex_3"));
+    }
+
+    #[test]
+    fn each_new_account_has_its_own_sign_in() {
+        let mut new = NewAccount::new();
+        new.drafts[0].config.insert("homePath", "~/.codex-work".into());
+        assert_eq!(new.instance("a")["config"], json!({ "setupMode": "existing", "homePath": "~/.codex-work" }));
+        new.agent = 1;
+        assert_eq!(new.instance("claude_2")["config"], json!({ "homePath": "~/.claude-claude_2" }));
+        new.drafts[1].config.insert("homePath", " ~/.mine ".into());
+        assert_eq!(new.instance("claude_2")["config"], json!({ "homePath": "~/.mine" }));
     }
 }

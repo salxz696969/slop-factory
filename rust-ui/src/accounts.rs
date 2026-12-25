@@ -50,14 +50,13 @@ const CODEX: &[Field] = &[
     ),
 ];
 
-/// The settings of an agent. The Rust server has no shadow home, so with it that field would do nothing.
-pub fn fields_of(driver: &str, rust: bool) -> impl Iterator<Item = &'static Field> {
-    let all = match driver {
+/// The settings of an agent.
+pub fn fields_of(driver: &str) -> &'static [Field] {
+    match driver {
         "claudeAgent" => CLAUDE,
         "codex" => CODEX,
         _ => &[],
-    };
-    all.iter().filter(move |field| field.name != "shadowHomePath" || !rust)
+    }
 }
 
 fn line_color() -> Color32 {
@@ -280,12 +279,12 @@ impl App {
             let place = Rect::from_min_max(pos2(left, y + 62.0), pos2(right, y + 62.0));
             y = self.sign_in_section(ui, place, y + 62.0, &id, provider);
         }
-        let fields: Vec<&Field> = fields_of(&driver, self.inside.is_some()).collect();
+        let fields = fields_of(&driver);
         if !fields.is_empty() {
             head("Runtime", pos2(left, y + 24.0));
             y += 58.0;
         }
-        for (place, field) in fields.into_iter().enumerate() {
+        for (place, field) in fields.iter().enumerate() {
             if place > 0 {
                 theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
             }
@@ -298,7 +297,7 @@ impl App {
     }
 
     /// Whether the account works, and who is signed in. Gives where it ends.
-    fn account_state(&mut self, ui: &Ui, at: egui::Pos2, width: f32, provider: &Value) -> f32 {
+    fn account_state(&self, ui: &Ui, at: egui::Pos2, width: f32, provider: &Value) -> f32 {
         let painter = ui.painter();
         let look = xs(MUTED).size(12.0, 16.0);
         let mut left = at.x;
@@ -322,7 +321,7 @@ impl App {
             return at.y + words.size().y;
         };
         left += look.at(painter, pos2(left, at.y), "Authenticated as") + 4.0;
-        left += self.mail(ui, pos2(left, at.y - 1.0), "state", &mail, 220.0);
+        left += look.within(painter, pos2(left, at.y), &mail, 220.0);
         let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
         left += look.within(painter, pos2(left, at.y), &label, at.x + width - left);
         let Some(more) = more else { return at.y + 16.0 };

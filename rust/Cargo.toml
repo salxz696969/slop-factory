@@ -64,6 +64,7 @@ nix = { version = "0.30", default-features = false, features = ["signal"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
 winapi-util = "0.1"
+junction = "1"
 socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(windows)'.dev-dependencies]

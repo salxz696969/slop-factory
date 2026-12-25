@@ -30,6 +30,7 @@ mod recovery;
 mod rewind;
 mod runs;
 mod settle;
+mod shadow_home;
 mod signin;
 mod streaming;
 mod titles;

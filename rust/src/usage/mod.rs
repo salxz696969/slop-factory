@@ -171,7 +171,7 @@ struct Source {
 
 /// The folders of an account, the most important one first.
 fn folders(account: &Account, data_dir: &Path) -> Vec<PathBuf> {
-    let home = account.home_folder();
+    let home = account.conversations_home();
     if account.driver == accounts::CLAUDE {
         return vec![home.join("projects")];
     }

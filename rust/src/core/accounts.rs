@@ -1,6 +1,6 @@
 //! The agents' accounts from the settings: which program to run, with which home and environment.
 
-use super::program;
+use super::{program, shadow_home};
 use crate::App;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,8 @@ pub struct Account {
     pub binary: String,
     /// The agent's own home folder when it is not the usual one.
     pub home: Option<PathBuf>,
+    /// For a Codex account that has only its sign-in for itself: the home with everything else.
+    pub shared: Option<PathBuf>,
     pub arguments: Vec<String>,
     pub custom_models: Vec<Value>,
     environment: Vec<(String, Option<String>)>,
@@ -57,6 +59,17 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
             .filter(|text| !text.is_empty())
     };
     let environment = value["environment"].as_array().into_iter().flatten();
+    let mut home = words("homePath").map(expand);
+    let mut arguments: Vec<String> = words("launchArgs")
+        .and_then(|words| shell_words::split(words).ok())
+        .unwrap_or_default();
+    let mut shared = None;
+    if let Some(own) = words("shadowHomePath").filter(|_| driver == CODEX) {
+        let own = shadow_home::whole(expand(own));
+        arguments.splice(0..0, shadow_home::arguments(&own));
+        let usual = || expand("~/.codex");
+        shared = Some(shadow_home::whole(home.replace(own).unwrap_or_else(usual)));
+    }
     Account {
         id: id.to_owned(),
         driver,
@@ -69,10 +82,9 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
         binary: words("binaryPath")
             .unwrap_or(if driver == CLAUDE { "claude" } else { "codex" })
             .to_owned(),
-        home: words("homePath").map(expand),
-        arguments: words("launchArgs")
-            .and_then(|words| shell_words::split(words).ok())
-            .unwrap_or_default(),
+        home,
+        shared,
+        arguments,
         custom_models: config["customModels"]
             .as_array()
             .cloned()
@@ -182,8 +194,12 @@ impl Account {
         }
     }
 
-    /// Where its program is, or what to tell the person.
+    /// Where its program is, or what to tell the person. A home of its own is made ready first, so
+    /// that the program never starts without it.
     pub fn program(&self) -> Result<PathBuf, String> {
+        if let (Some(shared), Some(own)) = (&self.shared, &self.home) {
+            shadow_home::prepare(shared, own)?;
+        }
         let what = if self.driver == CLAUDE {
             "Claude Code"
         } else {
@@ -310,6 +326,11 @@ impl Account {
         std::path::absolute(&folder).unwrap_or(folder)
     }
 
+    /// Where its conversations are, which other accounts can share.
+    pub fn conversations_home(&self) -> PathBuf {
+        self.shared.clone().unwrap_or_else(|| self.home_folder())
+    }
+
     /// Gives the program the environment of this account: this server's own, without what does not
     /// belong there.
     pub fn prepare(&self, command: &mut Command) {
@@ -334,6 +355,12 @@ impl Account {
                 "CODEX_HOME"
             };
             command.env(name, home);
+        }
+        let chosen = self.variable("CODEX_SQLITE_HOME");
+        if let Some(shared) = &self.shared
+            && chosen.is_none_or(|chosen| chosen.trim().is_empty())
+        {
+            command.env("CODEX_SQLITE_HOME", shared);
         }
     }
 }
@@ -439,5 +466,31 @@ mod tests {
             (Some("v"), Some("/w"))
         );
         assert_eq!((of("PATH"), of("CLAUDECODE")), (None, None));
+    }
+
+    #[test]
+    fn a_shadow_home_holds_only_the_sign_in() {
+        let config =
+            json!({ "homePath": "/main", "shadowHomePath": "/own", "launchArgs": "--oss" });
+        let account = read("b", CODEX, &json!({ "config": config }));
+        let whole = |path: &str| shadow_home::whole(path.into());
+        assert_eq!(account.home_folder(), whole("/own"));
+        assert_eq!(account.conversations_home(), whole("/main"));
+        assert_eq!(account.arguments[0], "-c");
+        assert!(account.arguments[1].starts_with("marketplaces.openai-bundled.source=\""));
+        assert_eq!(account.arguments[2], "--oss");
+        let mut command = Command::new("x");
+        account.prepare(&mut command);
+        let set: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        let of = |name: &str| set[std::ffi::OsStr::new(name)].map(PathBuf::from);
+        assert_eq!(of("CODEX_HOME"), Some(whole("/own")));
+        assert_eq!(of("CODEX_SQLITE_HOME"), Some(whole("/main")));
+        // Claude has no such thing.
+        let claude = read(
+            "c",
+            CLAUDE,
+            &json!({ "config": { "shadowHomePath": "/own" } }),
+        );
+        assert_eq!((claude.home, claude.shared), (None, None));
     }
 }

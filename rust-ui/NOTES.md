@@ -279,8 +279,10 @@ or with "Sign in to Codex", one that is removed, and one whose Codex is too old.
   comes, and when the settings close. Never put it into a topic, a notice or `Stored`;
   `a_key_is_kept_until_it_is_taken_and_never_written_down` watches that.
 - Only http and https pages open, and only after a click.
-- **An account without a folder of its own shares the sign-in of the first one**, also in the web app: signing in there changes
-  both. A second account needs its own `CODEX_HOME path` or `CLAUDE_CONFIG_DIR path`.
+- **An added account gets a folder of its own**, as in the web app since `d58d2fda`: `~/.claude-<id>`, or for Codex the
+  `Shadow home path` `~/.codex-<id>`, which holds only the sign-in and links to the rest of `~/.codex`
+  (`rust/src/core/shadow_home.rs`). One that was added before without such a folder still shares the sign-in of the first one:
+  signing in there changes both.
 - On Windows the page of Claude gives a code to paste, as the server cannot catch the page there. Tried here with a stand-in that
   prints the same address.
 
