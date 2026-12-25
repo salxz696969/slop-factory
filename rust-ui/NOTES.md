@@ -361,6 +361,9 @@ answers with that file in small pieces. Needs `libxkbcommon-x11-0`.
 **Pictures in replies:** `reply_pictures` in `timeline.rs` loads them, and `paragraph` in `markdown.rs` gives them their place. Only replies set `Document::all_pictures`; in files a
 picture among words stays a link. `windows_path` reads a path from the source, because the parser takes backslashes out.
 
+**Links in replies** have a color and a sign for each place they lead to: `look_of` in `links.rs` chooses by what a click does, and the card at a link has the same color.
+Blue is a page on the web, green one that this computer serves, amber a file (also as code, as in `src/main.rs:12`), pink a picture, violet mail, teal a thread, and gray opens nothing.
+
 ## The Windows program in Wine
 
 Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of
@@ -586,7 +589,7 @@ itself at a start must be added to all three.**
 
 ## Next
 
-- Links to files are words, and the web app shows chips with an icon. It also looks for such a file in other projects.
+- The web app also looks for a file that a link names in other projects.
 - On a real Windows: a second Codex account with a `Shadow home path`, because Wine makes no links (`shadow_home.rs`); the sealed
   sign-in after a restart, files copied in Explorer and pasted, a very long paste into
   PowerShell, a minimized window while an agent writes much.

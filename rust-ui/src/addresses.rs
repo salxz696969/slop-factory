@@ -100,6 +100,11 @@ fn is_here(url: &Url) -> bool {
     }
 }
 
+/// Whether a link leads to a page that this computer serves itself, such as a dev server.
+pub fn is_own(link: &str) -> bool {
+    Url::parse(link).is_ok_and(|url| is_here(&url))
+}
+
 /// These begin with `http` before they are read, because some of them cannot be read with `https`.
 fn starts_here(text: &str) -> bool {
     let text = text.to_ascii_lowercase();

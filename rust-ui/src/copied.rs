@@ -1,7 +1,7 @@
 //! Copying without a key: text that is selected with the mouse, and the address of a link on which the mouse rests.
 //! The card at a link shows the whole address, because the words of a link can say anything.
 
-use crate::theme::{self, LINK, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{
     self, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId, pos2, vec2,
 };
@@ -280,7 +280,8 @@ fn draw_card(ui: &mut Ui) {
     let button = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
     let state = xs(MUTED).lay(&painter, if copied { "Copied" } else { "" }, 80.0);
     let foot = button.size().x + 38.0 + 10.0 + state.size().x;
-    let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(LINK).size(13.0, 18.0).format());
+    let color = crate::links::look_of(&over.address).1;
+    let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(color).size(13.0, 18.0).format());
     job.wrap = egui::text::TextWrapping {
         max_width: (WIDEST - 24.0).min(screen.width() - 24.0).max(60.0),
         max_rows: MOST_ROWS,
@@ -295,7 +296,7 @@ fn draw_card(ui: &mut Ui) {
     let place = Rect::from_min_size(pos2(left, top.max(screen.top())).round(), size);
     theme::float(&painter, place, 10.0);
     ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
-    painter.galley(place.min + vec2(12.0, 10.0), text, LINK);
+    painter.galley(place.min + vec2(12.0, 10.0), text, color);
     let line = place.bottom() - 34.0;
     let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button.size().x + 34.0, 26.0));
     let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK);

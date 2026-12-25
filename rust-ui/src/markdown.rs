@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 /// The space between two blocks.
 const GAP: f32 = 10.39;
-const LINK_TEXT: Color32 = rgb(0x50a2ff);
 const RULE: Color32 = rgb(0x1c1c2a);
 
 /// In which pieces a text shows while its reply is written out.
@@ -637,7 +636,7 @@ fn between_tags(html: &str) -> String {
 }
 
 /// Only pages on the web open, and only after a click. A file or another program never does.
-fn is_web(address: &str) -> bool {
+pub fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
@@ -768,7 +767,8 @@ struct Inline {
     bold: bool,
     slanted: bool,
     struck: bool,
-    link: bool,
+    /// The color of the link it belongs to.
+    link: Option<Color32>,
     /// The color of a thread or a comment that a message names.
     named: Option<Color32>,
 }
@@ -776,7 +776,7 @@ struct Inline {
 /// The sign and the color of something a message names by its link in this app.
 pub fn named(address: &str) -> Option<(Icon, Color32)> {
     match address.strip_prefix("t3-context://v1/")?.split('/').next()? {
-        "thread" => Some((icons::MESSAGES_SQUARE, rgb(0x52dfd7))),
+        "thread" => Some((icons::MESSAGES_SQUARE, theme::LINK_THREAD)),
         "review-comment" => Some((icons::MESSAGE_CIRCLE, rgb(0xcdc4ff))),
         "image" => Some((icons::IMAGE, TEXT)),
         "file" => Some((icons::FILE, TEXT)),
@@ -827,8 +827,8 @@ impl Words {
         if look.bold {
             base = base.weight(700.0);
         }
-        if look.link {
-            base.color = LINK_TEXT;
+        if let Some(color) = look.link {
+            base.color = color;
         }
         if let Some(color) = look.named {
             base = Type { color, ..base }.weight(500.0);
@@ -846,15 +846,14 @@ impl Words {
     /// Text in which written addresses are links.
     fn push_linked(&mut self, text: &str, look: Inline) {
         let mut rest = 0;
-        let found = if look.link || look.named.is_some() { Vec::new() } else { addresses(text) };
+        let found = if look.link.is_some() || look.named.is_some() { Vec::new() } else { addresses(text) };
         for (range, address) in found {
             self.push(&text[rest..range.start], look);
             rest = range.end;
             let start = self.letters;
-            if is_web(&address) {
-                self.icon(icons::GLOBE, LINK_TEXT);
-            }
-            self.push(&text[range], Inline { link: true, ..look });
+            let (icon, color) = crate::links::look_of(&address);
+            self.icon(icon, color);
+            self.push(&text[range], Inline { link: Some(color), ..look });
             self.links.push((start..self.letters, address));
         }
         self.push(&text[rest..], look);
@@ -862,8 +861,8 @@ impl Words {
 
     fn code(&mut self, text: &str, look: Inline) {
         let mut format = self.base.code(theme::CODE_IN_CHAT);
-        if look.link {
-            format.color = LINK_TEXT;
+        if let Some(color) = look.link {
+            format.color = color;
         }
         format.background = tint(TEXT, 0.1);
         format.expand_bg = 0.0;
@@ -1138,8 +1137,10 @@ impl<'a> Builder<'a> {
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => {
                     let start = words.letters;
-                    words.code(&text, look);
-                    if !look.link && crate::links::is_file(&text) {
+                    let names_file = look.link.is_none() && crate::links::is_file(&text);
+                    let link = if names_file { Some(theme::LINK_FILE) } else { look.link };
+                    words.code(&text, Inline { link, ..look });
+                    if names_file {
                         words.links.push((start..words.letters, text.to_string()));
                     }
                 }
@@ -1161,17 +1162,16 @@ impl<'a> Builder<'a> {
                                 looks.push(look);
                                 continue;
                             }
-                            look.link = true;
+                            let (icon, color) = crate::links::look_of(&dest_url);
+                            look.link = Some(color);
                             open.push((words.letters, dest_url.to_string()));
-                            if is_web(&dest_url) {
-                                words.icon(icons::GLOBE, LINK_TEXT);
-                            }
+                            words.icon(icon, color);
                         }
                         // A picture from the web would tell its server that this was read.
                         Tag::Image { dest_url, .. } => {
-                            look.link = true;
+                            look.link = Some(theme::LINK_PICTURE);
                             open.push((words.letters, dest_url.to_string()));
-                            words.icon(icons::IMAGE, LINK_TEXT);
+                            words.icon(icons::IMAGE, theme::LINK_PICTURE);
                         }
                         _ => {}
                     }
@@ -1580,6 +1580,33 @@ pub mod tests {
             words("**https://a.dev/a_b&c=1.** `www.a.b` [www.x.y](https://b.dev)"),
             ["https://a.dev/a_b&c=1", "https://b.dev"]
         );
+    }
+
+    #[test]
+    fn links_show_by_their_color_where_they_lead() {
+        for (text, words, color) in [
+            ("see [words](https://a.b) x", "words", theme::LINK_WEB),
+            ("see https://a.b x", "https://a.b", theme::LINK_WEB),
+            ("see [words](http://localhost:5733) x", "words", theme::LINK_HERE),
+            ("see [words](src/a.rs#L3) x", "words", theme::LINK_FILE),
+            ("see [`a.rs`](src/a.rs) x", "a.rs", theme::LINK_FILE),
+            ("see `src/a.rs:3` x", "src/a.rs:3", theme::LINK_FILE),
+            ("see `a.rs` x", "a.rs", TEXT),
+            ("see ![words](a.png) x", "words", theme::LINK_PICTURE),
+            ("see me@a.com x", "me@a.com", theme::LINK_MAIL),
+        ] {
+            let document = laid_out(text);
+            let Part::Text { galley, .. } = &document.blocks[0].parts[0] else { panic!("{text} is no text") };
+            let job = &galley.job;
+            let of = |words: &str| {
+                let section = job.sections.iter().find(|section| {
+                    let range = &section.byte_range;
+                    job.text[range.start.0..range.end.0] == *words
+                });
+                section.unwrap_or_else(|| panic!("{words} in {text}")).format.color
+            };
+            assert_eq!((of(words), of("see "), of(" x")), (color, TEXT, TEXT), "{text}");
+        }
     }
 
     #[test]

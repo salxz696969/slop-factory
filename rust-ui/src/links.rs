@@ -1,8 +1,10 @@
 //! Links in replies to files of the project. A click shows the file beside the chat and starts nothing.
 
 use crate::app::{App, Topic};
-use crate::shortcuts::decoded;
+use crate::shortcuts::{decoded, thread_of};
+use crate::theme::{self, Icon, icons};
 use crate::viewers::{View, is_markdown};
+use eframe::egui::Color32;
 use serde_json::{Value, json};
 
 /// Marks a link for this window among those for the browser.
@@ -35,6 +37,25 @@ pub fn file_of(link: &str) -> Option<(String, Option<usize>)> {
     }
     let rest = if has_drive(&path) { &path[2..] } else { &path };
     (!rest.trim_matches('/').is_empty() && !rest.contains([':', '\0'])).then_some((path, line))
+}
+
+/// The sign and the color of a link, by what a click on it does. A link that opens nothing is gray.
+pub fn look_of(link: &str) -> (Icon, Color32) {
+    if thread_of(link).is_some() {
+        (icons::MESSAGES_SQUARE, theme::LINK_THREAD)
+    } else if crate::markdown::is_web(link) {
+        if crate::addresses::is_own(link) {
+            (icons::LAPTOP, theme::LINK_HERE)
+        } else {
+            (icons::GLOBE, theme::LINK_WEB)
+        }
+    } else if link.starts_with("mailto:") {
+        (icons::MAIL_OPEN, theme::LINK_MAIL)
+    } else if file_of(link).is_some() {
+        (icons::FILE, theme::LINK_FILE)
+    } else {
+        (icons::LINK, theme::MUTED)
+    }
 }
 
 /// Whether a piece of code in a sentence is clearly the name of a file, such as `src/main.rs:12`.
@@ -139,6 +160,23 @@ mod tests {
         assert_eq!(found("file:///D:/a/b.ts#L69"), named("D:/a/b.ts", 69));
         for link in ["https://a.b/c", "mailto:a@b.example", "t3-context://v1/x/y", "#part", "javascript:alert(1)", ""] {
             assert_eq!(found(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn each_kind_of_link_has_its_own_color() {
+        let kinds = [
+            (theme::LINK_WEB, vec!["https://a.b/c", "http://localhost.example.com", "https://github.com/a/b/pull/1"]),
+            (theme::LINK_HERE, vec!["http://localhost:5733/x", "http://127.0.0.1:80", "http://[::1]:3000"]),
+            (theme::LINK_FILE, vec!["src/main.rs:7", "D:\\a\\b.ts", "/D:/a/b.ts#L69", "My%20file.md"]),
+            (theme::LINK_MAIL, vec!["mailto:a@b.example"]),
+            (theme::LINK_THREAD, vec!["https://app.t3.codes/threads/x/y", "t3-thread://v1/x"]),
+            (theme::MUTED, vec!["#part", "javascript:alert(1)", ""]),
+        ];
+        for (color, links) in &kinds {
+            for link in links {
+                assert_eq!(look_of(link).1, *color, "{link}");
+            }
         }
     }
 
