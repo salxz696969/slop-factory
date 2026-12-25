@@ -30,8 +30,7 @@ fn picture((white, lines): (&str, &str), side: u16) -> Option<CustomCursorImage>
     Some(CustomCursorImage { rgba: rgba.into(), size: [side; 2], hotspot: [side / 2; 2] })
 }
 
-/// Runs at the end of each picture, when it is known what the mouse is over. egui keeps the last hand until it is told
-/// otherwise.
+/// Runs at the end of each picture, when it is known what the mouse is over.
 pub fn show(ctx: &Context) {
     let (name, drawing) = match ctx.output(|output| output.cursor_icon) {
         CursorIcon::Grab => ("open", OPEN),

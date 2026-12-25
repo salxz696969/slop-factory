@@ -9,7 +9,7 @@ use crate::composer::brand;
 use crate::model::ModelSelection;
 use crate::motion::{self, COLORS, FOLD};
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, CursorIcon, Id, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, CursorIcon, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -17,6 +17,8 @@ use std::collections::HashMap;
 const LINE: f32 = 28.0;
 /// The room between the side of the box of a provider and its accounts.
 const SIDE: f32 = 6.0;
+/// The room below an account on the usage page, as wide as that beside it.
+const GAP: f32 = SIDE;
 /// How far something can be pulled over the end of where it may go.
 const PULL: f32 = 10.0;
 /// Near an edge of the page a drag scrolls it.
@@ -209,7 +211,7 @@ impl Page {
         match self {
             Page::Settings => (40.0, 8.0, 8.0),
             // The accounts have room below them already.
-            Page::Usage => (40.0, 4.0, 12.0),
+            Page::Usage => (40.0, 0.0, 12.0),
         }
     }
 
@@ -317,9 +319,10 @@ impl Picture<'_> {
 
     /// Lets something be dragged, and moved with Alt and the arrows.
     fn grip(&self, ui: &Ui, item: &Item, response: &Response, buttons: &[Rect], told: &mut Told) {
-        let start = ui.input(|input| input.pointer.press_origin());
+        let (start, mouse) = ui.input(|input| (input.pointer.press_origin(), input.pointer.hover_pos()));
+        let on_button = |place: Option<Pos2>| place.is_some_and(|place| buttons.iter().any(|it| it.contains(place)));
         if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(start) = start.filter(|start| buttons.iter().all(|it| !it.contains(*start)))
+            && let Some(start) = start.filter(|start| !on_button(Some(*start)))
         {
             told.taken = Some((item.clone(), start.y - response.rect.top()));
         }
@@ -333,15 +336,16 @@ impl Picture<'_> {
                 }
             }
         }
-        if self.is_held(item) || response.is_pointer_button_down_on() {
+        // The mouse is over the row too while it is over a button in it, which has a hand of its own.
+        if self.is_held(item) || (response.is_pointer_button_down_on() && !on_button(start)) {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else if response.hovered() {
+        } else if response.hovered() && !on_button(start) && !on_button(mouse) {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
     }
 
     /// What can be dragged is a little lighter under the mouse, and lies over the others while the mouse holds it. A
-    /// box has its color always, and an account only then.
+    /// box has its color always. An account has it only then, and on the usage page a darker one before.
     fn ground(&self, ui: &Ui, response: &Response, item: &Item, place: Rect) {
         let held = self.is_held(item);
         let is_box = matches!(item, Item::Group(_));
@@ -353,11 +357,17 @@ impl Picture<'_> {
             motion::fade(&mut shadow, lifted);
             ui.painter().add(shadow);
         }
+        let is_dark = !is_box && self.page == Page::Usage;
+        if is_dark {
+            theme::fill(ui.painter(), place, round, theme::SHEET);
+        }
         let shown = if is_box { 1.0 } else { lifted };
         theme::fill(ui.painter(), place, round, tint(color, shown));
         theme::outline(ui.painter(), place, round, tint(theme::LINE, lifted));
         let lit = motion::lit(ui, response, response.hovered() || held);
-        theme::fill(ui.painter(), place, round, tint(TEXT, 0.04 * lit));
+        // With less a dark one would get the color of the box.
+        let light = if is_dark { 0.09 - 0.05 * lifted } else { 0.04 };
+        theme::fill(ui.painter(), place, round, tint(TEXT, light * lit));
         crate::keyboard::ring(ui.painter(), &response.clone().with_new_rect(place.shrink(2.0)), round - 2.0);
     }
 }
@@ -369,7 +379,7 @@ fn height(heights: &HashMap<String, f32>, row: &Row) -> f32 {
     }
 }
 
-fn mark_of_grip(ui: &Ui, center: egui::Pos2, response: &Response) {
+fn mark_of_grip(ui: &Ui, center: Pos2, response: &Response) {
     let lit = motion::lit(ui, response, response.hovered() || response.has_focus());
     icons::GRIP_VERTICAL.draw(ui.painter(), center, 14.0, tint(MUTED, 0.45 + 0.55 * lit));
 }
@@ -672,7 +682,7 @@ impl App {
     ) {
         let tall = picture.heights.get(&one.key).copied().unwrap_or(32.0);
         let tall = motion::toward(ui.ctx(), picture.id(item).with("height"), tall, FOLD);
-        let gap = if picture.page == Page::Usage { 12.0 } else { 0.0 };
+        let gap = if picture.page == Page::Usage { GAP } else { 0.0 };
         let rect = Rect::from_min_size(pos2(picture.left + SIDE, at), vec2(picture.width - 2.0 * SIDE, tall - gap));
         let moves = one.choice.is_some() || self.can_take_over(&one.id);
         let sense = if moves { Sense::click_and_drag() } else { Sense::hover() };
@@ -709,7 +719,7 @@ impl App {
     fn order_row_height(&self, page: Page, one: &One) -> f32 {
         match page {
             Page::Settings => 32.0,
-            Page::Usage => self.limits_card_height(&one.id) + 12.0,
+            Page::Usage => self.limits_card_height(&one.id) + GAP,
         }
     }
 }
@@ -730,7 +740,7 @@ mod tests {
     use super::*;
     use crate::app::fake;
     use crate::pages::Sheet;
-    use eframe::egui::{Event, PointerButton, Pos2, RawInput};
+    use eframe::egui::{Event, PointerButton, RawInput};
 
     const CLAUDE: &str = "claudeAgent";
 
@@ -840,10 +850,10 @@ mod tests {
         let account = |driver: &str, id: &str| Item::Account(driver.into(), id.into());
         assert_eq!(put(account(CLAUDE, "b"), 0).unwrap().0[1], "claudeAgent: b a | c");
         // Above the line it is in the order, with the usual model of the account, and below it is not.
-        let (shown, flat) = put(account(CLAUDE, "c"), 1).unwrap();
-        assert_eq!((shown[1].as_str(), flat[2].model.as_str()), ("claudeAgent: a c b |", "usual"));
-        let (shown, flat) = put(account(CLAUDE, "a"), 3).unwrap();
-        assert_eq!((shown[1].as_str(), flat.len()), ("claudeAgent: b | c a", 2));
+        let (shown, saved) = put(account(CLAUDE, "c"), 1).unwrap();
+        assert_eq!((shown[1].as_str(), saved[2].model.as_str()), ("claudeAgent: a c b |", "usual"));
+        let (shown, saved) = put(account(CLAUDE, "a"), 3).unwrap();
+        assert_eq!((shown[1].as_str(), saved.len()), ("claudeAgent: b | c a", 2));
         assert_eq!(put(Item::Group(CLAUDE.into()), 0).unwrap().0, ["claudeAgent: a b | c", "codex: x | y"]);
         assert_eq!(put(account(CLAUDE, "x"), 0), None, "not in the group of another provider");
         assert_eq!(put(account(CLAUDE, "gone"), 0), None);
@@ -884,7 +894,7 @@ mod tests {
         assert_eq!(ids(&app), ["x", "a", "b"], "it was refused");
 
         // The whole group of Claude above that of Codex, on the page of the limits.
-        let head = 40.0 + app.order_row_height(Page::Usage, &one("x")) * 2.0 + LINE + 16.0 + 20.0;
+        let head = 40.0 + app.order_row_height(Page::Usage, &one("x")) * 2.0 + LINE + 12.0 + 20.0;
         let mut time = 100.0;
         take(&mut app, &mut time, Page::Usage, at(head), at(10.0));
         draw(&mut app, &mut time, Page::Usage, vec![button(at(10.0), false)]);
@@ -938,6 +948,15 @@ mod tests {
             icon(vec![button(place, false)]);
             assert_eq!(icon(Vec::new()), CursorIcon::Grab);
         }
+        // The cross of the account, also while it is pressed, and then the page beside the boxes.
+        let cross = pos2(600.0 - SIDE - 20.0, 56.0);
+        for events in [vec![Event::PointerMoved(cross)], vec![button(cross, true)]] {
+            icon(events);
+            assert_eq!(icon(Vec::new()), CursorIcon::PointingHand);
+        }
+        icon(vec![Event::PointerMoved(pos2(650.0, 56.0))]);
+        icon(vec![button(pos2(650.0, 56.0), false)]);
+        assert_eq!(icon(Vec::new()), CursorIcon::Default);
     }
 
     fn one(id: &str) -> One {

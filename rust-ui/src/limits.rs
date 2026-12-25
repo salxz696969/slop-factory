@@ -225,10 +225,11 @@ impl App {
         let plan = plan.trim_end_matches(" Subscription").to_owned();
         let name = self.config.account_name(&one.id);
         let readings = self.readings_of(&one.id);
-        let mut left = card.left() + 28.0;
         if let Some(number) = number {
-            left += sm(MUTED).at(&painter, pos2(left, card.top() + 20.0), &number.to_string()) + 10.0;
+            sm(MUTED).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
         }
+        // In one line with the icon of the provider, also without a number.
+        let left = card.left() + 46.0;
         let end = card.right() - 14.0;
         let end = end - self.order_button(ui, pos2(end, card.top() + 18.0), one, &mut drawn);
         let wide = sm(TEXT).weight(500.0).within(
@@ -242,8 +243,8 @@ impl App {
             sm(MUTED).within(&painter, pos2(plan_at, card.top() + 20.0), &plan, end - plan_at - 8.0);
         }
         if readings.is_empty() {
-            let at = pos2(card.left() + 28.0, card.top() + 48.0);
-            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 48.0);
+            let at = pos2(left, card.top() + 48.0);
+            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 66.0);
         }
         let half = (card.width() - 80.0) / 2.0;
         for (place, reading) in readings.iter().enumerate() {
