@@ -1,3 +1,4 @@
+import { inTauri } from "../tauriWindow";
 import { focusPage, leavePage } from "./tauriPages";
 
 /**
@@ -17,7 +18,7 @@ let comingBack = 0;
 /** The field is only marked, and the page has the keyboard already. */
 let marking = false;
 
-if (typeof window !== "undefined") {
+if (inTauri) {
   window.addEventListener("focus", () => {
     typing = null;
   });
