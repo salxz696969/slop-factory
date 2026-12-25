@@ -209,7 +209,7 @@ fn models_of(account: &Account, version: Option<&str>, listed: &[Value]) -> Vec<
     models
 }
 
-async fn version(program: &Path, account: &Account) -> Option<String> {
+pub async fn version(program: &Path, account: &Account) -> Option<String> {
     let mut command = program::command(program);
     command.arg("--version");
     account.prepare(&mut command);

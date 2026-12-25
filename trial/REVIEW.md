@@ -1152,6 +1152,8 @@ All findings are based on source inspection. No files changed, servers started o
 - **Confidence:** High for the configuration difference.
 - **Smallest fix:** Apply the original version-aware `daybreak=false` override.
 
+**State:** Fixed as in the original, also for commit messages: `daybreak=false` comes after the account's own arguments. With `--strict-config` Codex is asked for its version first, and an unknown one leaves the word out. `standins/check.mjs` tries it.
+
 ### Earlier findings still wholly or partially open
 
 Numbers refer to `trial/REVIEW.md`.
@@ -1174,3 +1176,5 @@ Numbers refer to `trial/REVIEW.md`.
 - **70:** Fixed together with 74. The next start gives a worktree its name back when Git still knows it, before anyone can connect, and deletes what is left of one that Git forgot. `standins/check.mjs` tries both.
 - **66:** Fixed. Nothing is listed any more between the second look at the branch and the commit. Between staging and that look nobody can change the branch. A moment of milliseconds stays, as in the original.
 - **67:** Fixed. Staging happens on a copy while Git's lock is held, so what others stage cannot be mistaken for the work of this commit. When a commit is refused, only its own staging is undone, file by file, as in the original. If the server is killed in just the moment of staging, `index.lock` stays, as after a killed Git; the next commit names the file.
+- **64:** Fixed. `T3CODE_CODEX_LAUNCH_ARGS`, of the account or of the server, takes the place of the arguments in the settings, for titles, commit messages and conversations. Tested.
+- **73:** Fixed. On Windows, titles and commit messages run in a job, which ends with everything in it when the answer is there, when the time is over, when nobody waits any more, and when the server is killed. Tested in Wine with a program that starts another one.

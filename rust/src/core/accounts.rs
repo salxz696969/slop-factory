@@ -27,6 +27,7 @@ pub const GONE: &str = "This account is not in the settings any more. Choose ano
 
 pub const CLAUDE: &str = "claudeAgent";
 pub const CODEX: &str = "codex";
+const ARGUMENTS: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 
 /// What a Claude that started this server leaves in the environment. With it, the Claude started
 /// here would act as part of that one. The list is that of `ClaudeHome.ts`.
@@ -140,12 +141,14 @@ pub fn all(settings: &Value) -> Vec<Account> {
 /// All accounts, ready to start their programs.
 pub fn known(app: &App) -> Vec<Account> {
     let mut accounts = all(&app.settings.get());
+    let everywhere = std::env::var(ARGUMENTS).ok();
     for account in &mut accounts {
         for (name, value) in &mut account.environment {
             if value.is_none() {
                 *value = crate::preferences::secret_of(&app.identity.data_dir, &account.id, name);
             }
         }
+        account.take_arguments(everywhere.as_deref());
     }
     accounts
 }
@@ -166,6 +169,19 @@ fn expand(path: &str) -> PathBuf {
 }
 
 impl Account {
+    /// As `resolveCodexLaunchArgs`: a variable of the account, or of this server, takes the place
+    /// of the arguments in the settings.
+    fn take_arguments(&mut self, everywhere: Option<&str>) {
+        if self.driver != CODEX {
+            return;
+        }
+        let own = self.environment.iter().rfind(|(name, _)| name == ARGUMENTS);
+        let words = own.map_or(everywhere, |(_, value)| value.as_deref());
+        if let Some(words) = words.filter(|words| !words.trim().is_empty()) {
+            self.arguments = shell_words::split(words).unwrap_or_default();
+        }
+    }
+
     /// Where its program is, or what to tell the person.
     pub fn program(&self) -> Result<PathBuf, String> {
         let what = if self.driver == CLAUDE {
@@ -334,6 +350,31 @@ mod tests {
         );
         let error = account("--settings='{\"key\":\"s3cret'").claude_settings(folder);
         assert!(!error.unwrap_err().contains("s3cret"));
+    }
+
+    #[test]
+    fn a_variable_takes_the_place_of_the_arguments() {
+        let account = |driver, own: Value| {
+            let config = json!({ "config": { "launchArgs": "--oss" }, "environment": [own] });
+            read("a", driver, &config)
+        };
+        let own = |value: &str| json!({ "name": ARGUMENTS, "value": value });
+        for (driver, own, everywhere, expected) in [
+            (CODEX, own("-c 'a=b c'"), Some("--no"), vec!["-c", "a=b c"]),
+            (
+                CODEX,
+                json!({}),
+                Some("--profile x"),
+                vec!["--profile", "x"],
+            ),
+            (CODEX, own(" "), Some("--no"), vec!["--oss"]),
+            (CODEX, json!({}), None, vec!["--oss"]),
+            (CLAUDE, own("--no"), Some("--no"), vec!["--oss"]),
+        ] {
+            let mut account = account(driver, own);
+            account.take_arguments(everywhere);
+            assert_eq!(account.arguments, expected);
+        }
     }
 
     #[test]

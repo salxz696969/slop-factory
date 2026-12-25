@@ -36,8 +36,19 @@ const accounts = {
   claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   second: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
+  // Writes the commit messages.
+  writer: {
+    driver: "codex",
+    enabled: true,
+    config: { binaryPath: agent("codex"), launchArgs: "-c not=used" },
+    environment: [{ name: "T3CODE_CODEX_LAUNCH_ARGS", value: "-c daybreak=true" }],
+  },
 };
-NodeFS.writeFileSync(settings, JSON.stringify({ providerInstances: accounts }));
+const sourceControlWriterModelSelection = { instanceId: "writer", model: "gpt-6-luna" };
+NodeFS.writeFileSync(
+  settings,
+  JSON.stringify({ providerInstances: accounts, sourceControlWriterModelSelection }),
+);
 
 let said = "";
 let server, ended;
@@ -773,6 +784,10 @@ const checks = {
     const { result } = events.at(-1);
     NodeAssert.equal(result.branch.name, "feature/new-things");
     NodeAssert.equal(result.commit.subject, "Add what is new");
+    // A model without Daybreak wrote it, although the account asks for that.
+    const asked = heard(({ kind, value }) => kind === "start" && value.args.includes("exec"));
+    const own = asked.filter(({ value }) => value.args.includes("daybreak=true"));
+    NodeAssert.ok(own.length === 1 && !own[0].value.args.includes("not=used"));
     NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
     NodeAssert.equal(
       git("log", "--format=%s", "origin/feature/new-things"),

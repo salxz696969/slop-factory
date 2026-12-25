@@ -318,15 +318,13 @@ async fn run(
 ) -> Result<String, String> {
     let mut command = program::command(&account.program()?);
     account.prepare(&mut command);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
     process::own_group(&mut command);
     command.args(arguments).current_dir(folder);
     let limits = process::Limits {
         time: LIMIT,
         bytes: MOST_OUTPUT,
     };
-    let output = process::run(command, Some(input.as_bytes()), limits)
+    let output = process::run_whole(command, Some(input.as_bytes()), limits)
         .await
         .map_err(|error| error.to_string())?
         .ok_or("The program did not answer in time.")?;
@@ -466,6 +464,21 @@ async fn codex(
             "--config",
             &format!("mcp_servers.{name}.enabled=false"),
         ]));
+    }
+    // `daybreak=true` of the person fails with models that do not have it. With strict rules, a
+    // Codex before 0.161 refuses the word itself.
+    let strict = arguments.iter().any(|word| word == "--strict-config");
+    let version = if strict {
+        let program = account.program()?;
+        let asking = super::providers::version(&program, account);
+        let asked = tokio::time::timeout(Duration::from_secs(10), asking).await;
+        asked.unwrap_or_default()
+    } else {
+        None
+    };
+    if !strict || version.is_some_and(|version| models::new_enough(Some(&version), Some("0.161.0")))
+    {
+        arguments.extend(words(&["--config", "daybreak=false"]));
     }
     let model = super::providers::codex_model_for(app, account, text(choice, "model"));
     let options = choice["options"].as_array().into_iter().flatten();
