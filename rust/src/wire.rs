@@ -164,9 +164,11 @@ pub fn context_handoff(json: &str) -> Result<String, serde_json::Error> {
     let delivery = match fields.raw("delivery") {
         Some(raw) => {
             let delivery = Fields::parse(raw)?;
+            // The app refuses the whole update when the list is not there.
             let kept: Vec<_> = ["nativeThreadId", "status"]
                 .iter()
                 .filter_map(|name| Some((*name, delivery.raw(name)?)))
+                .chain([("itemIds", "[]")])
                 .collect();
             Some(Fields(Vec::new()).rebuild(&[], &kept))
         }
@@ -182,6 +184,19 @@ pub fn context_handoff(json: &str) -> Result<String, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handoff_keeps_what_the_app_needs() {
+        let stored = r#"{"id":"a","summaryText":"long","history":{},"delivery":{"nativeThreadId":"n","status":"inline","itemIds":["b"]}}"#;
+        let sent: serde_json::Value =
+            serde_json::from_str(&context_handoff(stored).unwrap()).unwrap();
+        let delivery =
+            serde_json::json!({ "nativeThreadId": "n", "status": "inline", "itemIds": [] });
+        assert_eq!(
+            sent,
+            serde_json::json!({ "id": "a", "summaryText": "", "delivery": delivery })
+        );
+    }
 
     #[test]
     fn leaves_tool_output_out_and_says_so() {
