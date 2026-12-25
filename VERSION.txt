@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64)
+
+SHA-256: f4c98c31a5d1e149fdd086000ac93fcad10c39bf9f65b5f7861b73ede79bca40
+Commit:  f10072ab04f7575fcc1128f33370aab891d64719 of cloud/rust-features
+
+New: heads of the thread groups, usage button, account in the bottom bar, gray of side chats, project tabs, + button.
