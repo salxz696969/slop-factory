@@ -42,11 +42,14 @@ const LONGEST_TITLE: usize = 500;
 
 /// The window of the app and the tab.
 type Key = (String, String);
-/// What the handlers of a page know it by. It changes when a tab takes the page of a popup.
+/// What the handlers of a page know it by. It changes when a tab takes the page of a popup. Every
+/// page has one of its own, also a tab's second page after its first was closed.
 type Name = Rc<RefCell<Key>>;
 
 #[derive(Clone)]
 struct Live {
+    /// What made it. After a crash there is a new one.
+    environment: ICoreWebView2Environment,
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
 }
@@ -99,6 +102,20 @@ thread_local! {
 
 fn with<T>(key: &Key, look: impl FnOnce(&mut Page) -> T) -> Option<T> {
     HOST.with_borrow_mut(|host| host.pages.get_mut(key).map(look))
+}
+
+/// Whether the page is still there, and not another one in its place.
+fn is_current(name: &Name) -> bool {
+    with(&name.borrow().clone(), |page| Rc::ptr_eq(&page.name, name)) == Some(true)
+}
+
+/// The next page starts WebView2 again, because this one does not work any more.
+fn forget(broken: &ICoreWebView2Environment) {
+    HOST.with_borrow_mut(|host| {
+        if matches!(&host.environment, Environment::There(now) if now == broken) {
+            host.environment = Environment::None;
+        }
+    });
 }
 
 fn live(key: &Key) -> Option<Live> {
@@ -197,6 +214,7 @@ unsafe fn act_on(live: &Live, action: Action) -> Result<()> {
     let Live {
         controller,
         webview,
+        ..
     } = live;
     unsafe {
         match action {
@@ -294,6 +312,10 @@ pub fn clear(
         };
         match environment {
             Ok(environment) => {
+                let maker = environment.clone();
+                let made = move |result: Result<ICoreWebView2Controller>| {
+                    made(result.inspect_err(|_| forget(&maker)));
+                };
                 make_controller(&environment, HWND_MESSAGE, &profile, incognito, made)
             }
             Err(error) => made(Err(error)),
@@ -587,7 +609,7 @@ fn make_popup(
         .get_webview_window(&opener.0)
         .and_then(|window| window.hwnd().ok())
     else {
-        return Ok(());
+        return Err(windows::core::Error::empty());
     };
     let asked = HOST.with_borrow_mut(|host| {
         let Environment::There(environment) = &host.environment else {
@@ -600,16 +622,17 @@ fn make_popup(
         Some((environment, kept, host.popups))
     });
     let Some((environment, (profile, incognito, zoom), popup)) = asked else {
-        return Ok(());
+        return Err(windows::core::Error::empty());
     };
     let key = popup_key(&opener.0, popup);
+    let frame = make_frame(parent)?;
     // SAFETY: called in the event, before anything else can happen to its arguments.
     let deferral = unsafe { arguments.GetDeferral()? };
     let page = Page {
         name: Rc::new(RefCell::new(key.clone())),
         popup: true,
         closed: false,
-        frame: make_frame(parent)?,
+        frame,
         live: None,
         profile,
         incognito,
@@ -679,11 +702,22 @@ fn make_page(
     }) else {
         return;
     };
-    let app = app.clone();
+    let (app, maker) = (app.clone(), environment.clone());
     make_controller(environment, frame, &profile, incognito, move |controller| {
+        // Closed in the meantime, and maybe opened again with a page of its own.
+        if !is_current(&name) {
+            if let Ok(controller) = controller {
+                // SAFETY: nobody else has it.
+                let _ = unsafe { controller.Close() };
+            }
+            return asked.map_or((), |asked| asked.answer(None));
+        }
         // SAFETY: called on the thread of the windows with a controller that was just made.
         let made = controller
-            .and_then(|controller| unsafe { welcome(&app, &name, controller, asked.is_none()) });
+            .inspect_err(|_| forget(&maker))
+            .and_then(|controller| unsafe {
+                welcome(&app, &name, maker, controller, asked.is_none())
+            });
         let key = name.borrow().clone();
         if let Some(asked) = asked {
             let live = made.as_ref().ok().and_then(|()| live(&key));
@@ -737,6 +771,7 @@ fn make_controller(
 unsafe fn welcome(
     app: &AppHandle,
     name: &Name,
+    environment: ICoreWebView2Environment,
     controller: ICoreWebView2Controller,
     navigates: bool,
 ) -> Result<()> {
@@ -744,10 +779,10 @@ unsafe fn welcome(
     unsafe {
         let webview = controller.CoreWebView2()?;
         let live = Live {
+            environment,
             controller,
             webview,
         };
-        // Closed again in the meantime.
         let Some((zoom, url, focus)) = with(key, |page| {
             page.live = Some(live.clone());
             (
@@ -884,6 +919,7 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
     let Live {
         controller,
         webview,
+        ..
     } = live;
     unsafe {
         let (app, name) = for_each();
@@ -1030,10 +1066,12 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
             if !wanted || !(web || blank) {
                 return arguments.SetHandled(true);
             }
-            // A window of a certain size or without an address yet is one that a script goes on
-            // talking to. A link gets a tab of its own.
+            // A window of a certain size, without a toolbar or without an address yet is one that a
+            // script goes on talking to. A link gets a tab of its own.
             let sized = arguments.WindowFeatures().is_ok_and(|features| {
-                flag(|out| features.HasSize(out)) || flag(|out| features.HasPosition(out))
+                flag(|out| features.HasSize(out))
+                    || flag(|out| features.HasPosition(out))
+                    || !flag(|out| features.ShouldDisplayToolbar(out))
             });
             if sized || blank {
                 return make_popup(&app, &key, arguments.clone(), &url)
@@ -1099,6 +1137,7 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
         refuse_programs(webview)?;
 
         let (app, name) = for_each();
+        let maker = live.environment.clone();
         let broken = ProcessFailedEventHandler::create(Box::new(move |_, arguments| {
             let key = name.borrow().clone();
             let Some(arguments) = arguments else {
@@ -1109,7 +1148,7 @@ unsafe fn follow(app: &AppHandle, name: &Name, live: &Live) -> Result<()> {
             match kind {
                 COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
                     // Nothing of it is left to talk to.
-                    HOST.with_borrow_mut(|host| host.environment = Environment::None);
+                    forget(&maker);
                     give_up(&app, &key, "The browser stopped");
                 }
                 COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
