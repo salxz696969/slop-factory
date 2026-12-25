@@ -7,6 +7,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "node:crypto";
 import * as NodeTimersPromises from "node:timers/promises";
+import { LinuxSupervisor } from "./measure-linux.mjs";
 
 const { spawn, execFileSync } = NodeChildProcess;
 const { createInterface } = NodeReadline;
@@ -15,6 +16,8 @@ const { randomUUID } = NodeCrypto;
 const sleep = NodeTimersPromises.setTimeout;
 // oxlint-disable-next-line t3code/no-global-process-runtime -- a plain script without Effect
 const platform = NodeOS.platform();
+/** Linux is only for trying this script in the cloud. */
+const windows = platform === "win32";
 
 const repo = NodePath.resolve(import.meta.dirname, "..");
 const MiB = 1024 ** 2;
@@ -316,6 +319,9 @@ function replaceText(db, pairs) {
 function childEnvironment(run, variables, settings = {}, source = false) {
   const system = process.env.SystemRoot ?? "C:\\Windows";
   const env = {};
+  if (!windows)
+    for (const key of ["DISPLAY", "LANG", "LD_LIBRARY_PATH"])
+      if (process.env[key]) env[key] = process.env[key];
   for (const key of [
     "SystemRoot",
     "WINDIR",
@@ -344,11 +350,15 @@ function childEnvironment(run, variables, settings = {}, source = false) {
   ])
     NodeFS.mkdirSync(dir, { recursive: true });
   const standinLog = NodePath.join(run, "standins.ndjson");
+  const launcher = (provider) => NodePath.join(bin, provider + (windows ? ".cmd" : ""));
   for (const provider of ["claude", "codex"]) {
     const script = NodePath.join(repo, "rust", "standins", provider + ".mjs");
     NodeFS.writeFileSync(
-      NodePath.join(bin, provider + ".cmd"),
-      '@echo off\r\n"' + process.execPath + '" "' + script + '" %*\r\n',
+      launcher(provider),
+      windows
+        ? '@echo off\r\n"' + process.execPath + '" "' + script + '" %*\r\n'
+        : '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n',
+      { mode: 0o755 },
     );
   }
   Object.assign(env, {
@@ -360,9 +370,11 @@ function childEnvironment(run, variables, settings = {}, source = false) {
     LOCALAPPDATA: local,
     TEMP: temp,
     TMP: temp,
-    PATH: [bin, NodePath.dirname(process.execPath), NodePath.join(system, "System32"), system].join(
-      ";",
-    ),
+    PATH: [
+      bin,
+      NodePath.dirname(process.execPath),
+      ...(windows ? [NodePath.join(system, "System32"), system] : ["/usr/bin", "/bin"]),
+    ].join(NodePath.delimiter),
     CODEX_HOME: NodePath.join(home, "codex"),
     CLAUDE_CONFIG_DIR: NodePath.join(home, "claude"),
     GIT_CONFIG_NOSYSTEM: "1",
@@ -376,7 +388,7 @@ function childEnvironment(run, variables, settings = {}, source = false) {
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "false",
     T3CODE_TELEMETRY_ENABLED: "false",
     T3CODE_DEV_SEED: "0",
-    T3CODE_TERMINAL_SHELL: NodePath.join(system, "System32", "cmd.exe"),
+    T3CODE_TERMINAL_SHELL: windows ? NodePath.join(system, "System32", "cmd.exe") : "/bin/bash",
     STANDIN_LOG: standinLog,
   });
   // A packed app must not see these: they switch it to development, with a DevTools window.
@@ -403,7 +415,7 @@ function childEnvironment(run, variables, settings = {}, source = false) {
           usageAccess: "denied",
           config: {
             setupMode: "existing",
-            binaryPath: NodePath.join(bin, "codex.cmd"),
+            binaryPath: launcher("codex"),
             homePath: env.CODEX_HOME,
           },
         },
@@ -411,7 +423,7 @@ function childEnvironment(run, variables, settings = {}, source = false) {
           driver: "claudeAgent",
           enabled: false,
           usageAccess: "denied",
-          config: { binaryPath: NodePath.join(bin, "claude.cmd") },
+          config: { binaryPath: launcher("claude") },
         },
         devReplay: { driver: "acpRegistry", enabled: false },
         ...Object.fromEntries(
@@ -1072,6 +1084,7 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
     ? version.processes.filter((spec) => spec.role === "server")
     : version.processes;
   for (const spec of specs) {
+    if (!windows && spec.program === common.chrome) spec.args.push("--no-sandbox");
     safePath(spec.program);
     if (!NodeFS.existsSync(spec.program)) throw new Error("Program is not there.");
     if (
@@ -1084,7 +1097,11 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
   }
   await availablePorts(version.ports);
   const env = childEnvironment(run, variables, version.settings, version.source);
-  const supervisor = new Supervisor(env);
+  // The one of the start before names a process that is gone.
+  if (version.runtimeFile) NodeFS.rmSync(version.runtimeFile, { force: true });
+  const supervisor = windows ? new Supervisor(env) : new LinuxSupervisor(env);
+  // The packed programs have their server inside the job of the window.
+  const serverJob = (specs.find((spec) => spec.role === "server") ?? specs[0]).id;
   const history = new Map();
   const agentPids = new Set();
   const standinCursor = { offset: 0, rest: "" };
@@ -1113,7 +1130,7 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
     const capturedPhase = phase;
     const raw = await supervisor.call("sample");
     Object.assign(supervisor.urls, raw.pairing);
-    ended = raw.jobs.some((job) => job.key === "server" && job.snapshot.active === 0);
+    ended = raw.jobs.some((job) => job.key === serverJob && job.snapshot.active === 0);
     standinPids(env.STANDIN_LOG, agentPids, standinCursor);
     const classified = classifySamples(raw.jobs, specs, history, agentPids, shellPids, serverPids);
     const usage = process.cpuUsage(driverCpu);
@@ -1297,6 +1314,7 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
       return variables.data;
     }
 
+    if (options.onlyStart) return;
     const startup = await sample();
     result.phases.startup = {
       status: "ok",
@@ -1304,6 +1322,7 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
       cpuMs: startup.exact.cpuMs,
       writeBytes: startup.exact.writeBytes,
     };
+    if (!cdp) result.repliesNotDrawn = true;
     await timedPhase("idle", async () => {
       await waitHealthy(options.quick ? 12000 : 300000);
     });
@@ -1421,7 +1440,9 @@ async function startRun(run, rawVersion, common, result, options, seed = false) 
           await waitFor("terminal observer", () => attached, 5000);
           await client.call("terminal.write", {
             ...input,
-            data: "for /L %i in (1,1,10000) do @echo measurement-%i\r",
+            data: windows
+              ? "for /L %i in (1,1,10000) do @echo measurement-%i\r"
+              : "for i in $(seq 10000); do echo measurement-$i; done\r",
           });
           await waitFor(
             "terminal output",
@@ -1587,6 +1608,9 @@ export function markdown(report) {
   if (report.cleanupError) lines.push("", "Temporary file cleanup: " + esc(report.cleanupError));
   lines.push("", "## Missing features", "");
   for (const version of report.versions) lines.push("### " + version.id, "", version.missing, "");
+  lines.push("", "## Programs", "");
+  for (const version of report.versions)
+    lines.push("- " + version.id + ": " + (version.build ?? "commit not known"));
   lines.push("", "## Run status", "");
   for (const run of report.runs) {
     lines.push(
@@ -1597,6 +1621,9 @@ export function markdown(report) {
         ": " +
         run.status +
         (run.combinedWindowServer ? " (window and server share one process)" : "") +
+        (run.repliesNotDrawn
+          ? " (its window stayed on the long thread, so drawing the replies is not in its numbers)"
+          : "") +
         (run.error ? " — " + esc(run.error) : ""),
     );
     for (const [phase, measurement] of Object.entries(run.phases ?? {})) {
@@ -1679,6 +1706,17 @@ export function saveReport(report, output) {
   NodeFS.writeFileSync(NodePath.join(output, "measure.md"), markdown(report));
 }
 
+/** The commit a program was made from, as the file beside it says, and that of the web app's source. */
+function buildOf(file, source) {
+  const program =
+    file && NodeFS.existsSync(file) ? /\b[0-9a-f]{40}\b/.exec(readInput(file))?.[0] : undefined;
+  if (!source) return program;
+  const web = NodeChildProcess.spawnSync("git", ["-C", source, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).stdout?.trim();
+  return [program && "server " + program, web && "source " + web].filter(Boolean).join(", ");
+}
+
 function removeOwned(root, folder) {
   if (!NodeFS.existsSync(folder)) return;
   const resolved = safePath(folder);
@@ -1696,7 +1734,7 @@ async function main() {
     );
     return;
   }
-  if (platform !== "win32") throw new Error("The measurement runner needs Windows.");
+  if (!windows && platform !== "linux") throw new Error("The measurement runner needs Windows.");
   const explicitData = opts.data ? safePath(opts.data) : null;
   const root = safePath(
     NodeFS.mkdtempSync(NodePath.join(safePath(NodeOS.tmpdir()), "slop-measure-")),
@@ -1729,8 +1767,16 @@ async function main() {
     chromeDir: chrome ? NodePath.dirname(chrome) : NodePath.join(root, "chrome-not-installed"),
     app: NodePath.join(root, "source"),
     installed,
+    electronApp: process.env.ELECTRON_APP ?? repo,
+    rustUi: process.env.RUST_UI ?? NodePath.join(repo, "rust-ui"),
   };
   const config = jsonFile(opts.config ?? NodePath.join(repo, "trial", "measure-versions.json"));
+  for (const version of Object.values(config)) {
+    version.processes = version.processes.map(({ linux, ...spec }) =>
+      windows ? spec : { ...spec, ...linux },
+    );
+    if (!windows && version.linux) Object.assign(version, version.linux);
+  }
   const selected = opts.versions.length ? [...new Set(opts.versions)] : Object.keys(config);
   const missing = missingNotes(opts.missing);
   if (opts.matched && selected.includes("typescript") && !opts.selfCheck) {
@@ -1786,6 +1832,7 @@ async function main() {
       label: version.label,
       mode: version.mode,
       status,
+      build: buildOf(expand(version.build, vars), version.source ? installed : null),
       missing: Array.isArray(notes)
         ? notes.join("; ")
         : (notes ?? (id === "typescript" ? "reference" : "missing features not supplied")),
@@ -1910,6 +1957,18 @@ async function main() {
         console.log("Measuring " + id + ", round " + entry.round);
         try {
           await startRun(run, version, common, entry, opts);
+          // The first start has a new window profile and empty caches. This one is what daily use is like.
+          // Opening the long thread does not count here: some windows remember that it was open.
+          const later = { samples: [], phases: {} };
+          await startRun(run, version, common, later, { ...opts, onlyStart: true }).then(
+            () =>
+              Object.assign(entry.times, {
+                "later start serverMs": later.times.serverMs,
+                "later start listMs": later.times.listMs,
+              }),
+            (error) =>
+              (entry.phases["later start"] = { status: "unavailable", reason: error.message }),
+          );
         } catch (error) {
           entry.error = error.message;
         }

@@ -56,4 +56,5 @@ NodeFS.writeFileSync(
     .join("\n"),
 );
 console.log(`\nReport: ${NodePath.join(root, "report.md")}`);
-process.exitCode = broken ? 1 : 0;
+// Something in the browser can keep this program open for ever.
+process.exit(broken ? 1 : 0);

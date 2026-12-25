@@ -8,7 +8,11 @@
       "{installed}/apps/web/vite.config.ts",
       "{installed}/apps/web/node_modules/vite"
     ],
-    "ports": { "server": 15071, "web": 15072, "debug": 15073 },
+    "ports": {
+      "server": 15071,
+      "web": 15072,
+      "debug": 15073
+    },
     "processes": [
       {
         "id": "server",
@@ -33,7 +37,9 @@
         "program": "{node}",
         "args": ["{app}/apps/web/measure-vite.mjs"],
         "cwd": "{app}/apps/web",
-        "env": { "PORT": "{web}" }
+        "env": {
+          "PORT": "{web}"
+        }
       },
       {
         "id": "window",
@@ -77,13 +83,20 @@
     "mode": "release server, development web",
     "source": true,
     "required": ["{installed}/apps/web/vite.config.ts", "{installed}/apps/web/node_modules/vite"],
-    "ports": { "server": 15071, "web": 15072, "debug": 15073 },
+    "ports": {
+      "server": 15071,
+      "web": 15072,
+      "debug": 15073
+    },
     "processes": [
       {
         "id": "server",
         "role": "server",
-        "program": "{repo}/rust/target/release/slop-factory-server.exe",
-        "args": ["--data-dir", "{data}", "--port", "{server}", "--web-origin", "{origin}"]
+        "program": "{repo}/trial/programs/rust/slop-factory-server.exe",
+        "args": ["--data-dir", "{data}", "--port", "{server}", "--web-origin", "{origin}"],
+        "linux": {
+          "program": "{repo}/rust/target/release/slop-factory-server"
+        }
       },
       {
         "id": "vite",
@@ -91,7 +104,9 @@
         "program": "{node}",
         "args": ["{app}/apps/web/measure-vite.mjs"],
         "cwd": "{app}/apps/web",
-        "env": { "PORT": "{web}" }
+        "env": {
+          "PORT": "{web}"
+        }
       },
       {
         "id": "window",
@@ -122,25 +137,47 @@
       "longSelector": "[data-thread-item$='bench-long']"
     },
     "programSize": {
-      "server release exe": ["{repo}/rust/target/release/slop-factory-server.exe"],
+      "server release exe": ["{repo}/trial/programs/rust/slop-factory-server.exe"],
       "shared web source": ["{app}/apps/web/src"],
       "shared workspace packages": ["{app}/packages"],
       "installed dependency store": ["{installed}/node_modules/.pnpm"],
       "Node exe for Vite": ["{node}"],
       "browser installation": ["{chromeDir}"]
+    },
+    "build": "{repo}/trial/programs/rust/COMMIT.txt",
+    "linux": {
+      "programSize": {
+        "server release exe": ["{repo}/rust/target/release/slop-factory-server"]
+      }
     }
   },
   "electron": {
     "label": "Packed Electron",
     "mode": "release",
-    "ports": { "server": 15071, "web": 15071, "debug": 15073 },
+    "ports": {
+      "server": 15071,
+      "web": 15071,
+      "debug": 15073
+    },
     "processes": [
       {
         "id": "desktop",
         "role": "window",
         "program": "{repo}/trial/programs/electron/Slop Factory.exe",
         "args": ["--data-dir={home}", "--port={server}", "--remote-debugging-port={debug}"],
-        "env": { "T3CODE_HOME": "{home}" }
+        "env": {
+          "T3CODE_HOME": "{home}"
+        },
+        "linux": {
+          "program": "{electronApp}/apps/desktop/node_modules/electron/dist/electron",
+          "args": [
+            "{electronApp}/apps/desktop",
+            "--no-sandbox",
+            "--data-dir={home}",
+            "--port={server}",
+            "--remote-debugging-port={debug}"
+          ]
+        }
       }
     ],
     "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
@@ -152,12 +189,22 @@
       "messageSelector": "[data-message-id]",
       "longSelector": "[data-thread-item$='bench-long']"
     },
-    "programSize": { "installation": ["{repo}/trial/programs/electron"] }
+    "programSize": {
+      "installation": ["{repo}/trial/programs/electron"]
+    },
+    "build": "{repo}/trial/programs/electron/COMMIT.txt",
+    "linux": {
+      "programSize": {}
+    }
   },
   "rust-only": {
     "label": "Rust only",
     "mode": "release",
-    "ports": { "server": 15071, "web": 15071, "debug": 15073 },
+    "ports": {
+      "server": 15071,
+      "web": 15071,
+      "debug": 15073
+    },
     "processes": [
       {
         "id": "desktop",
@@ -172,7 +219,10 @@
           "{home}/window",
           "--status-port",
           "{debug}"
-        ]
+        ],
+        "linux": {
+          "program": "{rustUi}/target/release/slop-factory"
+        }
       }
     ],
     "serverReady": "http://127.0.0.1:{server}/.well-known/t3/environment",
@@ -183,7 +233,14 @@
       "state": "http://127.0.0.1:{debug}/long-visible",
       "session": "http://127.0.0.1:{debug}/session"
     },
-    "programSize": { "installation": ["{repo}/trial/programs/rust-only"] },
-    "pending": "Needs a program that knows --status-port."
+    "programSize": {
+      "installation": ["{repo}/trial/programs/rust-only"]
+    },
+    "build": "{repo}/trial/programs/rust-only/VERSION.txt",
+    "linux": {
+      "programSize": {
+        "installation": ["{rustUi}/target/release/slop-factory"]
+      }
+    }
   }
 }

@@ -12,6 +12,12 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
+if (args.includes("--help")) {
+  // The original asks this at each start, and waits five seconds when there is no end.
+  console.log("Run the app server");
+  process.exit(0);
+}
+
 if (args.includes("exec")) {
   const made = await title(NodeFS.readFileSync(0, "utf8"));
   if (made === undefined) {
