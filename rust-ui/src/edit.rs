@@ -219,7 +219,11 @@ impl App {
             wanted |= ui.input_mut(|input| take_shortcut(input, Modifiers::COMMAND, Key::S));
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-        egui::ScrollArea::both().id_salt(("edit", path)).auto_shrink(false).show(&mut inside, |ui| {
+        let mut scroll = egui::ScrollArea::both().id_salt(("edit", path)).auto_shrink(false);
+        if let Some(offset) = self.viewers.line_at(path, LINE, body.height()) {
+            scroll = scroll.vertical_scroll_offset(offset);
+        }
+        scroll.show(&mut inside, |ui| {
             let corner = ui.max_rect().min;
             let mut text = std::mem::take(&mut edit.text);
             let mut layouter =

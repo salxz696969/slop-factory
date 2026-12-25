@@ -318,10 +318,11 @@ impl App {
 
     /// Opens a thread that a link names, instead of handing the link to the browser.
     pub fn follow_thread_links(&mut self, ctx: &egui::Context) {
-        let mut wanted = None;
+        let (mut wanted, mut file) = (None, None);
         ctx.output_mut(|output| {
             output.commands.retain(|command| {
                 let egui::OutputCommand::OpenUrl(link) = command else { return true };
+                file = crate::links::wanted(&link.url).or(file.take());
                 let thread = thread_of(&link.url).filter(|thread| self.shell.threads.contains_key(thread));
                 // The browser knows nothing of links that only this app has.
                 let stays = thread.is_none() && !link.url.starts_with("t3-");
@@ -331,6 +332,9 @@ impl App {
         });
         if let Some(thread) = wanted {
             self.go_to_thread(&thread);
+        }
+        if let Some(file) = file {
+            self.open_named_file(file);
         }
     }
 }
@@ -342,7 +346,7 @@ fn encoded(text: &str) -> String {
     text.bytes().map(|byte| if safe(byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
-fn decoded(text: &str) -> Option<String> {
+pub fn decoded(text: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut rest = text.as_bytes();
     while let Some((first, after)) = rest.split_first() {

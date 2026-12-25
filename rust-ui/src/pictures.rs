@@ -107,6 +107,16 @@ impl Pictures {
         }
     }
 
+    /// Forgets pictures that nobody needs any more.
+    pub fn keep(&mut self, needed: impl Fn(&str) -> bool) {
+        self.all.retain(|key, _| needed(key));
+    }
+
+    /// How many are on their way.
+    pub fn loading(&self) -> usize {
+        self.all.values().filter(|picture| matches!(picture, Picture::Loading)).count()
+    }
+
     /// Gives the memory of all pictures back, when another thread is shown.
     pub fn clear(&mut self) {
         self.all.clear();

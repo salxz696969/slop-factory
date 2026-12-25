@@ -22,6 +22,7 @@ mod highlight;
 mod inside;
 mod light;
 mod limits;
+mod links;
 mod log;
 mod markdown;
 mod menu;
@@ -49,6 +50,7 @@ mod text_size;
 mod theme;
 mod timeline;
 mod title_menu;
+mod typing;
 mod viewers;
 mod windows;
 

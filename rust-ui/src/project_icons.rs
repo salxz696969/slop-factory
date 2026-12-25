@@ -60,6 +60,9 @@ pub fn glyph(name: &str) -> Option<Icon> {
     u32::from_str_radix(line.1, 16).ok().and_then(char::from_u32).map(Icon)
 }
 
+/// How many icons are read at the same time.
+const AT_ONCE: usize = 4;
+
 fn search(words: &str) -> Vec<&'static str> {
     let words = words.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join("-");
     let names = NAMES.lines().take_while(|line| !line.is_empty()).filter_map(|line| line.split_once(' '));
@@ -170,9 +173,15 @@ impl App {
         }
         let laptop = self.laptop.clone().unwrap_or_default();
         let without = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && it.id != laptop);
-        let without = without.filter(|it| chosen(it).is_none() && self.favicons.get(&key_of(it)).is_none());
-        let wanted: Vec<_> =
-            without.map(|it| (key_of(it), it.workspace_root.clone(), it.favicon_path.clone())).collect();
+        let mut without: Vec<_> = without.filter(|it| chosen(it).is_none()).map(|it| (key_of(it), it)).collect();
+        // The icon of a project that is gone or has another one now is not kept.
+        self.favicons.keep(|key| without.iter().any(|(known, _)| known == key));
+        without.retain(|(key, _)| self.favicons.get(key).is_none());
+        // Those with a tab come first, and never more than a few at once.
+        without.sort_by_key(|(_, it)| !self.stored.tabs.contains(&it.id));
+        let room = AT_ONCE.saturating_sub(self.favicons.loading());
+        let first = without.into_iter().take(room);
+        let wanted: Vec<_> = first.map(|(key, it)| (key, it.workspace_root.clone(), it.favicon_path.clone())).collect();
         for (key, folder, path) in wanted {
             self.favicons.expect(&key);
             let mut resource = json!({ "_tag": "project-favicon", "cwd": folder });

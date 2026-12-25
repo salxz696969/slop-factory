@@ -114,6 +114,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - The client sends the entire paste in one RPC. Pasting more than 65,536 UTF-16 units exceeds the original server's limit in `packages/contracts/src/terminal.ts:288`.
 - **Confidence:** High.
 - **Fix:** Split and order terminal writes using the existing protocol's paste framing.
+- **State:** Fixed in `rust-ui/src/typing.rs` as the web app does it: parts of 65,536 units with the marks of the protocol, one after another, later typing behind them, and Ctrl+C or Ctrl+D ends the paste.
 
 **14. Medium — Image and PDF previews retain obsolete file contents.**
 
@@ -131,6 +132,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - Clicking a reply's link to `src/main.rs` does nothing. The original opens the file viewer and can navigate to the referenced line.
 - **Confidence:** High.
 - **Fix:** Resolve workspace file links and open the internal viewer following an explicit click.
+- **State:** Fixed in `rust-ui/src/links.rs`: links to files and clear paths in code, such as `src/main.rs:12`, open beside the chat at their line after a click. A path without its first folders is looked for in the project. Still different: the web app shows them as chips with an icon, and looks in other projects too.
 
 **16. Medium — One failed history request prevents further loading.**
 
@@ -139,6 +141,7 @@ Findings 2, 3, 7, 9 and 16 were compared with the source once more and hold. `tr
 - A temporary connection failure while scrolling into older messages sets `no_older` permanently for the current conversation. Scrolling again cannot retry.
 - **Confidence:** High.
 - **Fix:** Allow history requests to retry after reconnecting or following a user action.
+- **State:** Fixed. Scrolling up again, going to a message or a new connection asks for the older messages again. It does not repeat by itself.
 
 ## 4. Memory, handles and responsiveness
 
@@ -288,6 +291,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - If several replies begin with the same words, clicking a quotation opens the nearest matching reply, even when the quotation referred to an earlier one.
 - **Confidence:** High.
 - **Fix:** Navigate using the message ID already stored in the reply's citation.
+- **State:** Fixed. The id in the reference decides, not the first words, and pages further up are loaded until the reply is there.
 
 ### Memory, handles and responsiveness
 
@@ -307,6 +311,7 @@ Reviewed `origin/cloud/rust-full` at `f4ecf09e`, covering changes since `a5cd125
 - Icons are requested for every eligible project. Removing projects or changing their favicon paths leaves old textures cached until reconnection. Initial loading also starts a worker thread per icon.
 - **Confidence:** High for retention. Peak memory usage is unmeasured.
 - **Fix:** Evict unused icon textures and limit concurrent decoding to visible projects.
+- **State:** Fixed. The icon of a project that is gone, or that has another one now, is not kept; at most four are read at the same time, those with a tab first.
 
 ### Previous review status
 

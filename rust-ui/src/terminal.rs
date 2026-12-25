@@ -542,8 +542,7 @@ impl App {
             if terminal.ended.is_some() {
                 return;
             }
-            let write = json!({ "threadId": owner, "terminalId": id, "data": write });
-            self.ask("terminal.write", write, Topic::Action("The terminal did not get what you typed"));
+            self.type_into(owner, &id, &write);
         }
     }
 }

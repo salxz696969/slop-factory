@@ -68,6 +68,8 @@ pub struct Viewers {
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
     pub find_file: bool,
+    /// A line of a file to bring to the screen.
+    pub line: Option<(String, usize)>,
     /// The chat is hidden, so the view has the whole width.
     pub full: bool,
     folders: BTreeMap<String, Option<Vec<Entry>>>,
@@ -101,6 +103,17 @@ impl Viewers {
     /// The views of an earlier start. What they show is read when their thread opens.
     pub fn with(tabs: Vec<View>, active: usize) -> Self {
         Viewers { active: active.min(tabs.len().saturating_sub(1)), tabs, ..Viewers::default() }
+    }
+
+    /// Lines have numbers only in the source of a file.
+    pub fn show_source(&mut self, path: &str) {
+        self.as_source.insert(path.to_owned());
+    }
+
+    /// How far to scroll so that the line that was asked for is on the screen.
+    pub fn line_at(&mut self, path: &str, line: f32, high: f32) -> Option<f32> {
+        let (_, number) = self.line.take_if(|(file, _)| file == path)?;
+        Some(((number - 1) as f32 * line - high / 3.0).max(0.0))
     }
 
     pub fn shown(&self) -> bool {
@@ -641,6 +654,8 @@ impl App {
         {
             return;
         }
+        let ready = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
+        let to = if ready { self.viewers.line_at(path, CODE_LINE, body.height()) } else { None };
         match self.viewers.files.get(path) {
             Some(Content::Code { text, .. }) if markdown && !as_source => {
                 let width = (body.width() - 48.0).min(760.0);
@@ -656,7 +671,10 @@ impl App {
                 let base = sm(TEXT).size(13.0, CODE_LINE).mono();
                 let digits = lines.len().to_string().len().max(2) as f32 * 7.8;
                 let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                let scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
+                let mut scroll = egui::ScrollArea::both().id_salt(("code", path)).auto_shrink(false);
+                if let Some(offset) = to {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
                 scroll.show_rows(&mut inside, CODE_LINE, lines.len() + 1, |ui, range| {
                     for number in range {
                         let Some(line) = lines.get(number) else {

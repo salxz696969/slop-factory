@@ -23,6 +23,7 @@ use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::Terminals;
 use crate::timeline::{self, Timeline};
+use crate::typing::Typing;
 use crate::viewers::{self, View, Viewers};
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, pos2};
@@ -54,9 +55,16 @@ pub enum Topic {
     TerminalList,
     OpenTerminal(String, String),
     Terminal(String, String),
+    /// A part of a large paste.
+    Typed(String, String),
     /// The entries of a folder, by its path in the project.
     Folder(String),
     Found(String),
+    /// A file that a reply names, and the line in it.
+    Named {
+        path: String,
+        line: Option<usize>,
+    },
     File(String),
     Picture(String),
     ProjectIcon(String),
@@ -170,6 +178,7 @@ impl Topic {
             Topic::Item(_) | Topic::Forked(_) => asked.thread == now.thread && asked.project == now.project,
             Topic::Folder(_)
             | Topic::Found(_)
+            | Topic::Named { .. }
             | Topic::File(_)
             | Topic::Pdf(_)
             | Topic::Changes(_)
@@ -299,6 +308,7 @@ pub struct App {
     /// What the message box took of the height in the last picture.
     pub room: f32,
     pub terminals: Terminals,
+    pub typing: Typing,
     /// Thread and number of each terminal the server has.
     pub known_terminals: Vec<(String, String)>,
     /// The number the next thread of each project will have.
@@ -415,6 +425,7 @@ impl App {
             all_done: false,
             room: 136.0,
             terminals: Terminals::default(),
+            typing: Typing::default(),
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
@@ -610,6 +621,7 @@ impl App {
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
         self.stop_topics(Topic::is_stream);
         self.viewers.folder.clear();
+        self.timeline.ask_again();
         self.favicons.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
@@ -741,8 +753,10 @@ impl App {
                 self.timeline.outputs.insert(item, Some(outcome.unwrap_or_else(Value::String)));
             }
             (Some(Topic::OpenTerminal(owner, id)), outcome) => self.attach_terminal(owner, id, outcome),
+            (Some(Topic::Typed(owner, id)), outcome) => self.hear_typed(owner, id, outcome),
             (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
+            (Some(Topic::Named { path, line }), outcome) => self.hear_named(path, line, outcome),
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
             (Some(Topic::ProjectIcon(key)), outcome) => self.hear_project_icon(key, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
