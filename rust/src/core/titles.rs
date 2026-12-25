@@ -144,10 +144,20 @@ fn read(
         (conversation(tx, id)?, String::new())
     };
     let before = text(&thread, "title").to_owned();
-    let prompt = if said.trim().is_empty() && files.is_empty() {
+    let source = super::fork::said_before(tx, &thread)?;
+    let source = source.map(|(title, said)| (title, formatted(&said)));
+    let prompt = if said.trim().is_empty() && files.is_empty() && source.is_none() {
         String::new()
     } else {
-        prompt(first, &said, &files, &before, &project, instructions)
+        prompt(
+            first,
+            &said,
+            &files,
+            &before,
+            &project,
+            instructions,
+            source.as_ref(),
+        )
     };
     Ok(Some(Asked {
         first,
@@ -184,6 +194,10 @@ fn conversation(tx: &Connection, thread: &str) -> Result<String, Failure> {
     let all: Vec<(String, String)> = statement
         .query_map([thread], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    Ok(formatted(&all))
+}
+
+fn formatted(all: &[(String, String)]) -> String {
     let people = all.iter().filter(|(role, _)| role == "user").count().max(1);
     let share = ((MOST_TEXT - 2_000) / people).clamp(120, 2_000);
     let mut left = MOST_TEXT;
@@ -202,7 +216,7 @@ fn conversation(tx: &Connection, thread: &str) -> Result<String, Failure> {
             parts[index] = Some(part);
         }
     }
-    Ok(parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
+    parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 fn prompt(
@@ -212,6 +226,7 @@ fn prompt(
     before: &str,
     project: &str,
     instructions: &str,
+    source: Option<&(String, String)>,
 ) -> String {
     let mut out = if first {
         include_str!("title-new.txt")
@@ -232,6 +247,16 @@ fn prompt(
     out = out
         .replace("\"{PROJECT}\"", &json!(project).to_string())
         .replace("\"{BEFORE}\"", &json!(before).to_string());
+    // The template ends with what the text below it is, and the text.
+    if let (Some((title, history)), Some((rules, label))) = (source, out.rsplit_once("\n\n")) {
+        let label = label.replacen(":\n", " after the fork:\n", 1);
+        let source = format!(
+            include_str!("title-fork.txt"),
+            title = json!(title),
+            history = history.replace("{MESSAGE}", "{ MESSAGE }"),
+        );
+        out = format!("{rules}\n\n{}\n\n{label}", source.trim_end());
+    }
     // Last, because a message can hold such a mark too.
     out = out.replacen("{MESSAGE}", said, 1);
     if !instructions.is_empty() {
@@ -634,15 +659,20 @@ mod tests {
             "",
             "My \"app\"",
             "",
+            None,
         );
         assert!(plain.ends_with("User message:\nFix {MESSAGE} \"{PROJECT}\""));
         assert!(plain.contains(r#"(\"My \\\"app\\\"\")"#) || plain.contains(r#"("My \"app\"")"#));
-        let own = prompt(false, "x", "", "Old", "P", "In Dutch");
+        let own = prompt(false, "x", "", "Old", "P", "In Dutch", None);
         assert!(own.contains("The previous title was \"Old\"."));
         assert!(
             !own.contains("Aim for 24 characters")
                 && own.ends_with("Title instructions from the user:\nIn Dutch")
         );
+        let source = ("Old \"one\"".to_owned(), "USER:\n{MESSAGE}".to_owned());
+        let fork = prompt(true, "new way", "", "", "P", "", Some(&source));
+        assert!(fork.contains("a fork of the thread \"Old \\\"one\\\"\"."));
+        assert!(fork.ends_with("USER:\n{ MESSAGE }\n\nUser message after the fork:\nnew way"));
         assert!(shorten(&"é".repeat(9000), 100).len() <= 100);
     }
 }

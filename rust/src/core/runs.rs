@@ -40,12 +40,25 @@ pub struct Plan {
     pub message: Value,
     /// Whether this conversation had a turn before.
     pub earlier_turns: bool,
+    /// The agent does not have it any more, as it said itself.
+    pub lost: bool,
+    /// For the first run of a fork: what its agent can copy by itself.
+    pub copy: Option<super::fork::Copy>,
+    /// The record of the conversation that it could not copy.
+    pub not_copied: Option<String>,
 }
 
 impl Plan {
     /// The conversation the agent already knows, if it has one.
     pub fn native_thread(&self) -> Option<&str> {
         self.provider_thread["nativeThreadRef"]["nativeId"].as_str()
+    }
+
+    /// The agent did not copy its conversation, so it will read what was said.
+    pub fn without_copy(&mut self) {
+        if let Some(copy) = self.copy.take() {
+            self.not_copied = Some(text(&copy.from, "providerThreadId").to_owned());
+        }
     }
 }
 
@@ -86,6 +99,11 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
     };
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
     let attempt = owned(&run, "activeAttemptId");
+    let copy = if provider_thread["nativeThreadRef"].is_null() {
+        super::fork::to_copy(tx, &run)?
+    } else {
+        None
+    };
     Ok(Some(Plan {
         turn: Turn {
             thread: thread_id.to_owned(),
@@ -107,6 +125,9 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
         provider_thread,
         message,
         earlier_turns: turns > 0,
+        lost: false,
+        copy,
+        not_copied: None,
     }))
 }
 
@@ -229,6 +250,9 @@ pub fn running(
         }
     }
     merge(&mut conversation, more);
+    if let Some(copy) = &plan.copy {
+        conversation["forkedFrom"] = copy.from.clone();
+    }
     events.push(Event::new("provider-thread.updated", conversation, agent));
     let mut run = plan.run.clone();
     merge(&mut run, &json!({ "status": "running", "startedAt": now }));
@@ -262,6 +286,25 @@ pub async fn store_running(
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
     let turn = plan.turn.clone();
+    let copied = plan.copy.is_some().then(|| turn.reference(native_thread));
+    if let Some(from) = &plan.not_copied {
+        events.push(super::fork::not_copied(plan, from));
+    }
+    // The conversation remembers what it was told.
+    let told = events
+        .iter()
+        .find(|event| event.kind == "context-handoff.updated");
+    let handoff = told.map(|event| text(&event.payload, "id").to_owned());
+    if let Some(handoff) = &handoff {
+        for event in &mut events {
+            if event.kind == "provider-thread.updated"
+                && let Some(ids) = event.payload["handoffIds"].as_array_mut()
+                && !ids.contains(&json!(handoff))
+            {
+                ids.push(json!(handoff));
+            }
+        }
+    }
     let modes = json!({
         "nativeThreadId": native_thread,
         "startedModes": {
@@ -280,6 +323,8 @@ pub async fn store_running(
                 &turn.thread,
                 &turn.run,
                 &turn.instance,
+                copied.as_ref(),
+                handoff.as_deref(),
             )?);
             events::append(tx, &turn.thread, None, events).map(|_| ())
         })
@@ -418,6 +463,21 @@ pub async fn finish(
     end: End,
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
+    if let Some(failure) = end.failure.clone() {
+        // The line that says what went wrong comes a moment before the end, as in the original. When
+        // the app draws both at once, it stops a little above the end of the thread.
+        let turn = turn.clone();
+        app.db
+            .write(move |tx| {
+                let run = get(tx, Table::Runs, &turn.run)?;
+                if run.as_ref().is_some_and(is_active) {
+                    events::append(tx, &turn.thread, None, vec![turn.failure(&failure)])?;
+                }
+                Ok(())
+            })
+            .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
     let stored = turn.clone();
     let ended = app
         .db
@@ -440,9 +500,6 @@ pub async fn finish(
                 let mut fields = json!({ "status": end.status, "completedAt": now });
                 merge(&mut fields, &end.turn);
                 events.push(turn.record(&fields));
-            }
-            if let Some(failure) = &end.failure {
-                events.push(turn.failure(failure));
             }
             let fields = json!({ "status": end.status, "completedAt": now });
             let (attempt, node) = follow(tx, turn, &json!({}), &fields)?;
@@ -763,17 +820,20 @@ fn take_next(
         }
         conversation = Some(chosen);
     }
+    let told = super::handoff::announce(tx, &mut run, &now)?;
     if let Some(mut conversation) = conversation {
         merge(
             &mut conversation,
             &json!({ "status": "not_loaded", "lastRunOrdinal": run["ordinal"], "updatedAt": now }),
         );
+        super::handoff::note(&mut conversation, &run);
         events.push(Event::new(
             "provider-thread.updated",
             conversation,
             json!({ "providerInstanceId": instance }),
         ));
     }
+    events.extend(told);
     if let Some(message) = message {
         events.push(Event::new(
             "turn-item.updated",
