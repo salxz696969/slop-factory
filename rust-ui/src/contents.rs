@@ -5,6 +5,7 @@ use crate::file_icons;
 use crate::highlight;
 use crate::keyboard::field_id;
 use crate::palette::{foot, sheet_frame};
+use crate::room;
 use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -226,21 +227,23 @@ impl App {
             };
             contents.place = (contents.place.min(count - 1) + step) % count;
         }
-        let top = (ui.ctx().content_rect().height() - 420.0) / 2.0 - 15.0;
-        let high = egui::Modal::default_area(egui::Id::unique("palette"))
-            .anchor(egui::Align2::CENTER_TOP, vec2(0.0, top.max(0.0)));
+        let sheet = room::width(ui.ctx(), 574.0);
+        let top = room::list_top(ui.ctx());
+        let high =
+            egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
         let mut chosen = None;
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, 418.0), Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(sheet, 88.0 + room::list_height(ui.ctx(), 330.0, 88.0)), Sense::hover());
             let painter = ui.painter().clone();
             icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
-            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(385.0, 20.0));
+            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 189.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut contents.wanted.text).frame(egui::Frame::NONE);
             let edit = edit.id(field_id(ui, "contents"));
             let edit = ui.put(field, edit.margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id));
             if contents.wanted.text.is_empty() {
-                sm(MUTED).within(&painter, field.min, &format!("Search in {project}"), 380.0);
+                sm(MUTED).within(&painter, field.min, &format!("Search in {project}"), sheet - 194.0);
             }
             if std::mem::take(&mut contents.fresh) || !edit.has_focus() {
                 edit.request_focus();
@@ -272,7 +275,7 @@ impl App {
             let mut list = Rect::from_min_max(rect.min + vec2(0.0, 48.0), pos2(rect.right(), rect.bottom() - 40.0));
             if let Some((words, wrong)) = contents.status() {
                 let color = if wrong { theme::ERROR_TEXT } else { MUTED };
-                xs(color).within(&painter, list.min + vec2(12.0, 10.0), &words, 550.0);
+                xs(color).within(&painter, list.min + vec2(12.0, 10.0), &words, sheet - 24.0);
                 theme::rule(&painter, rect.left(), rect.right(), list.top() + 35.0, theme::BORDER);
                 list.min.y += 36.0;
             }
@@ -283,7 +286,7 @@ impl App {
                     Some((_, false)) if !contents.waits => "No results found.",
                     _ => "",
                 };
-                let words = sm(MUTED).lay(&painter, words, 500.0);
+                let words = sm(MUTED).lay(&painter, words, sheet - 74.0);
                 painter.galley(list.center() - words.size() / 2.0, words, MUTED);
                 return;
             }
@@ -299,13 +302,13 @@ impl App {
                         if number > 0 {
                             ui.add_space(8.0);
                         }
-                        let (head, _) = ui.allocate_exact_size(vec2(574.0, 32.0), Sense::hover());
+                        let (head, _) = ui.allocate_exact_size(vec2(sheet, 32.0), Sense::hover());
                         if ui.is_rect_visible(head) {
                             let count = matches.iter().filter(|it| it.path == found.path).count();
                             file_line(ui, head, &found.path, count);
                         }
                     }
-                    let (row, response) = ui.allocate_exact_size(vec2(574.0, 28.0), Sense::click());
+                    let (row, response) = ui.allocate_exact_size(vec2(sheet, 28.0), Sense::click());
                     if number == contents.place && (down || up) {
                         let edge = if number == 0 { 60.0 } else { 8.0 };
                         ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
@@ -363,7 +366,7 @@ fn file_line(ui: &Ui, row: Rect, path: &str, count: usize) {
     file_icons::draw(painter, row.min + vec2(12.0, 9.0), 14.0, path);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     let end = xs(TEXT).weight(500.0).within(painter, row.min + vec2(34.0, 8.0), name, 250.0);
-    xs(MUTED).within(painter, row.min + vec2(42.0 + end, 8.0), folder, 460.0 - end);
+    xs(MUTED).within(painter, row.min + vec2(42.0 + end, 8.0), folder, row.width() - 114.0 - end);
     let words = xs(MUTED).size(10.0, 14.0).lay(painter, &count.to_string(), 40.0);
     let size = vec2((words.size().x + 12.0).max(18.0), 18.0);
     let mark = Rect::from_min_size(pos2(row.right() - 12.0 - size.x, row.top() + 7.0), size);

@@ -19,6 +19,11 @@ const DEEPEST: usize = 24;
 /// A file keeps at least this much room beside the tree.
 const FILE: f32 = 256.0;
 
+/// In a narrow panel the file needs all of it. The tree is among the views too.
+fn has_tree_room(area: Rect) -> bool {
+    area.width() >= FILE + LEAST
+}
+
 impl App {
     /// Shows a file from the tree in the tab for files that are only looked at.
     pub fn glance_at(&mut self, path: String) {
@@ -80,7 +85,7 @@ impl App {
 
     /// Draws the tree at the right of a file unless it is hidden. Gives the room for the file.
     pub fn tree_beside(&mut self, ui: &mut Ui, area: Rect, path: &str) -> Rect {
-        if self.stored.tree_hidden {
+        if self.stored.tree_hidden || !has_tree_room(area) {
             return area;
         }
         let most = (area.width() - FILE).clamp(LEAST, MOST);
@@ -110,7 +115,7 @@ impl App {
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
-        if button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
+        if has_tree_room(area) && button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
             self.stored.tree_hidden = shown;
         }
         if has_text && button(ui, "Copy contents", icons::COPY, false, &mut right) {

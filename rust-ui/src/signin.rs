@@ -271,8 +271,19 @@ impl App {
         let failed = (state["phase"] == "failed").then(|| state["message"].as_str()).flatten();
         sm(TEXT).weight(500.0).at(&painter, pos2(left, y + 12.0), "Account");
 
-        // The buttons, from the right.
-        let top = y + 23.0 + if mail.is_some() { 9.0 } else { 0.0 };
+        // The buttons, from the right. With little room they stand below the words.
+        let below = right - left < 480.0;
+        let about = match mail {
+            Some(mail) => format!("Signed in as {mail}"),
+            None => description(&state, signed_in, &machine),
+        };
+        let high = |look: theme::Type, words: &str| look.wrap(&painter, words, right - left).size().y;
+        let top = if below {
+            let more = failed.map_or(0.0, |failed| 4.0 + high(xs(MUTED).size(12.0, 16.0), failed));
+            y + 44.0 + high(xs(MUTED).size(12.0, 18.0), &about) + more
+        } else {
+            y + 23.0 + if mail.is_some() { 9.0 } else { 0.0 }
+        };
         let mut end = right;
         let mut act: Option<(&'static str, Value)> = None;
         let methods = state["methods"].as_array().cloned().unwrap_or_default();
@@ -333,7 +344,10 @@ impl App {
                 let mut all = vec![(String::new(), "Provider default".to_owned())];
                 all.extend(methods.iter().map(|one| (part(one, "id").to_owned(), part(one, "name").to_owned())));
                 let shown = all.iter().find(|(id, _)| *id == method).unwrap_or(&all[0]).1.clone();
-                let place = Rect::from_min_size(pos2(end - 176.0, top), vec2(176.0, 28.0));
+                let place = {
+                    let wide = (end - left).clamp(60.0, 176.0);
+                    Rect::from_min_size(pos2(end - wide, top), vec2(wide, 28.0))
+                };
                 if let Some(chosen) = choice_field(ui, place, "Sign-in method", &shown, &all)
                     && let Some(sign_in) = self.sign_ins.all.get_mut(id)
                 {
@@ -344,13 +358,9 @@ impl App {
         }
 
         // The words, in what the buttons leave.
-        let room = (end - left - 10.0).max(110.0);
+        let room = if below { right - left } else { (end - left - 10.0).max(110.0) };
         let mut bottom = y + 36.0;
-        let words = match mail {
-            Some(mail) => format!("Signed in as {mail}"),
-            None => description(&state, signed_in, &machine),
-        };
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &words, room);
+        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &about, room);
         painter.galley(pos2(left, bottom), words.clone(), MUTED);
         bottom += words.size().y;
         if let Some(failed) = failed {

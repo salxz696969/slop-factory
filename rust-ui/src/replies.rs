@@ -190,11 +190,12 @@ impl App {
         }
         let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(theme::frame(theme::PANEL, 16));
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(510.0, 188.5), Sense::hover());
+            let wide = crate::room::width(ui.ctx(), 510.0);
             let painter = ui.painter().clone();
-            sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, rect.min + vec2(24.0, 24.0), "Edit from here?");
             let about = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.";
-            let about = sm(MUTED).wrap(&painter, about, 462.0);
+            let about = sm(MUTED).wrap(&painter, about, wide - 48.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.5 + about.size().y), Sense::hover());
+            sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, rect.min + vec2(24.0, 24.0), "Edit from here?");
             painter.galley(rect.min + vec2(24.0, 59.5), about, MUTED);
             let foot = rect.with_min_y(rect.bottom() - 65.0);
             let round = egui::CornerRadius { sw: 16, se: 16, ..egui::CornerRadius::ZERO };

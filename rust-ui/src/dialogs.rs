@@ -4,6 +4,7 @@ use crate::app::{App, Topic, new_id};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::palette::{foot, sheet_frame};
+use crate::room;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -363,17 +364,18 @@ impl App {
         let head_height = if head.is_empty() { 0.0 } else { 28.0 };
         let below = if dialog.problem.is_some() { 48.0 } else { 0.0 };
         let list = if dialog.step == Step::Address { 100.0 } else { 16.0 + head_height + rows.len() as f32 * 32.0 };
-        let height = (list + below).min(330.0 - over);
-        let top = (ui.ctx().content_rect().height() - 420.0) / 2.0 - 15.0;
-        let area = egui::Modal::default_area(egui::Id::unique("new project"))
-            .anchor(egui::Align2::CENTER_TOP, vec2(0.0, top.max(0.0)));
+        let height = (list + below).min(room::list_height(ui.ctx(), 330.0 - over, 88.0 + over));
+        let sheet = room::width(ui.ctx(), 574.0);
+        let top = room::list_top(ui.ctx());
+        let area =
+            egui::Modal::default_area(egui::Id::unique("new project")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("new project")).frame(sheet_frame(12)).area(area);
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, 88.0 + over + height), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(sheet, 88.0 + over + height), Sense::hover());
             let painter = ui.painter().clone();
             let arrow = Rect::from_min_size(rect.min + vec2(11.0, 8.0), vec2(32.0, 32.0));
             back |= crate::bar::icon_button(ui, arrow, "Back", icons::ARROW_LEFT, 16.0, MUTED).clicked();
-            let room = if submits.is_some() { 370.0 } else { 510.0 };
+            let room = if submits.is_some() { sheet - 204.0 } else { sheet - 64.0 };
             let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(room, 20.0));
             // Each step has a text of its own, so what can be undone in one is nothing for the next.
             let id = field_id(ui, "folder").with(dialog.before.len());
@@ -412,14 +414,14 @@ impl App {
                     line += 28.0;
                 }
                 icon.at(&painter, pos2(rect.left() + 16.0, line + 8.0), 16.0, MUTED);
-                sm(TEXT).within(&painter, pos2(rect.left() + 40.0, line + 7.0), title, 510.0);
+                sm(TEXT).within(&painter, pos2(rect.left() + 40.0, line + 7.0), title, sheet - 64.0);
                 let dim = MUTED;
-                xs(dim).within(&painter, pos2(rect.left() + 40.0, line + 27.0), about, 510.0);
+                xs(dim).within(&painter, pos2(rect.left() + 40.0, line + 27.0), about, sheet - 64.0);
                 top += over;
             }
             if dialog.step == Step::Address {
                 let words = "Enter a Git clone URL and press Enter to continue.";
-                let words = sm(MUTED).lay(&painter, words, 540.0);
+                let words = sm(MUTED).lay(&painter, words, sheet - 34.0);
                 painter.galley(pos2(rect.center().x - words.size().x / 2.0, top + 40.0), words, MUTED);
                 return;
             }
@@ -429,16 +431,16 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 if !head.is_empty() {
-                    let (line, _) = ui.allocate_exact_size(vec2(552.0, 28.0), Sense::hover());
+                    let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 28.0), Sense::hover());
                     xs(MUTED).weight(500.0).at(ui.painter(), line.min + vec2(8.0, 6.0), head);
                 }
                 if let Some(problem) = &dialog.problem {
-                    let (line, _) = ui.allocate_exact_size(vec2(552.0, 48.0), Sense::hover());
-                    let words = xs(theme::ERROR_TEXT).wrap(ui.painter(), problem, 530.0);
+                    let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 48.0), Sense::hover());
+                    let words = xs(theme::ERROR_TEXT).wrap(ui.painter(), problem, sheet - 44.0);
                     ui.painter().galley(line.min + vec2(8.0, 4.0), words, theme::ERROR_TEXT);
                 }
                 for (number, row) in rows.iter().enumerate() {
-                    let (line, response) = ui.allocate_exact_size(vec2(558.0, 32.0), Sense::click());
+                    let (line, response) = ui.allocate_exact_size(vec2(sheet - 16.0, 32.0), Sense::click());
                     if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                         dialog.place = Some(number);
                     }
@@ -455,9 +457,9 @@ impl App {
                         continue;
                     }
                     row.icon.at(ui.painter(), line.min + vec2(8.0, 8.0), 16.0, MUTED);
-                    let end = sm(TEXT).within(ui.painter(), line.min + vec2(32.0, 6.0), &row.name, 500.0);
+                    let end = sm(TEXT).within(ui.painter(), line.min + vec2(32.0, 6.0), &row.name, sheet - 74.0);
                     let at = line.min + vec2(38.0 + end, 8.0);
-                    xs(MUTED).within(ui.painter(), at, &row.detail, (480.0 - end).max(20.0));
+                    xs(MUTED).within(ui.painter(), at, &row.detail, (sheet - 94.0 - end).max(20.0));
                     if row.run == Do::Go(Step::Sources) {
                         let at = pos2(line.right() - 22.0, line.top() + 8.0);
                         icons::CHEVRON_RIGHT.at(ui.painter(), at, 16.0, tint(MUTED, 0.7));

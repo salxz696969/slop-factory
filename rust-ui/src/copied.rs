@@ -145,6 +145,10 @@ pub fn begin(ctx: &Context) {
         let doubled = pointer.button_double_clicked(main) || pointer.button_triple_clicked(main);
         (pointer.any_pressed(), pointer.any_released(), doubled, pointer.interact_pos())
     });
+    // egui says that a selection is done only when it began without another one, so the old one goes first.
+    if ctx.input(|input| input.pointer.primary_pressed() && !input.modifiers.shift) {
+        ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().clear_selection();
+    }
     if !pressed && !released {
         return;
     }
@@ -536,5 +540,34 @@ mod tests {
         page.button(pos2(100.0, 515.0), false);
         page.wait(0.5);
         assert_eq!(page.copied.len(), 1);
+    }
+
+    #[test]
+    fn one_selection_after_another_is_copied() {
+        let mut page = Page::new(1.0);
+        for round in 1..5 {
+            let (from, to) = (page.place("Some words"), page.place("after it"));
+            page.to(0.05, from);
+            page.button(from, true);
+            for step in 1..=5 {
+                page.to(0.05, from.lerp(to, step as f32 / 5.0));
+            }
+            page.button(to, false);
+            page.wait(1.0);
+            assert_eq!(page.copied.len(), round, "{:?}", page.copied);
+        }
+    }
+
+    #[test]
+    fn a_double_click_copies_its_word() {
+        let mut page = Page::new(1.0);
+        let word = page.place("words");
+        page.to(0.05, word);
+        for _ in 0..2 {
+            page.button(word, true);
+            page.button(word, false);
+        }
+        page.wait(0.5);
+        assert_eq!(page.copied, ["words"]);
     }
 }

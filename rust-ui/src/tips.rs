@@ -290,8 +290,9 @@ impl App {
         let cross = Rect::from_min_size(pos2(row.right() - 20.0, row.top()), vec2(20.0, 20.0));
         let room = cross.left() - 6.0 - (row.left() + 22.0);
         let color = |color, part: f32| tint(color, shown * part);
-        let name = xs(color(MUTED, 1.0)).lay(&painter, known.name, room);
         let keys = xs(color(TEXT, 0.9)).weight(500.0).lay(&painter, &keys, room);
+        // The keys say more than the end of a long name.
+        let name = xs(color(MUTED, 1.0)).lay(&painter, known.name, (room - 8.0 - keys.size().x).max(20.0));
         let mut end = row.left() + 22.0 + name.size().x + 8.0 + keys.size().x;
         // Without room for the reason there is none.
         let reason = xs(color(MUTED, 0.75)).lay(&painter, &tip.reason, 600.0);

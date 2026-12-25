@@ -214,89 +214,91 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("new account")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let wide = WIDE.min(ui.ctx().content_rect().width() - 40.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
-            let painter = ui.painter().clone();
-            let left = rect.left() + 24.0;
-            sm(TEXT).size(20.0, 26.0).weight(600.0).at(&painter, pos2(left, rect.top() + 24.0), "Add provider");
-            let about = format!("Add an account or configure a provider on {}.", self.machine_name());
-            sm(MUTED).within(&painter, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
-            let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
-            close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
-            let bar = Rect::from_min_size(pos2(left, rect.top() + 88.0), vec2(wide - 48.0, 44.0));
-            if let Some(step) = steps(ui, bar, new.step, new.created.is_none() && !new.saving) {
-                if step > 1 && new.step < 2 && problem.is_some() {
-                    new.tried = true;
-                    new.go(1);
-                } else {
-                    new.go(step);
-                }
-            }
-            theme::rule(&painter, rect.left(), rect.right(), rect.top() + 144.0, theme::BORDER);
-            let area =
-                Rect::from_min_max(pos2(left + 16.0, rect.top() + 160.0), pos2(rect.right() - 40.0, rect.bottom()));
-            let bottom = if let Some(id) = new.created.clone() {
-                let missing = json!({ "instanceId": id, "driver": AGENTS[new.agent].0, "enabled": true });
-                let provider = self.config.provider(&id).cloned().unwrap_or(missing);
-                self.sign_in_section(ui, area, area.top(), &id, &provider).max(area.top() + 160.0)
-            } else {
-                match new.step {
-                    0 => self.agent_step(ui, area.with_min_x(left).with_max_x(rect.right() - 24.0), &mut new),
-                    1 => identity_step(ui, area, &mut new, &id, problem.as_deref()),
-                    _ => config_step(ui, area, &mut new),
-                }
-            } + 16.0;
-            theme::rule(&painter, rect.left(), rect.right(), bottom, theme::BORDER);
-            let (line, right) = (bottom + 16.0, rect.right() - 24.0);
-            let free = !new.saving;
-            if let Some(id) = &new.created {
-                let provider = self.config.provider(id).cloned().unwrap_or_default();
-                let signed_in = is_signed_in(&provider, &Value::Null);
-                let (words, look) = if signed_in { ("Done", Look::Main) } else { ("Skip for now", Look::Outline) };
-                close |= wide_button(ui, right, line, words, "finish", look, true).0;
-            } else {
-                let codex = AGENTS[new.agent].0 == "codex";
-                let (words, name) = match new.step {
-                    0 if codex && new.saving => ("Adding...", "sign in to it"),
-                    0 if codex => ("Sign in to Codex", "sign in to it"),
-                    0 | 1 => ("Next", "next"),
-                    _ if new.saving => ("Adding...", "add it"),
-                    _ => ("Add instance", "add it"),
-                };
-                let (mut on, mut end) = wide_button(ui, right, line, words, name, Look::Main, free);
-                if new.step == 1 && !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter)) {
-                    on = true;
-                }
-                if new.step == 0 && codex {
-                    if on {
-                        create = Some(true);
-                    }
-                    let words = "Configure manually";
-                    (on, end) = wide_button(ui, end - 8.0, line, words, "configure it", Look::Outline, free);
-                }
-                let (words, look) = if new.step == 0 { ("Cancel", Look::Quiet) } else { ("Back", Look::Outline) };
-                let back = wide_button(ui, end - 8.0, line, words, "back", look, free).0;
-                match new.step {
-                    0 => close |= back,
-                    step if back => new.go(step - 1),
-                    _ => {}
-                }
-                match new.step {
-                    1 if on && problem.is_some() => {
+            crate::room::dialog(ui, vec2(wide, height), |ui, rect| {
+                let painter = ui.painter().clone();
+                let left = rect.left() + 24.0;
+                sm(TEXT).size(20.0, 26.0).weight(600.0).at(&painter, pos2(left, rect.top() + 24.0), "Add provider");
+                let about = format!("Add an account or configure a provider on {}.", self.machine_name());
+                sm(MUTED).within(&painter, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
+                let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
+                close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
+                let bar = Rect::from_min_size(pos2(left, rect.top() + 88.0), vec2(wide - 48.0, 44.0));
+                if let Some(step) = steps(ui, bar, new.step, new.created.is_none() && !new.saving) {
+                    if step > 1 && new.step < 2 && problem.is_some() {
                         new.tried = true;
-                        // Enter took the keyboard from it.
-                        let field = field_id(ui, "account id");
-                        ui.memory_mut(|memory| memory.request_focus(field));
+                        new.go(1);
+                    } else {
+                        new.go(step);
                     }
-                    0 | 1 if on => new.go(new.step + 1),
-                    2 if on => create = Some(false),
-                    _ => {}
                 }
-            }
-            let height = line + 44.0 - rect.top();
-            if (height - rect.height()).abs() > 0.5 {
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("new account height"), height));
-                ui.ctx().request_repaint();
-            }
+                theme::rule(&painter, rect.left(), rect.right(), rect.top() + 144.0, theme::BORDER);
+                let area =
+                    Rect::from_min_max(pos2(left + 16.0, rect.top() + 160.0), pos2(rect.right() - 40.0, rect.bottom()));
+                let bottom = if let Some(id) = new.created.clone() {
+                    let missing = json!({ "instanceId": id, "driver": AGENTS[new.agent].0, "enabled": true });
+                    let provider = self.config.provider(&id).cloned().unwrap_or(missing);
+                    self.sign_in_section(ui, area, area.top(), &id, &provider).max(area.top() + 160.0)
+                } else {
+                    match new.step {
+                        0 => self.agent_step(ui, area.with_min_x(left).with_max_x(rect.right() - 24.0), &mut new),
+                        1 => identity_step(ui, area, &mut new, &id, problem.as_deref()),
+                        _ => config_step(ui, area, &mut new),
+                    }
+                } + 16.0;
+                theme::rule(&painter, rect.left(), rect.right(), bottom, theme::BORDER);
+                let (line, right) = (bottom + 16.0, rect.right() - 24.0);
+                let free = !new.saving;
+                if let Some(id) = &new.created {
+                    let provider = self.config.provider(id).cloned().unwrap_or_default();
+                    let signed_in = is_signed_in(&provider, &Value::Null);
+                    let (words, look) = if signed_in { ("Done", Look::Main) } else { ("Skip for now", Look::Outline) };
+                    close |= wide_button(ui, right, line, words, "finish", look, true).0;
+                } else {
+                    let codex = AGENTS[new.agent].0 == "codex";
+                    let (words, name) = match new.step {
+                        0 if codex && new.saving => ("Adding...", "sign in to it"),
+                        0 if codex => ("Sign in to Codex", "sign in to it"),
+                        0 | 1 => ("Next", "next"),
+                        _ if new.saving => ("Adding...", "add it"),
+                        _ => ("Add instance", "add it"),
+                    };
+                    let (mut on, mut end) = wide_button(ui, right, line, words, name, Look::Main, free);
+                    if new.step == 1 && !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter))
+                    {
+                        on = true;
+                    }
+                    if new.step == 0 && codex {
+                        if on {
+                            create = Some(true);
+                        }
+                        let words = "Configure manually";
+                        (on, end) = wide_button(ui, end - 8.0, line, words, "configure it", Look::Outline, free);
+                    }
+                    let (words, look) = if new.step == 0 { ("Cancel", Look::Quiet) } else { ("Back", Look::Outline) };
+                    let back = wide_button(ui, end - 8.0, line, words, "back", look, free).0;
+                    match new.step {
+                        0 => close |= back,
+                        step if back => new.go(step - 1),
+                        _ => {}
+                    }
+                    match new.step {
+                        1 if on && problem.is_some() => {
+                            new.tried = true;
+                            // Enter took the keyboard from it.
+                            let field = field_id(ui, "account id");
+                            ui.memory_mut(|memory| memory.request_focus(field));
+                        }
+                        0 | 1 if on => new.go(new.step + 1),
+                        2 if on => create = Some(false),
+                        _ => {}
+                    }
+                }
+                let height = line + 44.0 - rect.top();
+                if (height - rect.height()).abs() > 0.5 {
+                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique("new account height"), height));
+                    ui.ctx().request_repaint();
+                }
+            });
         });
         close |= shown.backdrop_response.clicked() && !busy;
         if !close {

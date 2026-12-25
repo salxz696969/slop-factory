@@ -136,6 +136,9 @@ impl App {
         let chosen = chosen.or_else(|| providers.first().and_then(|it| it["instanceId"].as_str()).map(str::to_owned));
         self.pages.account.clone_from(&chosen);
 
+        // With little room the settings of an account stand below the accounts, and not beside them.
+        let below = width < 700.0;
+        let side = if below { width - 2.0 } else { 271.0 };
         let top = area.top() + 62.0;
         let card = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 48.0).max(top + 240.0);
@@ -147,7 +150,7 @@ impl App {
             // It glides when the order changes.
             let moving = egui::Id::unique(("place of an account", &id));
             let y = top + 1.0 + crate::motion::toward(ui.ctx(), moving, place as f32 * 83.0, crate::motion::FOLD);
-            let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 83.0));
+            let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(side, 83.0));
             let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
             if chosen.as_ref() == Some(&id) {
                 let round = egui::CornerRadius { nw: if y < top + 2.0 { 11 } else { 0 }, ..Default::default() };
@@ -159,7 +162,7 @@ impl App {
                 account_dot(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
             }
             let name = self.config.account_name(&id);
-            let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, 110.0);
+            let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, side - 161.0);
             let at = row.min + vec2(56.0 + end, 14.0);
             let wide = xs(MUTED).mono().within(&painter, at, &version_of(provider), 80.0);
             let dot = if needs_attention(provider) { 12.0 } else { 0.0 };
@@ -171,7 +174,7 @@ impl App {
             let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let mut job = egui::text::LayoutJob::single_section(words, xs(MUTED).size(12.0, 18.0).format());
             job.wrap = egui::text::TextWrapping {
-                max_width: 165.0 - dot,
+                max_width: side - 106.0 - dot,
                 max_rows: 2,
                 break_anywhere: false,
                 overflow_character: Some('…'),
@@ -180,7 +183,7 @@ impl App {
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
             let on = provider["enabled"] == true;
             advice_sign(ui, at + vec2(wide + 18.0, 8.0), &id, provider);
-            if switch(ui, pos2(row.left() + 225.0, y + 32.0), &id, on).clicked() {
+            if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, on).clicked() {
                 self.change_account(&id, |instance| instance["enabled"] = (!on).into());
             } else if response.clicked() {
                 self.pages.account = Some(id);
@@ -188,7 +191,7 @@ impl App {
             }
         }
         y += 83.0 * providers.len() as f32;
-        let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 44.0));
+        let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(side, 44.0));
         let response = ui.interact(row, ui.scope_id().with("add an account"), Sense::click());
         let color = if response.hovered() { TEXT } else { MUTED };
         icons::PLUS.at(&painter, row.min + vec2(16.0, 14.0), 16.0, color);
@@ -197,7 +200,14 @@ impl App {
         if adds {
             self.open_new_account();
         }
-        if let Some(provider) = providers.iter().find(|it| it["instanceId"].as_str() == chosen.as_deref()) {
+        let provider = providers.iter().find(|it| it["instanceId"].as_str() == chosen.as_deref());
+        let middle = y + 44.0;
+        let mut end = if below { middle + 1.0 } else { end };
+        if let Some(provider) = provider.filter(|_| below) {
+            let place = Rect::from_min_size(pos2(card.left() + 1.0, middle), vec2(side, 0.0));
+            let account = ui.scope_id().with(("account below", chosen.as_deref()));
+            end = ui.push_id(account, |ui| self.account_page(ui, place, provider)).inner;
+        } else if let Some(provider) = provider {
             // The accounts stay beside it while the settings of one are scrolled.
             let place = Rect::from_min_max(pos2(card.left() + 273.0, top + 1.0), pos2(card.right() - 1.0, end - 1.0));
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
@@ -211,7 +221,12 @@ impl App {
         let card = card.with_max_y(end);
         painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
         let stroke = egui::Stroke::new(1.0, theme::BORDER);
-        painter.set(frame[1], egui::Shape::vline(card.left() + 272.0, card.y_range(), stroke));
+        let line = if below {
+            egui::Shape::hline(card.x_range(), middle, stroke)
+        } else {
+            egui::Shape::vline(card.left() + 272.0, card.y_range(), stroke)
+        };
+        painter.set(frame[1], line);
         card.bottom()
     }
 
@@ -323,7 +338,7 @@ impl App {
             return at.y + words.size().y;
         };
         left += look.at(painter, pos2(left, at.y), "Authenticated as") + 4.0;
-        left += look.within(painter, pos2(left, at.y), &mail, 220.0);
+        left += look.within(painter, pos2(left, at.y), &mail, (at.x + width - left).clamp(20.0, 220.0));
         let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
         left += look.within(painter, pos2(left, at.y), &label, at.x + width - left);
         let Some(more) = more else { return at.y + 16.0 };
@@ -373,14 +388,22 @@ impl App {
     ) -> f32 {
         let painter = ui.painter().clone();
         let left = area.left() + 17.0;
-        let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, field.about, area.width() - 290.0);
-        let height = if field.about.is_empty() { 53.0 } else { 48.0 + about.size().y };
+        // The field stands below the words where both have no room in one row.
+        let below = area.width() < 480.0 && !field.about.is_empty();
+        let room = if below { 33.0 } else { 290.0 };
+        let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, field.about, area.width() - room);
+        let words = 36.0 + about.size().y;
+        let height = if field.about.is_empty() { 53.0 } else { words + if below { 50.0 } else { 12.0 } };
         let title = if field.about.is_empty() { y + 16.0 } else { y + 12.0 };
         sm(TEXT).weight(500.0).at(&painter, pos2(left, title), field.title);
         painter.galley(pos2(left, y + 36.0), about, MUTED);
         let now = if field.name == "displayName" { &instance["displayName"] } else { &instance["config"][field.name] };
         let now = now.as_str().unwrap_or_default().to_owned();
-        let place = Rect::from_min_size(pos2(area.right() - 240.0, y + height / 2.0 - 14.0), vec2(224.0, 28.0));
+        let place = if below {
+            Rect::from_min_size(pos2(left, y + words + 8.0), vec2(area.width() - 33.0, 28.0))
+        } else {
+            Rect::from_min_size(pos2(area.right() - 240.0, y + height / 2.0 - 14.0), vec2(224.0, 28.0))
+        };
         if let Some(typed) = self.typed(ui, place, &format!("{id}/{}", field.name), &now, usual, false) {
             self.change_account(id, |instance| {
                 let target = if field.name == "displayName" { instance } else { &mut instance["config"] };

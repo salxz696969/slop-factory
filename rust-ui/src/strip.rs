@@ -8,27 +8,32 @@ pub struct Strip {
     before: Rect,
     offset: f32,
     active: Option<usize>,
+    /// How wide the room was in the picture before.
+    wide: f32,
 }
+
+/// What stays between two pictures: how far it is scrolled, the tab in front, and the width of the room.
+type Kept = (f32, Option<usize>, f32);
 
 impl Strip {
     /// Nothing is drawn outside of `room` until the row ends.
     pub fn begin(ui: &mut Ui, name: &str, room: Rect) -> Self {
         let id = ui.scope_id().with(name);
-        let (mut offset, active) = ui.data(|data| data.get_temp::<(f32, Option<usize>)>(id)).unwrap_or_default();
+        let (mut offset, active, wide) = ui.data(|data| data.get_temp::<Kept>(id)).unwrap_or_default();
         let before = ui.clip_rect();
         if ui.rect_contains_pointer(room) {
             let moved = ui.input(|input| input.smooth_scroll_delta());
             offset -= moved.x + moved.y;
         }
         ui.set_clip_rect(before.intersect(room));
-        Strip { id, room, before, offset: offset.max(0.0), active }
+        Strip { id, room, before, offset: offset.max(0.0), active, wide }
     }
 
     /// Scrolls the row in the next picture.
     pub fn pull(ui: &Ui, name: &str, by: f32) {
         let id = ui.scope_id().with(name);
-        let (offset, active) = ui.data(|data| data.get_temp::<(f32, Option<usize>)>(id)).unwrap_or_default();
-        ui.data_mut(|data| data.insert_temp(id, (offset + by, active)));
+        let (offset, active, wide) = ui.data(|data| data.get_temp::<Kept>(id)).unwrap_or_default();
+        ui.data_mut(|data| data.insert_temp(id, (offset + by, active, wide)));
         ui.ctx().request_repaint();
     }
 
@@ -44,8 +49,10 @@ impl Strip {
         let shown = self.left();
         let offset = self.offset;
         let front = active.map(|(place, _)| place);
-        // A tab that comes to the front comes into view; after that the person can scroll away.
-        if let Some((_, tab)) = active.filter(|_| front != self.active) {
+        // A tab that comes to the front comes into view; after that the person can scroll away. With less room than
+        // before it comes into view again.
+        let less = self.room.width() < self.wide;
+        if let Some((_, tab)) = active.filter(|_| less || front != self.active) {
             let (from, to) = (tab.left() - shown, tab.right() - shown);
             self.offset = self.offset.max(to - self.room.width()).min(from);
         }
@@ -54,7 +61,7 @@ impl Strip {
         if self.offset != offset {
             ui.request_repaint();
         }
-        ui.data_mut(|data| data.insert_temp(self.id, (self.offset, front)));
+        ui.data_mut(|data| data.insert_temp(self.id, (self.offset, front, self.room.width())));
         right.min(self.room.right())
     }
 }

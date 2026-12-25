@@ -91,6 +91,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                                       |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                       |
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge |
+| `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                    |
+| `copied.rs`        | Selecting copies; the card at a link with its address                                 |
 | `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere         |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                                      |
 | `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them          |
@@ -186,6 +188,14 @@ In the conversation and around the message box:
 `zoom.rs` has the size of all windows: the text size of Windows times one of Chrome's steps. egui's own keys for this are off, because they
 forget the text size. Whoever keeps a `Galley` for longer than one picture has to lay it out again when `pixels_per_point` changes, or its
 text gets blurred; the conversation and the file editor do.
+
+## Small windows
+
+`room.rs` has the rules. A list or dialog takes its size from `room::width`, `room::list_height` or `room::dialog`, never a fixed one. Ask
+`has_list`, `sees_list` and `views_cover_chat`, and not `sidebar_hidden` or `viewers.full`, which only say what the person chose. A key that
+opens something in the chat belongs in the list at the begin of `run_command`, so that the chat is seen then.
+
+egui says that a selection of text is done only when no other one was there before it. So `copied::begin` takes the old one away when the mouse is pressed.
 
 ## ClearType
 

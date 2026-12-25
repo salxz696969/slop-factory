@@ -238,13 +238,19 @@ impl App {
         self.show_found(&matches);
         let searching = self.conversation.history.is_some() && self.timeline.older_failed.is_none();
         let close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
-        let bar = Rect::from_min_size(pos2(area.right() - 336.0, area.top() + 8.0), vec2(320.0, 38.0));
+        let bar = {
+            let wide = 320f32.min(area.width() - 24.0);
+            Rect::from_min_size(
+                pos2((area.right() - 16.0 - wide).max(area.left() + 12.0), area.top() + 8.0),
+                vec2(wide, 38.0),
+            )
+        };
         let layer = egui::UiBuilder::new().layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("find")));
         let mut ui = ui.new_child(layer.max_rect(bar));
         let painter = ui.painter().clone();
         theme::float_in(&painter, bar, 10.0, theme::LOW, theme::LINE);
         let Some(find) = &mut self.find else { return };
-        let field = Rect::from_min_size(bar.min + vec2(12.0, 9.0), vec2(170.0, 20.0));
+        let field = Rect::from_min_size(bar.min + vec2(12.0, 9.0), vec2(bar.width() - 150.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
         let edit = ui.put(field, edit.id(field_id(&ui, "find in thread")).font(sm(TEXT).format().font_id));
         if find.text.is_empty() {

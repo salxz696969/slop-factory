@@ -322,7 +322,12 @@ impl App {
         if let Some(questions) = self.pages.spend.summary.as_ref().map(|it| it.questions.clone())
             && !questions.is_empty()
         {
-            self.usage_question(ui, area, &questions);
+            let height = (144.0 + questions.len() as f32 * 63.0 + 24.0).max(area.height());
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            egui::ScrollArea::vertical().id_salt("agents").auto_shrink(false).show(&mut inside, |ui| {
+                let (whole, _) = ui.allocate_exact_size(vec2(area.width(), height), Sense::hover());
+                self.usage_question(ui, whole, &questions);
+            });
             return;
         }
         let width = (area.width() - 48.0).min(720.0);
@@ -436,7 +441,7 @@ impl App {
     fn usage_question(&mut self, ui: &mut Ui, area: Rect, questions: &[(String, String)]) {
         let height = 92.0 + questions.len() as f32 * 63.0 + 52.0;
         let left = area.center().x - 192.0;
-        let top = area.top() + ((area.height() - height) / 2.0).max(24.0);
+        let top = area.top() + ((area.height() - height) / 2.0).max(12.0);
         let painter = ui.painter().clone();
         sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, pos2(left, top), "Show agent usage?");
         let about = "Slop Factory reads these from each agent, system-wide. Pick which agents to allow.";

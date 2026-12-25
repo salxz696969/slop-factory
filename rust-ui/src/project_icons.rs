@@ -362,11 +362,12 @@ fn field(ui: &mut Ui, rect: Rect, name: &str, text: &mut String, hint: &str, lef
     edit.changed()
 }
 
-/// Squares in rows of twelve. Gives the one that was clicked.
+/// Squares in rows of at most twelve. Gives the one that was clicked.
 fn grid<'a>(ui: &mut Ui, names: &[&'a str], on: &str, paint: impl Fn(&Ui, Rect, &str, bool)) -> Option<&'a str> {
     let mut chosen = None;
-    for row in names.chunks(12) {
-        let (space, _) = ui.allocate_exact_size(vec2(462.0, 38.0), Sense::hover());
+    let wide = ui.max_rect().width();
+    for row in names.chunks(((wide + 2.4) / 38.36).clamp(1.0, 12.0) as usize) {
+        let (space, _) = ui.allocate_exact_size(vec2(wide, 38.0), Sense::hover());
         for (column, name) in row.iter().enumerate() {
             let place = square(space.left() + 2.0 + column as f32 * 38.36, space.top(), 36.0);
             let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
@@ -394,14 +395,22 @@ impl Picker {
 
     /// Gives `true` to save and `false` to close.
     fn show(&mut self, ui: &mut Ui, enter: bool) -> Option<bool> {
-        let below = match self.mode {
+        let size = vec2(crate::room::width(ui.ctx(), 512.0), 317.0 + self.below());
+        crate::room::dialog(ui, size, |ui, rect| self.show_in(ui, rect, enter))
+    }
+
+    /// How high the part is that each kind has for itself.
+    fn below(&self) -> f32 {
+        match self.mode {
             0 => 54.0 + 44.0 + 256.0,
             1 => 224.0 + 12.0 + 22.0 + 32.0,
             _ => 54.0 + 22.0 + 32.0 + 22.0,
-        };
-        let (rect, _) = ui.allocate_exact_size(vec2(512.0, 227.0 + below + 90.0), Sense::hover());
+        }
+    }
+
+    fn show_in(&mut self, ui: &mut Ui, rect: Rect, enter: bool) -> Option<bool> {
         let painter = ui.painter().clone();
-        let (left, width) = (rect.left() + 25.0, 462.0);
+        let (left, width) = (rect.left() + 25.0, rect.width() - 50.0);
         let mut y = rect.top() + 25.0;
         sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, pos2(left, y - 1.0), "Choose project icon");
         sm(MUTED).at(&painter, pos2(left, y + 35.5), "Choose an icon, emoji, or monogram.");
@@ -422,15 +431,15 @@ impl Picker {
         };
         let side = if kind == "monogram" { 32.0 } else { 24.0 };
         draw(ui, Rect::from_center_size(tile.center(), vec2(side, side)), kind, &what, color);
-        sm(TEXT).weight(500.0).within(&painter, pos2(left + 69.0, y + 16.5), &self.title, 370.0);
-        xs(MUTED).within(&painter, pos2(left + 69.0, y + 37.0), &about, 370.0);
+        sm(TEXT).weight(500.0).within(&painter, pos2(left + 69.0, y + 16.5), &self.title, width - 92.0);
+        xs(MUTED).within(&painter, pos2(left + 69.0, y + 37.0), &about, width - 92.0);
         y += 86.0;
 
         let bar = Rect::from_min_size(pos2(left, y), vec2(width, 28.0));
         theme::fill(&painter, bar, 8.0, theme::CONTROL);
         for (place, name) in ["Icons", "Emoji", "Monogram"].into_iter().enumerate() {
-            let part = square(left + 2.0 + place as f32 * 153.3, y + 2.0, 24.0)
-                .with_max_x(left + place as f32 * 153.3 + 153.3);
+            let part = square(left + 2.0 + place as f32 * (width / 3.0 - 0.7), y + 2.0, 24.0)
+                .with_max_x(left + place as f32 * (width / 3.0 - 0.7) + (width / 3.0 - 0.7));
             let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
             let on = self.mode == place;
             if on {
@@ -451,7 +460,8 @@ impl Picker {
         if self.mode != 1 {
             label(y, "Color");
             for (place, (name, _, strong)) in theme::PROJECT_COLORS.into_iter().enumerate() {
-                let hit = square(left + place as f32 * 24.0, y + 22.0, 24.0);
+                let step = (width / theme::PROJECT_COLORS.len() as f32).min(24.0);
+                let hit = square(left + place as f32 * step, y + 22.0, 24.0);
                 let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
                 painter.circle_filled(hit.center(), 7.0, strong);
                 if self.color == name {
@@ -509,7 +519,7 @@ impl Picker {
             glyph(name).unwrap_or(icons::FOLDER_CODE).draw(ui.painter(), place.center(), 18.0, color);
         };
         let head = |ui: &mut Ui, words: &str| {
-            let (space, _) = ui.allocate_exact_size(vec2(462.0, 24.0), Sense::hover());
+            let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 24.0), Sense::hover());
             xs(MUTED).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), words);
         };
         let mut chosen = None;
@@ -518,7 +528,7 @@ impl Picker {
             if !self.words.trim().is_empty() {
                 let found = search(&self.words);
                 if found.is_empty() {
-                    let (space, _) = ui.allocate_exact_size(vec2(462.0, 100.0), Sense::hover());
+                    let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 100.0), Sense::hover());
                     let words = sm(MUTED).lay(ui.painter(), "No icons found.", 200.0);
                     ui.painter().galley(space.center() - words.size() / 2.0, words, MUTED);
                 }
@@ -548,7 +558,7 @@ impl Picker {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("emojis").auto_shrink(false).show(&mut inside, |ui| {
             for (section, signs) in EMOJIS {
-                let (space, _) = ui.allocate_exact_size(vec2(462.0, 24.0), Sense::hover());
+                let (space, _) = ui.allocate_exact_size(vec2(ui.max_rect().width(), 24.0), Sense::hover());
                 xs(MUTED).weight(500.0).at(ui.painter(), space.min + vec2(2.0, 2.0), section);
                 let signs: Vec<&str> = signs.split(' ').collect();
                 let paint = |ui: &Ui, place: Rect, sign: &str, _: bool| {

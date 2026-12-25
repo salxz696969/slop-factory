@@ -353,8 +353,10 @@ impl App {
     pub fn menu_list(&mut self, ui: &mut Ui, frame: Rect, text: &mut String) -> Option<usize> {
         self.run_bar(ui, frame);
         let word = self.menu.word.clone()?;
-        let shown = self.menu.choices.len().min(MOST_ROWS);
-        let more = self.menu.choices.len() > MOST_ROWS;
+        // Below the project tabs, and at least two of them.
+        let rows = ((frame.top() - crate::app::BAR - 40.0) / ROW).clamp(2.0, MOST_ROWS as f32) as usize;
+        let shown = self.menu.choices.len().min(rows);
+        let more = self.menu.choices.len() > rows;
         // The next row looks out below when there are more.
         let height = if shown == 0 { 40.0 } else { (shown as f32 * ROW + 16.0) + if more { 20.0 } else { 0.0 } };
         // It grows out of the box, so it has no lower edge of its own.
@@ -376,7 +378,7 @@ impl App {
             xs(MUTED).at(&painter, panel.min + vec2(20.0, 14.0), words);
             return None;
         }
-        let first = (self.menu.place + 1).saturating_sub(MOST_ROWS);
+        let first = (self.menu.place + 1).saturating_sub(rows);
         let mut chosen = None;
         for (line, place) in (first..first + shown + usize::from(more)).enumerate() {
             let Some(choice) = self.menu.choices.get(place) else { break };

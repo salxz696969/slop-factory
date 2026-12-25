@@ -162,7 +162,13 @@ impl App {
             .gap(4.0)
             .frame(crate::title_menu::frame().inner_margin(16))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let is_open = menu.show(|ui| self.memory_list(ui)).is_some();
+        let is_open = menu.show(|ui| {
+            let most = ui.ctx().content_rect().height() - 60.0;
+            // The scroll bar gets a place of its own, but only when there is one.
+            ui.spacing_mut().scroll.floating_allocated_width = 10.0;
+            egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most).show(ui, |ui| self.memory_list(ui))
+        });
+        let is_open = is_open.is_some();
         if is_open && !self.memory.is_open {
             self.memory.asked = true;
             self.ask("server.getProcessDiagnostics", json!({}), Topic::Memory);

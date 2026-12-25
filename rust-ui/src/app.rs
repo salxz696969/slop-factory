@@ -404,6 +404,7 @@ pub struct App {
     /// The number the next thread of each project will have.
     pub next_threads: HashMap<String, String>,
     pub viewers: Viewers,
+    pub small: crate::room::Room,
     pub browser: Browser,
     /// The views of threads that are not on screen, without what they showed.
     other_viewers: HashMap<String, Viewers>,
@@ -562,6 +563,7 @@ impl App {
             known_terminals: Vec::new(),
             next_threads: HashMap::new(),
             viewers: Viewers::default(),
+            small: Default::default(),
             browser: Browser::default(),
             other_viewers: HashMap::new(),
             places: HashMap::new(),
@@ -1089,6 +1091,7 @@ impl App {
 
     pub fn show_thread(&mut self, id: &str) {
         self.choosing = false;
+        self.leave_list();
         if self.open.as_deref() == Some(id) {
             return;
         }
@@ -1244,6 +1247,7 @@ impl App {
     /// The page for a new thread.
     pub fn show_draft(&mut self) {
         self.choosing = false;
+        self.leave_list();
         self.put_views_away(None);
         let model = self.open.is_some().then(|| crate::context::without_own_size(&self.chosen_model()));
         self.open = None;
@@ -1366,7 +1370,7 @@ impl App {
             None => return,
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
-        let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420.0);
+        let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420f32.min(area.width() - 80.0));
         let saved = words == SAVED;
         let sides = if saved { 72.0 } else { 32.0 };
         let size = text.size() + egui::vec2(sides, 20.0);
@@ -1556,18 +1560,22 @@ impl App {
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
-        let side = if self.stored.sidebar_hidden { 0.0 } else { SIDEBAR };
+        self.measure_room(area.width());
+        let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
         // A new tab covers the thread with all that belongs to it.
         let (views_shown, terminals) = (self.viewers.shown() && !self.choosing, self.terminals.shown && !self.choosing);
-        let strip = if terminals { self.terminals.height.min(middle.height() - 200.0).max(60.0) } else { 0.0 };
+        // A question of the agent needs room above the box.
+        let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
+        let above = middle.height() - if asks { 330.0 } else { 200.0 };
+        let strip = if terminals { self.terminals.height.min(above).max(60.0) } else { 0.0 };
         let (middle, strip) = middle.split_top_bottom_at_y(middle.bottom() - strip);
         let chat = if views_shown {
-            let most = middle.width() - 260.0;
-            let width =
-                if self.viewers.full { 0.0 } else { self.stored.chat_width.unwrap_or(420.0).min(most).max(280.0) };
+            let most = middle.width() - crate::room::VIEWS;
+            let wanted = self.stored.chat_width.unwrap_or(420.0);
+            let width = if self.views_cover_chat() { 0.0 } else { wanted.min(most).max(crate::room::CHAT) };
             middle.split_left_right_at_x(middle.right() - width).1
         } else {
             middle
@@ -1622,7 +1630,8 @@ impl App {
                 _ => None,
             })
         });
-        if pressed.is_some_and(|at| self.is_over_float(at)) {
+        let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
+        if pressed.is_some_and(|at| self.is_over_float(at) || self.is_over_list(at, over)) {
             self.area = Area::Chat;
         } else if let Some(at) = pressed {
             if terminals && strip.contains(at) {
@@ -1640,6 +1649,7 @@ impl App {
             self.agent_note(ui, content);
         }
         self.floating_chat(ui, rest.with_max_y(bottom.top()));
+        self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         self.show_notice(ui, content);
         self.zoom_notice(ui, content);
