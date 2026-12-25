@@ -47,6 +47,7 @@ mod model;
 mod motion;
 mod mouse;
 mod new_account;
+mod order;
 mod page_host;
 mod pages;
 mod palette;

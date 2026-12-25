@@ -5,6 +5,7 @@ use super::accounts::{self, Account};
 use super::limits;
 use super::models;
 use super::program::{self, Output, Program};
+use super::reset_credits;
 use super::runs::text;
 use super::turn::merge;
 use crate::App;
@@ -178,9 +179,17 @@ pub async fn look_again(app: &App, id: &str) {
     look_at(app, |account| account.id == id, false).await;
 }
 
-/// Looks only at the limits of one account.
-pub async fn look_at_limits(app: &App, id: &str) {
-    look_at(app, |account| account.id == id, true).await;
+/// What is known of one account.
+pub fn one(app: &App, id: &str) -> Value {
+    let seen = app.shared::<super::Core>().providers.list();
+    let known = seen.into_iter().find(|one| one["instanceId"] == id);
+    known.unwrap_or_default()
+}
+
+/// Looks at the limits of all accounts that share this folder.
+pub async fn look_at_limits(app: &App, driver: &str, home: &Path) {
+    let same = |account: &Account| account.driver == driver && account.home_folder() == home;
+    look_at(app, same, true).await;
 }
 
 fn sign_in_of(app: &App, id: &str) -> Value {
@@ -349,14 +358,20 @@ async fn look(app: &App, account: &Account) -> Value {
     match looked {
         Ok(Ok(found)) => {
             merge(&mut out, &found);
+            // Only the saved sign-in of a subscription has resets.
+            let subscribed = out
+                .as_object_mut()
+                .and_then(|out| out.shift_remove("subscribed"));
+            if subscribed == Some(json!(true))
+                && out["usageLimits"]["unavailable"].is_null()
+                && let Some(credits) =
+                    reset_credits::of_claude(app, account, out["version"].as_str()).await
+            {
+                out["usageLimits"]["resetCredits"] = credits;
+            }
             let advice = models::compatibility(driver, out["version"].as_str());
             if let Some(advice) = advice {
                 out["compatibilityAdvisory"] = advice;
-            }
-            if driver == accounts::CLAUDE
-                && let Some(credits) = super::reset_credits::look(app, account, &out).await
-            {
-                out["usageLimits"]["resetCredits"] = credits;
             }
         }
         Ok(Err(error)) => merge(
@@ -403,10 +418,7 @@ pub async fn version(program: &Path, account: &Account) -> Option<String> {
 }
 
 /// Reads lines until one of them answers.
-pub async fn wait_for(
-    output: &mut Output,
-    is_it: impl Fn(&Value) -> bool,
-) -> Result<Value, Failure> {
+async fn wait_for(output: &mut Output, is_it: impl Fn(&Value) -> bool) -> Result<Value, Failure> {
     while let Some(line) = output.next_line().await? {
         if let Ok(message) = serde_json::from_str::<Value>(&line)
             && is_it(&message)
@@ -511,6 +523,8 @@ async fn claude(
         },
         "slashCommands": commands,
         "updateRequiredModels": [],
+        "subscribed": who["subscriptionType"].is_string()
+            && who["apiKeySource"].as_str().is_none_or(|source| source == "none"),
     });
     if signed_in {
         out["usageLimits"] = limits::of_claude(usage);
@@ -717,21 +731,16 @@ async fn codex_limits(
     }
 }
 
-/// What Codex wants to hear first.
-pub fn hello() -> Value {
-    json!({ "id": 1, "method": "initialize", "params": {
-        "capabilities": { "experimentalApi": true },
-        "clientInfo": { "name": "Slop Factory", "title": "Slop Factory", "version": env!("CARGO_PKG_VERSION") },
-    }})
-}
-
 async fn codex(program: &Path, account: &Account) -> Result<Value, Failure> {
     let version = version(program, account).await;
     let mut command = program::command(program);
     command.args(["app-server", "-c", "thread_unload_delay_secs=0"]);
     account.prepare(&mut command);
     let (running, mut output) = Program::start(command)?;
-    running.send(&hello());
+    running.send(&json!({ "id": 1, "method": "initialize", "params": {
+        "capabilities": { "experimentalApi": true },
+        "clientInfo": { "name": "Slop Factory", "title": "Slop Factory", "version": env!("CARGO_PKG_VERSION") },
+    }}));
     let looked = async {
         wait_for(&mut output, |message| message["id"] == 1).await?;
         running.send(&json!({ "method": "initialized" }));

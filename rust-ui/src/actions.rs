@@ -46,18 +46,18 @@ pub enum Question {
         id: String,
         title: String,
     },
-    /// The account, its name, one of its saved resets, and what that does.
-    UseReset {
-        id: String,
-        title: String,
-        credit: Option<String>,
-        about: String,
-    },
     /// An account that goes, or one that only gets its usual settings back.
     RemoveAccount {
         id: String,
         title: String,
         removes: bool,
+    },
+    /// A saved reset of the limits of an account: which one, and what it does.
+    UseReset {
+        id: String,
+        credit: Option<String>,
+        title: String,
+        about: String,
     },
 }
 
@@ -281,6 +281,7 @@ impl App {
     /// A question over the whole window. Nothing else can be used until it is answered.
     pub fn ask_question(&mut self, ui: &mut Ui) {
         let Some(question) = &self.question else { return };
+        let spends;
         let (title, about, yes) = match question {
             Question::DeleteThread { title, .. } => (
                 format!("Delete thread \"{title}\"?"),
@@ -307,9 +308,6 @@ impl App {
                 "This stops running threads that share this sign-in. Thread history is kept.",
                 "Confirm",
             ),
-            Question::UseReset { title, about, .. } => {
-                (format!("Use a saved reset of {title}?"), &**about, "Use reset")
-            }
             Question::RemoveAccount { title, removes, .. } => (
                 if *removes {
                     format!("Remove the {title} provider instance?")
@@ -319,8 +317,13 @@ impl App {
                 "Its saved settings, including any custom binary path, will be removed.",
                 "Confirm",
             ),
+            Question::UseReset { title, about, .. } => {
+                spends =
+                    format!("{about} This uses up one of the resets that your plan has saved, and cannot be undone.");
+                (format!("Use a reset of {title}?"), spends.as_str(), "Use reset")
+            }
         };
-        // Nothing is lost by these.
+        // Nothing is deleted by these.
         let harmless =
             matches!(question, Question::SignOut { .. } | Question::MoveThread { .. } | Question::UseReset { .. });
         let color = if harmless { theme::PRIMARY } else { theme::ERROR };
@@ -364,8 +367,7 @@ impl App {
     /// Does what was asked, or leaves it.
     pub fn answer_question_of_app(&mut self, yes: bool) {
         match self.question.take().filter(|_| yes) {
-            Some(Question::UseReset { id, credit, .. }) => self.use_reset(id, credit),
-
+            Some(Question::UseReset { id, credit, .. }) => self.use_reset(&id, credit),
             Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
             Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
             Some(Question::DeleteLog) => self.delete_log(),

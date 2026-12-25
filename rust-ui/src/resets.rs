@@ -1,207 +1,206 @@
-//! Resets that a plan has saved up: how many an account has, until when, and the button that spends one.
+//! Resets of the usage limits that a plan has saved up: how many an account has, and the button that spends one.
+//! As `ResetCredits` in `UsageLimits.tsx` with `usageLimitsCopy.ts`. The server does the rest (`reset_credits.rs`).
 
 use crate::actions::Question;
 use crate::app::{App, Topic};
 use crate::clock;
 use crate::composer::button;
-use crate::theme::{MUTED, TEXT, xs};
+use crate::limits::time_left;
+use crate::motion::{self, COLORS};
+use crate::pages::Sheet;
+use crate::theme::{MUTED, TEXT, tint, xs};
 use eframe::egui::{Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-const LINE: f32 = 30.0;
-
-/// What became of the button of an account.
-pub enum Use {
-    /// It was asked for, and nothing else can be asked until the answer.
-    Runs,
-    Said(String),
-}
-
-pub type Uses = HashMap<String, Use>;
+pub const LINE: f32 = 32.0;
 
 /// One kind of reset that can be spent.
 #[derive(Debug, PartialEq)]
 struct Choice {
-    /// Claude has several kinds. Codex takes the next one itself.
+    /// Claude has several kinds. Codex takes the next one.
     credit: Option<String>,
-    summary: String,
-    action: &'static str,
-    /// What the question says before it is spent.
+    words: String,
+    /// What it does, for the question.
     about: String,
 }
 
-/// `2d 4h`, `4h 30m` or `12m`.
-fn duration(milliseconds: i64) -> String {
-    let minutes = (milliseconds.max(0) / 60_000).max(1);
-    match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
-        (0, 0, minutes) => format!("{minutes}m"),
-        (0, hours, minutes) => format!("{hours}h {minutes}m"),
-        (days, hours, _) => format!("{days}d {hours}h"),
+fn choices(limits: &Value, now: i64) -> Vec<Choice> {
+    let credits = &limits["resetCredits"];
+    let expires = |at: &Value, words: &str| {
+        let at = at.as_str().and_then(clock::parse);
+        at.map(|at| format!(" · {words} in {}", time_left(at - now))).unwrap_or_default()
+    };
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    if let Some(options) = credits["options"].as_array() {
+        let left = |option: &Value| option["availableCount"].as_u64().unwrap_or(0);
+        let choice = |option: &Value| Choice {
+            credit: option["creditId"].as_str().map(str::to_owned),
+            words: format!(
+                "{} · {} left{}",
+                text(&option["label"]),
+                left(option),
+                expires(&option["expiresAt"], "expires")
+            ),
+            about: text(&option["description"]),
+        };
+        return options.iter().filter(|option| left(option) > 0).map(choice).collect();
     }
-}
-
-fn choices(credits: &Value, now: i64) -> Vec<Choice> {
-    let count = |of: &Value| of["availableCount"].as_u64().unwrap_or(0);
-    let expires = |at: &Value| at.as_str().and_then(clock::parse).map(|at| duration(at - now));
-    if count(credits) == 0 {
+    let count = credits["availableCount"].as_u64().unwrap_or(0);
+    if count == 0 {
         return Vec::new();
     }
-    if let Some(options) = credits["options"].as_array() {
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        let of = |option: &Value| {
-            let label = text(&option["label"]);
-            let end = expires(&option["expiresAt"]).map(|left| format!(" · expires in {left}")).unwrap_or_default();
-            Choice {
-                credit: Some(text(&option["creditId"])),
-                summary: format!("{label} · {} left{end}", count(option)),
-                action: "Use",
-                about: format!("{label}: {} This cannot be undone.", text(&option["description"])),
-            }
-        };
-        return options.iter().filter(|option| count(option) > 0).map(of).collect();
-    }
-    let many = count(credits);
-    let word = if many == 1 { "reset" } else { "resets" };
-    let end = expires(&credits["nextExpiresAt"]);
-    let end = end.map(|left| format!(" · next expires in {left}")).unwrap_or_default();
-    vec![Choice {
-        credit: None,
-        summary: format!("{many} {word} saved up{end}"),
-        action: "Use reset",
-        about: "This uses one saved reset of the account and clears its current limits. It cannot be undone.".into(),
-    }]
+    let resets = if count == 1 { "reset" } else { "resets" };
+    let words = format!("{count} {resets} saved up{}", expires(&credits["nextExpiresAt"], "next expires"));
+    let about = "Clears the limits that are used up now.".to_owned();
+    vec![Choice { credit: None, words, about }]
 }
 
-fn said(answer: &Value) -> String {
-    let words = match answer["outcome"].as_str() {
-        Some("reset") => "The reset was used, and the limits are clear.",
-        Some("nothingToReset") => "There is nothing to reset now.",
-        Some("alreadyRedeemed") => "This reset was used already.",
-        _ => "There is no reset left.",
-    };
-    answer["warning"].as_str().unwrap_or(words).to_owned()
+#[derive(Default)]
+pub struct Resets {
+    /// Accounts whose reset is under way.
+    busy: HashSet<String>,
+    /// What came of the last one of each account.
+    said: HashMap<String, String>,
+}
+
+impl Resets {
+    /// The page opens again.
+    pub fn forget(&mut self) {
+        self.said.clear();
+    }
 }
 
 impl App {
-    /// How a person gets to see the resets of this account, when they are not read.
-    fn resets_are_hidden(&self, provider: &Value) -> bool {
-        let id = provider["instanceId"].as_str().unwrap_or_default();
-        let access = &self.config.settings["providerInstances"][id]["usageAccess"];
-        let limits = &provider["usageLimits"];
-        provider["driver"] == "claudeAgent"
-            && provider["auth"]["type"].is_string()
-            && limits["resetCredits"].is_null()
-            && limits["unavailable"].is_null()
-            && access != "allowed"
+    /// An account of Claude with limits, whose resets cannot be seen without its sign-in.
+    fn needs_access(&self, id: &str) -> bool {
+        let provider = self.config.provider(id);
+        let has_limits = provider.is_some_and(|it| {
+            let windows = it["usageLimits"]["windows"].as_array();
+            it["driver"] == "claudeAgent" && windows.is_some_and(|windows| !windows.is_empty())
+        });
+        has_limits && self.config.settings["providerInstances"][id]["usageAccess"] != "allowed"
     }
 
-    /// The height of `resets`.
-    pub fn resets_height(&self, provider: &Value) -> f32 {
-        let id = provider["instanceId"].as_str().unwrap_or_default();
-        let lines = choices(&provider["usageLimits"]["resetCredits"], self.now).len();
-        let said = usize::from(matches!(self.resets.get(id), Some(Use::Said(_))));
-        (lines + said + usize::from(self.resets_are_hidden(provider))) as f32 * LINE
+    pub fn resets_height(&self, id: &str) -> f32 {
+        let limits = self.config.provider(id).map(|it| &it["usageLimits"]);
+        let count = limits.map_or(0, |limits| choices(limits, self.now).len());
+        let more = usize::from(self.needs_access(id)) + usize::from(self.resets.said.contains_key(id));
+        (count + more) as f32 * LINE
     }
 
-    /// The saved resets of an account at the lower end of its card.
-    pub fn resets(&mut self, ui: &Ui, area: Rect, provider: &Value) {
-        let id = provider["instanceId"].as_str().unwrap_or_default().to_owned();
+    /// The resets of an account below its limits. Gives the places of the buttons.
+    pub fn reset_lines(&mut self, ui: &mut Ui, area: Rect, id: &str) -> Vec<Rect> {
+        let limits = self.config.provider(id).map(|it| it["usageLimits"].clone()).unwrap_or_default();
+        let mut buttons = Vec::new();
         let painter = ui.painter().clone();
+        let busy = self.resets.busy.contains(id);
         let mut y = area.top();
-        let runs = matches!(self.resets.get(&id), Some(Use::Runs));
-        let place = |y: f32, words: &str| {
-            let width = xs(TEXT).weight(500.0).lay(&painter, words, 160.0).size().x + 20.0;
-            Rect::from_min_size(pos2(area.right() - width, y), vec2(width, 24.0))
-        };
-        for choice in choices(&provider["usageLimits"]["resetCredits"], self.now) {
-            let action = if runs { "Using…" } else { choice.action };
-            let at = place(y, action);
-            xs(MUTED).within(&painter, pos2(area.left(), y + 4.0), &choice.summary, at.left() - area.left() - 12.0);
-            let name = format!("{action}: {id}, {}", choice.summary);
-            if button(ui, at, action, &name, false).clicked() && !runs {
-                let title = self.config.account_name(&id);
-                let (credit, about) = (choice.credit, choice.about);
-                self.question = Some(Question::UseReset { id: id.clone(), title, credit, about });
+        for choice in choices(&limits, self.now) {
+            let name = choice.credit.as_deref().unwrap_or("next");
+            let shown = motion::shows(ui.ctx(), ui.scope_id().with(("reset", id, name)), true, COLORS);
+            let words = if busy { "Using…" } else { "Use reset" };
+            let place = Rect::from_min_size(pos2(area.right() - 84.0, y + 2.0), vec2(84.0, 26.0));
+            xs(tint(MUTED, shown)).within(&painter, pos2(area.left(), y + 7.0), &choice.words, area.width() - 96.0);
+            let clicked = button(ui, place, words, &format!("Use {name} of {id}"), false).clicked();
+            buttons.push(place);
+            if clicked && !busy {
+                let title = self.config.account_name(id);
+                let (id, credit, about) = (id.to_owned(), choice.credit, choice.about);
+                self.question = Some(Question::UseReset { id, credit, title, about });
             }
             y += LINE;
         }
-        if let Some(Use::Said(words)) = self.resets.get(&id) {
-            xs(TEXT).within(&painter, pos2(area.left(), y + 4.0), words, area.width());
+        if let Some(said) = self.resets.said.get(id) {
+            xs(TEXT).within(&painter, pos2(area.left(), y + 7.0), said, area.width());
             y += LINE;
         }
-        if self.resets_are_hidden(provider) {
-            let at = place(y, "Allow");
-            let words = "Saved resets are not read. Allow usage access, which asks Anthropic with this sign-in.";
-            xs(MUTED).within(&painter, pos2(area.left(), y + 4.0), words, at.left() - area.left() - 12.0);
-            if button(ui, at, "Allow", &format!("Allow usage access for {id}"), false).clicked() {
-                self.change_account(&id, |instance| instance["usageAccess"] = "allowed".into());
+        if self.needs_access(id) {
+            // The same as the switch "Usage access" in the settings of the account.
+            let place = Rect::from_min_size(pos2(area.right() - 56.0, y + 2.0), vec2(56.0, 26.0));
+            let words = "Allow usage access to see and use its saved resets.";
+            xs(MUTED).within(&painter, pos2(area.left(), y + 7.0), words, area.width() - 68.0);
+            if button(ui, place, "Allow", &format!("Allow usage access for {id}"), false).clicked() {
+                self.change_account(id, |instance| instance["usageAccess"] = "allowed".into());
+                self.pages.spend.forget();
             }
+            buttons.push(place);
         }
+        buttons
     }
 
-    /// Spends a reset, after the person said yes.
-    pub fn use_reset(&mut self, id: String, credit: Option<String>) {
-        if matches!(self.resets.get(&id), Some(Use::Runs)) {
+    /// Spends a reset, after the person said yes. One at a time for an account.
+    pub fn use_reset(&mut self, id: &str, credit: Option<String>) {
+        if !self.resets.busy.insert(id.to_owned()) {
             return;
         }
+        self.resets.said.remove(id);
         let mut payload = json!({ "instanceId": id });
         if let Some(credit) = credit {
             payload["creditId"] = credit.into();
         }
-        self.resets.insert(id.clone(), Use::Runs);
-        self.ask("provider.consumeResetCredit", payload, Topic::ResetUsed(id));
+        self.ask("provider.consumeResetCredit", payload, Topic::Reset(id.to_owned()));
     }
 
-    pub fn hear_reset(&mut self, id: String, outcome: Result<Value, String>) {
-        let words = match outcome {
-            Ok(answer) => said(&answer),
-            Err(problem) => format!("The reset was not used. {problem}"),
+    pub fn hear_reset(&mut self, id: &str, outcome: Result<Value, String>) {
+        self.resets.busy.remove(id);
+        let words = match &outcome {
+            Ok(answer) => match answer["outcome"].as_str() {
+                Some("reset") => "Reset done. The limits start again.",
+                Some("nothingToReset") => "There is nothing to reset right now.",
+                Some("noCredit") => "No reset is left.",
+                Some("alreadyRedeemed") => "This reset was used already.",
+                _ => "The server gave no clear answer.",
+            },
+            Err(problem) => problem,
         };
-        if self.sheet != Some(crate::pages::Sheet::Usage) {
-            self.say(words.clone());
+        let words = words.to_owned();
+        if self.sheet != Some(Sheet::Usage) {
+            self.say(format!("{}: {words}", self.config.account_name(id)));
         }
-        self.resets.insert(id, Use::Said(words));
+        self.resets.said.insert(id.to_owned(), words);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::fake;
 
     #[test]
-    fn each_kind_of_reset_says_how_many_and_until_when() {
-        let now = clock::parse("2026-12-25T00:00:00Z").unwrap();
-        let credits = json!({ "availableCount": 1, "nextExpiresAt": "2026-12-27T04:30:00Z" });
-        assert_eq!(choices(&credits, now)[0].summary, "1 reset saved up · next expires in 2d 4h");
-        let credits = json!({ "availableCount": 3, "nextCreditId": "a", "options": [
-            { "creditId": "a", "label": "Weekly reset", "description": "Refills it.", "availableCount": 3 },
-            { "creditId": "b", "label": "Full reset", "description": "All.", "availableCount": 0 },
-        ]});
-        let all = choices(&credits, now);
-        assert_eq!((all.len(), all[0].summary.as_str()), (1, "Weekly reset · 3 left"));
-        assert_eq!(all[0].about, "Weekly reset: Refills it. This cannot be undone.");
-        assert_eq!(choices(&json!({ "availableCount": 0, "options": [] }), now), []);
-        assert_eq!(choices(&Value::Null, now), []);
+    fn each_reset_says_how_many_there_are_and_when_they_end() {
+        let codex = |count: u32| json!({ "resetCredits": { "availableCount": count, "nextExpiresAt": "1970-01-03T00:00:00Z" } });
+        let words = |limits: &Value| choices(limits, 0).into_iter().map(|it| it.words).collect::<Vec<_>>();
+        assert_eq!(words(&codex(2)), ["2 resets saved up · next expires in 2d"]);
+        assert!(words(&codex(0)).is_empty() && words(&json!({})).is_empty());
+        let option = |id: &str, count: u32| json!({ "creditId": id, "label": "Weekly reset", "description": "Refills it.", "availableCount": count });
+        let claude =
+            json!({ "resetCredits": { "availableCount": 1, "options": [option("w", 1), option("spent", 0)] } });
+        let shown = choices(&claude, 0);
+        assert_eq!((shown.len(), shown[0].credit.as_deref()), (1, Some("w")));
+        assert_eq!((shown[0].words.as_str(), shown[0].about.as_str()), ("Weekly reset · 1 left", "Refills it."));
     }
 
     #[test]
-    fn a_reset_is_asked_for_once_and_only_after_a_yes() {
-        let (mut app, mut wire) = crate::app::fake::window();
-        let about = String::new();
-        app.question = Some(Question::UseReset { id: "i".into(), title: "I".into(), credit: Some("a".into()), about });
-        assert!(app.resets.is_empty());
-        app.answer_question_of_app(true);
-        app.use_reset("i".into(), Some("a".into()));
-        let (id, asked) = wire.asked("provider.consumeResetCredit");
-        assert_eq!(asked, json!({ "instanceId": "i", "creditId": "a" }));
-        assert!(!wire.open.iter().any(|(_, tag, _)| *tag == "provider.consumeResetCredit"), "one click, one request");
+    fn a_reset_is_asked_for_once_and_says_what_came_of_it() {
+        let (mut app, mut wire) = fake::window();
+        app.sheet = Some(Sheet::Usage);
+        app.use_reset("i", Some("w".into()));
+        app.use_reset("i", Some("w".into()));
+        let (id, payload) = wire.asked("provider.consumeResetCredit");
+        assert_eq!(payload, json!({ "instanceId": "i", "creditId": "w" }));
+        assert!(
+            wire.open.iter().all(|(_, tag, _)| *tag != "provider.consumeResetCredit"),
+            "a second click does nothing"
+        );
         app.finish(id, Ok(json!({ "outcome": "reset" })));
-        assert!(matches!(&app.resets["i"], Use::Said(words) if words.contains("clear")));
-        // An unclear end is said, and the button is there again.
-        app.use_reset("i".into(), None);
-        let (id, _) = wire.asked("provider.consumeResetCredit");
-        app.finish(id, Err("No answer.".into()));
-        assert!(matches!(&app.resets["i"], Use::Said(words) if words.contains("No answer.")));
+        assert_eq!(app.resets.said["i"], "Reset done. The limits start again.");
+        app.use_reset("i", None);
+        let (id, payload) = wire.asked("provider.consumeResetCredit");
+        assert_eq!(payload, json!({ "instanceId": "i" }));
+        assert!(!app.resets.said.contains_key("i"));
+        app.finish(id, Err("Codex could not redeem the reset credit.".into()));
+        assert_eq!(app.resets.said["i"], "Codex could not redeem the reset credit.");
+        assert!(app.resets.busy.is_empty());
     }
 }

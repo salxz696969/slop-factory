@@ -3,9 +3,10 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
-use crate::composer::brand;
+use crate::motion;
+use crate::order::{Drawn, One, Page};
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
@@ -28,7 +29,7 @@ impl Reading {
 }
 
 /// `6d`, `4h30m` or `12m`.
-fn time_left(milliseconds: i64) -> String {
+pub fn time_left(milliseconds: i64) -> String {
     let minutes = (milliseconds.max(0) + 59_999) / 60_000;
     match (minutes / 1440, minutes / 60, minutes % 60) {
         (0, 0, minutes) => format!("{minutes}m"),
@@ -174,27 +175,99 @@ impl App {
         self.ask("server.refreshProviders", json!({ "limitsOnly": true, "fresh": fresh }), Topic::Quiet);
     }
 
+    /// Why an account in the order shows no numbers.
+    fn no_limits(&self, id: &str) -> String {
+        match self.config.provider(id) {
+            None => "Account not found.".to_owned(),
+            Some(provider) if provider["enabled"] != true => "This account is switched off.".to_owned(),
+            Some(provider) => notice(&provider["usageLimits"]).to_owned(),
+        }
+    }
+
+    fn readings_of(&self, id: &str) -> Vec<Reading> {
+        let provider = self.config.provider(id).filter(|provider| provider["enabled"] != false);
+        provider.map(|provider| readings(&provider["usageLimits"], self.now)).unwrap_or_default()
+    }
+
+    pub fn limits_card_height(&self, id: &str) -> f32 {
+        let resets = self.resets_height(id);
+        let end = if resets > 0.0 { 8.0 } else { 0.0 };
+        (if self.readings_of(id).is_empty() { 84.0 } else { 146.0 }) + resets + end
+    }
+
+    /// An account on the usage page: its place in the order, how much is used, and its resets.
+    pub fn limits_card(&mut self, ui: &mut Ui, card: Rect, one: &One, number: Option<usize>) -> Drawn {
+        let mut drawn = Drawn::default();
+        let painter = ui.painter().clone();
+        let provider = self.config.provider(&one.id);
+        let plan = provider.and_then(|it| it["auth"]["label"].as_str()).unwrap_or_default();
+        let plan = plan.trim_end_matches(" Subscription").to_owned();
+        let name = self.config.account_name(&one.id);
+        let readings = self.readings_of(&one.id);
+        let mut left = card.left() + 28.0;
+        if let Some(number) = number {
+            left += sm(MUTED).at(&painter, pos2(left, card.top() + 20.0), &number.to_string()) + 10.0;
+        }
+        let end = card.right() - 14.0;
+        let end = end - self.order_button(ui, pos2(end, card.top() + 18.0), one, &mut drawn);
+        let wide = sm(TEXT).weight(500.0).within(
+            &painter,
+            pos2(left, card.top() + 20.0),
+            &name,
+            ((end - left) * 0.6).max(40.0),
+        );
+        let plan_at = left + wide + 8.0;
+        if end - plan_at > 30.0 {
+            sm(MUTED).within(&painter, pos2(plan_at, card.top() + 20.0), &plan, end - plan_at - 8.0);
+        }
+        if readings.is_empty() {
+            let at = pos2(card.left() + 28.0, card.top() + 48.0);
+            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 48.0);
+        }
+        let half = (card.width() - 80.0) / 2.0;
+        for (place, reading) in readings.iter().enumerate() {
+            let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), 56.0);
+            let used = sm(MUTED).lay(&painter, "used", 60.0);
+            let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &format!("{:.0}%", reading.used), 90.0);
+            let x = at.x + half - used.size().x;
+            let room = x - 15.0 - number.size().x - at.x;
+            sm(MUTED).within(&painter, at + vec2(0.0, 9.0), reading.name(), room);
+            painter.galley(pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
+            painter.galley(pos2(x, at.y + 9.0), used, MUTED);
+            let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
+            theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
+            let id = Id::unique(("used", &one.id, place));
+            let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
+            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color(part));
+            if let Some(left) = &reading.left {
+                xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
+            }
+        }
+        let start = card.top() + if readings.is_empty() { 76.0 } else { 138.0 };
+        let area = Rect::from_min_max(pos2(card.left() + 20.0, start), pos2(card.right() - 20.0, card.bottom()));
+        drawn.buttons.extend(self.reset_lines(ui, area, &one.id));
+        drawn
+    }
+
     pub fn usage_page(&mut self, ui: &mut Ui, area: Rect) {
         let width = (area.width() - 48.0).min(720.0);
         let left = area.center().x - width / 2.0;
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let mut accounts = Vec::new();
         let mut notices = Vec::new();
-        let mut newest = 0;
+        let (mut newest, mut any) = (0, false);
         for provider in &self.config.providers {
             let limits = &provider["usageLimits"];
+            let id = provider["instanceId"].as_str().unwrap_or_default();
+            any |= self.has_place_in_order(id);
             if provider["enabled"] == false || limits.is_null() {
                 continue;
             }
-            let name = provider["displayName"].as_str().or(provider["instanceId"].as_str()).unwrap_or_default();
-            let readings = readings(limits, self.now);
-            if !readings.is_empty() {
+            if !readings(limits, self.now).is_empty() {
                 newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
-                let plan = provider["auth"]["label"].as_str().unwrap_or_default().trim_end_matches(" Subscription");
-                let driver = provider["driver"].as_str().unwrap_or_default();
-                accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings, provider.clone()));
-            } else if limits["unavailable"]["reason"] != "unsupported" || limits["unavailable"]["message"].is_string() {
-                notices.push(format!("{name}: {}", notice(limits)));
+            }
+            let silent = limits["unavailable"]["reason"] == "unsupported" && limits["unavailable"]["message"].is_null();
+            if !self.has_place_in_order(id) && !silent {
+                notices.push(format!("{}: {}", self.config.account_name(id), notice(limits)));
             }
         }
         let mut again = false;
@@ -209,41 +282,13 @@ impl App {
             }
             let button = square(left + width - 28.0, y, 28.0);
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, MUTED).clicked();
-            y += 40.0;
-            for (name, driver, plan, readings, provider) in &accounts {
-                let more = self.resets_height(provider);
-                let high = 146.0 + if more > 0.0 { more + 6.0 } else { 0.0 };
-                let card = Rect::from_min_size(pos2(left, y), vec2(width, high));
-                theme::fill(&painter, card, 12.0, theme::PANEL);
-                let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
-                icon.brand_or_icon(&painter, card.min + vec2(28.0, 30.0), 16.0, tone);
-                let end = sm(TEXT).weight(500.0).within(&painter, card.min + vec2(44.0, 20.0), name, width / 2.0);
-                sm(MUTED).within(&painter, card.min + vec2(52.0 + end, 20.0), plan, width / 2.0 - 60.0);
-                let half = (width - 80.0) / 2.0;
-                for (place, reading) in readings.iter().enumerate() {
-                    let at = card.min + vec2(20.0 + place as f32 * (half + 40.0), 56.0);
-                    sm(MUTED).within(&painter, at + vec2(0.0, 9.0), reading.name(), half - 120.0);
-                    let used = sm(MUTED).lay(&painter, "used", 60.0);
-                    let number =
-                        sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &format!("{:.0}%", reading.used), 90.0);
-                    let x = at.x + half - used.size().x;
-                    painter.galley(pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
-                    painter.galley(pos2(x, at.y + 9.0), used, MUTED);
-                    let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
-                    theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
-                    let share = track.with_max_x(track.left() + half * reading.used / 100.0);
-                    theme::fill(&painter, share, 4.0, color(reading.used));
-                    if let Some(left) = &reading.left {
-                        xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
-                    }
-                }
-                if more > 0.0 {
-                    let place = Rect::from_min_max(card.min + vec2(20.0, 138.0), card.max - vec2(20.0, 8.0));
-                    self.resets(ui, place, provider);
-                }
-                y += high + 12.0;
-            }
-            if accounts.is_empty() && notices.is_empty() {
+            y += 36.0;
+            if any {
+                let words = xs(MUTED).wrap(&painter, self.about_order(), width);
+                let tall = words.size().y;
+                painter.galley(pos2(left, y), words, MUTED);
+                y = self.order_list(ui, Page::Usage, left, width, y + tall + 10.0);
+            } else if notices.is_empty() {
                 let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);
                 painter.galley(pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, MUTED);
                 y += 116.0;

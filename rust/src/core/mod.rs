@@ -122,7 +122,6 @@ pub struct Core {
     slots: Mutex<HashMap<String, Slot>>,
     codex: codex::Programs,
     providers: providers::Providers,
-    resets: reset_credits::Resets,
     stopping: AtomicBool,
 }
 

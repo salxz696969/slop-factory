@@ -2,17 +2,15 @@
 
 use crate::app::App;
 use crate::bar::{icon_button, square};
+use crate::composer::button;
 use crate::model::ModelSelection;
+use crate::motion;
+use crate::order::{Act, Drawn, One, Page};
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-const ABOUT: &str = "When an account has 5% usage left or runs out, its chats move to the first account here that still has some. New chats skip those accounts.";
-
-fn list(settings: &Value) -> Vec<ModelSelection> {
-    let all = settings["accountPriority"].as_array().into_iter().flatten();
-    all.filter_map(|one| serde_json::from_value(one.clone()).ok()).collect()
-}
+const ABOUT: &str = "When an account has 5% usage left or runs out, its chats move to the first account here, from top to bottom, that still has some. New chats skip those accounts. Drag an account or a whole provider to its place.";
 
 /// A button that opens a list, ending at `right`.
 fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> (Response, Rect) {
@@ -42,42 +40,27 @@ fn line(ui: &mut Ui, words: &str, chosen: bool) -> bool {
 }
 
 impl App {
-    /// The models of these accounts to choose from. Gives the chosen one.
-    fn models_menu(&self, ui: &mut Ui, accounts: &[String], now: Option<&ModelSelection>) -> Option<ModelSelection> {
+    /// The models of the account to choose from. Gives the chosen one.
+    fn models_menu(&self, ui: &mut Ui, now: &ModelSelection) -> Option<ModelSelection> {
         let mut chosen = None;
+        let id = &now.instance_id;
         ui.set_width(260.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical().id_salt("models").max_height(320.0).show(ui, |ui| {
-            for id in accounts {
-                if accounts.len() > 1 {
-                    crate::bar::menu_label(ui, &self.config.account_name(id));
+            for model in self.config.provider(id).and_then(|it| it["models"].as_array()).into_iter().flatten() {
+                let slug = model["slug"].as_str().unwrap_or_default();
+                let is_now = now.model == slug;
+                let old = model["isLegacy"] == true && !self.is_favorite_model(id, slug);
+                if !is_now && (old || self.is_hidden_model(id, slug)) {
+                    continue;
                 }
-                for model in self.config.provider(id).and_then(|it| it["models"].as_array()).into_iter().flatten() {
-                    let slug = model["slug"].as_str().unwrap_or_default();
-                    let is_now = now.is_some_and(|now| now.instance_id == *id && now.model == slug);
-                    let old = model["isLegacy"] == true && !self.is_favorite_model(id, slug);
-                    if !is_now && (old || self.is_hidden_model(id, slug)) {
-                        continue;
-                    }
-                    if line(ui, model["name"].as_str().unwrap_or(slug), is_now) {
-                        let same = now.filter(|_| is_now).cloned();
-                        chosen = Some(same.unwrap_or(ModelSelection {
-                            instance_id: id.clone(),
-                            model: slug.to_owned(),
-                            options: None,
-                        }));
-                        ui.close();
-                    }
+                if line(ui, model["name"].as_str().unwrap_or(slug), is_now) {
+                    chosen = Some(ModelSelection { instance_id: id.clone(), model: slug.to_owned(), options: None });
+                    ui.close();
                 }
             }
         });
         chosen
-    }
-
-    fn save_priority(&mut self, list: &[ModelSelection]) {
-        // Shown at once, and again as the server says it.
-        self.config.settings["accountPriority"] = json!(list);
-        self.change_settings(json!({ "accountPriority": list }));
     }
 
     /// The card "Usage limits". Gives where it ends.
@@ -85,156 +68,132 @@ impl App {
         let painter = ui.painter().clone();
         sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 15.0, top), "Usage limits");
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
-        let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
-        let right = card.right() - 16.0;
-        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, width - 170.0);
+        let frame = painter.add(egui::Shape::Noop);
         sm(TEXT).weight(500.0).at(&painter, pos2(left + 17.0, card.top() + 12.0), "Account priority");
-        let mut y = card.top() + 48.0 + words.size().y;
-        let middle = (card.top() + y) / 2.0;
+        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, width - 34.0);
+        let mut y = card.top() + 35.0 + words.size().y;
         painter.galley(pos2(left + 17.0, card.top() + 35.0), words, MUTED);
-
-        let mut all = list(&self.config.settings);
-        let mut changed = false;
-        let free: Vec<String> = self
-            .config
-            .providers
-            .iter()
-            .filter(|it| it["enabled"] == true && it["installed"] == true)
-            .filter(|it| it["models"].as_array().is_some_and(|models| !models.is_empty()))
-            .filter_map(|it| it["instanceId"].as_str())
-            .filter(|id| all.iter().all(|one| one.instance_id != *id))
-            .map(str::to_owned)
-            .collect();
-        if !free.is_empty() {
-            let (response, _) = opener(ui, right, middle - 14.0, "Add account to priority list", "Add account", 0.0);
-            let menu =
-                egui::Popup::menu(&response).frame(crate::title_menu::frame()).align(egui::RectAlign::BOTTOM_END);
-            if let Some(chosen) = menu.show(|ui| self.models_menu(ui, &free, None)).and_then(|shown| shown.inner) {
-                all.push(chosen);
-                changed = true;
-            }
+        // The text above says the rest already.
+        let id = egui::Id::unique("nobody is in the order");
+        let shown = motion::toward(ui.ctx(), id, f32::from(u8::from(self.is_order_empty())), motion::FOLD);
+        if shown > 0.0 {
+            let look = xs(tint(MUTED, shown)).size(12.0, 18.0);
+            look.within(&painter, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
         }
-        let count = all.len();
-        let mut step = None;
-        for (place, one) in all.clone().into_iter().enumerate() {
-            let id = &one.instance_id;
-            let known = self.config.provider(id).is_some();
-            let name = self.config.account_name(id);
-            let line = y + place as f32 * 32.0;
-            xs(MUTED).at(&painter, pos2(left + 17.0, line + 6.0), &(place + 1).to_string());
-            let mut end = right;
-            for (icon, words, on, what) in [
-                (icons::X, "Remove", true, 0),
-                (icons::ARROW_DOWN, "Move down", place + 1 < count, 1),
-                (icons::ARROW_UP, "Move up", place > 0, -1),
-            ] {
-                let color = if on { MUTED } else { tint(MUTED, 0.4) };
-                let spot = square(end - 24.0, line + 2.0, 24.0);
-                if icon_button(ui, spot, &format!("{words} {id} in the order"), icon, 14.0, color).clicked() && on {
-                    step = Some((place, what));
-                }
-                end -= 26.0;
+        y = self.order_list(ui, Page::Settings, left + 8.0, width - 16.0, y + 10.0 + 22.0 * shown);
+        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::PANEL));
+        y
+    }
+
+    /// An account in it, with the model and the effort that it takes over with.
+    pub fn priority_row(&mut self, ui: &mut Ui, row: Rect, one: &One, number: Option<usize>) -> Drawn {
+        let painter = ui.painter().clone();
+        let id = &one.id;
+        let line = row.top();
+        let mut drawn = Drawn::default();
+        let mut end = row.right() - 8.0;
+        let name = self.config.account_name(id);
+        if let Some(number) = number {
+            xs(MUTED).at(&painter, pos2(row.left() + 28.0, line + 8.0), &number.to_string());
+        }
+        end -= self.order_button(ui, pos2(end, line + 4.0), one, &mut drawn);
+        if self.config.provider(id).is_none() {
+            let words = xs(MUTED).lay(&painter, "Account not found", 140.0);
+            end -= words.size().x + 6.0;
+            painter.galley(pos2(end, line + 8.0), words, MUTED);
+        } else if let Some(choice) = &one.choice {
+            let (left, chosen) = self.priority_choices(ui, end, line + 2.0, &one.key, choice, &mut drawn.buttons);
+            end = left;
+            drawn.act = drawn.act.or(chosen.map(Act::Choose));
+        }
+        let left = row.left() + 46.0;
+        sm(TEXT).within(&painter, pos2(left, line + 6.0), &name, end - left - 8.0);
+        drawn
+    }
+
+    /// Takes an account into the order, or out of it. Gives how wide it is.
+    pub fn order_button(&self, ui: &Ui, right_top: egui::Pos2, one: &One, drawn: &mut Drawn) -> f32 {
+        if one.choice.is_some() {
+            let spot = square(right_top.x - 24.0, right_top.y, 24.0);
+            let words = format!("Take {} out of the order", self.config.account_name(&one.id));
+            let cross = icon_button(ui, spot, &format!("{words} ({})", one.key), icons::X, 14.0, MUTED);
+            if cross.on_hover_text(words).clicked() {
+                drawn.act = Some(Act::Remove);
             }
-            end -= 6.0;
-            if known {
-                if let Some(option) = self.choices(&one).first().map(|option| (*option).clone()) {
-                    let now = Self::chosen_option(&one, &option);
-                    let words = self.effort_name(&one).unwrap_or_default();
-                    let (response, spot) = opener(ui, end, line, &format!("effort of {id}"), &words, 20.0);
-                    icons::GAUGE.at(&painter, spot.min + vec2(9.0, 6.0), 16.0, MUTED);
-                    end = spot.left() - 6.0;
-                    let mut chosen = None;
-                    egui::Popup::menu(&response).frame(crate::title_menu::frame()).show(|ui| {
-                        ui.set_width(180.0);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for value in option["options"].as_array().into_iter().flatten() {
-                            let value_id = value["id"].as_str().unwrap_or_default();
-                            // Some are words in a message and no setting.
-                            if option["promptInjectedValues"].as_array().is_some_and(|it| it.contains(&value["id"])) {
-                                continue;
-                            }
-                            let is_now = now.as_deref() == Some(value_id);
-                            if self::line(ui, value["label"].as_str().unwrap_or(value_id), is_now) {
-                                chosen = Some(value_id.to_owned());
-                                ui.close();
-                            }
-                        }
-                    });
-                    if let Some(chosen) = chosen {
-                        let mut options = one.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
-                        options.retain(|one| one["id"] != option["id"]);
-                        options.push(json!({ "id": option["id"], "value": chosen }));
-                        all[place].options = Some(options.into());
-                        changed = true;
+            drawn.buttons.push(spot);
+            30.0
+        } else if self.can_take_over(&one.id) {
+            let spot = Rect::from_min_size(pos2(right_top.x - 48.0, right_top.y), vec2(48.0, 24.0));
+            if button(ui, spot, "Add", &format!("Add {} to the order", one.key), false).clicked() {
+                drawn.act = Some(Act::Add);
+            }
+            drawn.buttons.push(spot);
+            54.0
+        } else {
+            0.0
+        }
+    }
+
+    /// The model and the effort of an account, ending at `end`. Gives where they begin, and what was chosen.
+    fn priority_choices(
+        &self,
+        ui: &mut Ui,
+        mut end: f32,
+        line: f32,
+        key: &str,
+        one: &ModelSelection,
+        buttons: &mut Vec<Rect>,
+    ) -> (f32, Option<ModelSelection>) {
+        let painter = ui.painter().clone();
+        let id = &one.instance_id;
+        let mut out = None;
+        if let Some(option) = self.choices(one).first().map(|option| (*option).clone()) {
+            let now = Self::chosen_option(one, &option);
+            let words = self.effort_name(one).unwrap_or_default();
+            let (response, spot) = opener(ui, end, line, &format!("effort of {key}"), &words, 20.0);
+            icons::GAUGE.at(&painter, spot.min + vec2(9.0, 6.0), 16.0, MUTED);
+            buttons.push(spot);
+            end = spot.left() - 6.0;
+            let mut chosen = None;
+            egui::Popup::menu(&response).frame(crate::title_menu::frame()).show(|ui| {
+                ui.set_width(180.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for value in option["options"].as_array().into_iter().flatten() {
+                    let value_id = value["id"].as_str().unwrap_or_default();
+                    // Some are words in a message and no setting.
+                    if option["promptInjectedValues"].as_array().is_some_and(|it| it.contains(&value["id"])) {
+                        continue;
+                    }
+                    let is_now = now.as_deref() == Some(value_id);
+                    if self::line(ui, value["label"].as_str().unwrap_or(value_id), is_now) {
+                        chosen = Some(value_id.to_owned());
+                        ui.close();
                     }
                 }
-                let words = self.model_name(&one);
-                let words = words.trim_start_matches("Claude ").trim_start_matches("GPT-");
-                let (response, spot) = opener(ui, end, line, &format!("model of {id}"), words, 20.0);
-                self.provider_mark(&painter, spot.left_center() + vec2(18.0, 0.0), 16.0, id, false);
-                end = spot.left() - 6.0;
-                let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame());
-                let own = std::slice::from_ref(id);
-                if let Some(chosen) = menu.show(|ui| self.models_menu(ui, own, Some(&one))).and_then(|it| it.inner)
-                    && chosen.model != one.model
-                {
-                    all[place] = chosen;
-                    changed = true;
-                }
-            } else {
-                let words = xs(MUTED).lay(&painter, "Account not found", 140.0);
-                end -= words.size().x + 6.0;
-                painter.galley(pos2(end, line + 6.0), words, MUTED);
-            }
-            sm(TEXT).within(&painter, pos2(left + 41.0, line + 4.0), &name, end - left - 50.0);
-        }
-        match step {
-            Some((place, 0)) => drop(all.remove(place)),
-            Some((place, 1)) => all.swap(place, place + 1),
-            Some((place, _)) => all.swap(place, place - 1),
-            None => {}
-        }
-        if changed || step.is_some() {
-            self.save_priority(&all);
-        }
-        if count > 0 {
-            y += count as f32 * 32.0 + 4.0;
-            // The Rust server keeps the order, but does not move chats yet.
-            if self.inside.is_some() {
-                let words = "The server in this program keeps this order, but does not move chats by it yet.";
-                xs(theme::WARNING).within(&painter, pos2(left + 17.0, y + 2.0), words, width - 34.0);
-                y += 24.0;
+            });
+            if let Some(chosen) = chosen {
+                let mut options = one.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+                options.retain(|one| one["id"] != option["id"]);
+                options.push(json!({ "id": option["id"], "value": chosen }));
+                out = Some(ModelSelection { options: Some(options.into()), ..one.clone() });
             }
         }
-        let card = card.with_max_y(y);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
-        y
+        let words = self.model_name(one);
+        let words = words.trim_start_matches("Claude ").trim_start_matches("GPT-");
+        let (response, spot) = opener(ui, end, line, &format!("model of {key}"), words, 20.0);
+        self.provider_mark(&painter, spot.left_center() + vec2(18.0, 0.0), 16.0, id, false);
+        buttons.push(spot);
+        let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame());
+        if let Some(chosen) = menu.show(|ui| self.models_menu(ui, one)).and_then(|it| it.inner)
+            && chosen.model != one.model
+        {
+            out = Some(chosen);
+        }
+        (spot.left() - 6.0, out)
     }
 
     /// The button at the end of the settings of an account that takes them back, or takes the account away.
     pub fn removes_account(&self, id: &str) -> bool {
         !crate::new_account::AGENTS.iter().any(|(driver, _)| *driver == id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::fake;
-
-    #[test]
-    fn the_order_is_kept_with_models_and_options() {
-        let (mut app, mut wire) = fake::window();
-        let order = json!([
-            { "instanceId": "codex", "model": "a", "options": [{ "id": "effort", "value": "high" }] },
-            { "instanceId": "gone", "model": "b" },
-        ]);
-        app.config.settings = json!({ "accountPriority": order });
-        let mut all = list(&app.config.settings);
-        all.swap(0, 1);
-        app.save_priority(&all);
-        let (_, payload) = wire.asked("server.updateSettings");
-        assert_eq!(payload["patch"]["accountPriority"], json!([order[1], order[0]]));
-        assert_eq!(list(&app.config.settings)[0].instance_id, "gone");
     }
 }

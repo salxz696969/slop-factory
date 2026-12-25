@@ -2,7 +2,6 @@
 // Speaks `codex app-server`, as the recorded transcripts in apps/server/testkit show it.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { choose, lines, log, sleep, title, words } from "./script.mjs";
 
@@ -527,13 +526,18 @@ const plan = {
   },
   accountId: "acc-1",
 };
-
-const resetsFile = NodePath.join(
-  process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex"),
-  "standin-resets",
-);
-const spentResets = () =>
-  NodeFS.existsSync(resetsFile) ? Number(NodeFS.readFileSync(resetsFile, "utf8")) : 0;
+// The requests that spent a reset, one per line. The first one gets no answer with STANDIN_RESET_LOST.
+const resetFile =
+  process.env.CODEX_HOME && NodePath.join(process.env.CODEX_HOME, "standin-resets");
+const resets = () =>
+  resetFile && NodeFS.existsSync(resetFile)
+    ? NodeFS.readFileSync(resetFile, "utf8").trim().split("\n")
+    : [];
+if (resets().length) {
+  plan.rateLimits.primary.usedPercent = plan.rateLimits.secondary.usedPercent = 0;
+  plan.rateLimitResetCredits.availableCount = Math.max(0, 2 - resets().length);
+  plan.rateLimitResetCredits.credits.splice(resets().length > 1 ? 0 : 2);
+}
 
 const methods = {
   initialize: () => ({
@@ -585,26 +589,21 @@ const methods = {
     clearTimeout(logins.get(loginId));
     return { status: "canceled" };
   },
-  // Spends one of the saved resets, and counts them in the home.
   "account/rateLimitResetCredit/consume": ({ idempotencyKey }) => {
-    log("consume", { idempotencyKey });
-    if (spentResets() >= 2) return { outcome: "noCredit" };
-    NodeFS.mkdirSync(NodePath.dirname(resetsFile), { recursive: true });
-    NodeFS.writeFileSync(resetsFile, String(spentResets() + 1));
+    const known = resets();
+    log("reset", { idempotencyKey });
+    if (known.includes(idempotencyKey)) return { outcome: "alreadyRedeemed" };
+    if (known.length >= 2) return { outcome: "noCredit" };
+    if (resetFile) {
+      NodeFS.mkdirSync(NodePath.dirname(resetFile), { recursive: true });
+      NodeFS.appendFileSync(resetFile, `${idempotencyKey}\n`);
+    }
+    if (!known.length && process.env.STANDIN_RESET_LOST) process.exit(1);
     return { outcome: "reset" };
   },
   "account/rateLimits/read": () =>
     process.env.STANDIN_PLAN
-      ? {
-          ...plan,
-          rateLimits: spentResets()
-            ? { ...plan.rateLimits, primary: { ...plan.rateLimits.primary, usedPercent: 0 } }
-            : plan.rateLimits,
-          rateLimitResetCredits: {
-            ...plan.rateLimitResetCredits,
-            availableCount: 2 - spentResets(),
-          },
-        }
+      ? plan
       : {
           rateLimits: {
             limitId: "codex",

@@ -136,8 +136,6 @@ pub enum Topic {
         thread: String,
         title: String,
     },
-    /// A saved reset of this account that is spent.
-    ResetUsed(String),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -203,6 +201,10 @@ pub enum Topic {
     Mention(String),
     /// Where a file of the message box goes.
     Upload(String),
+    /// The order of the accounts, with the number of the change.
+    Ordered(u64),
+    /// A reset of the limits of this account.
+    Reset(String),
     /// Something the person did. A failure must be said.
     Action(&'static str),
 }
@@ -454,7 +456,6 @@ pub struct App {
     pub chosen_folder: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
     pub machine: crate::machine::Machine,
     pub sign_ins: crate::signin::SignIns,
-    pub resets: crate::resets::Uses,
     pub new_account: Option<crate::new_account::NewAccount>,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
@@ -472,6 +473,9 @@ pub struct App {
     /// Errors of threads whose bar the person closed.
     pub seen_errors: HashSet<String>,
     pub question: Option<Question>,
+    /// The order of the accounts while it is dragged and sent.
+    pub order: crate::order::Order,
+    pub resets: crate::resets::Resets,
     pub notice: Option<(String, i64)>,
     pub stored: Stored,
     /// The threads that were on screen, and which of them is.
@@ -585,7 +589,6 @@ impl App {
             chosen_folder: None,
             machine: Default::default(),
             sign_ins: Default::default(),
-            resets: Default::default(),
             new_account: None,
             seen_notes: HashSet::new(),
             clones: Vec::new(),
@@ -598,6 +601,8 @@ impl App {
             rows: Default::default(),
             seen_errors: HashSet::new(),
             question: None,
+            order: Default::default(),
+            resets: Default::default(),
             notice: None,
             stored,
             visited: Visited::default(),
@@ -882,6 +887,7 @@ impl App {
             Some("snapshot" | "compactSnapshot") => {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
+                self.keep_order();
                 self.shortcuts.learn(&config["keybindings"]);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
@@ -893,7 +899,10 @@ impl App {
                     self.config.providers = providers;
                 }
             }
-            Some("settingsUpdated") => self.config.settings = value["payload"]["settings"].take(),
+            Some("settingsUpdated") => {
+                self.config.settings = value["payload"]["settings"].take();
+                self.keep_order();
+            }
             Some("hostPressureUpdated") => self.config.pressure = Some(value["payload"].take()),
             Some("keybindingsUpdated") => self.shortcuts.learn(&value["payload"]["keybindings"]),
             Some("providerStatuses" | "providersUpdated") => {
@@ -961,7 +970,6 @@ impl App {
             }
             (Some(Topic::Access { thread, mode }), outcome) => self.hear_access(&thread, &mode, outcome),
             (Some(Topic::Answered { thread, request }), outcome) => self.hear_answered(thread, request, outcome),
-            (Some(Topic::ResetUsed(id)), outcome) => self.hear_reset(id, outcome),
             (Some(Topic::Rewound { thread, text, files, records }), outcome) => match outcome {
                 Ok(_) => self.rewound(&thread, &text, files, records),
                 Err(problem) => {
@@ -976,6 +984,8 @@ impl App {
             (Some(Topic::SignIn(id)), outcome) => self.sign_in_ended(id, outcome),
             (Some(Topic::SignInAsked { id, took }), outcome) => self.hear_sign_in_asked(&id, took, outcome),
             (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
+            (Some(Topic::Ordered(number)), outcome) => self.hear_order(number, outcome),
+            (Some(Topic::Reset(id)), outcome) => self.hear_reset(&id, outcome),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
             (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),

@@ -935,6 +935,11 @@ impl Codex {
     }
 }
 
+/// One question to a Codex that is started only for it.
+pub async fn ask_codex(account: &Account, method: &str, params: Value) -> Said<Value> {
+    Codex::open(account).await?.ask(method, params).await
+}
+
 fn codex_refused(message: &str) -> String {
     let message = message.to_lowercase();
     let off = message.contains("device code login is not enabled")
