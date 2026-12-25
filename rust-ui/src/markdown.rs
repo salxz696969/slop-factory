@@ -154,7 +154,8 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
 pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Range<usize>, String)], id: egui::Id) {
     let rect = Rect::from_min_size(at, galley.size());
     if !ui.is_rect_visible(rect.expand(400.0)) {
-        return;
+        // The words that are looked for are counted here too.
+        return crate::find::mark(ui, at, galley);
     }
     let mut response = ui.interact(rect, id, egui::Sense::click_and_drag());
     if response.hovered() {
@@ -186,6 +187,7 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         TEXT,
         Stroke::NONE,
     );
+    crate::find::mark(ui, at, galley);
 }
 
 /// The words between the tags of a piece of HTML.

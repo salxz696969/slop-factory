@@ -99,6 +99,9 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** it says 1/1, goes to "Step 9" and marks the words.
 - **Rust:** it says 1/1 but stands at the first message, "Step 1". "Step 9" is below the window, and the words are not marked. It is still so after 2.5 seconds; pressing Enter goes there.
 - **Where:** `timeline.rs:589`: the scrolling is asked for once, probably while older messages are still being loaded above.
+- **State:** repaired, by tests and in the window. After each letter it went on to the next match of the words before that letter. It counts
+  each place now and not each message, marks them as today's app does with the one in front brighter, opens folded parts while
+  something is looked for, and brings a place far down in a long answer to the middle (`find.rs`).
 
 ### S9. The tree goes away when a file is open
 
