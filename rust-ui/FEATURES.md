@@ -30,6 +30,12 @@ All of them can be changed in `keybindings.json` and stand in the command palett
 | Ctrl+Shift+W | `project.close`    | Close the project tab in front                                             |
 | Alt+C        | `chat.focus`       | The keyboard goes to the message box of the main chat                      |
 
+## Two versions of points 1 and 11
+
+The groups Accounts (`afd8f72a`) and Chats (`ee58af70`) pushed versions of their own minutes before this branch had these points, so both
+exist twice. **Only one of each may stay:** the version of the group, with what only this one has (below) taken over where it
+is missing. Two answers to `provider.consumeResetCredit`, or two rules for Alt+C, must not get into one program.
+
 ## For the group Chats: point 11
 
 - `App::chat_key` and `App::go_to_chat` in `shortcuts.rs`, before anything else in the window hears a key. What was typed before the
