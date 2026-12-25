@@ -203,9 +203,51 @@ fn task_project(connection: &Connection, checkout: &Path) -> Result<Option<PathB
     Ok(None)
 }
 
+/// Whether a folder has a history of its own. A worktree or a submodule belongs to another
+/// repository, and says so in a file `.git`. Such a file can also just lead to the history.
+async fn owns_history(repository: &Path) -> bool {
+    let git = repository.join(".git");
+    if git.is_dir() {
+        return true;
+    }
+    let small = std::fs::metadata(&git).is_ok_and(|file| file.len() <= 1024 * 1024);
+    let text = std::fs::read_to_string(&git).unwrap_or_default();
+    let Some(target) = text.trim_end().strip_prefix("gitdir:").filter(|_| small) else {
+        return false;
+    };
+    let target = repository.join(target.trim());
+    let is_whole = !target.join("commondir").exists()
+        && target.join("HEAD").is_file()
+        && target.join("objects").is_dir()
+        && target.join("refs").is_dir();
+    let outer = ["rev-parse", "--show-superproject-working-tree"];
+    is_whole && line(repository, &outer).await.is_none()
+}
+
+/// The folders in the first `.code-workspace` file of a project that can be read.
+fn listed(project: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(project).into_iter().flatten().flatten();
+    let mut files: Vec<_> = entries
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().ends_with(".code-workspace") && path.is_file())
+        .collect();
+    files.sort();
+    let known = files.iter().find_map(|file| {
+        let text = std::fs::read_to_string(file).ok()?;
+        crate::settings::lenient(&text)?["folders"]
+            .as_array()
+            .cloned()
+    });
+    let known = known.into_iter().flatten();
+    known
+        .filter_map(|folder| folder["path"].as_str().map(|path| project.join(path)))
+        .map(|folder| place(&folder))
+        .collect()
+}
+
 /// Whether a repository is one that the original finds in a project by itself: directly in its
-/// folder, or in a plain folder there. A worktree or a submodule belongs to another repository.
-fn is_part(project: &Path, repository: &Path) -> bool {
+/// folder, in a plain folder there, or anywhere in it when a workspace file lists it.
+async fn is_part(project: &Path, repository: &Path) -> bool {
     let Ok(below) = repository.strip_prefix(project) else {
         return false;
     };
@@ -221,10 +263,11 @@ fn is_part(project: &Path, repository: &Path) -> bool {
         }
         _ => false,
     };
-    if !found || !repository.join(".git").is_dir() {
+    let found = found && !(names[0] == "deps" && project.join("mix.exs").exists());
+    if names.is_empty() || !(found || listed(project).iter().any(|folder| folder == repository)) {
         return false;
     }
-    if names[0] == "deps" && project.join("mix.exs").exists() {
+    if !owns_history(repository).await {
         return false;
     }
     let settings = std::fs::read(project.join("t3.json")).unwrap_or_default();
@@ -258,9 +301,8 @@ async fn busy(db: &Db, cwd: &Path, root: &Path) -> Result<Vec<String>, Failure> 
             }
             None => {
                 let folders: Vec<_> = thread.project.iter().map(|folder| place(folder)).collect();
-                if folders
-                    .first()
-                    .is_some_and(|project| is_part(project, &root))
+                if let Some(project) = folders.first()
+                    && is_part(project, &root).await
                 {
                     names.push(thread.title);
                     continue;
@@ -770,6 +812,23 @@ mod tests {
         assert_eq!(who("tasks/one/api").await, ["in a task"]);
         assert_eq!(who("alone").await, ["alone"]);
         assert_eq!(who("extra").await, ["alone"]);
+        // A workspace file lists the deep one, and a `.git` file can lead to a history elsewhere.
+        std::fs::write(base.join("group/a.code-workspace"), "{ broken").unwrap();
+        let file = r#"{ "folders": [{ "path": "deep/a/b" }, { "path": "../extra" }], /* all */ }"#;
+        std::fs::write(base.join("group/b.code-workspace"), file).unwrap();
+        assert_eq!(who("group/deep/a/b").await, ["in the group"]);
+        assert_eq!(who("extra").await, ["alone"]);
+        let git = async |cwd: &str, args: &[&str]| {
+            let person = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"];
+            let args = [&person[..], args].concat();
+            assert!(run(&base.join(cwd), None, &args, None, 0).await.unwrap().ok);
+        };
+        let (apart, history) = (folder("group/apart"), folder("history"));
+        git(".", &["init", "-q", "--separate-git-dir", &history, &apart]).await;
+        assert_eq!(who("group/apart").await, ["in the group"]);
+        git("extra", &["commit", "-q", "--allow-empty", "-m", "a"]).await;
+        git("extra", &["worktree", "add", "-q", &folder("group/tree")]).await;
+        assert!(who("group/tree").await.is_empty());
         drop(db);
         std::fs::remove_dir_all(base).unwrap();
     }

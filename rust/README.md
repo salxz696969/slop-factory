@@ -61,7 +61,7 @@ Stop the server with Ctrl+C. It uses your real Claude and Codex, with your accou
 
 The program for Windows was started in Wine (a layer that runs Windows programs on Linux) with stand-ins that were installed as npm does it, as `.cmd` files in a folder with a space in its name. Import, a conversation with both agents, special characters and stop worked in the newest version, and "My laptop" is recognised, also after an import. Approve, an agent that dies and a killed server worked in an earlier one. It is still not the same as a real Windows.
 
-Another agent reviewed this server and found 81 mistakes. `trial/REVIEW.md` says for each what came of it: all but one, worktrees of several repositories, are fixed, one of them mostly. `standins/check.mjs` tries the important ones on a running server.
+Another agent reviewed this server and found 81 mistakes. `trial/REVIEW.md` says for each what came of it: all but one, worktrees of several repositories, are fixed. `standins/check.mjs` tries the important ones on a running server.
 
 ## The numbers
 
