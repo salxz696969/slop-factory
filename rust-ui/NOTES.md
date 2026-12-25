@@ -70,6 +70,11 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                             |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`             |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                            |
+| `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong |
+| `browser_view.rs`  | What is around a page: address field, menu, start page, finding words       |
+| `covers.rs`        | Finds what is drawn over a page, for the holes in it                        |
+| `addresses.rs`     | What is typed in the address field: an address or words to search for       |
+| `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe` |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
 
@@ -120,7 +125,7 @@ deleted. The tool above was written after that; it refuses to start when it find
 - Costs and tokens (`spend.rs`) work with the TypeScript server. The Rust server lacks `server.getUsageSummary`, and
   the page says so. A click on a model shows no details, and prices cannot be changed.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
-- No in-app browser: its tab says so.
+- The browser: see "The browser" below for what it lacks.
 
 ## Speed
 
@@ -197,6 +202,47 @@ the program from `99ea09cb`:
 
 Keys of the web app that do nothing here yet: Ctrl+S (put a draft aside), Ctrl+Z (undo in the thread list), F6
 (next area), Ctrl+Shift+L (last worktree), Ctrl+O (open the editor).
+
+## The browser
+
+Each tab is a real page of WebView2 in a child window above the picture that egui draws, as in `tauri/` on
+`cloud/tauri-app`, but without Tauri. **It was never seen with a real page in the cloud**, where there is no WebView2.
+
+- `webview/src/webview2.rs` is the only part that talks to WebView2. It follows `tauri/src/pages.rs`, which works on
+  the laptop. New in it, and so the first places to look when something is wrong: the loader inside the program
+  (`loader.rs`), the window found through OpenGL (`window_being_drawn`), the keyboard going back to the app after a
+  click beside the page (`window_procedure`), pages that keep their opener, finding words, icons, the question before
+  a download, and requests to the servers of the app being refused.
+- `webview/src/stand_in.rs` takes its place on other systems and in all tests. With `SLOP_FACTORY_STAND_IN_PAGES=1`
+  the window on Linux shows a gray sheet where the page would be, and red lines around its holes.
+- Nothing of WebView2 is loaded before the first page. The last page that closes ends its processes; its library
+  stays in the program until that ends.
+- Every picture ends with `place_pages`: it looks at what egui painted above the page and gives the page a hole for
+  each part. **A new `layer_painter` over the views must be named in `covers.rs`.** Behind a dialog, a picture of the
+  page takes its place, so that it is dimmed like the rest.
+- Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
+  http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
+  only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
+- Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
+
+Different from today's app: no list of local servers on the start page, no sizes of phones, no recording, no picking of
+elements, and no agents. Agents cannot use this browser yet: see `tauri/NOTES.md`, "Agents", for what that needs.
+
+### The browser on the laptop
+
+1. Take `slop-factory.exe` from `cloud/rust-full-browser-build`, compare its SHA-256 with `VERSION.txt`, and start it as
+   in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
+2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
+   Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
+3. Menu with three dots, right click on the tab, Ctrl+K, Alt+N, settings, Ctrl+F: all on top of the page, at once.
+4. Click into the page and type there; click into the message box and type there. Each time the words go to the right
+   place. Then Alt+Tab away and back.
+5. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+6. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
+   with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
+7. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
+8. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
+9. Close the last tab: no `msedgewebview2.exe` of it is left after some seconds.
 
 ## Next
 
