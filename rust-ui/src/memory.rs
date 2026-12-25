@@ -315,7 +315,7 @@ mod tests {
             let ctx = app.ctx.clone();
             let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
             let input = egui::RawInput { screen_rect, events, ..Default::default() };
-            let footer = Rect::from_min_max(pos2(0.0, 566.0), pos2(900.0, 600.0));
+            let footer = Rect::from_min_max(pos2(0.0, 562.0), pos2(900.0, 600.0));
             ctx.run_ui(input, |ui| app.footer(ui, footer)).textures_delta.clear();
         };
         let pos = pos2(60.0, 583.0);

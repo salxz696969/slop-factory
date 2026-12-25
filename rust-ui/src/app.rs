@@ -48,7 +48,7 @@ pub const SAVED: &str = "Idea saved";
 pub const BAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
-pub const FOOTER: f32 = 34.0;
+pub const FOOTER: f32 = 38.0;
 
 /// What an answer of the server is about.
 pub enum Topic {

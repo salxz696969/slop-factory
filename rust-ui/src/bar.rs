@@ -379,7 +379,7 @@ impl App {
         let painter = &ui.painter().clone();
         theme::fill(painter, area, 0.0, theme::SURFACE);
         theme::rule(painter, area.left(), area.right(), area.top(), theme::BORDER);
-        let line = area.top() + 9.5;
+        let line = area.top() + 11.5;
         let mut end = area.left();
         if self.host.total > 0.0 {
             let used = self.host.total - self.host.free;
@@ -404,7 +404,7 @@ impl App {
                 x += xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0)) + 14.0;
             }
             end = x - 6.0;
-            let button = Rect::from_min_max(pos2(area.left() + 8.0, line - 6.0), pos2(end, line + 22.0));
+            let button = Rect::from_min_max(pos2(area.left() + 8.0, line - 5.0), pos2(end, line + 21.0));
             let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
             let enabled = ui.is_enabled();
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));

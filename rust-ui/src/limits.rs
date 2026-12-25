@@ -111,7 +111,7 @@ impl App {
         let painter = ui.painter();
         let behind = painter.add(egui::Shape::Noop);
         let (left, about) = self.plan_rings(painter, right, line, most_left);
-        let button = Rect::from_min_max(pos2(left - 8.0, line - 6.0), pos2(right + 8.0, line + 22.0));
+        let button = Rect::from_min_max(pos2(left - 8.0, line - 5.0), pos2(right + 8.0, line + 21.0));
         let response = ui.interact(button, ui.scope_id().with("usage"), Sense::click());
         let near = crate::motion::lit(ui, &response, response.hovered());
         painter.set(behind, egui::Shape::rect_filled(button, 8.0, tint(theme::HOVER, near)));
