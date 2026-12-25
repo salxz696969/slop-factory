@@ -53,6 +53,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Change the same file in two windows. If saving fails and the recovery directory is unwritable, closing one window discards its version. The code explicitly reports that the text is lost.
 - **Confidence:** High.
 - **Fix:** Retain the second edit in the surviving window until its recovery copy has been successfully written.
+- **State:** Fixed. The second text stays in the state of the window, also over a restart, and is tried again each second until its file is written.
 
 **7. High — Closing a window can lose a draft belonging to an open side chat.**
 
@@ -61,6 +62,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Open the same side-chat thread in two windows and write different drafts. Closing one merges its text into the surviving window's stored state. The next periodic save overwrites that state with the live side-chat composer.
 - **Confidence:** High.
 - **Fix:** Merge drafts directly into an existing live side-chat state, including attachments.
+- **State:** Fixed. What a closing window leaves for a thread that is open as a side chat goes into that side chat, with its files.
 
 **8. High — File edits can be written to another path.**
 

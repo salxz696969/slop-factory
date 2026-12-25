@@ -978,6 +978,7 @@ impl App {
             return;
         }
         self.checked = self.now;
+        self.write_aside();
         self.note_unsent();
         match self.stored.save() {
             Ok(_) => self.told_unwritten = false,

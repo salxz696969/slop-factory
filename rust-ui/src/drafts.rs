@@ -151,6 +151,7 @@ impl Stored {
     /// Takes over all that was not sent in another window. Nothing of either side is lost.
     pub fn take_unsent(&mut self, other: &mut Stored) {
         self.records.append(&mut other.records);
+        self.aside.append(&mut other.aside);
         for (key, answers) in std::mem::take(&mut other.answers) {
             self.answers.entry(key).or_insert(answers);
         }
@@ -365,9 +366,6 @@ impl App {
     pub fn adopt(&mut self, other: &mut App) {
         // It may have closed before it was connected, with all of the last time still in its notes.
         other.bring_unsent();
-        for (key, files) in other.attachments.take_all() {
-            self.take_files_over(&key, files);
-        }
         for (place, edit) in std::mem::take(&mut other.edits) {
             match self.edits.get(&place).filter(|own| own.is_changed()).map(Edit::unsaved) {
                 Some(own) if edit.is_changed() && own != edit.unsaved() => self.put_aside(&place, &edit),
@@ -385,23 +383,53 @@ impl App {
         other.stored.files.clear();
         other.stored.under_way.clear();
         other.stored.edits.clear();
+        // An open side chat has its own state, which is copied over the notes of this window.
+        for (id, side) in &mut self.sides {
+            let mut part = Stored::default();
+            part.copy_unsent(&other.stored, id);
+            other.stored.copy_unsent(&Stored::default(), id);
+            side.stored.take_unsent(&mut part);
+            side.take_files_over(id, other.attachments.take(id));
+            side.fetch_restoring();
+        }
+        for (key, files) in other.attachments.take_all() {
+            self.take_files_over(&key, files);
+        }
         self.stored.take_unsent(&mut other.stored);
         self.fetch_restoring();
     }
 
     /// A file was changed in two windows, and only one text can be in its editor. The other goes into a file.
     fn put_aside(&mut self, place: &str, edit: &Edit) {
-        let path = place.rsplit('\n').next().unwrap_or_default();
-        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        self.stored.aside.push((place.to_owned(), edit.unsaved()));
+        self.write_aside();
+        if !self.stored.aside.is_empty() {
+            let path = place.rsplit('\n').next().unwrap_or_default();
+            self.say(format!(
+                "{path} was changed in two windows. The text of the closed one could not be written down yet, and it is tried again."
+            ));
+        }
+    }
+
+    /// Writes the texts of closed windows into files of their own. Each stays here until that worked.
+    pub fn write_aside(&mut self) {
         let folder = self.stored.folder.join("unsaved");
-        let file = folder.join(format!("{}-{name}", crate::app::new_id()));
-        let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&file, edit.contents()));
-        self.say(match written {
-            Ok(()) => {
-                format!("{path} was changed in two windows. The text of the closed one is in {}.", file.display())
+        for (place, unsaved) in std::mem::take(&mut self.stored.aside) {
+            let path = place.rsplit('\n').next().unwrap_or_default();
+            let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+            let file = folder.join(format!("{}-{name}", crate::app::new_id()));
+            let contents = Edit::from_unsaved(&unsaved).contents();
+            match std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&file, contents)) {
+                Ok(()) => self.say(format!(
+                    "{path} was changed in two windows. The text of the closed one is in {}.",
+                    file.display()
+                )),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&file);
+                    self.stored.aside.push((place, unsaved));
+                }
             }
-            Err(problem) => format!("{path} was changed in two windows, and the closed one is lost. {problem}"),
-        });
+        }
     }
 
     /// Something the person wrote is on its way, and must come back if it does not arrive.
@@ -431,5 +459,62 @@ impl App {
         for id in waiting {
             self.finish(id, Err(why.to_owned()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::App;
+    use crate::app::fake::window;
+    use crate::edit::{Edit, place_of};
+
+    fn changed(text: &str) -> Edit {
+        let unsaved = serde_json::json!({ "text": text, "saved": "old" });
+        Edit::from_unsaved(&serde_json::from_value(unsaved).unwrap())
+    }
+
+    #[test]
+    fn a_closed_window_leaves_its_words_to_an_open_side_chat() {
+        let (mut first, _one) = window();
+        let (mut side, _side) = window();
+        side.is_side = true;
+        side.stored.set_draft("a", "in the side chat".into());
+        first.sides.insert("a".into(), Box::new(side));
+        let (mut second, _two) = window();
+        second.stored.set_draft("a", "in the other window".into());
+        second.stored.set_draft("b", "of b".into());
+        second.attach_picture(&eframe::egui::ColorImage::filled([2, 2], eframe::egui::Color32::RED));
+        first.adopt(&mut second);
+        first.note_unsent();
+        let both = "in the side chat\n\nin the other window";
+        assert_eq!((first.stored.draft("a"), first.sides["a"].stored.draft("a")), (both, both));
+        assert_eq!(first.stored.draft("b"), "of b");
+        assert!(first.sides["a"].has_files() && !first.has_files());
+    }
+
+    #[test]
+    fn a_file_changed_in_two_windows_is_kept_until_it_is_written() {
+        let folder = std::env::temp_dir().join(crate::app::new_id());
+        // Something with this name is in the way, so the folder cannot be made.
+        std::fs::write(&folder, "").unwrap();
+        let place = place_of("/p", "a.txt");
+        let with = |text: &str| {
+            let (mut app, wire) = window();
+            app.stored.folder.clone_from(&folder);
+            app.edits.insert(place.clone(), changed(text));
+            (app, wire)
+        };
+        let ((mut first, _one), (mut second, _two)) = (with("one"), with("two"));
+        first.adopt(&mut second);
+        assert_eq!(first.edits[&place].contents(), "one");
+        let written = |app: &App| std::fs::read_dir(app.stored.folder.join("unsaved")).unwrap().count();
+        first.write_aside();
+        assert_eq!(first.stored.aside.len(), 1);
+        std::fs::remove_file(&folder).unwrap();
+        first.write_aside();
+        assert_eq!((first.stored.aside.len(), written(&first)), (0, 1));
+        first.write_aside();
+        assert_eq!(written(&first), 1);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

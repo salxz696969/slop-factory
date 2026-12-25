@@ -135,6 +135,9 @@ pub struct Stored {
     pub under_way: Vec<UnderWay>,
     /// Changed files that are not saved, by their folder and path.
     pub edits: BTreeMap<String, Unsaved>,
+    /// Other texts of changed files, from windows that closed, which could not be written into files yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<(String, Unsaved)>,
     /// The views beside each thread, and which one was in front.
     pub views: BTreeMap<String, (Vec<View>, usize)>,
     /// Which terminals of a thread stand together.
