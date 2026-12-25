@@ -1044,7 +1044,7 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
     let painter = ui.painter();
     let arrow = square(head.left() + 6.0, head.top() + 6.0, 20.0);
     if hovered {
-        theme::fill(painter, arrow, 4.0, theme::HOVER);
+        theme::fill(painter, head, 0.0, theme::HOVER);
     }
     let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
     icon.draw(painter, arrow.center(), 16.0, tint(MUTED, 0.8));
