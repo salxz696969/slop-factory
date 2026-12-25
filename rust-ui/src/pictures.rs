@@ -1,6 +1,6 @@
 //! Pictures from the server: loaded beside the window, made smaller if they are very large.
 
-use eframe::egui::{self, ColorImage, TextureHandle};
+use eframe::egui::{self, ColorImage, TextureHandle, Vec2};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc;
@@ -19,6 +19,8 @@ type Loaded = (String, Result<ColorImage, String>);
 
 pub struct Pictures {
     all: HashMap<String, Picture>,
+    /// How large those were that gave their memory back, so that they get the same space again.
+    sizes: HashMap<String, Vec2>,
     /// Pictures that were to be drawn and are not here.
     pub missed: RefCell<BTreeSet<String>>,
     send: mpsc::Sender<Loaded>,
@@ -28,7 +30,7 @@ pub struct Pictures {
 impl Default for Pictures {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        Pictures { all: HashMap::new(), missed: RefCell::default(), send, receive }
+        Pictures { all: HashMap::new(), sizes: HashMap::new(), missed: RefCell::default(), send, receive }
     }
 }
 
@@ -92,6 +94,14 @@ impl Pictures {
         });
     }
 
+    pub fn size(&self, key: &str) -> Option<Vec2> {
+        self.sizes.get(key).copied()
+    }
+
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
+
     /// How many are on their way.
     pub fn loading(&self) -> usize {
         self.all.values().filter(|picture| matches!(picture, Picture::Loading)).count()
@@ -113,7 +123,11 @@ impl Pictures {
                 continue;
             }
             let picture = match outcome {
-                Ok(image) => Picture::Ready(ctx.load_texture(&key, image, egui::TextureOptions::LINEAR)),
+                Ok(image) => {
+                    let texture = ctx.load_texture(&key, image, egui::TextureOptions::LINEAR);
+                    self.sizes.insert(key.clone(), texture.resolution_vec2());
+                    Picture::Ready(texture)
+                }
                 Err(why) => Picture::Broken(why),
             };
             self.all.insert(key, picture);
@@ -123,6 +137,7 @@ impl Pictures {
     /// Gives the memory of all pictures back, when another thread is shown.
     pub fn clear(&mut self) {
         self.all.clear();
+        self.sizes.clear();
     }
 }
 

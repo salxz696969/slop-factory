@@ -7,7 +7,6 @@ use crate::clock;
 use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
-use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -20,8 +19,13 @@ pub const COLUMN: f32 = 736.0;
 /// The space below the last row.
 const END: f32 = 43.0;
 
+/// What the names of pictures in messages begin with, apart from those of files.
+const ATTACHED: &str = "attachment:";
+/// More pictures than this are kept only near the screen. One can take 16 MB.
+const MOST_PICTURES: usize = 12;
+
 fn picture_key(file: &Value) -> String {
-    format!("attachment:{}", file["id"].as_str().unwrap_or_default())
+    format!("{ATTACHED}{}", file["id"].as_str().unwrap_or_default())
 }
 
 /// A message of the person that is longer than this starts shortened.
@@ -758,6 +762,7 @@ impl App {
             }
             if !changed {
                 self.forget_far(rows, &exact);
+                self.forget_far_pictures(rows, &exact);
                 return (sizes, offset);
             }
         }
@@ -776,6 +781,18 @@ impl App {
         };
         self.timeline.heights.insert(entry.id.clone(), height);
         height
+    }
+
+    /// Pictures that are far from the screen are loaded again when they come near.
+    fn forget_far_pictures(&mut self, rows: &[Row], near: &[bool]) {
+        if self.pictures.count() <= MOST_PICTURES {
+            return;
+        }
+        let near = rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies());
+        let mut kept: HashSet<String> =
+            near.flat_map(|item| self.files_of(item)).flatten().map(|file| picture_key(&file)).collect();
+        kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
+        self.pictures.keep(|key| !key.starts_with(ATTACHED) || kept.contains(key));
     }
 
     /// Texts that were laid out and are far from the screen now give their memory back.
@@ -872,10 +889,7 @@ impl App {
 
     /// The size of a picture that a message has alone: its own shape, at most 192 high.
     fn lone_picture(&self, file: &Value, most: f32) -> Vec2 {
-        let size = match self.pictures.get(&picture_key(file)) {
-            Some(Picture::Ready(texture)) => texture.resolution_vec2(),
-            _ => vec2(256.0, 192.0),
-        };
+        let size = self.pictures.size(&picture_key(file)).unwrap_or(vec2(256.0, 192.0));
         size * (192.0 / size.y).min(most / size.x).min(1.0)
     }
 
@@ -1384,6 +1398,21 @@ mod tests {
             ctx.run_ui(input, |ui| app.timeline(ui, area)).textures_delta.clear();
         };
         (app, frame)
+    }
+
+    #[test]
+    fn pictures_far_from_the_screen_are_not_kept() {
+        let (mut app, mut frame) = window(200);
+        for (place, item) in app.conversation.items.iter_mut().enumerate() {
+            let file = json!({ "type": "image", "id": place.to_string() });
+            item.more.insert("attachments".into(), json!([file]));
+            app.pictures.fail(&picture_key(&file), "Not here.".into());
+        }
+        app.pictures.fail("/p\nof a file.png", "Not here.".into());
+        app.enlarged = Some((format!("{ATTACHED}0"), false));
+        frame(&mut app, 0.0);
+        assert!((3..60).contains(&app.pictures.count()), "{}", app.pictures.count());
+        assert!(app.pictures.get(&format!("{ATTACHED}0")).is_some() && app.pictures.get("/p\nof a file.png").is_some());
     }
 
     #[test]
