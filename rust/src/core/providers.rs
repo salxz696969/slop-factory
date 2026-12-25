@@ -42,6 +42,10 @@ impl Providers {
         self.seen().clone()
     }
 
+    pub fn all(&self) -> Vec<Value> {
+        self.list()
+    }
+
     /// What the app gets. Every account of an agent that knows its limits has a command for them.
     fn shown(&self) -> Vec<Value> {
         let mut list = self.list();

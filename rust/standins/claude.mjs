@@ -494,7 +494,7 @@ async function turn(message, uuid) {
         rate_limit_info: {
           status: "allowed",
           rateLimitType: "five_hour",
-          utilization: 0.5,
+          utilization: Number(process.env.STANDIN_USED ?? 0.5),
           resetsAt: 1893466800,
         },
       });

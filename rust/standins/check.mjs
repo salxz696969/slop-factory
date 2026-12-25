@@ -35,6 +35,16 @@ const accounts = {
   codex: { driver: "codex", enabled: true, config: { binaryPath: agent("codex") } },
   claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   second: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
+  // Has used nearly all of its plan.
+  nearly: {
+    driver: "claudeAgent",
+    enabled: true,
+    config: { binaryPath: agent("claude") },
+    environment: [
+      { name: "STANDIN_PLAN", value: "1" },
+      { name: "STANDIN_USED", value: "0.97" },
+    ],
+  },
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
   // Writes the commit messages.
   writer: {
@@ -1011,6 +1021,76 @@ const crash = async (meanwhile = () => {}) => {
   begin();
 };
 const alone = {
+  async limitedThreadsTakeTheNextAccount() {
+    const model = (instanceId) => ({ instanceId, model: MODELS.claudeAgent });
+    const waits = new Thread("claudeAgent");
+    await waits.launch("reach the limit");
+    await waits.finished(1);
+    // Only after an answer does it say how much it has used.
+    const near = new Thread("nearly");
+    await near.launch("hello");
+    await near.finished(1);
+    await client.call("server.updateSettings", {
+      patch: { accountPriority: ["nearly", "claudeAgent", "off", "second"].map(model) },
+    });
+    // The one from before the list was made was stopped a moment ago, so it goes on too.
+    const thread = new Thread("claudeAgent");
+    await thread.launch("reach the limit");
+    for (const it of [waits, thread]) {
+      const runs = await it.finished(2);
+      NodeAssert.deepEqual(
+        runs.map((run) => [run.providerInstanceId, run.status]),
+        [
+          ["claudeAgent", "failed"],
+          ["second", "completed"],
+        ],
+      );
+      NodeAssert.equal(it.rows("threads")[0].modelSelection.instanceId, "second");
+    }
+    // An account that is nearly used is left between two messages, and only once.
+    const account = () => near.rows("threads")[0].modelSelection.instanceId;
+    await until("the other account", () => account() === "second");
+    await near.command({ type: "thread.model-selection.set", modelSelection: near.model });
+    await sleep(4000);
+    NodeAssert.equal(account(), "nearly");
+    NodeAssert.equal(near.runs().length, 1);
+    await client.call("server.updateSettings", { patch: { accountPriority: [] } });
+  },
+  async goesOnAfterTheReset(connectAgain) {
+    const thread = new Thread("claudeAgent");
+    await thread.launch("reach the limit");
+    const [run] = await thread.finished(1);
+    // What the server still stores about the run after its end.
+    await sleep(1000);
+    const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
+    const resetAt = ago(1);
+    await crash(() => {
+      const writer = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+      const change = (table, values, ...where) =>
+        writer
+          .prepare(
+            `UPDATE orchestration_v2_projection_${table} SET payload_json = json_set(payload_json, ${values}) WHERE ${where[0]}`,
+          )
+          .run(...where.slice(1));
+      writer
+        .prepare("UPDATE orchestration_v2_projection_runs SET completed_at = ? WHERE run_id = ?")
+        .run(ago(600), run.id);
+      change("runs", "'$.completedAt', ?", "run_id = ?", ago(600), run.id);
+      change("turn_items", "'$.failure.resetAt', ?", "type = 'error' AND run_id = ?", resetAt, run.id);
+      const recovery = JSON.stringify({ runId: run.id, resetAt, autoResume: true, snooze: false });
+      change("threads", "'$.limitRecovery', json(?)", "thread_id = ?", recovery, thread.id);
+      writer.close();
+    });
+    await connectAgain();
+    const runs = await thread.finished(2);
+    NodeAssert.deepEqual(
+      runs.map((it) => [it.providerInstanceId, it.status]),
+      [
+        ["claudeAgent", "failed"],
+        ["claudeAgent", "completed"],
+      ],
+    );
+  },
   async goesBackOnlyOnce(connectAgain) {
     const { git, projectId } = await project("once");
     const thread = new Thread("codex", "full-access", projectId);
