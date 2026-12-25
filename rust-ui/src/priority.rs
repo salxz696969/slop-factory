@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::bar::{icon_button, square};
 use crate::composer::button;
 use crate::model::ModelSelection;
+use crate::motion;
 use crate::order::{Act, Drawn, One, Page};
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Rect, Response, Sense, Ui, pos2, vec2};
@@ -72,8 +73,14 @@ impl App {
         let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, width - 34.0);
         let mut y = card.top() + 35.0 + words.size().y;
         painter.galley(pos2(left + 17.0, card.top() + 35.0), words, MUTED);
-        xs(MUTED).size(12.0, 18.0).within(&painter, pos2(left + 17.0, y + 4.0), self.about_order(), width - 34.0);
-        y = self.order_list(ui, Page::Settings, left + 8.0, width - 16.0, y + 32.0);
+        // The text above says the rest already.
+        let id = egui::Id::unique("nobody is in the order");
+        let shown = motion::toward(ui.ctx(), id, f32::from(u8::from(self.is_order_empty())), motion::FOLD);
+        if shown > 0.0 {
+            let look = xs(tint(MUTED, shown)).size(12.0, 18.0);
+            look.within(&painter, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
+        }
+        y = self.order_list(ui, Page::Settings, left + 8.0, width - 16.0, y + 10.0 + 22.0 * shown);
         painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::PANEL));
         y
     }

@@ -20,6 +20,8 @@ const PULL: f32 = 10.0;
 /// Near an edge of the page a drag scrolls it.
 const EDGE: f32 = 48.0;
 
+pub const NOBODY: &str = "No account is in the order yet, so chats do not move to another account by themselves.";
+
 /// The list as the settings have it.
 pub fn list(settings: &Value) -> Vec<ModelSelection> {
     let all = settings["accountPriority"].as_array().into_iter().flatten();
@@ -409,10 +411,14 @@ impl App {
         }
     }
 
-    /// Says what the order does while nobody is in it. Gives the words.
+    pub fn is_order_empty(&self) -> bool {
+        list(&self.config.settings).is_empty()
+    }
+
+    /// What the order does now, in a sentence.
     pub fn about_order(&self) -> &'static str {
-        if list(&self.config.settings).is_empty() {
-            "No account is in the order yet, so chats do not move to another account by themselves."
+        if self.is_order_empty() {
+            NOBODY
         } else {
             "Chats of an account that runs out go to the first one from the top that still has something left."
         }
