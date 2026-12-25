@@ -6,10 +6,23 @@ and is it better than the Electron version (`cloud/electron-app`)?
 
 ## State
 
-- **Never seen with a real WebView2.** Wine has none and its download is blocked in the sandbox.
-  `src/pages.rs`, the part that makes the web pages, only compiles so far. Expect to fix something there.
-- Everything around it was run: see "Tested".
-- The Windows build is on `cloud/tauri-build`. `START.txt` in it says how to start.
+Seen on the owner's laptop, a real Windows 11 with WebView2 and text at 120 %, with the program from `254fa251`:
+
+| What                      | Seen                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| Start                     | At the first try, looks like today's app, 1.7 s until the thread list                  |
+| Browser panel             | Works, sharp text, 60 pictures a second while scrolling, a click shows after 6 ms      |
+| Memory at rest            | 445 MB                                                                                 |
+| Closing                   | 0.1 s, and no process is left                                                          |
+| Menu over a page, picture | Behind the page for about 0.36 s                                                       |
+| Menu over a page, holes   | On top at once and right, but without round corners and without the shadow at its edge |
+
+**Not yet seen there:** everything after `254fa251`. That is round holes, dialogs with holes, the app's own bar
+for finding, popups that talk to their page, all shortcuts of the app over a page, and the newer server.
+The parts of it in `src/pages.rs` compile for Windows and nothing more: WebView2 cannot be downloaded in the
+sandbox. Popups and finding use parts of WebView2 that were not used before, so look at them first.
+
+The Windows build is on `cloud/tauri-build`. `START.txt` in it says how to start.
 
 ## How it works
 
@@ -17,13 +30,15 @@ and is it better than the Electron version (`cloud/electron-app`)?
 | ----------------------------------------- | ------------------------------------------------------------------ |
 | `src/options.rs`                          | The command line, and the refusal of `.t3`                         |
 | `src/server.rs`                           | Starts `slop-factory-server` beside it, and stops it               |
-| `src/main.rs`                             | Windows, signing in, the three commands and who may call them      |
+| `src/main.rs`                             | Windows, signing in, the four commands and who may call them       |
 | `src/pages.rs`                            | The web pages, with WebView2 itself. `pages_elsewhere.rs` on Linux |
 | `src/rules.rs`                            | What a page may open, and which keys go to the app                 |
 | `src/wire.rs`                             | The messages between the app and the shell                         |
 | `apps/web/src/browser/tauriPages.ts`      | The other side: looks like the bridge of Electron to the app       |
 | `apps/web/src/browser/TauriPage.tsx`      | The element that a page covers                                     |
 | `apps/web/src/browser/pagePlacer.ts`      | Place, picture and holes. `pageCovers.ts` finds menus and dialogs  |
+| `apps/web/src/browser/tauriFocus.ts`      | Who has the keyboard. `tauriKeys.ts` says which keys go to the app |
+| `shell.mjs`, `check.mjs`                  | A stand-in for the window, and the checks that use it              |
 | `rust/src/previews.rs`, `rust/src/web.rs` | New in the server: tabs of the browser, and serving the web app    |
 
 - The app counts as the browser version (`isElectron` is false), signed in with the cookie. Only the browser
@@ -38,19 +53,42 @@ and is it better than the Electron version (`cloud/electron-app`)?
 A WebView2 page is a window above the app, so menus would open behind it. The app looks for what is drawn
 over the panel and tells the shell:
 
-- `--overlay picture` (default): it asks the page for a PNG, shows that in its place and hides the page.
-  **Until the picture is there the menu is behind the page**, so expect a short delay, and a video stands
-  still while a menu is open. After 400 ms without a picture, the page is hidden anyway.
-- `--overlay holes`: the page stays and gets a hole where the menu is (`SetWindowRgn`). No delay and nothing
-  stands still, but shadows are cut off. Whether WebView2 follows such a hole is not known yet.
-- Hints and messages always get a hole, so that they do not stop the page. If holes do not work, they are
-  partly behind the page.
-- Not found: things the app draws over the panel inside its own root, such as the short "110%" after a zoom.
+- `--overlay holes` (default): the page stays and gets a hole where the menu is (`SetWindowRgn`), with the
+  round corners of the menu. While a menu moves, the hole follows in every frame. Shadows are cut off.
+- A dialog, the command palette and the idea box also darken everything behind them, and a hole cannot do that.
+  They get a hole at once, and as soon as there is a picture of the page (WebView2 needs about 0.36 s) it takes
+  the place of the page and is darkened. A video stands still for as long as the dialog is open.
+- `--overlay picture`: the picture takes the place of the page for menus as well. Until it is there the menu is
+  behind the page. After 400 ms without a picture, the page is hidden anyway.
+- Hints and messages always get a hole.
+- What the app draws over the panel inside its own root is found only with `ref={overPage}` (`pageCovers.ts`).
+  The bar for finding, the short "110%" and the size while a page is resized have it.
+
+## The keyboard
+
+A page with the keyboard is another browser, so the app would not know who has the focus. An invisible field in
+the panel stands for the page: while it is the active element, the shortcuts know that the browser has the focus.
+
+- The app sends the shell its shortcuts from `keybindings.json`, as today's app uses them over a page. Alt+0 to
+  Alt+4, Alt+N, Ctrl+J, Ctrl+T, Ctrl+Shift+N and Ctrl+Alt+arrows are fixed in `src/rules.rs`.
+- Ctrl+R, Ctrl+0, Ctrl+plus and Ctrl+minus are left to WebView2, which does the same and keeps the focus.
+- After a shortcut the app has the keyboard. If nothing took the focus within 0.4 s, the page gets it back.
+
+## Popups
+
+A window that a page opens with a size or without an address is one it goes on talking to, as signing in with
+another site does. It keeps that connection (`SetNewWindow`): its page is made at once, and the tab that the app
+makes for it takes that page. When it closes itself, the tab goes. All other links get a tab of their own.
 
 ## Security
 
 - Pages are made without Tauri: no script, no message channel, no commands in them. The commands are allowed
-  only for `http://127.0.0.1:<port>` in windows named `app-*`.
+  only for `http://127.0.0.1:<port>` in windows named `app-*`. `cargo test` asks for every command from other
+  addresses and windows, with the real permissions, and is refused.
+- `check.mjs` opens a strange website beside the running app. It cannot read anything from the server, open its
+  socket or find a way to the shell, and the app itself is not signed in there. The same socket is refused to
+  another site in the browser that is signed in.
+- Titles and addresses of pages are cut before they are sent to the app.
 - Their profile is in another folder and in other processes than the app's, so they have no cookie of the server.
 - Only http, https, blob, data and about:blank open, also in frames. Other programs are never started.
   Camera, microphone, location, notifications and reading the clipboard are refused without asking.
@@ -73,20 +111,27 @@ In Electron the server steers the page through Chrome's debugging protocol (`Des
 
 ## Tested
 
-- Linux, the same program with WebKit in place of WebView2: start, signing in, a second start without a new
-  sign-in, closing, the server ending with the window, and the commands arriving from the app.
-- Chromium with a stand-in for the shell, at 125 %: open, address, back, reload, zoom, two tabs, closing a
-  tab, menu, idea box, message, full width, narrower chat, a smaller window, a browser that stopped.
-- Wine, the final build in a folder with a space: `.t3` is refused, the server starts, serves the app and
-  ends with the program. Then it says that WebView2 is missing.
-- `cargo test` and `clippy` for both programs, `vp run check` for the changed files of the web app.
+- `node tauri/check.mjs [folder for pictures]`, about 15 seconds: the real server and web app in Chromium at
+  125 % with a stand-in for the shell. Signing in, address, back, reload, zoom, tabs, menus, dialogs, hints,
+  finding, shortcuts, links, popups, a page that is lost, hiding and showing the panel, switching threads,
+  loading the app again, a second window, a strange website, and `--stop-with-input`.
+- Linux, the same program with WebKit in place of WebView2: start, signing in, the commands arriving from the
+  app, the server ending with the window.
+- `cargo test` and `clippy` for both programs, `rust/standins/check.mjs`, `vp run check` for the changed files.
 
-## Missing
+## Compared with today's app
 
-- Find on the page from the app's menu. Ctrl+F in the page should open WebView2's own.
-- Icons that pages bring along, a floating small browser, recording, picking an element, colors light or dark.
-- Two windows that show the same tab load it twice. Windows that were open do not come back, and size and
-  place of the window are not remembered.
+Different, and meant to stay:
+
+- Two windows that show the same tab load it twice, because a page can only be in one window.
+- Alerts, questions and signing in with a password are the windows of WebView2.
+- WebView2 blocks windows that a page opens without a click.
+
+Missing:
+
+- Tools for agents, see above. Icons that pages bring along, a floating small browser, recording, picking an
+  element, colors light or dark (pages follow Windows).
+- Windows that were open do not come back, and size and place of the window are not remembered.
 - What `rust/README.md` lists as missing in the server.
 
 ## Build again
@@ -106,14 +151,16 @@ powershell -ExecutionPolicy Bypass -File D:\tauri-parts\join-tauri.ps1 -Destinat
 
 Check, in this order:
 
-1. The window opens signed in, with a dark title bar. Alt+2, an address: a page appears, sharp, in the panel.
-2. The page follows when the panel or the window changes size, on a second screen with another scaling too.
-3. The menu with three dots over the page, a dialog, Alt+N. How long is a menu behind the page? Then the same
-   with `--overlay holes`. Choose the better one.
-4. Alt+1 to Alt+4, Alt+0, Ctrl+J and Alt+N while the page has the keyboard. Typing in the page afterwards.
-5. Back, forward, zoom, a link that opens a new tab, Ctrl+F in the page, a wrong address, closing a tab.
-6. Pictures a second and processor time, against Electron. Count `Slop Factory.exe`, `slop-factory-server.exe`
-   and every `msedgewebview2.exe` that has the data folder in its command line. App: port 9333, panel: 9334.
-7. In a page: `window.__TAURI_INTERNALS__`, `window.ipc` and `chrome.webview` give no way to the app, and
-   `http://127.0.0.1:14173/` in the panel asks for a pairing link.
-8. After closing the window no process of it is left.
+1. The menu with three dots over the page: on top at once, with round corners. Then Alt+N and Ctrl+Shift+P: on
+   top at once, and the page behind gets dark a moment later. After Escape the page is back without a flash.
+2. Click into the page and press Ctrl+F: the bar of the app opens, counts and steps with Enter. After Escape the
+   keyboard is in the page.
+3. Signing in to a site with a second window (for example "Sign in with Google"): it opens as a tab, and the
+   first page knows about it afterwards. The tab closes by itself.
+4. With the keyboard in the page: Alt+1 to Alt+4, Ctrl+J, Ctrl+B, Ctrl+Shift+S, Ctrl+L, Ctrl+W. After Ctrl+B
+   typing goes on in the page. Ctrl+Left still moves by a word in a text field.
+5. Go to another program with Alt+Tab and back: typing goes on in the page.
+6. A second screen with another scaling, and changing the size of the panel.
+7. A download, a wrong address, a link that opens a new tab, closing a tab.
+8. Memory and pictures a second as last time. App: port 9333, panel: 9334.
+9. After closing the window no process of it is left.
