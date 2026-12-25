@@ -1,0 +1,4 @@
+slop-factory.exe for Windows (x86_64)
+
+SHA-256: c30d92c5ba5e70f2b8225a4bea5f963acd79f96c2de9217a04761b33797f534c
+Commit:  f23f6661bf15919c6c1af250179d4f407091d6e0 of cloud/rust-look
