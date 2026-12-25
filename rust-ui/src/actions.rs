@@ -135,7 +135,10 @@ impl App {
     pub fn thread_menu(&mut self, ui: &mut Ui, id: &str) {
         let Some(thread) = self.shell.threads.get(id).cloned() else { return };
         ui.set_width(216.0);
-        let pin = self.shortcuts.label("thread.pin");
+        // The keys work for the open thread only.
+        let is_open = self.open.as_deref() == Some(id);
+        let keys = |command: &str| if is_open { self.shortcuts.label(command) } else { String::new() };
+        let (pin, settle) = (keys("thread.pin"), keys("thread.settle"));
         let action = |kind: &str| json!({ "type": kind, "threadId": id });
         if thread.pinned_at.is_some() {
             if choice_with_keys(ui, "Unpin", &pin).clicked() {
@@ -145,11 +148,11 @@ impl App {
             self.command("The thread was not pinned", action("thread.pin"));
         }
         let settled = thread.settled_at.is_some();
-        let words = if settled { "Move out of Archive" } else { "Move to Archive" };
-        if choice_with_keys(ui, words, &self.shortcuts.label("thread.settle")).clicked() {
+        let words = if settled { "Take out of Archive" } else { "Move to Archive" };
+        if choice_with_keys(ui, words, &settle).clicked() {
             self.set_settled(id, !settled);
         }
-        if choice(ui, "Mark unread", TEXT).clicked() {
+        if thread.can_be_unread() && choice(ui, "Mark unread", TEXT).clicked() {
             self.command("The thread was not marked as unread", action("thread.mark-unread"));
         }
         divider(ui);

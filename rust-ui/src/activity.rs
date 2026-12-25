@@ -192,8 +192,8 @@ fn from_to(start: i64, end: i64, week: bool) -> String {
     let at = |time: i64| Local.timestamp_millis_opt(time).single().unwrap_or_default();
     let (start, end) = (at(start), at(end));
     let day = if week { start.format("%a ").to_string() } else { String::new() };
-    let first = if start.format("%p").to_string() == end.format("%p").to_string() { "%I:%M" } else { "%I:%M %p" };
-    format!("{day}{} – {}", start.format(first), end.format("%I:%M %p"))
+    let first = if start.format("%p").to_string() == end.format("%p").to_string() { "%-I:%M" } else { "%-I:%M %p" };
+    format!("{day}{} – {}", start.format(first), end.format("%-I:%M %p"))
 }
 
 fn title(ui: &Ui, at: egui::Pos2, words: &str) {

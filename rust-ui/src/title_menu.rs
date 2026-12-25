@@ -108,7 +108,7 @@ impl App {
             let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });
             self.command("The title was not made again", command);
         }
-        if line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
+        if thread.can_be_unread() && line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
             let command = json!({ "type": "thread.mark-unread", "threadId": thread.id });
             self.command("The thread was not marked as unread", command);
         }

@@ -221,6 +221,12 @@ impl Thread {
         matches!(self.runtime(), Some("preparing" | "queued" | "starting" | "running" | "waiting"))
     }
 
+    /// Only a result that stands there can be marked, and a stopped reply is none.
+    pub fn can_be_unread(&self) -> bool {
+        let stopped = matches!(self.status.as_str(), "interrupted" | "cancelled");
+        self.latest_run_completed_at.is_some() && !self.is_running() && !stopped
+    }
+
     pub fn group(&self) -> Group {
         if self.settled_at.is_some() {
             return Group::Archive;

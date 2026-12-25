@@ -53,11 +53,22 @@ pub fn readings(limits: &Value, now: i64) -> Vec<Reading> {
         Reading {
             kind: text(&window["kind"]),
             label: text(&window["label"]),
-            used: window["usedPercent"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32,
+            // What is left is rounded, so that both numbers add up.
+            used: 100.0 - (100.0 - window["usedPercent"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0)).round() as f32,
             left: resets.map(|at| time_left(at - now)),
         }
     };
     shown.into_iter().map(read).collect()
+}
+
+/// Why an account shows no limits.
+fn notice(limits: &Value) -> &str {
+    let given = limits["unavailable"]["message"].as_str();
+    match limits["unavailable"]["reason"].as_str() {
+        Some("unsupported") => given.unwrap_or("This account has no subscription limits."),
+        Some("probeFailed") => given.unwrap_or("Could not read limits."),
+        _ => "No limits reported.",
+    }
 }
 
 /// Green when empty, yellow at half, red when full.
@@ -99,13 +110,7 @@ impl App {
         let room = |right: f32| (right - most_left).max(0.0);
         let readings = readings(limits, self.now);
         if readings.is_empty() {
-            let given = limits["unavailable"]["message"].as_str();
-            let notice = match limits["unavailable"]["reason"].as_str() {
-                Some("unsupported") => given.unwrap_or("This account has no subscription limits."),
-                Some("probeFailed") => given.unwrap_or("Could not read limits."),
-                _ => "No limits reported.",
-            };
-            let text = xs(MUTED).lay(painter, &format!("{name}: {notice}"), room(right));
+            let text = xs(MUTED).lay(painter, &format!("{name}: {}", notice(limits)), room(right));
             painter.galley(pos2(right - text.size().x, line), text, MUTED);
             return;
         }
@@ -163,16 +168,14 @@ impl App {
                 continue;
             }
             let name = provider["displayName"].as_str().or(provider["instanceId"].as_str()).unwrap_or_default();
-            newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
             let readings = readings(limits, self.now);
             if !readings.is_empty() {
+                newest = newest.max(limits["checkedAt"].as_str().and_then(clock::parse).unwrap_or(0));
                 let plan = provider["auth"]["label"].as_str().unwrap_or_default().trim_end_matches(" Subscription");
                 let driver = provider["driver"].as_str().unwrap_or_default();
                 accounts.push((name.to_owned(), driver.to_owned(), plan.to_owned(), readings));
-            } else if limits["unavailable"]["reason"] == "probeFailed" {
-                notices.push(format!("{name}: the limits could not be read."));
-            } else if limits["unavailable"]["reason"] == "unsupported" {
-                notices.push(format!("{name}: this account has no subscription limits."));
+            } else if limits["unavailable"]["reason"] != "unsupported" || limits["unavailable"]["message"].is_string() {
+                notices.push(format!("{name}: {}", notice(limits)));
             }
         }
         let mut again = false;
@@ -216,8 +219,9 @@ impl App {
                 y += 158.0;
             }
             if accounts.is_empty() && notices.is_empty() {
-                sm(MUTED).at(&painter, pos2(left, y + 20.0), "None of your agents reports a plan limit.");
-                y += 60.0;
+                let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);
+                painter.galley(pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, MUTED);
+                y += 116.0;
             }
             for notice in &notices {
                 xs(MUTED).within(&painter, pos2(left, y), notice, width);
@@ -236,17 +240,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_account_without_limits_says_why() {
+        assert_eq!(notice(&json!({ "windows": [] })), "No limits reported.");
+        assert_eq!(notice(&json!({ "unavailable": { "reason": "probeFailed" } })), "Could not read limits.");
+        let given = json!({ "unavailable": { "reason": "unsupported", "message": "Look there." } });
+        assert_eq!(notice(&given), "Look there.");
+    }
+
+    #[test]
     fn shows_the_session_and_the_general_weekly_limit() {
         let limits = json!({ "windows": [
             { "id": "opus", "kind": "weekly", "label": "Opus", "usedPercent": 5 },
-            { "id": "seven_day", "kind": "weekly", "label": "Week", "usedPercent": 61.4, "resetsAt": "1970-01-07T00:00:00Z" },
+            { "id": "seven_day", "kind": "weekly", "label": "Week", "usedPercent": 61.5, "resetsAt": "1970-01-07T00:00:00Z" },
             { "id": "five_hour", "kind": "session", "label": "5h", "usedPercent": 120, "resetsAt": "1970-01-01T04:30:00Z" },
         ]});
         let shown: Vec<_> =
             readings(&limits, 0).into_iter().map(|one| (one.name().to_owned(), one.used, one.left)).collect();
         let wanted = [
             ("5-hour limit".to_owned(), 100.0, Some("4h30m".to_owned())),
-            ("Weekly limit".into(), 61.4, Some("6d".into())),
+            ("Weekly limit".into(), 61.0, Some("6d".into())),
         ];
         assert_eq!(shown, wanted);
         assert_eq!((color(0.0), color(50.0)), (Color32::from_rgb(0, 188, 125), Color32::from_rgb(255, 185, 0)));

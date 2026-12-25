@@ -185,7 +185,7 @@ impl App {
             let settle = if thread.settled_at.is_some() { "Take out of Archive" } else { "Move to Archive" };
             add(icons::ARCHIVE, settle, "thread.settle", "", Run::Keys("thread.settle"));
             add(icons::REFRESH_CW, "Regenerate title", "", "", Run::Regenerate);
-            if thread.latest_run_completed_at.is_some() && !thread.is_running() {
+            if thread.can_be_unread() {
                 add(icons::MAIL_OPEN, "Mark unread", "", "", Run::MarkUnread);
             }
             add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));

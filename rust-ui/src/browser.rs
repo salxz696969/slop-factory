@@ -293,7 +293,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 18] = [
+const OVER_PAGE: [&str; 17] = [
     "sidebar.toggle",
     "rightPanel.toggle",
     "rightPanel.toggleMaximized",
@@ -311,7 +311,6 @@ const OVER_PAGE: [&str; 18] = [
     "chat.newWithoutProject",
     "window.new",
     "commandPalette.toggle",
-    "commandPalette.open",
 ];
 
 /// The keys that egui names, with the numbers Windows has for them.
@@ -1045,6 +1044,7 @@ mod tests {
         for theirs in [
             chord(b'P', true, false, false),
             chord(b'C', true, false, false),
+            chord(b'K', true, false, false),
             chord(b'R', true, false, false),
             chord(b'5', false, true, false),
             chord(b'J', false, false, false),
@@ -1057,7 +1057,7 @@ mod tests {
             chord(b'J', true, false, false),
             chord(b'N', false, true, false),
             chord(b'0', false, true, false),
-            chord(b'K', true, false, false),
+            chord(b'P', true, false, true),
             chord(b'S', true, false, true),
             chord(b'W', true, false, false),
             chord(0x09, true, false, false),

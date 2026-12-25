@@ -1,5 +1,5 @@
 //! Looking for threads by their titles and by what was said in them: in the list for the project on
-//! screen, and in Ctrl+K for all of them. The server looks through the messages.
+//! screen, and in the command palette for all of them. The server looks through the messages.
 
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
@@ -107,7 +107,7 @@ fn find_text(snippet: &str, query: &str) -> String {
 }
 
 impl App {
-    /// Asks the server for messages with these words once the typing rests. `everywhere` is Ctrl+K.
+    /// Asks the server for messages with these words once the typing rests. `everywhere` is the command palette.
     pub fn look_for(&mut self, text: &str, project: Option<String>) {
         let everywhere = project.is_none();
         let now = self.now;
@@ -251,7 +251,7 @@ impl App {
         found
     }
 
-    /// The second line of a hit in Ctrl+K, and when it was written.
+    /// The second line of a hit in the command palette, and when it was written.
     pub fn hit_line(&self, ui: &Ui, at: egui::Pos2, width: f32, hit: &Hit) {
         said(ui.painter(), at, hit, &self.palette.messages.query, width);
     }

@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 51] = [
+const USUAL: [(&str, &str, &str); 50] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -60,7 +60,6 @@ const USUAL: [(&str, &str, &str); 51] = [
     ("ctrl+shift+3", "usage.period.month", "usagePageOpen"),
     ("ctrl+shift+4", "usage.period.quarter", "usagePageOpen"),
     // Not in the list of the web app, which has them beside it.
-    ("ctrl+k", "commandPalette.open", ""),
     ("ctrl+shift+n", "window.new", ""),
 ];
 
@@ -255,8 +254,7 @@ impl App {
             let on_page = command.starts_with("usage.");
             if (self.sheet.is_none() || on_page) && self.run_command(ui, &command) {
                 ui.input_mut(|input| take_events(input, key));
-                let name = if command == "commandPalette.open" { "commandPalette.toggle" } else { &command };
-                self.log_command(name, Some(&label));
+                self.log_command(&command, Some(&label));
             }
         }
     }
@@ -284,7 +282,7 @@ impl App {
             "diff.toggle" => self.toggle_view(View::Changes),
             "preview.toggle" => self.toggle_view(View::Browser),
             preview if preview.starts_with("preview.") => return self.page_command(preview),
-            "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
+            "commandPalette.toggle" => self.open_palette(),
             "filePicker.toggle" => self.open_file_picker(),
             "projectSearch.toggle" => self.open_contents(false),
             "usage.open" if self.sheet == Some(Sheet::Usage) => self.sheet = None,
