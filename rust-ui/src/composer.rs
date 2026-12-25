@@ -271,8 +271,8 @@ impl App {
         let replies = answers && self.stored.replies.contains_key(&key);
         let limited = answers && self.conversation.limit().is_some();
         // The room of the tip is always there. What matters more takes it, and slides over the tip that fades.
-        let least = taken + self.tip_room(area);
-        if least > taken {
+        let (box_room, tip) = (taken, self.tip_room(area));
+        if tip > 0.0 {
             self.tip_line(ui, frame, edits || replies || limited);
         }
         // What stands on the box comes out from behind it and goes back there.
@@ -306,7 +306,8 @@ impl App {
         stands(self, "reply", replies, strip, &mut |app, ui, place| app.reply_strip(ui, place));
         stands(self, "limit", limited, crate::limited::BAR, &mut |app, ui, place| app.limit_bar(ui, place));
         ui.set_clip_rect(clip);
-        let taken = taken.max(least);
+        let strips = taken - box_room;
+        let taken = taken + tip * (1.0 - strips / crate::limited::BAR).max(0.0);
         if edits {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();
@@ -2047,6 +2048,8 @@ mod tests {
         let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} } });
         let snapshot = json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection });
         assert!(app.conversation.apply(snapshot).is_ok());
+        // The room of a tip would hide a part of the motion. It has a test of its own.
+        app.toggle_tips();
         let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
             let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
             let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };

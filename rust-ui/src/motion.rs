@@ -358,11 +358,17 @@ fn passed(ctx: &Context, moving: &mut Moving, now: f64) -> bool {
     moving.around.clear();
     let goes = |it: &Passing| it.seen < now || it.shown.goal == 0.0;
     let going: Vec<Id> = moving.passing.iter().filter(|(_, it)| goes(it)).map(|(id, _)| *id).collect();
+    // A layer that closed fades as a whole, and its last picture has these parts too.
+    let closed: Vec<LayerId> = ctx.graphics(|graphics| {
+        let empty =
+            |layer: &LayerId| graphics.get(*layer).is_none_or(|list| !list.all_entries().any(|it| is_there(&it.shape)));
+        moving.layers.keys().filter(|layer| empty(layer)).copied().collect()
+    });
     moving.passing.retain(|_, it| {
         if it.seen >= now {
             return true;
         }
-        if still || it.part_of.is_some_and(|whole| going.contains(&whole)) {
+        if still || closed.contains(&it.layer) || it.part_of.is_some_and(|whole| going.contains(&whole)) {
             return false;
         }
         it.shown.go(0.0, COLORS, now);

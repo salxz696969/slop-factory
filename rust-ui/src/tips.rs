@@ -392,6 +392,25 @@ mod tests {
     }
 
     #[test]
+    fn a_strip_on_the_box_takes_the_room_of_the_tip_without_a_jump() {
+        let (mut app, _wire) = with_tip();
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+        let mut room = |app: &mut App, time: f64| {
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), ..Default::default() };
+            let mut room = 0.0;
+            app.ctx.clone().run_ui(input, |ui| room = app.composer(ui, area)).textures_delta.clear();
+            room
+        };
+        let start = app.ctx.input(|input| input.time) + 1.0;
+        let before = (0..5).map(|step| room(&mut app, start + f64::from(step))).last().unwrap();
+        let key = app.draft_key();
+        app.stored.replies.insert(key, json!({ "label": "Words", "itemId": "x" }));
+        let rooms: Vec<f32> = (0..20).map(|step| room(&mut app, start + 5.0 + f64::from(step) * 0.016)).collect();
+        assert_eq!(rooms[19] - before, crate::replies::STRIP - PLACE_FOR_TIP);
+        assert!(rooms.windows(2).all(|two| (0.0..4.0).contains(&(two[1] - two[0]))), "{before} {rooms:?}");
+    }
+
+    #[test]
     fn what_is_often_done_with_the_mouse_gives_a_tip_with_the_present_keys() {
         let (mut app, _wire) = with_tip();
         let shapes = draw(&mut app);
