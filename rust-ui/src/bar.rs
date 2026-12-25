@@ -100,7 +100,7 @@ impl App {
         theme::fill(ui.painter(), area, 0.0, fill);
         theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, line);
 
-        let hidden = self.stored.sidebar_hidden;
+        let hidden = !self.sees_list();
         let (icon, name) = if hidden {
             (icons::PANEL_LEFT_OPEN, "Show the thread list")
         } else {
@@ -108,7 +108,7 @@ impl App {
         };
         if icon_button(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED).clicked() {
             self.log_command("sidebar.toggle", None);
-            self.stored.sidebar_hidden = !hidden;
+            self.toggle_list();
         }
         let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(area.right() - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
@@ -338,12 +338,20 @@ impl App {
 
     pub fn header(&mut self, ui: &mut Ui, area: Rect) {
         let Some(project) = self.project_id() else { return };
+        // Without room beside the chat this brings the views back.
+        if self.is_narrow() && !self.viewers.shown() && !self.viewers.tabs.is_empty() && !self.is_side {
+            let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
+            if icon_button(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED).clicked() {
+                self.log_command("rightPanel.toggle", None);
+                self.viewers.show_empty_or_again();
+            }
+        }
         let left = area.left();
         self.project_icon(ui, square(left + 20.0, area.top() + 19.0, 14.0), &project);
         let line = area.top() + 16.0;
         let mut x = left + 40.0;
         let name = self.project_name(&project);
-        x += sm(MUTED).weight(500.0).within(ui.painter(), pos2(x, line), &name, 240.0) + 12.0;
+        x += sm(MUTED).weight(500.0).within(ui.painter(), pos2(x, line), &name, (area.width() * 0.3).min(240.0)) + 12.0;
         x += sm(MUTED).at(ui.painter(), pos2(x, line), "/") + 12.0;
         // A copy names the thread it came from, and a click goes there.
         let source = self.open_thread().filter(|it| it.lineage.relationship_to_parent.as_deref() == Some("fork"));

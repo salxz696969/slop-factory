@@ -11,6 +11,7 @@ use crate::keyboard::field_id;
 use crate::log::Answer;
 use crate::model::{Status, Thread};
 use crate::pages::Sheet;
+use crate::room;
 use crate::search::Hit;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use crate::to_box::COMMAND;
@@ -525,18 +526,20 @@ impl App {
         let rows: f32 = groups.iter().flat_map(|(_, commands)| commands).map(Command::height).sum();
         let heads = 28.0 + 34.0 * groups.len().saturating_sub(1) as f32;
         let whole = 16.0 + heads + rows;
-        let height = if count == 0 { 100.0 } else { whole.min(LIST) };
+        let most = room::list_height(ui.ctx(), LIST, 88.0);
+        let height = if count == 0 { 100.0 } else { whole.min(most) };
         // The scroll bar has its own place beside the entries.
-        let wide = if whole > LIST { 552.0 } else { 558.0 };
+        let sheet = room::width(ui.ctx(), 574.0);
+        let wide = sheet - if whole > most { 22.0 } else { 16.0 };
         let mut run = None;
         let mut step_out = false;
         // It grows down from where the highest one begins.
-        let top = (ui.ctx().content_rect().height() - 420.0) / 2.0 - 15.0;
-        let high = egui::Modal::default_area(egui::Id::unique("palette"))
-            .anchor(egui::Align2::CENTER_TOP, vec2(0.0, top.max(0.0)));
+        let top = room::list_top(ui.ctx());
+        let high =
+            egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, 88.0 + height), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(sheet, 88.0 + height), Sense::hover());
             let painter = ui.painter().clone();
             if inside.is_some() && !alone {
                 let arrow = Rect::from_min_size(rect.min + vec2(11.0, 8.0), vec2(32.0, 32.0));
@@ -544,7 +547,7 @@ impl App {
             } else {
                 icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
             }
-            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(510.0, 20.0));
+            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 64.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut self.palette.text).frame(egui::Frame::NONE);
             // Two lists with different texts, so what can be undone in one is nothing for the other.
             let edit = edit.id(field_id(ui, if inside.is_some() { "commands inside" } else { "commands" }));
@@ -569,7 +572,7 @@ impl App {
             let close = if steps { "Back" } else { "Close" };
             foot(ui, rect, if steps { "Backspace" } else { "" }, "Select", close);
             if count == 0 {
-                let words = sm(MUTED).lay(&painter, "No matching commands, projects, or threads.", 540.0);
+                let words = sm(MUTED).lay(&painter, "No matching commands, projects, or threads.", sheet - 34.0);
                 let at = pos2(rect.center().x - words.size().x / 2.0, rect.top() + 88.0);
                 painter.galley(at, words, MUTED);
                 return;
@@ -584,7 +587,7 @@ impl App {
                     if place > 0 {
                         ui.add_space(6.0);
                     }
-                    let (head, _) = ui.allocate_exact_size(vec2(558.0, 28.0), Sense::hover());
+                    let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
                     xs(MUTED).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 6.0), name);
                     for command in commands {
                         let (row, response) = ui.allocate_exact_size(vec2(wide, command.height()), Sense::click());
@@ -840,14 +843,15 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("idea")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
             let height = if self.idea.problem { 240.0 } else { 213.5 };
-            let (rect, _) = ui.allocate_exact_size(vec2(512.0, height), Sense::hover());
+            let wide = room::width(ui.ctx(), 512.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
             let painter = ui.painter().clone();
             let corner = rect.min + vec2(25.0, 25.0);
             sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, corner, "Write down an idea");
             let about = "Enter saves it. Shift+Enter makes a new line. Escape closes and keeps the text.";
-            let about = sm(MUTED).wrap(&painter, about, 462.0);
+            let about = sm(MUTED).wrap(&painter, about, wide - 50.0);
             painter.galley(corner + vec2(0.0, 35.5), about, MUTED);
-            let field = Rect::from_min_size(corner + vec2(0.0, 91.5), vec2(462.0, 72.0));
+            let field = Rect::from_min_size(corner + vec2(0.0, 91.5), vec2(wide - 50.0, 72.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";

@@ -293,10 +293,15 @@ impl App {
 
     /// Does what the command says. Gives whether there is such a command, and something for it to do.
     pub fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
+        // These open something in the chat, so it has to be seen.
+        let in_chat = ["chat.find", "modelPicker.toggle"].contains(&command) || command.starts_with("composer.");
+        if in_chat && self.views_cover_chat() {
+            self.uncover_chat();
+        }
         match command {
             crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
             crate::floating::COMMAND => self.toggle_float(ui.ctx()),
-            "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
+            "sidebar.toggle" => self.toggle_list(),
             "navigation.back" | "navigation.forward" => {
                 let threads = &self.shell.threads;
                 let there = |id: &str| threads.contains_key(id);
@@ -307,7 +312,7 @@ impl App {
             "terminal.toggle" => self.toggle_terminals(),
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
             "rightPanel.toggle" => self.viewers.show_empty_or_again(),
-            "rightPanel.toggleMaximized" if self.viewers.shown() => self.viewers.full = !self.viewers.full,
+            "rightPanel.toggleMaximized" if self.viewers.shown() => self.toggle_full_views(),
             "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
             "view.reopenClosed" => match self.viewers.closed.pop() {
                 Some(view) => {

@@ -217,7 +217,9 @@ impl App {
             (_, true) => "New worktree",
             _ => "Current checkout",
         };
-        let (response, right) = quiet_button(ui, left, top, icons::FOLDER, name, "workspace", 180.0);
+        // The branch needs some of the room too.
+        let most = if end - left > 270.0 { 180.0 } else { ((end - left) / 2.0 - 20.0).max(40.0) };
+        let (response, right) = quiet_button(ui, left, top, icons::FOLDER, name, "workspace", most);
         if !has_branches {
             return;
         }

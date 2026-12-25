@@ -64,6 +64,7 @@ mod replies;
 mod resets;
 mod review;
 mod rich;
+mod room;
 mod rows;
 mod safe;
 mod search;

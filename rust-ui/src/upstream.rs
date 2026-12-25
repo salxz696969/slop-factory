@@ -706,7 +706,7 @@ mod tests {
             app.hear_upstream(Ok(answer), false);
             words(&mut app, size, Vec::new());
             let all = words(&mut app, size, Vec::new());
-            let sheet = (size.x - 160.0).clamp(420.0, 1280.0);
+            let sheet = crate::pages::sheet_size(size).x;
             let (left, right) = (size.x / 2.0 - sheet / 2.0, size.x / 2.0 + sheet / 2.0);
             let mine =
                 ["Title one", "Take back", "See the change", "Did not work. It", "Your choices are not", "Small job"];

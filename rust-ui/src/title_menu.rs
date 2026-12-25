@@ -109,7 +109,7 @@ impl App {
         }
         divider(ui);
         if line(ui, icons::PENCIL, "Rename thread", "", false) {
-            self.stored.sidebar_hidden = false;
+            self.show_list();
             self.rename_open();
         }
         if line(ui, icons::REFRESH_CW, "Regenerate title", "", false) {

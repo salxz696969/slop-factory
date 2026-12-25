@@ -99,6 +99,12 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// How large a page over the window is. A small window has no room for a wide edge around it.
+pub fn sheet_size(window: egui::Vec2) -> egui::Vec2 {
+    let usual = (window - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0));
+    usual.max((window - vec2(32.0, 24.0)).min(vec2(760.0, 480.0)))
+}
+
 impl App {
     pub fn open_sheet(&mut self, sheet: Sheet) {
         self.sheet = Some(sheet);
@@ -176,7 +182,7 @@ impl App {
             || self.order.is_dragging();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
-        let size = (window.size() - vec2(160.0, 80.0)).min(vec2(1280.0, 1000.0)).max(vec2(420.0, 280.0));
+        let size = sheet_size(window.size());
         let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(theme::SHEET, 16));
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());

@@ -66,7 +66,7 @@ impl App {
     }
 
     fn is_box_hidden(&self) -> bool {
-        self.choosing || (self.viewers.shown() && self.viewers.full)
+        self.choosing || self.views_cover_chat()
     }
 
     fn is_box_under_float(&self) -> bool {
@@ -240,7 +240,8 @@ impl App {
             self.put_float_aside(ctx);
         }
         self.choosing = false;
-        self.viewers.full = false;
+        self.leave_list();
+        self.uncover_chat();
         Popup::close_all(ctx);
         (self.composer.show_models, self.composer.opens) = (false, None);
         for side in self.sides.values_mut() {
@@ -266,9 +267,13 @@ mod tests {
     use eframe::egui::{Modifiers, RawInput, Rect, pos2, text::CCursor, vec2};
     use serde_json::json;
 
+    thread_local! {
+        static SIZE: std::cell::Cell<eframe::egui::Vec2> = const { std::cell::Cell::new(vec2(1400.0, 900.0)) };
+    }
+
     fn draw(app: &mut App, events: Vec<Event>) {
         let ctx = app.ctx.clone();
-        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+        let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), SIZE.get()));
         ctx.run_ui(RawInput { screen_rect, events, ..RawInput::default() }, |ui| app.window(ui)).textures_delta.clear();
         app.browser.window.store(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -338,7 +343,14 @@ mod tests {
                 |app| app.browser.find.as_ref().unwrap().text.clone(),
             ),
             ("side chat", side, |app| app.sides["b"].stored.draft("b").to_owned()),
-            ("search", |app| app.open_search(), |app| app.search.text.clone()),
+            (
+                "search",
+                |app| {
+                    app.show_list();
+                    app.open_search();
+                },
+                |app| app.search.text.clone(),
+            ),
             ("find", |app| app.open_find(), |app| app.find.as_ref().unwrap().text.clone()),
             ("palette", |app| app.open_palette(), nothing),
             ("words in files", |app| app.open_contents(false), nothing),
@@ -371,6 +383,16 @@ mod tests {
 
     #[test]
     fn from_every_place_the_words_arrive_in_the_box() {
+        arrives_from_every_place();
+    }
+
+    #[test]
+    fn the_same_in_the_smallest_window() {
+        SIZE.set(crate::zoom::SMALLEST);
+        arrives_from_every_place();
+    }
+
+    fn arrives_from_every_place() {
         for (name, open, look) in places() {
             let (mut app, mut wire) = window();
             app.stored.set_draft("a", "one two".into());

@@ -343,10 +343,11 @@ impl App {
         let Some(link) = &mut self.machine.link else { return };
         let mut close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let mut create = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Enter));
-        let height = (ui.ctx().content_rect().height() - 40.0).min(864.0);
+        let height = (ui.ctx().content_rect().height() - 40.0).clamp(400.0, 864.0);
         let modal = egui::Modal::new(egui::Id::unique("pairing link")).frame(sheet_frame(16));
         let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(446.0, height), Sense::hover());
+            let wide = crate::room::width(ui.ctx(), 446.0);
+            crate::room::dialog(ui, vec2(wide, height), |ui, rect| {
             let painter = ui.painter().clone();
             let left = rect.left() + 24.0;
             let wide = rect.width() - 48.0;
@@ -417,6 +418,7 @@ impl App {
             let no = Rect::from_min_size(pos2(yes.left() - 78.0, line), vec2(70.0, 32.0));
             create |= button(ui, yes, "Create link", "Create the link", true).clicked();
             close |= button(ui, no, "Cancel", "Cancel the link", false).clicked();
+            });
         });
         close |= shown.backdrop_response.clicked();
         if create && !link.sent && !link.rights.is_empty() {

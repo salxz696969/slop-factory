@@ -249,9 +249,12 @@ impl App {
         let ahead = |ui: &Ui, name: &str, goal: f32, motion, at_once| {
             crate::motion::ahead(ui.ctx(), id.with(name), goal, motion, at_once)
         };
-        let text_height = self.composer.height.clamp(46.0, MOST_TEXT);
+        let files_room = self.files_room(width - 34.0);
+        // In a low window the box scrolls earlier, so that it never lies over the heading.
+        let most = (area.height() - 98.0 - files_room).clamp(46.0, MOST_TEXT);
+        let text_height = self.composer.height.clamp(46.0, most);
         let edit_height = ahead(ui, "text", text_height, crate::motion::ROOM, settles);
-        let files = ahead(ui, "files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
+        let files = ahead(ui, "files", files_room, crate::motion::ROOM, settles);
         let height = 17.0 + files + edit_height + 53.0;
         // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
         let below = area.bottom() - 20.0 - height;
@@ -282,7 +285,9 @@ impl App {
         let travel = if question.is_some() { 0.0 } else { self.composer.question };
         let (shown, high) =
             crate::motion::passing(ui, panel, (question.is_some(), settles), (crate::motion::FOLD, travel), |ui, _| {
-                question.as_ref().map_or(0.0, |question| self.question_panel(ui, frame, question, settles))
+                question
+                    .as_ref()
+                    .map_or(0.0, |question| self.question_panel(ui, frame, area.top() + 4.0, question, settles))
             });
         self.composer.question = high.unwrap_or(self.composer.question);
         taken += if high.is_some() { self.composer.question } else { self.composer.question * shown };
@@ -331,7 +336,7 @@ impl App {
         if let Some(cursor) = self.menu_keys(ui, &mut text) {
             self.set_cursor(ui, cursor);
         }
-        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, text_height);
+        let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, (text_height, most));
         if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
             self.set_cursor(ui, cursor);
             self.stored.set_draft(&holds, text.clone());
@@ -470,7 +475,14 @@ impl App {
     }
 
     /// The text itself. Gives the keys that were held with Enter, if it was pressed to send.
-    fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> Option<Modifiers> {
+    fn edit(
+        &mut self,
+        ui: &mut Ui,
+        frame: Rect,
+        text: &mut String,
+        hint: &str,
+        (height, most): (f32, f32),
+    ) -> Option<Modifiers> {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 16.0), vec2(frame.width() - 34.0, height + 1.0));
         let id = self.message_box();
         let mut sends = None;
@@ -492,7 +504,7 @@ impl App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         use egui::scroll_area::ScrollBarVisibility::{AlwaysHidden, VisibleWhenNeeded};
         // While the box grows by a line there is nothing to scroll.
-        let bar = if self.composer.height > MOST_TEXT { VisibleWhenNeeded } else { AlwaysHidden };
+        let bar = if self.composer.height > most { VisibleWhenNeeded } else { AlwaysHidden };
         let scroll = egui::ScrollArea::vertical().id_salt("message").auto_shrink(false).scroll_bar_visibility(bar);
         let output = scroll.show(&mut inside, |ui| {
             // The boxes behind code are known once the text has its place.
@@ -966,7 +978,7 @@ impl App {
     }
 
     /// The question above the box, with its options. Gives its height.
-    fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request, settles: bool) -> f32 {
+    fn question_panel(&mut self, ui: &mut Ui, frame: Rect, most_top: f32, request: &Request, settles: bool) -> f32 {
         let questions = self.questions(request);
         let key = answer_key(&self.draft_key(), &request.id);
         let state = self.stored.answers.entry(key.clone()).or_default();
@@ -979,7 +991,9 @@ impl App {
         let width = frame.width() - 46.0;
         let words = body(TEXT).wrap(&painter, question["question"].as_str().unwrap_or_default(), width - 44.0);
         let lines = words.rows.len() as f32 * 22.75;
-        let full = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
+        let whole = 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0;
+        // What does not fit over the box scrolls.
+        let full = whole.min((frame.top() - most_top).max(SMALL_QUESTION + 40.0));
         let height = if is_small { SMALL_QUESTION } else { full };
         // It opens and closes out of the box, which lies over its lower part.
         let id = ui.scope_id().with(("question panel", &request.id));
@@ -1029,65 +1043,89 @@ impl App {
         let body = id.with(("in full", place));
         let motion = (crate::motion::FOLD, if is_small { full - SMALL_QUESTION } else { 0.0 });
         crate::motion::passing(ui, body, (!is_small, settles), motion, |ui, _| {
-            let painter = ui.painter().clone();
-            painter.galley(pos2(left, panel.top() + 41.0), words, TEXT);
-            let id = text_of(&question["id"]);
-            let many = question["multiSelect"] == true;
-            for (place, option) in options.iter().enumerate() {
-                let label = text_of(&option["label"]);
-                let top = panel.top() + 41.5 + lines + 12.0 + place as f32 * 50.0;
-                let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
-                let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
-                let near = crate::motion::lit(ui, &response, response.hovered());
-                theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
-                let answers = self.stored.answers.get(&key);
-                let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
-                // Own words count instead of an option.
-                let chosen = chosen && self.stored.draft(&key).trim().is_empty();
-                let dot = pos2(left + 8.0, top + 10.0);
-                painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
-                if chosen {
-                    painter.circle_filled(dot, 7.5, PRIMARY);
-                    painter.circle_filled(dot, 3.0, TEXT);
+            let list =
+                Rect::from_min_max(pos2(panel.left(), panel.top() + 40.0), pos2(panel.right() - 1.0, frame.top()));
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            let all = egui::ScrollArea::vertical().id_salt(("options", &request.id, place)).auto_shrink(false);
+            let all = all.scroll_source(if whole > full {
+                egui::scroll_area::ScrollSource::ALL
+            } else {
+                egui::scroll_area::ScrollSource::NONE
+            });
+            all.show(&mut inside, |ui| {
+                let corner = ui.max_rect().min;
+                let up = corner.y - 40.0;
+                ui.allocate_rect(Rect::from_min_size(corner, vec2(width - 12.0, whole - 42.0)), Sense::hover());
+                let painter = ui.painter().clone();
+                painter.galley(pos2(left, up + 41.0), words, TEXT);
+                let id = text_of(&question["id"]);
+                let many = question["multiSelect"] == true;
+                for (place, option) in options.iter().enumerate() {
+                    let label = text_of(&option["label"]);
+                    let top = up + 41.5 + lines + 12.0 + place as f32 * 50.0;
+                    let row = Rect::from_min_size(pos2(left - 8.0, top - 5.0), vec2(width - 34.0, 46.0));
+                    let response = ui.interact(row, ui.scope_id().with(("option", place)), Sense::click());
+                    let near = crate::motion::lit(ui, &response, response.hovered());
+                    theme::fill(&painter, row, 8.0, tint(TEXT, 0.05 * near));
+                    let answers = self.stored.answers.get(&key);
+                    let chosen =
+                        answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
+                    // Own words count instead of an option.
+                    let chosen = chosen && self.stored.draft(&key).trim().is_empty();
+                    let dot = pos2(left + 8.0, top + 10.0);
+                    painter.circle(dot, 7.5, theme::CONTROL, egui::Stroke::new(1.0, tint(TEXT, 0.55)));
+                    if chosen {
+                        painter.circle_filled(dot, 7.5, PRIMARY);
+                        painter.circle_filled(dot, 3.0, TEXT);
+                    }
+                    let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
+                    sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
+                    let about = option["description"].as_str().unwrap_or_default();
+                    xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
+                    if place < 9 {
+                        let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
+                        let cap = Rect::from_min_size(
+                            pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
+                            vec2(keys.size().x + 6.0, 20.0),
+                        );
+                        theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
+                        painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
+                    }
+                    let number = [
+                        Key::Num1,
+                        Key::Num2,
+                        Key::Num3,
+                        Key::Num4,
+                        Key::Num5,
+                        Key::Num6,
+                        Key::Num7,
+                        Key::Num8,
+                        Key::Num9,
+                    ];
+                    let by_key = number
+                        .get(place)
+                        .is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
+                        let answers = self.stored.answers.entry(key.clone()).or_default();
+                        let picked = answers.picked.entry(id.clone()).or_default();
+                        if !many {
+                            picked.clear();
+                        }
+                        if !picked.remove(&label) {
+                            picked.insert(label);
+                        }
+                        self.composer.focus = true;
+                        // An option counts instead of own words, which may be meant for later.
+                        if let Some(words) = self.stored.drafts.remove(&key) {
+                            self.stored.put_text(&self.draft_key(), &words);
+                        }
+                        if !many {
+                            // One answer is all there is to choose, so the next question comes, or the agent gets it.
+                            self.answer(&self.draft_key(), request, "");
+                        }
+                    }
                 }
-                let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
-                sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
-                let about = option["description"].as_str().unwrap_or_default();
-                xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
-                if place < 9 {
-                    let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
-                    let cap = Rect::from_min_size(
-                        pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
-                        vec2(keys.size().x + 6.0, 20.0),
-                    );
-                    theme::fill(&painter, cap, 4.0, tint(TEXT, 0.07));
-                    painter.galley(cap.min + vec2(3.0, 2.0), keys, MUTED);
-                }
-                let number =
-                    [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-                let by_key = number
-                    .get(place)
-                    .is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
-                    let answers = self.stored.answers.entry(key.clone()).or_default();
-                    let picked = answers.picked.entry(id.clone()).or_default();
-                    if !many {
-                        picked.clear();
-                    }
-                    if !picked.remove(&label) {
-                        picked.insert(label);
-                    }
-                    self.composer.focus = true;
-                    // An option counts instead of own words, which may be meant for later.
-                    if let Some(words) = self.stored.drafts.remove(&key) {
-                        self.stored.put_text(&self.draft_key(), &words);
-                    }
-                    if !many {
-                        // One answer is all there is to choose, so the next question comes, or the agent gets it.
-                        self.answer(&self.draft_key(), request, "");
-                    }
-                }
-            }
+            });
         });
         height
     }
@@ -1168,8 +1206,12 @@ impl App {
         let name = self.model_name(&choice);
         let painter = ui.painter().clone();
         let effort = self.effort_name(&choice).unwrap_or_default();
+        let ultra = |id: &str, on: bool| id == "ultracode" && on;
+        let wanted = sm(TEXT).weight(500.0).lay(&painter, short(&name), 260.0).size().x.min(52.0);
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
-        let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| id == "ultracode" && *on);
+        // With very little room the name of the model says more than how much it thinks.
+        let effort = if room - 22.0 - effort.size().x < wanted { sm(MUTED).lay(&painter, "", 0.0) } else { effort };
+        let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
         let space = (room - 22.0 - more - effort.size().x).clamp(0.0, 260.0);
         let name = sm(TEXT).weight(500.0).lay(
@@ -1293,12 +1335,16 @@ impl App {
     }
 
     fn model_picker(&mut self, ui: &mut Ui, choice: &ModelSelection) {
-        let (area, _) = ui.allocate_exact_size(vec2(552.0, 391.0), Sense::hover());
+        let window = ui.ctx().content_rect().size() - vec2(24.0, 28.0);
+        let (area, _) = ui.allocate_exact_size(vec2(552.0, 391.0).min(window), Sense::hover());
+        // Between the models and how much they think. In a small window the models get less.
+        let border = area.right() - 192.0;
+        let wide = border - area.left() - 69.0;
         let painter = ui.painter().clone();
         let line = theme::BORDER;
         let foot = area.bottom() - 45.0;
         painter.vline(area.left() + 44.0, area.top()..=foot, egui::Stroke::new(1.0, line));
-        painter.vline(area.left() + 360.0, area.top()..=foot, egui::Stroke::new(1.0, line));
+        painter.vline(border, area.top()..=foot, egui::Stroke::new(1.0, line));
         painter.hline(area.x_range(), foot, egui::Stroke::new(1.0, line));
 
         let enabled: Vec<(String, String)> = self
@@ -1345,9 +1391,10 @@ impl App {
             self.composer.shown_provider = Some(FAVORITES.to_owned());
         }
         painter.hline(area.left() + 4.0..=area.left() + 39.0, area.top() + 44.5, egui::Stroke::new(1.0, line));
+        let step = ((foot - area.top() - 48.0) / enabled.len().max(1) as f32).min(40.0);
         for (place, (instance, name)) in enabled.iter().enumerate() {
-            let center = pos2(area.left() + 22.0, area.top() + 67.0 + place as f32 * 40.0);
-            let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
+            let center = pos2(area.left() + 22.0, area.top() + 47.0 + step / 2.0 + place as f32 * step);
+            let hit = Rect::from_center_size(center, vec2(36.0, step - 4.0));
             let response = ui.interact(hit, ui.scope_id().with(("provider", instance)), Sense::click());
             if response.hovered() {
                 theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
@@ -1361,7 +1408,7 @@ impl App {
             }
         }
 
-        let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(291.0, 33.0));
+        let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(wide, 33.0));
         icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.8));
         painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
         let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
@@ -1422,17 +1469,17 @@ impl App {
         // Enter goes on with how much the model thinks.
         let mut to_effort = false;
         let below = self.newer_models(ui, &shown, &wanted, Rect::from_x_y_ranges(area.x_range(), area.top()..=foot));
-        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, below));
+        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(border - 8.0, below));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(3.0);
             if models.is_empty() && shown == FAVORITES && wanted.is_empty() {
-                let (row, _) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::hover());
+                let (row, _) = ui.allocate_exact_size(vec2(wide, 34.0), Sense::hover());
                 let words = sm(MUTED).lay(ui.painter(), "No favorites yet", 200.0);
                 ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
             }
             for (place, (instance, slug, model)) in models.into_iter().enumerate() {
-                let (row, response) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::click());
+                let (row, response) = ui.allocate_exact_size(vec2(wide, 34.0), Sense::click());
                 let row = row.with_max_y(row.bottom() - 2.0);
                 let hovered = response.hovered() || ui.rect_contains_pointer(row);
                 if hovered && ui.input(|input| input.pointer.is_moving()) {
@@ -1458,7 +1505,7 @@ impl App {
                 }
                 self.quiet_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance);
                 let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
-                let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
+                let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, wide - 61.0);
                 if is_chosen(&instance, &slug) {
                     icons::CHECK.at(ui.painter(), row.min + vec2(40.0 + end, 9.0), 14.0, MUTED);
                 }
@@ -1471,7 +1518,7 @@ impl App {
                 }
             }
             if has_old {
-                let (row, response) = ui.allocate_exact_size(vec2(291.0, 32.0), Sense::click());
+                let (row, response) = ui.allocate_exact_size(vec2(wide, 32.0), Sense::click());
                 let words = if self.composer.all_models { "Show less" } else { "Show more" };
                 let on = marked + 1 == count;
                 if on && moved {
@@ -1492,49 +1539,56 @@ impl App {
         let at_end = egui::TextEdit::load_state(ui.ctx(), search_id).and_then(|state| state.cursor.char_range());
         let at_end = at_end.is_none_or(|range| range.primary.index.0 >= self.composer.search.chars().count());
         to_effort |= edit.has_focus() && at_end && ui.input(|input| input.key_pressed(Key::ArrowRight));
-        let left = area.left() + 373.0;
-        let mut top = area.top() + 9.0;
-        for option in self.choices(choice).into_iter().cloned().collect::<Vec<_>>() {
-            sm(MUTED).at(&painter, pos2(left, top + 3.0), option["label"].as_str().unwrap_or_default());
-            let name = sm(MUTED).lay(&painter, short(&self.model_name(choice)), 110.0);
-            painter.galley(pos2(area.right() - 12.0 - name.size().x, top + 3.0), name, MUTED);
-            painter.hline(left..=area.right() - 12.0, top + 33.0, egui::Stroke::new(1.0, line));
-            top += 44.0;
-            let chosen = Self::chosen_option(choice, &option);
-            for value in option["options"].as_array().into_iter().flatten() {
-                // This one is a word in the message rather than a setting.
-                if option["promptInjectedValues"].as_array().is_some_and(|words| words.contains(&value["id"])) {
-                    continue;
+        let column = Rect::from_min_max(pos2(border + 1.0, area.top()), pos2(area.right(), foot));
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(column));
+        egui::ScrollArea::vertical().id_salt("efforts").auto_shrink(false).show(&mut inside, |ui| {
+            let painter = ui.painter().clone();
+            let corner = ui.max_rect().min;
+            let (left, right) = (corner.x + 12.0, area.right() - 12.0);
+            let mut top = corner.y + 9.0;
+            for option in self.choices(choice).into_iter().cloned().collect::<Vec<_>>() {
+                sm(MUTED).at(&painter, pos2(left, top + 3.0), option["label"].as_str().unwrap_or_default());
+                let name = sm(MUTED).lay(&painter, short(&self.model_name(choice)), 110.0);
+                painter.galley(pos2(right - name.size().x, top + 3.0), name, MUTED);
+                painter.hline(left..=right, top + 33.0, egui::Stroke::new(1.0, line));
+                top += 44.0;
+                let chosen = Self::chosen_option(choice, &option);
+                for value in option["options"].as_array().into_iter().flatten() {
+                    // This one is a word in the message rather than a setting.
+                    if option["promptInjectedValues"].as_array().is_some_and(|words| words.contains(&value["id"])) {
+                        continue;
+                    }
+                    let id = text_of(&value["id"]);
+                    let row = Rect::from_min_size(pos2(left - 4.0, top), vec2(175.0, 32.0));
+                    let response = ui.interact(row, ui.scope_id().with(("effort", &id)), Sense::click());
+                    let response = menu_line(ui, response);
+                    crate::keyboard::named(ui, &response, value["label"].as_str().unwrap_or(&id));
+                    if to_effort && chosen.as_ref() == Some(&id) {
+                        to_effort = false;
+                        response.request_focus();
+                    }
+                    if response.has_focus() && left_pressed {
+                        edit.request_focus();
+                    }
+                    if response.hovered() {
+                        theme::fill(&painter, row, 4.0, tint(TEXT, 0.09));
+                    }
+                    sm(TEXT).at(&painter, row.min + vec2(8.0, 6.0), value["label"].as_str().unwrap_or(&id));
+                    if chosen.as_ref() == Some(&id) {
+                        icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+                    } else if value["isDefault"] == true {
+                        let words = xs(MUTED).lay(&painter, "Default", 60.0);
+                        painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
+                    }
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.choose_option(choice, &option, id.as_str());
+                    }
+                    top += 34.0;
                 }
-                let id = text_of(&value["id"]);
-                let row = Rect::from_min_size(pos2(left - 4.0, top), vec2(175.0, 32.0));
-                let response = ui.interact(row, ui.scope_id().with(("effort", &id)), Sense::click());
-                let response = menu_line(ui, response);
-                crate::keyboard::named(ui, &response, value["label"].as_str().unwrap_or(&id));
-                if to_effort && chosen.as_ref() == Some(&id) {
-                    to_effort = false;
-                    response.request_focus();
-                }
-                if response.has_focus() && left_pressed {
-                    edit.request_focus();
-                }
-                if response.hovered() {
-                    theme::fill(&painter, row, 4.0, tint(TEXT, 0.09));
-                }
-                sm(TEXT).at(&painter, row.min + vec2(8.0, 6.0), value["label"].as_str().unwrap_or(&id));
-                if chosen.as_ref() == Some(&id) {
-                    icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
-                } else if value["isDefault"] == true {
-                    let words = xs(MUTED).lay(&painter, "Default", 60.0);
-                    painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
-                }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.choose_option(choice, &option, id.as_str());
-                }
-                top += 34.0;
+                top += 8.0;
             }
-            top += 8.0;
-        }
+            ui.allocate_rect(Rect::from_min_max(corner, pos2(right, top - 8.0)), Sense::hover());
+        });
         self.toggles_in_picker(ui, choice, pos2(area.left() + 12.0, foot + 9.0));
         self.mode_in_picker(ui, area, foot);
     }
@@ -1548,13 +1602,13 @@ impl App {
         for notice in notices {
             let left = area.left() + 57.0;
             let mut job = egui::text::LayoutJob::default();
-            job.wrap.max_width = 291.0;
+            job.wrap.max_width = area.width() - 261.0;
             job.append(&format!("{notice} "), 0.0, xs(MUTED).size(12.0, 17.0).format());
             job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
             let words = ui.painter().layout_job(job);
             top -= words.size().y + 15.0;
             let line = egui::Stroke::new(1.0, theme::BORDER);
-            ui.painter().hline(area.left() + 44.0..=area.left() + 360.0, top, line);
+            ui.painter().hline(area.left() + 44.0..=area.right() - 192.0, top, line);
             let at = pos2(left, top + 8.0);
             let spot = Rect::from_min_size(at, words.size());
             let response = ui.interact(spot, ui.scope_id().with(("newer", &notice)), Sense::click());
@@ -1762,12 +1816,17 @@ impl App {
         let painter = ui.painter().clone();
         let big = if area.width() < 560.0 { sm(TEXT).size(22.0, 28.0) } else { sm(TEXT).size(30.0, 36.0) };
         let center = area.center().x;
+        // Where the window is too low, there is only the box with what stands below it.
+        let fits = |height: f32| frame.top() - height >= area.top() + 4.0;
         let tight = |look: Type| egui::TextFormat { extra_letter_spacing: look.size * -0.025, ..look.format() };
         if self.is_laptop(&project) {
             let look = tight(big);
             let mut job = egui::text::LayoutJob::single_section("What should we work on?".into(), look);
             job.wrap.max_width = area.width() - 40.0;
             let words = painter.layout_job(job);
+            if !fits(85.0) {
+                return self.around_box(ui, frame, &project);
+            }
             let line = frame.top() - 85.0;
             painter.galley(pos2(center - words.size().x / 2.0, line), words, TEXT);
             let below = sm(TEXT).weight(500.0).lay(&painter, crate::bar::HOME, 200.0);
@@ -1780,6 +1839,9 @@ impl App {
             job.wrap.max_width = area.width() - 40.0;
             job.halign = egui::Align::Center;
             let words = painter.layout_job(job);
+            if !fits(49.0 + words.size().y) {
+                return self.around_box(ui, frame, &project);
+            }
             let line = frame.top() - 49.0 - words.size().y;
             let height = words.size().y;
             painter.galley(pos2(center, line), words, TEXT);
@@ -1792,8 +1854,13 @@ impl App {
                 self.show_project(None);
             }
         }
+        self.around_box(ui, frame, &project);
+    }
+
+    /// The access, the folder and the branch for a new thread, below the box.
+    fn around_box(&mut self, ui: &mut Ui, frame: Rect, project: &str) {
         let right = self.mode_button(ui, frame.right() - 8.0, frame.bottom() + 6.0, xs(MUTED), 12.0, true);
-        if !self.is_laptop(&project) {
+        if !self.is_laptop(project) {
             self.workspace_choice(ui, frame.left() + 8.0, frame.bottom() + 8.0, right + 4.0);
         }
     }

@@ -335,12 +335,13 @@ impl App {
             answer = Some(false);
         }
         let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(theme::PANEL, 16));
+        let wide = crate::room::width(ui.ctx(), 512.0);
         modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
-            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, 464.0);
-            let about = sm(MUTED).wrap(&painter, about, 464.0);
+            let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
+            let about = sm(MUTED).wrap(&painter, about, wide - 48.0);
             let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(512.0, height), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
             let after = rect.top() + 32.0 + title.size().y;
             painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
             painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);
@@ -480,7 +481,7 @@ impl App {
             return focused == Some(self.message_box());
         }
         let covered = self.renaming.is_some() || self.is_covered(ui.ctx());
-        let hidden = self.choosing || (self.viewers.shown() && self.viewers.full);
+        let hidden = self.choosing || self.views_cover_chat();
         !(covered || hidden || (self.terminals.shown && self.area == Area::Terminal))
     }
 
@@ -515,7 +516,7 @@ impl App {
     pub fn rename_open(&mut self) {
         if let Some(thread) = self.open_thread() {
             let (thread, text) = (thread.id.clone(), thread.title.clone());
-            self.stored.sidebar_hidden = false;
+            self.show_list();
             self.renaming = Some(Renaming { thread, text, started: false, tries: 0 });
         }
     }
@@ -545,6 +546,16 @@ impl App {
             && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
             && self.cancel_tab_drag()
         {
+            return;
+        }
+        if self.renaming.is_none()
+            && !self.search.open
+            && self.sees_list()
+            && !self.has_list()
+            && !self.is_covered(ui.ctx())
+            && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
+        {
+            self.leave_list();
             return;
         }
         let covered = self.palette.open
@@ -596,10 +607,10 @@ impl App {
         }
         if pressed(alt, Key::Num0) && self.viewers.shown() {
             self.log_command("rightPanel.toggleMaximized", Some("Alt+0"));
-            self.viewers.full = !self.viewers.full;
+            self.toggle_full_views();
         }
         if pressed(alt, Key::Num1) && self.conversation.open_request().is_none() {
-            self.viewers.full = false;
+            self.uncover_chat();
             self.composer.focus = true;
         }
         for (key, step) in [(Key::ArrowLeft, 40.0), (Key::ArrowRight, -40.0)] {

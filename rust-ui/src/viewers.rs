@@ -173,6 +173,10 @@ impl Viewers {
         !self.tabs.is_empty() || self.comment.is_some()
     }
 
+    pub fn put_away(&mut self) {
+        (self.away, self.empty) = (true, false);
+    }
+
     /// Keeps the tabs and what was chosen in them, and gives the memory of all that was read back.
     pub fn forget_contents(&mut self) {
         *self = Viewers {
@@ -679,13 +683,22 @@ impl App {
             }
         });
         let right = area.right();
-        let full = self.viewers.full;
+        let full = self.views_cover_chat();
+        let narrow = self.is_narrow();
         for (from_right, name, icon, on) in [
             (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full),
             (73.0, "Full width", icons::MAXIMIZE_2, full),
             (41.0, "Close the views", icons::PANEL_RIGHT, true),
         ] {
-            let place = square(right - from_right, area.top() + 12.0, 28.0);
+            // Where the chat has no room beside the views, they always have the full width.
+            if narrow && icon == icons::MAXIMIZE_2 {
+                continue;
+            }
+            let place = square(
+                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
+                area.top() + 12.0,
+                28.0,
+            );
             if on {
                 theme::fill(&painter, place, 8.0, theme::CONTROL);
             }
@@ -696,7 +709,7 @@ impl App {
                     return;
                 }
                 self.log_command("rightPanel.toggleMaximized", None);
-                self.viewers.full = !full;
+                self.toggle_full_views();
             }
         }
         let body = area.with_min_y(area.top() + 52.0);
@@ -846,29 +859,33 @@ impl App {
         let painter = ui.painter().clone();
         // Three buttons stand behind those that are drawn from here to the left.
         let right = area.right() - 90.0;
+        // Where the choice and the buttons do not fit in one row, there are two.
+        let row = area.top() + if area.width() < 560.0 { 34.0 } else { 0.0 };
         self.compare_choice(ui, area.left() + 8.0, area.top() + 1.5);
         let wraps = !self.stored.long_lines;
         let name = if wraps { "Disable line wrapping" } else { "Enable line wrapping" };
-        if review::toggle(ui, square(right - 4.0, area.top() - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
+        if review::toggle(ui, square(right - 4.0, row - 0.5, 28.0), name, icons::TEXT_WRAP, wraps) {
             self.stored.long_lines = wraps;
         }
         let tree = self.stored.change_tree;
         let name = if tree { "Hide file tree" } else { "Show file tree" };
-        if review::toggle(ui, square(right + 60.0, area.top() - 0.5, 28.0), name, icons::FOLDER_TREE, tree) {
+        if area.width() > 480.0
+            && review::toggle(ui, square(right + 60.0, row - 0.5, 28.0), name, icons::FOLDER_TREE, tree)
+        {
             self.stored.change_tree = !tree;
         }
         let hides = !self.viewers.whitespace;
         let name = if hides { "Show whitespace changes" } else { "Hide whitespace changes" };
-        if review::toggle(ui, square(right + 28.0, area.top() - 0.5, 28.0), name, icons::PILCROW, hides) {
+        if review::toggle(ui, square(right + 28.0, row - 0.5, 28.0), name, icons::PILCROW, hides) {
             self.viewers.whitespace = hides;
             self.load_changes();
         }
-        if icon_button(ui, square(right - 144.0, area.top() - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
+        if icon_button(ui, square(right - 144.0, row - 0.5, 28.0), "Look again", icons::REFRESH_CW, 14.0, MUTED)
             .clicked()
         {
             self.load_changes();
         }
-        let body = area.with_min_y(area.top() + 40.0);
+        let body = area.with_min_y(row + 40.0);
         let files = match &self.viewers.changes {
             Some(Ok(files)) if files.is_empty() && matches!(self.viewers.compare, Compare::Turn(_)) => {
                 return middle_words(ui, body, "No net changes in this selection.");
@@ -885,14 +902,14 @@ impl App {
         let picked = tree.and_then(|tree| self.change_tree(ui, tree, files, &mut closed));
         let body = tree.map_or(body, |tree| body.with_max_x(tree.left()));
         let split = self.stored.split_changes && body.width() > 420.0;
-        let chosen = review::layout_buttons(ui, right - 8.0, area.top() - 0.5, split);
+        let chosen = review::layout_buttons(ui, right - 8.0, row - 0.5, split);
         let mut writing = self.viewers.comment.take();
         let records: Vec<Value> = self.open_comments().cloned().collect();
         let (mut written, mut unwanted) = (None, None);
         let mut busy = false;
         let mut toggled = None;
         let all_open = files.iter().all(|file| self.viewers.open_changes.contains(&file.path));
-        let fold = square(right - 112.0, area.top() - 0.5, 28.0);
+        let fold = square(right - 112.0, row - 0.5, 28.0);
         let name = if all_open { "Close all files" } else { "Open all files" };
         let fold = icon_button(ui, fold, name, icons::CHEVRONS_UP_DOWN, 14.0, MUTED).clicked();
         let added: usize = files.iter().map(|file| file.added).sum();
@@ -901,9 +918,9 @@ impl App {
         let minus = small(ERROR_TEXT).lay(&painter, &format!("-{removed}"), 80.0);
         let plus = small(ADDED).lay(&painter, &format!("+{added}"), 80.0);
         let mut x = right - 152.0 - minus.size().x;
-        painter.galley(pos2(x, area.top() + 5.5), minus, ERROR_TEXT);
+        painter.galley(pos2(x, row + 5.5), minus, ERROR_TEXT);
         x -= 4.0 + plus.size().x;
-        painter.galley(pos2(x, area.top() + 5.5), plus, ADDED);
+        painter.galley(pos2(x, row + 5.5), plus, ADDED);
 
         let base = sm(TEXT).size(13.0, CODE_LINE).mono();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));

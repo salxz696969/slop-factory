@@ -6,6 +6,7 @@ use crate::bar::square;
 use crate::clock;
 use crate::model::{Group, Status};
 use crate::palette::{SCRIM, key_cap, sheet_frame};
+use crate::room;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Event, Key, Rect, Sense, Ui, pos2, vec2};
 
@@ -155,23 +156,24 @@ impl App {
         }
         let window = ui.ctx().content_rect();
         let rows = list.threads.len() as f32 * ROW;
-        let height = rows.min(window.height() * 0.6);
-        let top = ((window.height() - 420.0) / 2.0 - 15.0).max(0.0);
+        let sheet = room::width(ui.ctx(), 574.0);
+        let height = room::list_height(ui.ctx(), rows.min(window.height() * 0.6), 84.0);
+        let top = room::list_top(ui.ctx());
         let area =
             egui::Modal::default_area(egui::Id::unique("switcher")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("switcher")).frame(sheet_frame(12)).area(area);
         let moved = std::mem::take(&mut list.moved);
         let mut chosen = None;
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, 36.0 + height + 48.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(sheet, 36.0 + height + 48.0), Sense::hover());
             let painter = ui.painter().clone();
             xs(MUTED).weight(500.0).at(&painter, rect.min + vec2(16.0, 14.0), list.heading);
-            let place = Rect::from_min_size(rect.min + vec2(8.0, 36.0), vec2(558.0, height));
+            let place = Rect::from_min_size(rect.min + vec2(8.0, 36.0), vec2(sheet - 16.0, height));
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
             egui::ScrollArea::vertical().id_salt("switcher").auto_shrink(false).show(&mut inside, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (place, thread) in list.threads.iter().enumerate() {
-                    let (row, response) = ui.allocate_exact_size(vec2(558.0, ROW), Sense::click());
+                    let (row, response) = ui.allocate_exact_size(vec2(sheet - 16.0, ROW), Sense::click());
                     if place == list.marked {
                         theme::fill(ui.painter(), row, 6.0, theme::HOVER);
                         if moved {

@@ -231,7 +231,8 @@ impl App {
             &["Press Esc to go back."]
         };
         let height = 100.0 + hint.len() as f32 * 20.0 + choices.len() as f32 * 42.0 + 36.0;
-        let left = area.center().x - 192.0;
+        let wide = (area.width() - 40.0).min(384.0);
+        let left = area.center().x - wide / 2.0;
         let mut top = (area.center().y - height / 2.0).max(area.top() + 24.0);
         let mut middle = |look: theme::Type, words: &str, down: f32| {
             let words = look.lay(&painter, words, area.width() - 40.0);
@@ -245,7 +246,7 @@ impl App {
             middle(sm(MUTED), words, 20.0);
         }
         top += 24.0;
-        let list = Rect::from_min_max(pos2(left, top), pos2(left + 384.0, area.bottom() - 16.0));
+        let list = Rect::from_min_max(pos2(left, top), pos2(left + wide, area.bottom() - 16.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         let mut chosen = None;
         let mut add = false;
@@ -255,12 +256,12 @@ impl App {
             ui.set_clip_rect(ui.clip_rect().expand(4.0));
             let mut first = None;
             for (id, title) in &choices {
-                let (space, response) = ui.allocate_exact_size(vec2(384.0, 42.0), Sense::click());
+                let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
                 let row = space.with_max_y(space.bottom() - 6.0);
                 theme::fill(ui.painter(), row, 8.0, theme::control(response.hovered()));
                 crate::keyboard::ring(ui.painter(), &response, 8.0);
                 self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
-                sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, 330.0);
+                sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);
                 first.get_or_insert(response.id);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     chosen = Some(id.clone());

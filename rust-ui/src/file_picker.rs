@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::file_icons;
 use crate::keyboard::{field_id, list_keys};
 use crate::palette::{SCRIM, foot, sheet_frame};
+use crate::room;
 use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
@@ -104,22 +105,22 @@ impl App {
         let (mut moved, enter) = list_keys(ui, &mut picker.marked, picker.found.len());
         picker.takes_first |= enter && picker.waits;
         let mut chosen = picker.found.get(picker.marked).filter(|_| enter && !picker.waits).cloned();
-        let window = ui.ctx().content_rect();
-        let most = crate::palette::LIST;
+        let sheet = room::width(ui.ctx(), 574.0);
+        let most = room::list_height(ui.ctx(), crate::palette::LIST, 88.0);
         let whole = 44.0 + picker.found.len() as f32 * ROW;
         let list_height = if picker.found.is_empty() { 100.0 } else { whole.min(most) };
         // The scroll bar has its own place beside the entries.
-        let wide = if whole > most { 552.0 } else { 558.0 };
+        let wide = sheet - if whole > most { 22.0 } else { 16.0 };
         // It begins where the command palette does.
-        let top = ((window.height() - 420.0) / 2.0 - 15.0).max(0.0);
+        let top = room::list_top(ui.ctx());
         let area =
             egui::Modal::default_area(egui::Id::unique("file picker")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("file picker")).frame(sheet_frame(12)).area(area);
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, list_height + 88.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(sheet, list_height + 88.0), Sense::hover());
             let painter = ui.painter().clone();
             icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
-            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(510.0, 20.0));
+            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(sheet - 64.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut picker.text).frame(egui::Frame::NONE);
             let edit = edit.id(field_id(ui, "file to open")).margin(egui::Margin::ZERO);
             let edit = ui.put(field, edit.font(sm(TEXT).format().font_id));
@@ -151,8 +152,8 @@ impl App {
             egui::ScrollArea::vertical().id_salt("files to open").auto_shrink(false).show(&mut inside, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
-                let (head, _) = ui.allocate_exact_size(vec2(558.0, 28.0), Sense::hover());
-                xs(MUTED).weight(500.0).within(ui.painter(), head.min + vec2(8.0, 6.0), &project, 500.0);
+                let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
+                xs(MUTED).weight(500.0).within(ui.painter(), head.min + vec2(8.0, 6.0), &project, sheet - 74.0);
                 for (place, path) in picker.found.iter().enumerate() {
                     let (row, response) = ui.allocate_exact_size(vec2(wide, ROW), Sense::click());
                     if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
