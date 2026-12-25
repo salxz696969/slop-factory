@@ -330,6 +330,15 @@ fn settle_thread(
             continue;
         }
         if goes_on && waits(tx, &run)? {
+            // Counted here, because one that takes the server down never gets to its end.
+            if when == When::Start {
+                tx.execute(
+                    "UPDATE orchestration_v2_effect_outbox SET attempt_count = attempt_count + 1
+                     WHERE effect_type = 'provider-turn.start' AND status IN ('pending', 'running')
+                       AND json_extract(payload_json, '$.runId') = ?1",
+                    [text(&run, "id")],
+                )?;
+            }
             continue;
         }
         let message = get(tx, Table::Messages, text(&run, "userMessageId"))?;

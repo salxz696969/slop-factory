@@ -961,6 +961,14 @@ const alone = {
       NodeAssert.equal(runs[1].status, "completed");
       NodeAssert.equal(runs[1].restartContinuationOfRunId, runs[0].id);
     }
+    // The second crash counts, or a message that ends the server would be sent for ever.
+    const { attempt_count: attempts } = db
+      .prepare(
+        `SELECT attempt_count FROM orchestration_v2_effect_outbox
+         WHERE effect_type = 'provider-turn.start' AND json_extract(payload_json, '$.runId') = ?`,
+      )
+      .get(first.runs()[1].id);
+    NodeAssert.equal(attempts, 2);
     // Its project does not want that.
     NodeAssert.deepEqual(
       threads[2].runs().map((run) => run.status),
