@@ -4,13 +4,42 @@ Branch `cloud/rust-feat-motion`, started from `98dafe1d` of `cloud/rust-look`.
 
 ## State
 
-- 17, replies that are written out: works, seen in the window with stand-ins ("lump 1600", "drip 1600"). Still to do: the numbers for a reply of 20,000 characters.
-- 18, nothing snaps: the rows of the conversation are done (`flow.rs`). Still to do: the message box and what stands
-  above it, what lies over the chat, colors under the mouse, films and numbers.
+- 17, replies that are written out: done.
+- 18, nothing in a chat snaps: done, except for what stands under "Not done".
+
+No new shortcuts and no new settings. "Animation effects" of Windows switched off means no motion here too.
+
+## What works now
+
+- **A reply is always seen growing**, also one that comes as a whole after a tool call, and in a side chat too. The last words are
+  pale and get full within 120 ms. Code comes line by line and a table row by row. Half signs of Markdown do not show.
+- **All of it is there at once** when the person sends, looks for words, presses the mouse in the reply, copies, scrolls up or
+  changes the thread. "Copy reply" always takes the whole reply. The state of the thread, Stop and the queue never wait for it.
+- **Rows move together** when one comes, goes, opens or changes its height, and the page glides when it follows the end. A click
+  in the middle turns back from there. A turn that ends folds in one motion.
+- **Going to a place** glides when it is at most a screen away. Farther away it is there at once and fades in. The wheel stops it.
+- **Another thread** fades in while the old one goes, without an empty picture between. "Loading…" comes after a quarter of a second.
+- **The message box** grows and shrinks softly. The strip for a reply, the bar of a limit and a question come out from behind it. Files and
+  messages that wait fade and move up. Send, stop and go on share one circle in which the sign changes.
+- **Colors under the mouse** go over in 150 ms, also for all small buttons with an icon.
 
 ## How it works
 
-- `writing.rs`: the pace of a reply and which part of a growing text can be shown. `Document::cut` in `markdown.rs` draws a
-  text that is laid out once and cut off, with the last words still pale.
-- `flow.rs`: a row has its last place at once, and is drawn from its old place on its way there. So sizes, scrolling
-  and clicks know nothing of the motion. What is gone is drawn from its last shapes.
+See "Motion" in [NOTES.md](../NOTES.md). For whoever adds something to the chat:
+
+- Draw it inside `motion::passing` and it comes and goes by itself. Use `App::settles` for what a thread brings along.
+- Use `motion::ahead` for a size or a place, and `motion::near` for a color under the mouse.
+- A new kind of row needs nothing: `flow.rs` moves all rows by their names.
+
+## Choices
+
+- A usual reply takes 1.5 seconds, a short one less (300 letters in a second), and one of 20,000 letters 3 seconds. While text
+  comes in pieces, what waits is written until about the next piece.
+- The fade of 600 ms for new parts of a reply is gone, because both together looked slow.
+- The buttons below a reply come when its last words are written, because the text is still growing where they stand.
+- When the page for a new thread becomes that thread, the box glides down. Its words fade.
+- The width of the chat still changes at once when a view opens beside it. Its text goes over into the shorter lines.
+
+## Not done
+
+- Text of a line that changes in place, such as "Ran 2 commands" into "Ran 3 commands", changes at once.

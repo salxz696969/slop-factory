@@ -753,7 +753,7 @@ impl App {
         let grew = self.load_older(up);
         self.keep_writing(ui, area, up);
         // What is looked for can be in a part that is folded.
-        let unfolds = match self.find.as_ref().is_some_and(crate::find::Find::finds) {
+        match self.find.as_ref().is_some_and(crate::find::Find::finds) {
             true => self.timeline.opened.insert(ALL_FOLDS.into()),
             false => self.timeline.opened.remove(ALL_FOLDS),
         };
@@ -772,8 +772,7 @@ impl App {
             self.timeline.place = None;
         }
         let (sizes, offset) = self.measure(&mut inside, &rows, width, area.height(), target, grew);
-        let (first, flow) =
-            self.move_rows(ui, &rows, &sizes, (width, area.height(), offset), target.is_some(), grew || unfolds);
+        let (first, flow) = self.move_rows(ui, &rows, &sizes, (width, area.height(), offset), target.is_some());
         let faint = self
             .timeline
             .since
@@ -916,7 +915,6 @@ impl App {
         sizes: &[(f32, f32)],
         (width, high, offset): (f32, f32, f32),
         goes: bool,
-        jumps: bool,
     ) -> (usize, Vec<Now>) {
         let mut near = Vec::new();
         let (mut y, mut first) = (0.0, 0);
@@ -954,7 +952,7 @@ impl App {
                 // The same words in shorter lines: they never go away.
                 timeline.since = Some((ui.input(|input| input.time), 0.5));
             }
-        } else if jumps || (travels && (offset - timeline.offset).abs() > high) {
+        } else if travels && (offset - timeline.offset).abs() > high {
             timeline.turn_over(ui.input(|input| input.time));
         } else if travels {
             timeline.travels = now + 0.18;
@@ -2091,6 +2089,15 @@ mod tests {
         draw_at(&mut app, 1.3, vec![]);
         draw_at(&mut app, 1.4, vec![]);
         assert!((down(&app).unwrap() - 24.0).abs() < 1.0);
+        // At rest older messages change nothing on the screen.
+        assert!(!draw_at(&mut app, 1.8, vec![]));
+        app.conversation.add_older(
+            json!({ "items": [{ "item": { "id": "older", "type": "user_message", "text": "Longer ago" } }] }),
+        );
+        draw_at(&mut app, 1.9, vec![]);
+        assert!(
+            !app.timeline.flow.moving(1.9) && app.timeline.old.is_empty() && (down(&app).unwrap() - 24.0).abs() < 1.0
+        );
         app.timeline.goto = Some("user_message-3".into());
         draw_at(&mut app, 2.0, vec![]);
         assert!(app.timeline.offset < end / 2.0 && !app.timeline.old.is_empty());
