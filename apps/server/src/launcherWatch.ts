@@ -10,7 +10,7 @@ const DEFAULT_SHUTDOWN_GRACE = Duration.seconds(5);
 const startupParentPid = process.ppid;
 
 const launcherPipe = Promise.withResolvers<void>();
-/** The desktop holds the other end of the telemetry pipe, so it ends when the desktop stops or dies. */
+/** The desktop holds the other end of the telemetry pipe and ends it to stop the server. */
 export const reportLauncherPipeEnd = (): void => launcherPipe.resolve();
 
 interface LauncherWatchOptions {
@@ -22,8 +22,8 @@ interface LauncherWatchOptions {
 /**
  * Any parent change signals launcher loss, including adoption by a Linux subreaper;
  * otherwise an orphan backend keeps its ownership lock and blocks replacement launches.
- * Skip init-launched backends. Windows retains the exited parent's id and has no SIGTERM, so
- * there the end of the desktop's pipe is both the crash signal and the request to stop.
+ * Skip init-launched backends. Windows ends the backend together with a desktop that dies, because
+ * libuv puts it in a job, but has no SIGTERM. There the end of the desktop's pipe asks it to stop.
  */
 const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(function* (
   options?: LauncherWatchOptions,

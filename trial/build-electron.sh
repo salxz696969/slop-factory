@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Electron version for Windows x64 on Linux, as a folder that runs without installing.
-# Needs: Node 26.15.1 and vite-plus 1.9.0 on PATH, `vp i` done, rustup, gcc-mingw-w64-x86-64, wine, xvfb.
+# Needs: Node 26.15.1 and vite-plus 1.9.0 on PATH, `vp i` done, rustup, gcc-mingw-w64-x86-64, wine.
 # Usage: trial/build-electron.sh <output folder>
 set -euo pipefail
 cd "$(dirname "$0")/.."

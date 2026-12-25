@@ -1,5 +1,7 @@
 # Electron app review
 
+**Worked through on 25 December:** ten findings were right and are fixed, number 10 was wrong. "Tried" means in the running app on Linux, or with the Windows programs under Wine where it says so. Nothing was tried on real Windows yet.
+
 Reviewed `origin/cloud/electron-app` at `5ebc583b`, against `origin/main` at `3d35ecc1`. All findings come from static source inspection.
 
 Findings 1, 2, 3 and 10 were compared with the source once more and hold. "Original: same file" means that today's code has the same problem. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
@@ -18,6 +20,8 @@ The validation checks the supplied base directory. The server subsequently appen
 
 **Smallest fix** Resolve and validate the actual database and window-profile directories before starting either process.
 
+**State** Fixed. `launchOptions.logic.ts` now also follows links at `userdata`, `userdata/statev2.sqlite` and `window`. Tried with a link from `userdata` to a made-up `~/.t3/dev`: the app refuses, and nothing was written there.
+
 ### 2. Medium — Untrusted HTML can request privileged app windows
 
 **Location** `apps/desktop/src/window/DesktopWindow.ts:901–910`
@@ -32,6 +36,8 @@ A generated HTML file could request application windows repeatedly, consuming me
 
 **Smallest fix** Require a validated top-frame IPC request to create another application window.
 
+**State** Fixed. A pop-up can no longer open an app window. The app's own page asks for one over IPC, which only answers the top frame of an app window. Tried: a sandboxed frame that asks gets nothing, Ctrl+Shift+N still works.
+
 ### 3. Medium — The main session grants permissions indiscriminately
 
 **Location** `apps/desktop/src/window/DesktopWindow.ts:933–935`
@@ -43,6 +49,8 @@ Every permission request delivered to this session is granted except `openExtern
 **Confidence** High in the permission policy, medium in which requests Chromium permits from sandboxed frames.
 
 **Smallest fix** Validate the requesting frame and origin, and explicitly allow the permissions required by the application.
+
+**State** Fixed. Frames get only full screen and copying, which their `allow` attribute limits already. The rest needs the top frame of the app's own page. Tried: a frame that is allowed to ask for the location is refused, and the app may still show notifications. Today's app in Chrome would ask the owner instead, so an MCP app that wants the microphone or the location does not get it here.
 
 ## 2. Lost or damaged data
 
@@ -60,6 +68,8 @@ Closing the last window during a running turn can therefore terminate the server
 
 **Smallest fix** Send a graceful shutdown request through an existing control channel, wait for the server to exit, and force termination only after the timeout.
 
+**State** Fixed. When the app stops the server on Windows, it first ends the pipe it already has to it. The server takes that as the request to stop, and is only killed after five seconds. Tried under Wine with the packed programs: the server closes its sessions and ends 0.3 seconds later. The build from before ignored the end of the pipe and had to be killed.
+
 ### 5. High — WSL can bypass the selected trial data folder
 
 **Location** `apps/desktop/src/backend/DesktopBackendConfiguration.ts:625–638`, `710–715`, `773–790`
@@ -73,6 +83,8 @@ Enabling the WSL backend can consequently start against an existing Linux Slop F
 **Confidence** High, conditional on WSL being enabled.
 
 **Smallest fix** Give WSL its own validated trial data directory.
+
+**State** Fixed in the source: the server in WSL always uses `~/.slop-factory-electron` of the Linux account, whatever `T3CODE_HOME` says there. Not tried, because there is no WSL here. Two copies of the app with different data folders share that one folder, and the second one is refused while the first runs.
 
 ## 3. User-visible behavior
 
@@ -90,6 +102,8 @@ If window A has a closed view available to reopen and window B has none, window 
 
 **Smallest fix** Store forwarded shortcuts by host window ID and remove them when that window closes.
 
+**State** Fixed. The keys are kept for each window and go when it closes. Covered by a test.
+
 ### 7. Medium — A conflicting port can escape startup validation
 
 **Location** `apps/desktop/src/app/DesktopApp.ts:101–124`
@@ -103,6 +117,8 @@ A conflicting listener on another network interface can pass the initial check a
 **Confidence** High.
 
 **Smallest fix** Probe the actual configured bind address before starting the server.
+
+**State** Fixed. The port is also checked on the address the server will use. Tried with network access on and the port taken on another address: the message about the taken port comes.
 
 ### 8. Medium — Multiple windows lose their individual positions
 
@@ -118,6 +134,8 @@ For example, two windows arranged across separate monitors will reopen using one
 
 **Smallest fix** Persist bounds and maximized state using the existing saved window identity.
 
+**State** Fixed. Each window goes back to its own place, and also remembers whether it was maximized (the last 20 windows). The places were tried with three windows and a restart. A window can first show for a moment where the last one was.
+
 ### 9. Low — The packaged build can identify the wrong source commit
 
 **Location** `trial/pack-electron.sh:6–16`
@@ -129,6 +147,8 @@ The packing script records the current Git commit independently of the supplied 
 **Confidence** High.
 
 **Smallest fix** Record the commit during the build and read that record during packing.
+
+**State** Fixed. The build writes its commit into `COMMIT.txt` in its folder and refuses to start with changes that are not committed. Packing reads that file.
 
 ## 4. Processes and memory
 
@@ -146,6 +166,8 @@ If the desktop main process crashes, the backend can continue holding its data-d
 
 **Smallest fix** Monitor a Windows process handle for the launcher and initiate backend shutdown when it exits.
 
+**State** Wrong. The server does end with the app: Node starts it in a Windows job that closes with its parent (`uv__job_create` in libuv). Tried under Wine with the build from before: the parent was killed, and the server was gone at once. That is why `launcherWatch.ts` can leave Windows out, and its comment now says so.
+
 ### 11. Low — Closed browser tabs leave growing state in every window
 
 **Location** `apps/web/src/browser/browserTabHost.ts:19`, `52–61`, `66–88`
@@ -159,3 +181,5 @@ Repeatedly opening and closing browser tabs grows this state for the lifetime of
 **Confidence** High.
 
 **Smallest fix** Delete the tab's ownership entry during final cleanup.
+
+**State** Fixed. A closed tab leaves nothing behind. Not tried apart from the existing tests.

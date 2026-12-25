@@ -4,23 +4,29 @@ Read `trial/ELECTRON-JOB.md` first. This file says where the work is and how to 
 
 ## State
 
-- A session that started on 25 December, 00:00 UTC, works through `trial/REVIEW.md`.
 - The app runs on Linux and matches the browser version. Everything in the job was walked through.
 - The Windows build is on `cloud/electron-build`, made from the commit in its `COMMIT.txt`.
 - The build from 7048af46 was tried on real Windows with made-up data and stand-ins: the list, a long thread,
   sending and a live reply work. It needed 9.7 seconds until the thread list, 8.7 of them for the server.
-- The build after that one starts faster the first time, see "Start time". It was not tried on real Windows yet.
+- The builds after that one start faster the first time, see "Start time". They were not tried on real Windows yet.
+- `trial/REVIEW.md` was worked through on 25 December. Ten findings are fixed, one was wrong. Each has its state there.
 
 ## How it differs from the original desktop app
 
 - **Data and port.** `--data-dir=<folder>` and `--port=<number>`, or `T3CODE_HOME` and `T3CODE_PORT`. The
   command line wins. Defaults: `~/.slop-factory-electron` and 13973. `~/.t3` and everything in it is
-  refused, also through links (`apps/desktop/src/launchOptions.logic.ts`). The database and settings are in
+  refused, also through links on `userdata` or `window` (`apps/desktop/src/launchOptions.logic.ts`). The database and settings are in
   `<folder>/userdata`, the files of the window itself in `<folder>/window`.
 - **Updater and telemetry** are off, set in `launchOptions.ts`. Sign-in to T3 services is not built in. The
   `t3` command is no longer added to the PATH on the first start.
 - **Windows.** A normal title bar, because today's app has one. Ctrl+Shift+N opens more windows, and the ones
-  that were open come back on the next start. Thread pop-out windows are off.
+  that were open come back on the next start, each in its own place. Only the app's own page can open one
+  (`slopFactoryWindows` in `preload.ts`, apart from `desktopBridge` because that type is in `packages/contracts`).
+  Thread pop-out windows are off.
+- **Closing on Windows.** The app ends the pipe `desktopTelemetryFd`, and the server then stops by itself
+  (`launcherWatch.ts`). Without that, Windows would only kill it.
+- **Permissions.** Pages in a frame, such as MCP apps, get no microphone, camera or location. Chrome asks instead.
+- **WSL**, if somebody turns it on, keeps its data in `~/.slop-factory-electron` of the Linux account.
 - **Browser panel.** A real web page inside the window, not a picture from a Chrome run by the server.
   One window at a time can draw a page; another window that shows the same tab offers "Show it here", and the
   page loads again there (`apps/web/src/browser/browserTabHost.ts`).
@@ -34,7 +40,7 @@ network access and Tailscale itself, and Ctrl+Tab goes to the next thread.
 ## Start time
 
 The Windows build now has `resources/compile-cache`: the compiled code of a first start, made under Wine by
-`trial/make-compile-cache.sh`. The window and the server read it, and add what is missing
+`trial/make-compile-cache.sh`, which starts only the server. The window and the server read it, and add what is missing
 (`enableShippedCache` in `apps/desktop/src/compileCache.ts`). It has to be inside the app folder: the cache of
 the original app is linked into the temp folder, and Windows cannot make those links from D: to C:. The names in
 it do not depend on where the app folder is.
@@ -62,9 +68,13 @@ Server only, under Wine, from its start until it accepts work. These are for com
   archive, settings, usage, activity. Menus, command list and settings were compared with the browser
   version on the same server.
 - Two copies with their own data and ports run at the same time. A taken port gives a clear message.
+- 25 December, on Linux: three windows that come back in their places, frames that ask for a window or the
+  location, a taken port with network access on, and a linked `userdata`. Under Wine: the server of the packed
+  program stops by itself, which each build checks again.
 - The Windows build under Wine: the app starts its server and the server answers, `~/.t3` is refused, all 46
   native parts are Windows x64, and they load except the passkey part, which needs a Windows file that Wine
-  lacks. Wine's graphics crash the window, so nothing was seen on screen there.
+  lacks. Wine's graphics crash the window, so nothing was seen on screen there. In the sandbox of 25 December
+  the whole app ended after 4 seconds under Wine, also the build from before, so only its server was tried again.
 - `verify-windows-desktop-artifact.ts` was not useful here: it skips its real check outside Windows.
 - `join-electron.ps1` was run with PowerShell 7 on Linux, not with Windows PowerShell 5.1.
 - Not tested: an agent that drives the browser panel, voice input, real agents.
@@ -77,9 +87,10 @@ libsecret test fail in the sandbox only.
 
 ## Build again
 
-1. Setup as in the job, plus `apt-get install gcc-mingw-w64-x86-64 wine xvfb`. Start Wine with an empty
+1. Setup as in the job, plus `apt-get install gcc-mingw-w64-x86-64 wine`. Start Wine with an empty
    environment (`env -i`), or it crashes in the sandbox.
-2. Commit first, then `trial/build-electron.sh <folder>` (about 2 minutes) and
+2. Use the `vp` of the repo (`node_modules/.bin`) for tests. Another one brings a second vitest, and all tests fail.
+3. Commit first, then `trial/build-electron.sh <folder>` (about 2 minutes) and
    `trial/pack-electron.sh <folder>` (about 2 minutes, pushes a new commit to `cloud/electron-build`).
 
 To run it on Linux after a build: `cd apps/desktop && node_modules/electron/dist/electron . --no-sandbox
