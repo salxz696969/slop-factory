@@ -247,10 +247,10 @@ impl App {
         self.composer.focus = true;
     }
 
-    /// What the next message answers, in a strip on top of the message box. Gives its height.
-    pub fn reply_strip(&mut self, ui: &mut Ui, frame: Rect) -> f32 {
+    /// What the next message answers, in a strip on top of the message box.
+    pub fn reply_strip(&mut self, ui: &mut Ui, frame: Rect) {
         let key = self.draft_key();
-        let Some(record) = self.stored.replies.get(&key) else { return 0.0 };
+        let Some(record) = self.stored.replies.get(&key) else { return };
         let label = record["label"].as_str().unwrap_or_default().to_owned();
         let item = record["itemId"].as_str().unwrap_or_default().to_owned();
         let (strip, cross) = strip(ui, frame, icons::REPLY, "Cancel reply");
@@ -262,7 +262,7 @@ impl App {
         let words = xs(MUTED).lay(&painter, &label, room);
         let place = Rect::from_min_size(pos2(end, line), words.size());
         let response = ui.interact(place, ui.scope_id().with("replying to"), Sense::click());
-        let color = if response.hovered() { TEXT } else { MUTED };
+        let color = crate::motion::near(ui, &response, MUTED, TEXT);
         painter.galley_with_override_text_color(place.min, words, color);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.timeline.goto = Some(item);
@@ -270,7 +270,6 @@ impl App {
         if cross {
             self.stored.replies.remove(&key);
         }
-        strip.height()
     }
 
     /// The message that this one answers, as its own notes say.
@@ -286,7 +285,7 @@ impl App {
         let painter = ui.painter().clone();
         theme::fill(&painter, place, 8.0, tint(Color32::BLACK, 0.35));
         let response = ui.interact(place, ui.scope_id().with(("quote", of)), Sense::click());
-        let color = if response.hovered() { TEXT } else { MUTED };
+        let color = crate::motion::near(ui, &response, MUTED, TEXT);
         sm(color).within(&painter, place.min + vec2(10.0, 6.0), label, place.width() - 20.0);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if let Some(id) = self.answered_by(of) {
@@ -314,9 +313,12 @@ impl App {
     }
 }
 
+/// How high the strip on top of the message box is.
+pub const STRIP: f32 = 34.0;
+
 /// The strip on top of the message box, with a sign and a cross. Gives its place and whether the cross was used.
 pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
-    let strip = Rect::from_min_max(frame.min + vec2(22.0, -34.0), pos2(frame.right() - 22.0, frame.top()));
+    let strip = Rect::from_min_max(frame.min + vec2(22.0, -STRIP), pos2(frame.right() - 22.0, frame.top()));
     let painter = ui.painter();
     let round = egui::CornerRadius { nw: 16, ne: 16, ..egui::CornerRadius::ZERO };
     painter.rect_filled(strip, round, theme::PANEL);

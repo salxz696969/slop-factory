@@ -121,7 +121,8 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
 **Stand-ins.** `standins/claude.mjs` and `standins/codex.mjs` speak the protocols of the real programs
 as the recorded transcripts in `apps/server/testkit` show them. A word in the message chooses what
 they do: `tools`, `approve`, `question`, `todo`, `slow`, `error`, `limit`, `die`, `notitle`, or
-`stream 400 20` for 400 words, one every 20 ms. Only Claude: `removal` and `rule` for calls it holds back
+`stream 400 20` for 400 words, one every 20 ms. Only Claude: `lump 1600` for a reply of so many letters at once after a tool
+call and `drip 1600` for one in small pieces, both with all kinds of Markdown, `removal` and `rule` for calls it holds back
 with full access. Only Codex: `network`, `propose` for a plan, `refuse` for a turn it does not take, `linger`
 for a command that goes on after a stop, and `deaf` for a message it never reads. Put their full paths in `settings.json`, never only
 the name: a login shell in the cloud finds the real `claude` first. `drive.mjs` holds the same

@@ -5,12 +5,14 @@ use crate::file_icons;
 use crate::highlight;
 use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, Type, body, icons, rgb, sm, tint};
+use crate::writing::Cut;
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Galley, Margin, Painter, Pos2, Rect, Stroke, Ui, Vec2, pos2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -19,11 +21,35 @@ const GAP: f32 = 10.39;
 const LINK_TEXT: Color32 = rgb(0x50a2ff);
 const RULE: Color32 = rgb(0x1c1c2a);
 
+/// In which pieces a text shows while its reply is written out.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Words,
+    Lines,
+    /// With all cells of this row of a table.
+    Row(usize),
+}
+
+/// The letters up to which a line of a block goes, and its lower edge.
+struct Line {
+    start: usize,
+    end: usize,
+    bottom: f32,
+}
+
+/// In which order a block is written out.
+struct Order {
+    lines: Vec<Line>,
+    /// The letter with which each part comes.
+    starts: Vec<usize>,
+}
+
 enum Part {
     Text {
         at: Vec2,
         galley: Arc<Galley>,
         links: Vec<(std::ops::Range<usize>, String)>,
+        by: By,
     },
     Box {
         rect: Rect,
@@ -81,8 +107,94 @@ struct Block {
     heading: bool,
     height: f32,
     parts: Vec<Part>,
-    /// When it came while the reply was already on the screen. It fades in then.
-    born: Option<f64>,
+    order: OnceCell<Order>,
+}
+
+impl Block {
+    fn new(source: &str, heading: bool, height: f32, parts: Vec<Part>) -> Self {
+        Block { source: source.to_owned(), heading, height, parts, order: OnceCell::new() }
+    }
+
+    /// The space above it when it is not the first one.
+    fn gap(&self) -> f32 {
+        if self.heading { 20.0 } else { GAP }
+    }
+
+    fn order(&self) -> &Order {
+        self.order.get_or_init(|| Order::of(&self.parts, self.height))
+    }
+
+    fn letters(&self) -> usize {
+        self.order().lines.last().map_or(0, |line| line.end)
+    }
+}
+
+impl Order {
+    fn of(parts: &[Part], height: f32) -> Self {
+        let mut lines: Vec<Line> = Vec::new();
+        let mut starts = vec![None; parts.len()];
+        let mut last_row = None;
+        for (place, part) in parts.iter().enumerate() {
+            let (top, galley, by) = match part {
+                Part::Text { at, galley, by, .. } => (at.y, galley, *by),
+                Part::Wide { rect, galley } => (rect.top(), galley, By::Lines),
+                _ => continue,
+            };
+            let start = lines.last().map_or(0, |line| line.end);
+            let count = |row: &egui::epaint::text::PlacedRow| row.glyphs.len();
+            if let By::Row(row) = by {
+                let letters = galley.rows.iter().map(count).sum::<usize>().max(1);
+                if last_row.replace(row) != Some(row) {
+                    lines.push(Line { start, end: start, bottom: 0.0 });
+                }
+                if let Some(line) = lines.last_mut() {
+                    starts[place] = Some(line.start);
+                    line.end += letters;
+                    line.bottom = line.bottom.max(top + galley.size().y);
+                }
+                continue;
+            }
+            starts[place] = Some(start);
+            for row in &galley.rows {
+                let start = lines.last().map_or(0, |line| line.end);
+                lines.push(Line { start, end: start + count(row).max(1), bottom: top + row.rect().bottom() });
+            }
+        }
+        if lines.is_empty() {
+            lines.push(Line { start: 0, end: 1, bottom: height });
+        }
+        let mut lowest = 0.0f32;
+        for line in &mut lines {
+            lowest = lowest.max(line.bottom).min(height);
+            line.bottom = lowest;
+        }
+        if let Some(line) = lines.last_mut() {
+            line.bottom = height;
+        }
+        // What has no words comes with the line beside it.
+        let beside = |y: f32| lines.iter().find(|line| line.bottom > y).or(lines.last()).map_or(0, |line| line.start);
+        let start = |(part, start): (&Part, Option<usize>)| {
+            start.unwrap_or_else(|| match part {
+                // The line below a row of a table belongs to the row.
+                Part::Box { rect, .. } if rect.height() <= 1.0 => beside(rect.top() - 12.0),
+                Part::Box { rect, .. } | Part::Picture { rect, .. } | Part::Wide { rect, .. } => beside(rect.top()),
+                Part::Text { at, .. } | Part::Dot(at) | Part::Icon { at, .. } | Part::File { at, .. } => beside(at.y),
+                Part::Wrap { at, .. } | Part::Copy { at, .. } | Part::Run { at, .. } => beside(at.y),
+            })
+        };
+        let starts = parts.iter().zip(starts).map(start).collect();
+        Order { lines, starts }
+    }
+
+    /// How high the block is up to this letter. While a line is written it makes room for the next one, which is
+    /// `below` when the block is over.
+    fn height(&self, at: f32, below: f32) -> f32 {
+        let place = self.lines.partition_point(|line| line.end as f32 <= at).min(self.lines.len() - 1);
+        let line = &self.lines[place];
+        let next = self.lines.get(place + 1).map_or(line.bottom + below, |next| next.bottom);
+        let part = (at - line.start as f32) / (line.end - line.start) as f32;
+        line.bottom + (next - line.bottom) * part.clamp(0.0, 1.0)
+    }
 }
 
 /// The blocks of code whose long lines go on to the right, and how often that changed.
@@ -116,8 +228,8 @@ pub struct Document {
     sizes: HashMap<String, Vec2>,
     /// See `wrap_changes`.
     pub wraps: u64,
-    /// The time, while a reply grows on the screen.
-    pub grows: Option<f64>,
+    /// How much of it shows while it is written out.
+    pub cut: Option<Cut>,
 }
 
 impl Document {
@@ -147,7 +259,7 @@ impl Document {
         let mut all = Vec::new();
         for (place, block) in self.blocks.iter().enumerate() {
             if place > 0 {
-                top += if block.heading { 20.0 } else { GAP };
+                top += block.gap();
             }
             for part in &block.parts {
                 if let Part::Picture { rect, address } = part {
@@ -169,24 +281,17 @@ impl Document {
         if self.width != width {
             old.clear();
         }
-        let grown = self.grows.filter(|_| !old.is_empty());
-        let born: Vec<_> = old.iter().map(|block| block.born).collect();
         self.width = width;
         self.height = 0.0;
         for (place, source) in blocks(text).into_iter().enumerate() {
             let kept = old.get_mut(place).filter(|block| block.source == source);
-            let mut block = match kept {
-                Some(block) => {
-                    let empty =
-                        Block { source: String::new(), heading: false, height: 0.0, parts: Vec::new(), born: None };
-                    std::mem::replace(block, empty)
-                }
+            let block = match kept {
+                Some(block) => std::mem::replace(block, Block::new("", false, 0.0, Vec::new())),
                 None => safe::tried(|| Builder::new(painter, width, self.keep_tags, &self.sizes).block(source))
                     .unwrap_or_else(|| Builder::new(painter, width, self.keep_tags, &self.sizes).plain(source)),
             };
-            block.born = born.get(place).copied().unwrap_or(grown);
             if place > 0 {
-                self.height += if block.heading { 20.0 } else { GAP };
+                self.height += block.gap();
             }
             self.height += block.height;
             self.blocks.push(block);
@@ -206,13 +311,25 @@ impl Document {
 
     pub fn show(&self, ui: &mut Ui, at: Pos2, id: egui::Id) {
         let mut top = at.y;
+        let mut before = 0.0;
         for (place, block) in self.blocks.iter().enumerate() {
             if place > 0 {
-                top += if block.heading { 20.0 } else { GAP };
+                top += block.gap();
             }
-            let before = ui.opacity();
-            if let Some(born) = block.born {
-                ui.multiply_opacity(crate::motion::since(ui.ctx(), born, crate::motion::BLOCK));
+            if let Some(cut) = self.cut {
+                let letters = block.letters() as f32;
+                let inside = Cut { at: cut.at - before, solid: cut.solid - before, ..cut };
+                if inside.at <= 0.0 {
+                    return;
+                }
+                before += letters;
+                if inside.at < letters + inside.edge {
+                    let below =
+                        self.blocks.get(place + 1).map_or(0.0, |next| next.gap() + next.order().lines[0].bottom);
+                    self.show_cut(ui, block, pos2(at.x, top), inside, below);
+                    top += block.height;
+                    continue;
+                }
             }
             for (number, part) in block.parts.iter().enumerate() {
                 if matches!(part, Part::Run { .. }) && !self.runs {
@@ -220,16 +337,133 @@ impl Document {
                 }
                 show_part(ui, part, pos2(at.x, top), id.with((place, number)));
             }
-            ui.set_opacity(before);
             top += block.height;
         }
+    }
+
+    /// How many letters it shows, without the signs of Markdown.
+    pub fn letters(&self) -> usize {
+        self.blocks.iter().map(Block::letters).sum()
+    }
+
+    /// How high it is up to what shows.
+    pub fn height_now(&self) -> f32 {
+        let Some(cut) = self.cut else { return self.height };
+        let (mut at, mut top) = (cut.at, 0.0);
+        for (place, block) in self.blocks.iter().enumerate() {
+            if place > 0 {
+                top += block.gap();
+            }
+            let letters = block.letters() as f32;
+            if at < letters {
+                let below = self.blocks.get(place + 1).map_or(0.0, |next| next.gap() + next.order().lines[0].bottom);
+                return top + block.order().height(at.max(0.0), below);
+            }
+            (at, top) = (at - letters, top + block.height);
+        }
+        self.height
+    }
+
+    /// A block of which only a part shows. Its words cannot be selected yet: whoever presses the mouse in a reply
+    /// gets all of it first.
+    fn show_cut(&self, ui: &mut Ui, block: &Block, corner: Pos2, cut: Cut, below: f32) {
+        let order = block.order();
+        let high = order.height(cut.at, below).min(block.height);
+        let opacity = ui.opacity();
+        for (part, start) in block.parts.iter().zip(&order.starts) {
+            let start = *start as f32;
+            let shown = cut.shown(start);
+            if shown <= 0.0 || (matches!(part, Part::Run { .. }) && !self.runs) {
+                continue;
+            }
+            match part {
+                Part::Text { at, galley, by: By::Words, .. } => {
+                    written(ui.painter(), corner + *at - LIFT, galley, start, cut, false);
+                }
+                Part::Text { at, galley, by: By::Lines, .. } => {
+                    written(ui.painter(), corner + *at - LIFT, galley, start, cut, true);
+                }
+                Part::Wide { rect, galley } => {
+                    let place = rect.translate(corner.to_vec2());
+                    let inside = ui.painter().with_clip_rect(ui.clip_rect().intersect(place));
+                    written(&inside, place.min - LIFT, galley, start, cut, true);
+                }
+                Part::Text { at, galley, by: By::Row(_), .. } => {
+                    let words = egui::epaint::TextShape::new(corner + *at - LIFT, galley.clone(), TEXT);
+                    ui.painter().add(words.with_opacity_factor(shown));
+                }
+                // It grows with the lines in it.
+                Part::Box { rect, radius, fill, line } => {
+                    let rect = rect.with_max_y(rect.bottom().min(high.max(rect.top() + 1.0)));
+                    ui.multiply_opacity(shown);
+                    let part = Part::Box { rect, radius: *radius, fill: *fill, line: *line };
+                    show_part(ui, &part, corner, ui.scope_id());
+                }
+                // The buttons can be used once the block is there.
+                Part::Copy { .. } | Part::Run { .. } | Part::Wrap { .. } => {}
+                part => {
+                    ui.multiply_opacity(shown);
+                    show_part(ui, part, corner, ui.scope_id());
+                }
+            }
+            ui.set_opacity(opacity);
+        }
+    }
+}
+
+/// Rows of 22.75 are drawn 23 high, which puts their letters lower than in the web app.
+const LIFT: Vec2 = vec2(0.0, 0.6);
+
+/// The words of a text that show, of which the last ones are still pale. The text is laid out once and cut off.
+fn written(painter: &Painter, at: Pos2, galley: &Arc<Galley>, start: f32, cut: Cut, lines: bool) {
+    let paint = |place: Rect, shown: f32| {
+        let clip = painter.clip_rect().intersect(place.translate(at.to_vec2()));
+        if shown > 0.0 && clip.is_positive() {
+            let words = egui::epaint::TextShape::new(at, galley.clone(), TEXT).with_opacity_factor(shown);
+            painter.with_clip_rect(clip).add(words);
+        }
+    };
+    let whole = |from: f32, to: f32| Rect::from_min_max(pos2(-20.0, from), pos2(galley.size().x + 20.0, to));
+    let mut letter = start;
+    // The lines that are all there are one shape.
+    let mut done = -4.0;
+    for row in &galley.rows {
+        let end = letter + row.glyphs.len().max(1) as f32;
+        let place = row.rect();
+        if cut.shown(end - 1.0) >= 1.0 {
+            (done, letter) = (place.bottom(), end);
+            continue;
+        }
+        if letter >= cut.at && letter >= cut.solid {
+            break;
+        }
+        if lines {
+            paint(whole(done.max(place.top()), place.bottom()), cut.shown(letter));
+        } else {
+            let least = (cut.edge / 10.0).max(1.0);
+            let mut from = 0;
+            for (number, glyph) in row.glyphs.iter().enumerate() {
+                let last = number + 1 == row.glyphs.len();
+                if !last && (!glyph.chr.is_whitespace() || ((number - from) as f32) < least) {
+                    continue;
+                }
+                let left = if from == 0 { -20.0 } else { row.pos.x + row.glyphs[from].pos.x };
+                let right = if last { galley.size().x + 20.0 } else { row.pos.x + glyph.max_x() };
+                let part = Rect::from_min_max(pos2(left, place.top()), pos2(right, place.bottom()));
+                paint(part, cut.shown(letter + from as f32));
+                from = number + 1;
+            }
+        }
+        letter = end;
+    }
+    if done > 0.0 {
+        paint(whole(-4.0, done), 1.0);
     }
 }
 
 fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
     match part {
-        // Rows of 22.75 are drawn 23 high, which puts their letters lower than in the web app.
-        Part::Text { at, galley, links } => text(ui, corner + *at - vec2(0.0, 0.6), galley, links, id),
+        Part::Text { at, galley, links, .. } => text(ui, corner + *at - LIFT, galley, links, id),
         Part::Box { rect, radius, fill, line } => {
             let rect = rect.translate(corner.to_vec2());
             theme::fill(ui.painter(), rect, *radius, *fill);
@@ -282,10 +516,9 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         Part::Copy { at, text } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let response = ui.interact(rect, id, egui::Sense::click());
-            if response.hovered() {
-                theme::fill(ui.painter(), rect, 8.0, theme::HOVER);
-            }
-            icons::COPY.draw(ui.painter(), rect.center(), 12.0, if response.hovered() { TEXT } else { MUTED });
+            let near = crate::motion::lit(ui, &response, response.hovered());
+            theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
+            icons::COPY.draw(ui.painter(), rect.center(), 12.0, crate::motion::blend(MUTED, TEXT, near));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 ui.copy_text(text.clone());
             }
@@ -568,7 +801,7 @@ impl<'a> Builder<'a> {
         let mut words = Words::new(body(TEXT), self.width);
         words.push(source.trim_end(), Inline::default());
         self.place(words, 0.0);
-        Block { source: source.to_owned(), heading: false, height: self.top, parts: self.parts, born: None }
+        Block::new(source, false, self.top, self.parts)
     }
 
     fn block(mut self, source: &str) -> Block {
@@ -578,7 +811,7 @@ impl<'a> Builder<'a> {
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
         self.flow(&mut events, 0.0, true);
-        Block { source: source.to_owned(), heading, height: self.top, parts: self.parts, born: None }
+        Block::new(source, heading, self.top, self.parts)
     }
 
     fn place(&mut self, words: Words, left: f32) {
@@ -586,7 +819,7 @@ impl<'a> Builder<'a> {
         let galley = self.painter.layout_job(words.job);
         // Rows are drawn on whole pixels, but the next block follows at the exact height.
         let height = galley.rows.len().max(1) as f32 * line;
-        self.parts.push(Part::Text { at: vec2(left, self.top), galley, links: words.links });
+        self.parts.push(Part::Text { at: vec2(left, self.top), galley, links: words.links, by: By::Words });
         self.top += height;
     }
 
@@ -864,11 +1097,16 @@ impl<'a> Builder<'a> {
             let look = sm(MUTED).size(11.0, 14.0);
             let look = if title.is_some() { look.mono() } else { look };
             let galley = look.lay(self.painter, label, (width - 116.0).max(20.0));
-            self.parts.push(Part::Text { at: vec2(label_left, self.top + 12.0), galley, links: Vec::new() });
+            self.parts.push(Part::Text {
+                at: vec2(label_left, self.top + 12.0),
+                galley,
+                links: Vec::new(),
+                by: By::Words,
+            });
         }
         let at = vec2(left + 15.39, self.top + 43.36);
         self.parts.push(if wraps {
-            Part::Text { at, galley, links: Vec::new() }
+            Part::Text { at, galley, links: Vec::new(), by: By::Lines }
         } else {
             // The scroll bar stands in the space below the last line.
             let size = vec2(width - 30.78, height - 43.36 - 4.0);
@@ -907,7 +1145,7 @@ impl<'a> Builder<'a> {
             } else if let Some(value) = &mut number {
                 let label = body(TEXT).lay(self.painter, &format!("{value}."), 80.0);
                 let at = vec2(left + 16.0 - label.size().x, top);
-                self.parts.push(Part::Text { at, galley: label, links: Vec::new() });
+                self.parts.push(Part::Text { at, galley: label, links: Vec::new(), by: By::Words });
                 *value += 1;
             } else {
                 self.parts.push(Part::Dot(vec2(left + 6.5, top + 11.8)));
@@ -981,7 +1219,7 @@ impl<'a> Builder<'a> {
                     _ => 0.0,
                 };
                 let at = vec2(x + before + shift.max(0.0), self.top + above);
-                self.parts.push(Part::Text { at, galley, links: words.links });
+                self.parts.push(Part::Text { at, galley, links: words.links, by: By::Row(number) });
                 x += wide[column];
             }
             self.top += above + height + below;

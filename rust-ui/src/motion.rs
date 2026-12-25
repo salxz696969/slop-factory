@@ -74,10 +74,14 @@ pub const COLORS: Motion = motion(150, USUAL);
 pub const SLOWER: Motion = motion(200, USUAL);
 /// Parts that fold, and the rows of the thread list.
 pub const FOLD: Motion = motion(150, EASE_OUT);
+/// Going to another place of a conversation that is near.
+pub const TRAVEL: Motion = motion(180, USUAL);
+/// Another thread or another place far away, which only fades.
+pub const PAGE: Motion = motion(100, USUAL);
+/// The message box while it gets higher. The first picture has more than half of it already.
+pub const ROOM: Motion = motion(130, POPUP);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
-/// A new part of a reply that is being written.
-pub const BLOCK: Motion = motion(600, EASE_OUT);
 /// The thumb of a switch.
 pub const THUMB: Motion = motion(150, EASE);
 /// The mark beside the chosen account of the model picker.
@@ -141,7 +145,7 @@ enum Kind {
 }
 
 /// Layers that are painted on without being windows of egui.
-fn loose() -> [(LayerId, Kind); 7] {
+fn loose() -> [(LayerId, Kind); 8] {
     let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
     [
         (layer(Order::Foreground, "notice"), Kind::Toast),
@@ -151,6 +155,7 @@ fn loose() -> [(LayerId, Kind); 7] {
         (layer(Order::Middle, "find"), Kind::Appears),
         (layer(Order::Middle, crate::floating::PANEL), Kind::Popup),
         (layer(Order::Middle, crate::floating::BUTTON), Kind::Tooltip),
+        (layer(Order::Middle, "broken"), Kind::Appears),
     ]
 }
 
@@ -170,6 +175,9 @@ struct Layer {
 struct Moving {
     values: HashMap<Id, (Glide, f64)>,
     layers: HashMap<LayerId, Layer>,
+    passing: HashMap<Id, Passing>,
+    /// What is drawn right now, from the outside in.
+    around: Vec<Id>,
     /// Where the mouse was pressed last, and when.
     pressed: Option<(Pos2, f64)>,
 }
@@ -188,8 +196,9 @@ pub fn still(ctx: &Context) -> bool {
         || ctx.input(|input| input.viewport().minimized == Some(true) || input.viewport().occluded == Some(true))
 }
 
-/// The value on its way to `goal`. The first time it is `first`.
-fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
+/// The value on its way to `goal`. The first time it is `first`. What rests at nothing takes no room, if it also
+/// begins there.
+fn value(ctx: &Context, id: Id, first: Option<f32>, goal: f32, motion: Motion) -> f32 {
     let now = ctx.input(|input| input.time);
     if still(ctx) {
         moving(ctx).lock().values.insert(id, (Glide::at(goal), now));
@@ -197,14 +206,14 @@ fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
     }
     let moving = moving(ctx);
     let mut moving = moving.lock();
-    if first == goal && !moving.values.contains_key(&id) && first == 0.0 {
+    if first == Some(goal) && !moving.values.contains_key(&id) && goal == 0.0 {
         return goal;
     }
-    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first), now));
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first.unwrap_or(goal)), now));
     *seen = now;
     glide.go(goal, motion, now);
     let (value, moves) = (glide.value(now), glide.moves(now));
-    if value == 0.0 && goal == 0.0 {
+    if first.is_some() && value == 0.0 && goal == 0.0 {
         moving.values.remove(&id);
     }
     drop(moving);
@@ -216,7 +225,7 @@ fn value(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion) -> f32 {
 
 /// A value that starts at its goal, as a thing in the web app that was just made.
 pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
-    value(ctx, id, goal, goal, motion)
+    value(ctx, id, None, goal, motion)
 }
 
 /// A value that is there at once, such as a thing that the mouse holds. `toward` goes on from it afterwards.
@@ -228,12 +237,12 @@ pub fn hold(ctx: &Context, id: Id, value: f32) -> f32 {
 
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
-    value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
+    value(ctx, id, Some(0.0), f32::from(u8::from(on)), motion)
 }
 
 /// How much shows of something that came at this time.
 pub fn since(ctx: &Context, start: f64, motion: Motion) -> f32 {
-    let time = (ctx.input(|input| input.time) - start) as f32 / motion.seconds;
+    let time = (soon(ctx) - start) as f32 / motion.seconds;
     if time >= 1.0 || still(ctx) {
         return 1.0;
     }
@@ -241,9 +250,157 @@ pub fn since(ctx: &Context, start: f64, motion: Motion) -> f32 {
     motion.curve.at(time)
 }
 
+/// When the picture is seen that is drawn now, so that the first one after a click already shows something.
+pub fn soon(ctx: &Context) -> f64 {
+    ctx.input(|input| input.time + f64::from(input.predicted_dt).min(1.0 / 60.0))
+}
+
 /// How far a color is that changes under the mouse.
 pub fn lit(ui: &Ui, response: &Response, on: bool) -> f32 {
     shows(ui.ctx(), response.id.with("lit"), on, COLORS)
+}
+
+/// The color of something that is another one under the mouse.
+pub fn near(ui: &Ui, response: &Response, from: egui::Color32, to: egui::Color32) -> egui::Color32 {
+    blend(from, to, lit(ui, response, response.hovered()))
+}
+
+/// Something of the chat that comes and goes, by its last picture.
+struct Passing {
+    shown: Glide,
+    layer: LayerId,
+    shapes: Vec<ClippedShape>,
+    /// How much showed when that was painted.
+    at: f32,
+    /// How far it comes up while it appears.
+    travel: f32,
+    seen: f64,
+    /// What it is a part of. That one's last picture has it too.
+    part_of: Option<Id>,
+}
+
+impl Passing {
+    /// Its last picture as it looks now that it goes.
+    fn leaving(&self, now: f64) -> impl Iterator<Item = (Rect, Shape)> + '_ {
+        let shown = self.shown.value(now);
+        let down = vec2(0.0, self.travel * (self.at - shown));
+        self.shapes.iter().map(move |it| {
+            let mut shape = it.shape.clone();
+            shape.translate(down);
+            fade(&mut shape, (shown / self.at.max(0.01)).min(1.0));
+            (it.clip_rect, shape)
+        })
+    }
+}
+
+/// Draws something that fades in and comes up by `travel`, and gives how much of it shows. `there` says whether it is
+/// there. `at_once` is for what was there already, as in a thread that just opened. What is not there any more, or is
+/// not drawn at all, fades out by itself and takes no clicks. What says that it is not there chooses where that is
+/// painted.
+pub fn passing<R>(
+    ui: &mut Ui,
+    id: Id,
+    (there, at_once): (bool, bool),
+    (motion, travel): (Motion, f32),
+    draw: impl FnOnce(&mut Ui, f32) -> R,
+) -> (f32, Option<R>) {
+    let ctx = ui.ctx().clone();
+    let (now, seen) = (ctx.input(|input| input.time), soon(&ctx));
+    let (shared, layer) = (moving(&ctx), ui.layer_id());
+    let still = still(&ctx);
+    let mut moving = shared.lock();
+    if !there && (still || at_once || !moving.passing.contains_key(&id)) {
+        moving.passing.remove(&id);
+        return (0.0, None);
+    }
+    let new =
+        || Passing { shown: Glide::at(0.0), layer, shapes: Vec::new(), at: 0.0, travel, seen: now, part_of: None };
+    let part_of = moving.around.last().copied();
+    let it = moving.passing.entry(id).or_insert_with(new);
+    (it.seen, it.travel, it.part_of) = (now, travel, part_of);
+    it.shown.go(f32::from(u8::from(there)), motion, now);
+    if there && (still || at_once) {
+        it.shown = Glide::at(1.0);
+    }
+    let shown = it.shown.value(seen);
+    if it.shown.moves(now) {
+        ctx.request_repaint();
+    }
+    if there {
+        moving.around.push(id);
+        drop(moving);
+        let (since, opacity) = (mark(ui), ui.opacity());
+        ui.multiply_opacity(shown);
+        let drawn = draw(ui, travel * (1.0 - shown));
+        ui.set_opacity(opacity);
+        let shapes = painted(ui, since);
+        let mut moving = shared.lock();
+        moving.around.pop();
+        if let Some(it) = moving.passing.get_mut(&id) {
+            (it.shapes, it.at) = (shapes, shown);
+        }
+        return (shown, Some(drawn));
+    }
+    let shapes: Vec<_> = it.leaving(seen).collect();
+    if !it.shown.moves(now) {
+        moving.passing.remove(&id);
+    }
+    drop(moving);
+    for (clip, shape) in shapes {
+        ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())).add(shape);
+    }
+    (shown, None)
+}
+
+/// Fades out what was not drawn in this picture any more.
+fn passed(ctx: &Context, moving: &mut Moving, now: f64) -> bool {
+    let (still, seen) = (still(ctx), soon(ctx));
+    moving.around.clear();
+    let goes = |it: &Passing| it.seen < now || it.shown.goal == 0.0;
+    let going: Vec<Id> = moving.passing.iter().filter(|(_, it)| goes(it)).map(|(id, _)| *id).collect();
+    moving.passing.retain(|_, it| {
+        if it.seen >= now {
+            return true;
+        }
+        if still || it.part_of.is_some_and(|whole| going.contains(&whole)) {
+            return false;
+        }
+        it.shown.go(0.0, COLORS, now);
+        ctx.graphics_mut(|graphics| {
+            let list = graphics.entry(it.layer);
+            for (clip, shape) in it.leaving(seen) {
+                list.add(clip, shape);
+            }
+        });
+        it.shown.moves(now)
+    });
+    moving.passing.values().any(|it| it.shown.moves(now))
+}
+
+/// A value on its way that is a step ahead, for what must not be late, such as room for a new line of text.
+pub fn ahead(ctx: &Context, id: Id, goal: f32, motion: Motion, at_once: bool) -> f32 {
+    ahead_from(ctx, id, goal, goal, motion, at_once)
+}
+
+/// The same with the value that it begins with.
+pub fn ahead_from(ctx: &Context, id: Id, first: f32, goal: f32, motion: Motion, at_once: bool) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let still = at_once || still(ctx);
+    let shared = moving(ctx);
+    let mut moving = shared.lock();
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(first), now));
+    *seen = now;
+    if still {
+        *glide = Glide::at(goal)
+    } else {
+        glide.go(goal, motion, now)
+    }
+    let (value, moves) = (glide.value(soon(ctx)), glide.moves(now));
+    drop(moving);
+    if moves {
+        ctx.request_repaint();
+    }
+    value
 }
 
 /// The colors between two, as a transition in CSS shows them.
@@ -426,7 +583,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     let mut kinds: HashMap<LayerId, Kind> = known.collect();
     kinds.extend(loose());
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
-    let mut again = false;
+    let mut again = passed(ctx, &mut moving, now);
     let ctx_window = ctx.viewport_id();
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
@@ -480,7 +637,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 if !known.closing {
                     known.go(false, now);
                 }
-                if known.kind == Kind::Appears || !known.moves(now) || still || over(&known.shapes) {
+                if !known.moves(now) || still || over(&known.shapes) {
                     moving.layers.remove(&layer);
                     continue;
                 }
@@ -506,14 +663,16 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     }
 }
 
-/// An arrow that turns by a quarter when its part opens. `open` is 1 when it points down.
+/// An arrow that turns by a quarter when its part opens. `open` is 1 when it points down, and 3 when it points up.
 pub fn chevron(painter: &egui::Painter, center: Pos2, size: f32, color: egui::Color32, open: f32) {
     let font = egui::FontId::new(size, egui::FontFamily::Name("icons".into()));
     let galley = painter.layout_no_wrap(crate::theme::icons::CHEVRON_RIGHT.0.to_string(), font, color);
     let at: Pos2 = center - galley.size() / 2.0;
     if open <= 0.0 {
         painter.galley(at, galley, color);
-    } else if open >= 1.0 {
+    } else if open >= 3.0 {
+        crate::theme::icons::CHEVRON_UP.draw(painter, center, size, color);
+    } else if open == 1.0 {
         crate::theme::icons::CHEVRON_DOWN.draw(painter, center, size, color);
     } else {
         let angle = open * std::f32::consts::FRAC_PI_2;
@@ -609,6 +768,57 @@ mod tests {
         draw(&ctx, 2.35, |_| {});
         let (shapes, again) = draw(&ctx, 2.4, |_| {});
         assert_eq!((panel(&shapes), again), (None, false));
+    }
+
+    #[test]
+    fn what_passes_fades_out_once_and_takes_no_clicks() {
+        let ctx = Context::default();
+        let (outer, inner) = (Id::unique("outer"), Id::unique("inner"));
+        let place = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 50.0));
+        let there = |ui: &mut Ui| {
+            passing(ui, outer, (true, false), (FOLD, 0.0), |ui, _| {
+                ui.painter().rect_filled(place, 0.0, Color32::RED);
+                passing(ui, inner, (true, false), (FOLD, 0.0), |ui, _| {
+                    ui.interact(place, inner, egui::Sense::click());
+                    ui.painter().rect_filled(place, 0.0, Color32::GREEN);
+                });
+            });
+        };
+        let count = |shapes: &[ClippedShape]| {
+            let alphas = shapes.iter().filter_map(|it| match &it.shape {
+                Shape::Rect(shape) => Some(shape.fill.a()),
+                _ => None,
+            });
+            alphas.collect::<Vec<_>>()
+        };
+        draw(&ctx, 0.9, |_| {});
+        let (shapes, again) = draw(&ctx, 1.0, there);
+        assert!(again && count(&shapes).iter().all(|alpha| *alpha < 200), "{:?}", count(&shapes));
+        for time in [1.3, 1.4, 1.5] {
+            draw(&ctx, time, there);
+        }
+        assert_eq!(count(&draw(&ctx, 1.6, there).0), [255, 255]);
+        // Not drawn any more: one picture of both, paler each time, and then nothing.
+        let first = count(&draw(&ctx, 2.0, |_| {}).0);
+        let second = count(&draw(&ctx, 2.06, |_| {}).0);
+        assert_eq!((first.len(), second.len()), (2, 2));
+        assert!(second[0] < first[0] && second[0] > 0, "{first:?} {second:?}");
+        assert!(ctx.read_response(inner).is_none());
+        for time in [2.3, 2.4, 2.5] {
+            draw(&ctx, time, |_| {});
+        }
+        let (shapes, again) = draw(&ctx, 2.6, |_| {});
+        assert!(count(&shapes).is_empty() && !again);
+    }
+
+    #[test]
+    fn an_arrow_that_rests_at_nothing_turns_when_it_opens() {
+        let ctx = Context::default();
+        let mut turned = 0.0;
+        for (time, open) in [(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.07, 1.0)] {
+            draw(&ctx, time, |ui| turned = toward(ui.ctx(), Id::unique("a"), open, FOLD));
+        }
+        assert!(turned > 0.3 && turned < 0.9, "{turned}");
     }
 
     #[test]

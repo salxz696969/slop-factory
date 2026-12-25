@@ -4,6 +4,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::client;
 use crate::clock;
+use crate::flow::{Flow, Now, Spot};
 use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
@@ -11,7 +12,8 @@ use crate::motion;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
-use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
+use crate::writing::{Writing, settled};
+use eframe::egui::{self, Color32, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -124,6 +126,25 @@ pub struct Timeline {
     holds: bool,
     /// The conversation was drawn, so its place is known.
     placed: bool,
+    /// How the rows move.
+    flow: Flow,
+    /// The end stayed on the screen in the last picture.
+    followed: bool,
+    /// The width of the rows in the last picture, and the size of the window.
+    wide: (f32, Vec2),
+    /// The person goes to another place until then.
+    travels: f64,
+    /// When this conversation, or another part of it, came to the screen as a whole, and how much showed at first.
+    since: Option<(f64, f32)>,
+    /// What stood there before, where, since when, and since when it goes.
+    old: Vec<ClippedShape>,
+    old_area: Option<Rect>,
+    old_since: (Option<f64>, Option<f64>),
+    /// The replies that are written out, by entry, and whether that can be done now.
+    writing: HashMap<String, Writing>,
+    writes: bool,
+    /// Where they were in the last picture.
+    written: Vec<(String, Rect)>,
     /// Rows that could not be drawn, each with the version of its text. They are shown as plain text.
     broken: HashMap<(u8, String), u64>,
 }
@@ -145,6 +166,43 @@ impl Timeline {
     /// A conversation as the person left it.
     pub fn at(place: Option<Place>) -> Self {
         Timeline { place, ..Timeline::default() }
+    }
+
+    /// Another conversation comes to the screen. What this one showed stays until that is there.
+    pub fn replace(&mut self, mut next: Timeline) {
+        next.old = if self.old.is_empty() { self.flow.take_shapes() } else { std::mem::take(&mut self.old) };
+        next.old_area = self.old_area;
+        *self = next;
+    }
+
+    /// The same conversation shows another part of itself.
+    fn turn_over(&mut self, now: f64) {
+        self.old = self.flow.take_shapes();
+        (self.since, self.old_since) = (Some((now, 0.0)), (Some(now), Some(now)));
+        self.flow.forget();
+    }
+
+    /// Paints what stood there before, until this conversation is there. Gives whether it still shows.
+    pub fn paint_old(&mut self, ui: &Ui, area: Rect, loaded: bool) -> bool {
+        /// So long the old one stays while the new one is loaded.
+        const WAITS: f64 = 0.25;
+        if self.old.is_empty() {
+            return false;
+        }
+        let now = ui.input(|input| input.time);
+        let came = *self.old_since.0.get_or_insert(now);
+        if self.old_since.1.is_none() && (loaded || now - came > WAITS) {
+            self.old_since.1 = Some(now);
+        }
+        let shown = self.old_since.1.map_or(1.0, |gone| 1.0 - motion::since(ui.ctx(), gone, motion::PAGE));
+        if shown <= 0.0 || motion::still(ui.ctx()) || self.old_area.is_some_and(|old| old.left() != area.left()) {
+            (self.old, self.old_since) = Default::default();
+            return false;
+        }
+        ui.ctx().request_repaint();
+        // Quicker than the new one comes, so that few words stand over each other.
+        crate::flow::paint(ui, &self.old, 0.0, shown * shown, area.intersect(ui.clip_rect()));
+        true
     }
 
     pub fn whole(&self) -> f32 {
@@ -176,6 +234,10 @@ impl Row {
             _ => None,
         }
     }
+}
+
+fn key_of(row: &Row, items: &[Item]) -> u64 {
+    egui::Id::unique(row.name(items)).value()
 }
 
 /// About how high a text is, without laying it out.
@@ -689,11 +751,13 @@ impl App {
     pub fn timeline(&mut self, ui: &mut Ui, area: Rect, below: f32) {
         let up = ui.rect_contains_pointer(area) && ui.input(|input| input.smooth_scroll_delta().y > 0.0);
         let grew = self.load_older(up);
+        self.keep_writing(ui, area, up);
         // What is looked for can be in a part that is folded.
         match self.find.as_ref().is_some_and(crate::find::Find::finds) {
             true => self.timeline.opened.insert(ALL_FOLDS.into()),
             false => self.timeline.opened.remove(ALL_FOLDS),
         };
+        self.stop_travel(ui, area);
         let rows = rows(&self.conversation, &self.timeline.opened);
         self.timeline.end = if matches!(rows.last(), Some(Row::Text(_))) { LIVE_END } else { END };
         let (left, width) = column(area);
@@ -708,6 +772,13 @@ impl App {
             self.timeline.place = None;
         }
         let (sizes, offset) = self.measure(&mut inside, &rows, width, area.height(), target, grew);
+        let (first, flow) = self.move_rows(ui, &rows, &sizes, (width, area.height(), offset), target.is_some());
+        let faint = self
+            .timeline
+            .since
+            .map_or(1.0, |(since, least)| least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE));
+        let left_over = self.timeline.paint_old(&inside, whole, self.conversation.loaded);
+        self.timeline.old_area = Some(whole);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("conversation", &id))
@@ -724,14 +795,20 @@ impl App {
         self.timeline.total = total;
         self.timeline.turns.clear();
         let shown = scroll.show_viewport(&mut inside, |ui, _| {
+            ui.multiply_opacity(faint);
             let top = ui.max_rect().top();
+            self.timeline.flow.paint_leaving(ui, area.top(), motion::soon(ui.ctx()));
             let mut y = top;
             let mut near = None;
             let mut message = None;
+            let mut written = Vec::new();
             for (place, row) in rows.iter().enumerate() {
                 let (gap, height) = sizes[place];
                 y += gap;
-                let rect = Rect::from_min_size(pos2(left, y), vec2(width, height));
+                // Rows far from the screen have no motion.
+                let now = place.checked_sub(first).and_then(|place| flow.get(place));
+                let now = now.copied().unwrap_or(Now { down: 0.0, shown: 1.0, until: f32::INFINITY });
+                let rect = Rect::from_min_size(pos2(left, y + now.down), vec2(width, height));
                 match row {
                     Row::Person(item) => message = Some(*item),
                     Row::Text(item) => message = Some(*item),
@@ -746,6 +823,11 @@ impl App {
                 if let Row::Person(item) = row {
                     self.timeline.turns.push(Turn { item: *item, top: y - top });
                 }
+                if let Row::Text(item) = row
+                    && self.timeline.writing.contains_key(&self.conversation.items[*item].id)
+                {
+                    written.push((self.conversation.items[*item].id.clone(), rect));
+                }
                 if ui.is_rect_visible(rect) {
                     let said = match row {
                         Row::Person(item) | Row::Text(item) => Some(*item),
@@ -755,7 +837,17 @@ impl App {
                         self.begin_marks(ui, item);
                     }
                     self.status.drawn.messages |= matches!(row, Row::Person(_) | Row::Text(_));
+                    let (since, clip, opacity) = (motion::mark(ui), ui.clip_rect(), ui.opacity());
+                    ui.set_clip_rect(clip.with_max_y(clip.bottom().min(area.top() + now.until)));
+                    ui.multiply_opacity(now.shown);
                     self.draw_safely(ui, row, rect);
+                    ui.set_clip_rect(clip);
+                    ui.set_opacity(opacity);
+                    // The messages that wait go one by one, and by themselves.
+                    if !matches!(row, Row::Queue) {
+                        let key = key_of(row, &self.conversation.items);
+                        self.timeline.flow.keep(key, motion::painted(ui, since));
+                    }
                     if said.is_some() {
                         self.end_marks(ui, rect.top());
                     }
@@ -763,12 +855,15 @@ impl App {
                 y += height;
             }
             self.timeline.near = near;
+            self.timeline.written = written;
+            self.end_writing(ui, whole.bottom() + 40.0);
             ui.allocate_rect(
                 Rect::from_min_max(pos2(left, top), pos2(left + width, y + self.timeline.end + below)),
                 Sense::hover(),
             );
         });
         self.timeline.offset = shown.state.clamped_offset().y;
+        self.timeline.flow.scrolled(self.timeline.offset - offset);
         let ground = if self.is_side { theme::SIDE } else { theme::CANVAS };
         fade_below_heading(ui.painter(), area, ground);
         if self.conversation.loaded {
@@ -776,9 +871,11 @@ impl App {
             self.keep_place(&rows, &sizes, area.height());
         }
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
-        if total + self.timeline.end - self.timeline.seen.1 > 40.0 {
-            self.scroll_to_end(&mut inside, area);
-        }
+        let far = total + self.timeline.end - self.timeline.seen.1 > 40.0;
+        let button = ui.scope_id().with(("to the end of", &id));
+        motion::passing(&mut inside, button, (far, false), (motion::COLORS, 4.0), |ui, down| {
+            self.scroll_to_end(ui, area.translate(vec2(0.0, down)));
+        });
         // It may be further up, in a part that is still to be loaded.
         let may_come =
             !self.conversation.loaded || (self.conversation.history.is_some() && self.timeline.older_failed.is_none());
@@ -789,10 +886,82 @@ impl App {
             let text = xs(MUTED).lay(ui.painter(), "Loading older messages…", 200.0);
             ui.painter().galley(pos2(area.center().x - text.size().x / 2.0, area.top() + 4.0), text, MUTED);
         }
-        if !self.conversation.loaded && self.open.is_some() {
+        let waits = !self.conversation.loaded && self.open.is_some() && !left_over;
+        let shown = motion::shows(ui.ctx(), ui.scope_id().with(("loading", &id)), waits, motion::COLORS);
+        if waits {
             let text = sm(MUTED).lay(ui.painter(), "Loading…", 200.0);
-            ui.painter().galley(area.center() - text.size() / 2.0, text, MUTED);
+            let color = tint(MUTED, shown);
+            ui.painter().galley_with_override_text_color(area.center() - text.size() / 2.0, text, color);
         }
+    }
+
+    /// Who turns the wheel while the page goes somewhere wants to stay where it is now.
+    fn stop_travel(&mut self, ui: &Ui, area: Rect) {
+        let now = motion::soon(ui.ctx());
+        let turns = ui.input(|input| input.events.iter().any(|it| matches!(it, egui::Event::MouseWheel { .. })));
+        if turns && self.timeline.travels > now && ui.rect_contains_pointer(area) {
+            self.timeline.offset -= self.timeline.flow.stop(now);
+            // No row has this name, so the offset counts.
+            self.timeline.place = Some(Place { row: (u8::MAX, String::new()), down: 0.0 });
+            self.timeline.travels = 0.0;
+        }
+    }
+
+    /// Tells the rows near the screen where they stand now. Gives the first of them, and how each is drawn.
+    fn move_rows(
+        &mut self,
+        ui: &Ui,
+        rows: &[Row],
+        sizes: &[(f32, f32)],
+        (width, high, offset): (f32, f32, f32),
+        goes: bool,
+    ) -> (usize, Vec<Now>) {
+        let mut near = Vec::new();
+        let (mut y, mut first) = (0.0, 0);
+        for (place, (row, (gap, height))) in rows.iter().zip(sizes).enumerate() {
+            y += gap;
+            if y + height > offset - high && y < offset + high * 2.0 {
+                if near.is_empty() {
+                    first = place;
+                }
+                let key = key_of(row, &self.conversation.items);
+                let grows = matches!(row, Row::Text(item) if self.timeline.writing.contains_key(&self.conversation.items[*item].id));
+                near.push(Spot { key, top: y - offset, height: *height, grows });
+            }
+            y += height;
+        }
+        let to_last = first + near.len() == rows.len();
+        let now = motion::soon(ui.ctx());
+        let timeline = &mut self.timeline;
+        let follows = timeline.place.is_none() && !timeline.holds;
+        let travels = goes || (follows && !std::mem::replace(&mut timeline.followed, follows));
+        timeline.followed = follows;
+        let window = ui.ctx().content_rect().size();
+        let was = std::mem::replace(&mut timeline.wide, (width, window));
+        let ready = timeline.placed && self.conversation.loaded && !motion::still(ui.ctx());
+        if !ready {
+            timeline.flow.forget();
+            if self.conversation.loaded && !timeline.placed {
+                timeline.since = Some((ui.input(|input| input.time), 0.0));
+            }
+        } else if was.0 != width {
+            // Something opened beside it. While the edge of the window is dragged the text just follows.
+            let opened = was.1 == window && !ui.input(|input| input.pointer.any_down());
+            timeline.flow.forget();
+            if opened {
+                // The same words in shorter lines: they never go away.
+                timeline.since = Some((ui.input(|input| input.time), 0.5));
+            }
+        } else if travels && (offset - timeline.offset).abs() > high {
+            timeline.turn_over(ui.input(|input| input.time));
+        } else if travels {
+            timeline.travels = now + 0.18;
+        }
+        timeline.flow.update(near, to_last, high, travels, now);
+        if timeline.flow.moving(now) {
+            ui.ctx().request_repaint();
+        }
+        (first, timeline.flow.now(now))
     }
 
     /// The row that was asked for and where its top is to be: some way down, or in the middle.
@@ -949,7 +1118,7 @@ impl App {
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
         ui.painter().add(theme::SHADOW.as_shape(place, 12));
-        theme::fill(ui.painter(), place, 12.0, theme::control(response.hovered()));
+        theme::fill(ui.painter(), place, 12.0, motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER));
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -958,21 +1127,79 @@ impl App {
         }
     }
 
+    /// The open thread has just come to the screen, so what belongs to it is there at once.
+    pub fn settles(&self) -> bool {
+        self.open != self.composer.ready
+    }
+
     /// Lays a text out if it changed since the last time, and gives its height.
     fn document(&mut self, ui: &Ui, item: usize, width: f32) -> f32 {
         let entry = &self.conversation.items[item];
+        let now = ui.input(|input| input.time);
+        let is_reply = entry.kind == "assistant_message";
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
         if *version != entry.version || *wide != width || document.wraps != markdown::wrap_changes(ui.ctx()) {
             #[cfg(test)]
             assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
+            let text = if entry.streaming { settled(text) } else { text };
+            let known = *wide > 0.0;
+            // Only what comes while it is seen is written out.
+            let writes = is_reply && self.timeline.writes && *version != entry.version && (known || entry.is_new);
+            let before = if writes && known { document.letters() } else { 0 };
             document.keep_tags = entry.kind == "user_message";
-            document.grows = entry.streaming.then(|| ui.input(|input| input.time));
             document.update(ui.painter(), text, width);
+            if writes && document.letters() != before {
+                let new = || Writing::new(before, now);
+                let writing = self.timeline.writing.entry(entry.id.clone()).or_insert_with(new);
+                writing.grow(document.letters(), now);
+            }
             (*version, *wide) = (entry.version, width);
         }
-        document.runs = entry.kind == "assistant_message" && !entry.streaming && !self.is_side;
+        document.runs = is_reply && !entry.streaming && !self.is_side;
+        document.cut = None;
+        if is_reply && let Some(writing) = self.timeline.writing.get_mut(&entry.id) {
+            document.cut = (!writing.is_done(now)).then(|| writing.cut(now));
+            return writing.height(document.height_now(), now);
+        }
         document.height
+    }
+
+    /// Shows the rest of what is being written at once. What comes later is written again.
+    pub fn show_whole(&mut self) {
+        self.timeline.writing.clear();
+    }
+
+    /// Whether a reply can be written out now, or the person does something that needs all of it.
+    fn keep_writing(&mut self, ui: &Ui, area: Rect, scrolls_up: bool) {
+        let looks_for = self.find.is_some() || self.timeline.goto.is_some();
+        self.timeline.writes = self.timeline.placed && !looks_for && !motion::still(ui.ctx());
+        let written = std::mem::take(&mut self.timeline.written);
+        let selects = ui.input(|input| {
+            let at = input.pointer.interact_pos().filter(|at| input.pointer.any_pressed() && area.contains(*at));
+            at.is_some_and(|at| written.iter().any(|(_, rect)| rect.contains(at)))
+                || input.events.iter().any(|event| matches!(event, egui::Event::Copy))
+        });
+        if !self.timeline.writes || scrolls_up || selects {
+            self.show_whole();
+        }
+    }
+
+    /// Asks for the next picture while something is written that is on the screen, and forgets what is done.
+    fn end_writing(&mut self, ui: &Ui, bottom: f32) {
+        // A picture showed them, or they are too far away for it.
+        for item in self.conversation.items.iter_mut().rev().take(100).filter(|item| !item.text.is_empty()) {
+            item.is_new = false;
+        }
+        let now = ui.input(|input| input.time);
+        let seen = &self.timeline.written;
+        self.timeline.writing.retain(|id, writing| {
+            let place = seen.iter().find(|(known, _)| known == id);
+            place.is_some_and(|(_, rect)| rect.bottom() < bottom) && !writing.is_over(now)
+        });
+        if !self.timeline.writing.is_empty() {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// What tells this row apart, and the version of its text.
@@ -1246,13 +1473,13 @@ impl App {
             Row::Person(item) => self.person(ui, *item, rect),
             Row::Fold { run, label, open, at } => {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
-                let color = motion::blend(MUTED, TEXT, motion::lit(ui, &response, response.hovered()));
+                let near = motion::lit(ui, &response, response.hovered());
+                let color = motion::blend(MUTED, TEXT, near);
                 let end = body(color).at(&painter, rect.min + vec2(4.0, 4.0), label);
-                let arrow = if *open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                arrow.at(&painter, rect.min + vec2(8.0 + end, 8.4), 14.0, color);
-                if response.hovered() {
-                    self.time_at_end(&painter, rect, *at, 7.4);
-                }
+                let turned = f32::from(u8::from(*open));
+                let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
+                motion::chevron(&painter, rect.min + vec2(15.0 + end, 15.4), 14.0, color, turned);
+                self.time_at_end(&painter, rect, *at, 7.4, near);
                 theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.toggle(run);
@@ -1333,7 +1560,7 @@ impl App {
                 };
                 icons::CIRCLE_ALERT.at(&painter, rect.min + vec2(6.0, 3.0), 16.0, color);
                 body(color).weight(500.0).at(&painter, rect.min + vec2(32.0, 0.0), name);
-                self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0);
+                self.time_at_end(&painter, rect, self.conversation.items[*item].started_at, 0.0, 1.0);
                 if is_limit {
                     return;
                 }
@@ -1352,9 +1579,9 @@ impl App {
         self.timeline.holds = true;
     }
 
-    fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32) {
-        let Some(at) = at else { return };
-        let text = xs(MUTED).lay(painter, &clock::stamp(at, self.now), 200.0);
+    fn time_at_end(&self, painter: &egui::Painter, rect: Rect, at: Option<i64>, down: f32, shown: f32) {
+        let Some(at) = at.filter(|_| shown > 0.0) else { return };
+        let text = xs(tint(MUTED, shown)).lay(painter, &clock::stamp(at, self.now), 200.0);
         painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, MUTED);
     }
 
@@ -1410,10 +1637,8 @@ impl App {
                 room.max(20.0),
             );
         }
-        if response.hovered() {
-            let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
-            self.time_at_end(painter, end, at, 5.6);
-        }
+        let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
+        self.time_at_end(painter, end, at, 5.6, near);
         // The arrow of an open line stays, and points down.
         let shown = if open { 1.0 } else { near };
         if arrow && icon != icons::CLOCK && shown > 0.0 {
@@ -1527,8 +1752,10 @@ impl App {
     fn foot(&mut self, ui: &mut Ui, item: usize, stopped: bool, rect: Rect) {
         let stopped = stopped || self.conversation.items[item].status == "interrupted";
         let near = self.timeline.near == Some(item);
+        // The last words are written where it stands.
+        let written = self.timeline.writing.contains_key(&self.conversation.items[item].id);
         let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
-        let shown = motion::shows(ui.ctx(), id, near || stopped, motion::SLOWER);
+        let shown = motion::shows(ui.ctx(), id, (near || stopped) && !written, motion::SLOWER);
         if shown == 0.0 {
             return;
         }
@@ -1763,6 +1990,238 @@ mod tests {
         (app, frame)
     }
 
+    /// Draws the conversation at this time, and gives whether another picture is wanted at once.
+    fn draw_at(app: &mut App, time: f64, events: Vec<egui::Event>) -> bool {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
+        let mut output = app.ctx.clone().run_ui(input, |ui| app.timeline(ui, area.with_max_y(700.0), 100.0));
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay < std::time::Duration::from_millis(20)
+    }
+
+    /// A new reply, or the whole text of one, as the server sends it.
+    fn say(app: &mut App, sequence: u64, text: &str, streaming: bool) {
+        let item = json!({ "id": "new", "ordinal": 9_999, "type": "assistant_message", "text": text, "streaming": streaming,
+            "status": if streaming { "running" } else { "completed" } });
+        let event = json!({ "type": "turn-item.updated", "payload": item });
+        assert!(app.conversation.apply(json!({ "kind": "event", "sequence": sequence, "event": event })).is_ok());
+    }
+
+    #[test]
+    fn a_reply_that_comes_as_a_whole_is_written_out() {
+        let (mut app, _) = window(30);
+        // What was there when the thread opened just stands there.
+        assert!(!(1..6).map(|step| draw_at(&mut app, f64::from(step) * 0.1, vec![])).last().unwrap());
+        let before = app.timeline.total;
+        let text = "Some **bold** words and [a link](https://example.com) in a reply.\n\n".repeat(25)
+            + "| a | b |\n| - | - |\n| 1 | 2 |\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\n- one\n- two\n\n---\n\nEnd.";
+        say(&mut app, 2, &text, false);
+        let end = |app: &App| app.timeline.total + app.timeline.end - 700.0 - app.timeline.offset;
+        let mut last = before;
+        for step in 0..60 {
+            let again = draw_at(&mut app, 1.0 + f64::from(step) * 0.016, vec![]);
+            let grown = app.timeline.total - last;
+            assert!(again && (0.0..70.0).contains(&grown), "{step}: {grown}");
+            assert!(step == 0 || grown < 45.0, "{step}: {grown}");
+            assert!(end(&app).abs() < 1.0, "the page follows the end");
+            last = app.timeline.total;
+        }
+        let whole = |app: &App| app.timeline.documents["new"].2.height;
+        assert!(last - before < whole(&app) * 0.9);
+        draw_at(&mut app, 3.0, vec![]);
+        draw_at(&mut app, 3.5, vec![]);
+        assert!(!draw_at(&mut app, 3.6, vec![]) && app.timeline.writing.is_empty());
+        assert!(app.timeline.total - before > whole(&app));
+    }
+
+    /// Where the shapes of the last picture stand that have these words, and how much of them shows.
+    fn seen(app: &App, name: (u8, &str)) -> Option<(f32, f32)> {
+        let row = app.timeline.flow.place_of(egui::Id::unique(name).value(), motion::soon(&app.ctx))?;
+        Some((row.0, row.1))
+    }
+
+    #[test]
+    fn a_fold_opens_and_closes_in_one_motion_and_the_clicked_line_stays() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.conversation = tools("completed");
+        for step in 0..5 {
+            draw_at(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let at = |app: &App| (seen(app, (4, "r")).unwrap().0, seen(app, (0, "i5")).unwrap().0);
+        let (fold, answer) = at(&app);
+        app.toggle("r");
+        assert!(draw_at(&mut app, 1.0, vec![]));
+        assert_eq!(at(&app), (fold, answer), "the first picture is like the last one");
+        let group = |app: &App| seen(app, (5, "group:i2")).unwrap();
+        draw_at(&mut app, 1.05, vec![]);
+        let half = at(&app).1;
+        assert!(at(&app).0 == fold && half > answer + 4.0 && half < answer + 28.0, "{half}");
+        assert!(group(&app).1 > 0.1 && group(&app).1 < 0.95);
+        // Closed on its way: back from where it is.
+        app.toggle("r");
+        draw_at(&mut app, 1.051, vec![]);
+        assert!((at(&app).1 - half).abs() < 2.0);
+        for step in 0..5 {
+            draw_at(&mut app, 1.3 + f64::from(step) * 0.1, vec![]);
+        }
+        assert_eq!(at(&app), (fold, answer));
+        assert!(!draw_at(&mut app, 1.9, vec![]), "at rest nothing is drawn");
+    }
+
+    #[test]
+    fn a_near_place_glides_and_a_far_one_is_there_at_once() {
+        let (mut app, _) = window(60);
+        for step in 0..5 {
+            draw_at(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let end = app.timeline.offset;
+        let down = |app: &App| seen(app, (0, "user_message-56")).map(|it| it.0);
+        let before = down(&app).unwrap();
+        app.timeline.goto = Some("user_message-56".into());
+        draw_at(&mut app, 1.0, vec![]);
+        draw_at(&mut app, 1.06, vec![]);
+        let half = down(&app).unwrap();
+        assert!((half - 24.0).abs() > 2.0 && (half - before).abs() > 2.0, "{before} {half}");
+        // Older messages that come meanwhile change nothing about the way.
+        let older = json!([{ "item": { "id": "old", "type": "user_message", "text": "Long ago" } }]);
+        app.conversation.add_older(json!({ "items": older }));
+        draw_at(&mut app, 1.3, vec![]);
+        draw_at(&mut app, 1.4, vec![]);
+        assert!((down(&app).unwrap() - 24.0).abs() < 1.0);
+        // At rest older messages change nothing on the screen.
+        assert!(!draw_at(&mut app, 1.8, vec![]));
+        app.conversation.add_older(
+            json!({ "items": [{ "item": { "id": "older", "type": "user_message", "text": "Longer ago" } }] }),
+        );
+        draw_at(&mut app, 1.9, vec![]);
+        assert!(
+            !app.timeline.flow.moving(1.9) && app.timeline.old.is_empty() && (down(&app).unwrap() - 24.0).abs() < 1.0
+        );
+        app.timeline.goto = Some("user_message-3".into());
+        draw_at(&mut app, 2.0, vec![]);
+        assert!(app.timeline.offset < end / 2.0 && !app.timeline.old.is_empty());
+        assert!((seen(&app, (0, "user_message-3")).unwrap().0 - 24.0).abs() < 1.0);
+        draw_at(&mut app, 2.3, vec![]);
+        draw_at(&mut app, 2.4, vec![]);
+        assert!(!draw_at(&mut app, 2.5, vec![]) && app.timeline.old.is_empty());
+    }
+
+    #[test]
+    fn who_does_something_with_a_reply_gets_all_of_it() {
+        let press = |at| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            let press = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers };
+            vec![egui::Event::PointerMoved(at), press(true), press(false)]
+        };
+        let text = "Some words in a reply. ".repeat(80);
+        let started = || {
+            let (mut app, _) = window(30);
+            draw_at(&mut app, 0.1, vec![]);
+            draw_at(&mut app, 0.2, vec![]);
+            say(&mut app, 2, &text, true);
+            assert!(draw_at(&mut app, 1.0, vec![]) && draw_at(&mut app, 1.2, vec![]));
+            assert!(app.timeline.documents["new"].2.cut.is_some());
+            app
+        };
+        let mut app = started();
+        let place = app.timeline.written[0].1.center();
+        draw_at(&mut app, 1.21, press(pos2(place.x, 10.0)));
+        assert!(app.timeline.documents["new"].2.cut.is_some(), "a click elsewhere changes nothing");
+        draw_at(&mut app, 1.22, press(place));
+        assert!(app.timeline.documents["new"].2.cut.is_none());
+        // What comes after that is written again, and nothing before it.
+        say(&mut app, 3, &text.repeat(2), true);
+        draw_at(&mut app, 1.5, vec![]);
+        let cut = app.timeline.documents["new"].2.cut.unwrap();
+        assert!(cut.solid > 1_700.0 && cut.at < 2_000.0, "{cut:?}");
+        let mut app = started();
+        draw_at(&mut app, 1.21, vec![egui::Event::Copy]);
+        assert!(app.timeline.documents["new"].2.cut.is_none());
+        let mut app = started();
+        app.stored.set_draft("a", "go on".into());
+        app.send(false);
+        draw_at(&mut app, 1.21, vec![]);
+        assert!(app.timeline.writing.is_empty());
+    }
+
+    /// Not a test: says how long pictures take. `cargo test --release -- --ignored --nocapture pictures_take`
+    #[test]
+    #[ignore = "only measures"]
+    fn pictures_take() {
+        let (mut app, _) = window(1_000);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let mut time = 0.0;
+        // Pictures until nothing moves, at most this many: how many, how long all took and the slowest one, in ms.
+        let mut run = |app: &mut App, name: &str, most: usize| {
+            let (mut all, mut worst, mut count) = (0.0f64, 0.0f64, 0);
+            for _ in 0..most {
+                time += 1.0 / 60.0;
+                let start = std::time::Instant::now();
+                let input = egui::RawInput { screen_rect: Some(area), time: Some(time), ..Default::default() };
+                let ctx = app.ctx.clone();
+                let mut output = ctx.run_ui(input, |ui| {
+                    app.timeline(ui, area.with_max_y(800.0 - app.room), app.room);
+                    app.room = app.composer(ui, area);
+                });
+                output.textures_delta.clear();
+                let wait = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                drop(ctx.tessellate(output.shapes, 1.0));
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                (all, worst, count) = (all + took, worst.max(took), count + 1);
+                if wait > std::time::Duration::from_millis(20) {
+                    break;
+                }
+            }
+            println!("{name}: {count} pictures, {all:.1} ms, each {:.2} ms, slowest {worst:.2} ms", all / count as f64);
+        };
+        run(&mut app, "first", 30);
+        let put = |app: &mut App, sequence: u64, item: Value| {
+            let event = json!({ "type": "turn-item.updated", "payload": item });
+            assert!(app.conversation.apply(json!({ "kind": "event", "sequence": sequence, "event": event })).is_ok());
+        };
+        let run_event = json!({ "id": "r", "ordinal": 9, "status": "completed", "startedAt": "2026-01-01T00:00:00.000Z", "completedAt": "2026-01-01T00:00:09.000Z" });
+        let event = json!({ "type": "run.updated", "payload": run_event });
+        assert!(app.conversation.apply(json!({ "kind": "event", "sequence": 2, "event": event })).is_ok());
+        put(
+            &mut app,
+            3,
+            json!({ "id": "q", "runId": "r", "ordinal": 5_000, "type": "user_message", "status": "completed", "text": "go" }),
+        );
+        for call in 0..100 {
+            put(
+                &mut app,
+                4 + call,
+                json!({ "id": format!("c{call}"), "runId": "r", "ordinal": 5_001 + call, "type": if call % 2 == 0 { "assistant_message" } else { "command_execution" },
+                "status": "completed", "input": "ls", "text": "Let me look at that part first." }),
+            );
+        }
+        put(
+            &mut app,
+            200,
+            json!({ "id": "z", "runId": "r", "ordinal": 6_000, "type": "assistant_message", "status": "completed", "text": "Done" }),
+        );
+        run(&mut app, "work arrives", 60);
+        app.toggle("r");
+        run(&mut app, "a fold of 100 rows opens", 60);
+        app.toggle("r");
+        run(&mut app, "it closes", 60);
+        for (number, letters) in [(0u64, 1_600), (1, 20_000)] {
+            let text = "Some **bold** words and `code` in a reply that goes on. ".repeat(letters / 50) + "\n\n";
+            let paragraphs = text.as_bytes().chunks(700).map(|part| String::from_utf8_lossy(part).into_owned());
+            let text = paragraphs.collect::<Vec<_>>().join("\n\n");
+            put(
+                &mut app,
+                300 + number,
+                json!({ "id": format!("n{number}"), "ordinal": 7_000 + number, "type": "assistant_message", "status": "completed", "text": text }),
+            );
+            run(&mut app, &format!("a reply of {letters} letters"), 600);
+        }
+        app.stored.set_draft("a", "one\ntwo\nthree\nfour\nfive\nsix".into());
+        run(&mut app, "the box grows", 60);
+        run(&mut app, "at rest", 30);
+    }
+
     #[test]
     fn pictures_far_from_the_screen_are_not_kept() {
         let (mut app, mut frame) = window(200);
@@ -1794,10 +2253,12 @@ mod tests {
         app.toggle("r");
         let more = json!({ "kind": "text-delta", "target": "turn-item", "id": "assistant_message-999", "offset": 1400, "chunk": "- more\n".repeat(50), "sequence": 3 });
         assert!(app.conversation.apply(more).is_ok());
-        for _ in 0..3 {
+        // It is written out while it stays there.
+        for _ in 0..90 {
             frame(&mut app, 0.0);
-            assert!((app.timeline.offset - before).abs() < 1.0 && end(&app) > 100.0);
+            assert!((app.timeline.offset - before).abs() < 1.0);
         }
+        assert!(end(&app) > 100.0 && app.timeline.writing.is_empty());
         app.timeline.goto = Some("user_message-500".into());
         frame(&mut app, 0.0);
         let down = |app: &App| app.timeline.turns[500].top - app.timeline.offset;

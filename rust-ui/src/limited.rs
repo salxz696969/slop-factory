@@ -12,7 +12,7 @@ use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How much of the bar is above the message box.
-const BAR: f32 = 33.0;
+pub const BAR: f32 = 33.0;
 
 fn failure<'a>(item: &'a Item, part: &str) -> &'a str {
     item.more.get("failure").and_then(|failure| failure[part].as_str()).unwrap_or_default()
@@ -120,9 +120,9 @@ impl App {
         }
     }
 
-    /// The bar above the message box for a reached limit. Gives its height.
-    pub fn limit_bar(&mut self, ui: &mut Ui, frame: Rect) -> f32 {
-        let Some(limit) = self.conversation.limit() else { return 0.0 };
+    /// The bar above the message box for a reached limit.
+    pub fn limit_bar(&mut self, ui: &mut Ui, frame: Rect) {
+        let Some(limit) = self.conversation.limit() else { return };
         let run = limit.run_id.clone().unwrap_or_default();
         let reset = limit.more.get("failure").and_then(|failure| failure["resetAt"].as_str()).map(str::to_owned);
         let ended = limit.completed_at.unwrap_or(self.now);
@@ -165,7 +165,6 @@ impl App {
             }
         }
         xs(MUTED).within(&painter, pos2(left, middle - 8.0), &about, (right - left).max(20.0));
-        BAR
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.

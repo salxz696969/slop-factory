@@ -1095,7 +1095,7 @@ impl App {
             safe::note_opening(&self.stored.folder, id, false);
         }
         self.conversation = Conversation::default();
-        self.timeline = Timeline::at(self.places.get(id).cloned());
+        self.timeline.replace(Timeline::at(self.places.get(id).cloned()));
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;
@@ -1174,6 +1174,7 @@ impl App {
             let views = std::mem::take(&mut self.viewers);
             self.other_viewers.insert(thread.to_owned(), views);
         }
+        self.composer.moves = self.open.is_none();
         self.show_thread(thread);
     }
 
@@ -1246,7 +1247,8 @@ impl App {
             let model = self.set_model().is_none().then_some(model);
             self.composer.start_over(&self.draft_key(), model);
         }
-        self.timeline = Timeline::default();
+        self.composer.moves = true;
+        self.timeline.replace(Timeline::default());
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;
@@ -1571,14 +1573,23 @@ impl App {
         }
         self.end_lost_rename();
         if views_shown {
+            // A web page lies over all that is drawn here and cannot fade.
+            let is_page = matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Page(_)));
+            let id = ui.scope_id().with("views beside the chat");
+            let shown = crate::motion::shows(ui.ctx(), id, true, crate::motion::PAGE);
+            let opacity = ui.opacity();
+            ui.multiply_opacity(if is_page { 1.0 } else { shown });
             self.view_panel(ui, views);
+            ui.set_opacity(opacity);
         }
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
-            if self.open.is_some() {
+            if self.open.is_none() {
+                self.timeline.paint_old(ui, content, true);
+            } else {
                 self.timeline(ui, content.with_max_y(box_top), self.room);
                 self.run_clicked();
             }

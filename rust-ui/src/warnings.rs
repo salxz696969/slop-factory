@@ -306,6 +306,14 @@ impl App {
             return;
         }
         let can_sign_in = provider["setup"]["canAuthenticate"] == true;
+        let place = ui.scope_id().with(("note about", &self.open, &key));
+        let at_once = self.settles();
+        crate::motion::passing(ui, place, (true, at_once), (crate::motion::COLORS, -4.0), |ui, up| {
+            self.note_card(ui, area.translate(vec2(0.0, up)), &id, &key, &note, can_sign_in);
+        });
+    }
+
+    fn note_card(&mut self, ui: &mut Ui, area: Rect, id: &str, key: &str, note: &Note, can_sign_in: bool) {
         let painter = ui.painter().clone();
         let (color, below, sign, edge) = match note.look {
             Look::Plain => (TEXT, MUTED, MUTED, theme::PANEL),
@@ -348,10 +356,9 @@ impl App {
             Rect::from_min_size(pos2(left + wide - button, after + 8.0), vec2(button, 24.0))
         };
         let response = ui.interact(place, ui.scope_id().with("what to do about the agent"), Sense::click());
-        let fill = match (action, response.hovered()) {
-            (Some(_), false) => theme::PRIMARY,
-            (Some(_), true) => theme::PRIMARY_HOVER,
-            (None, hovered) => theme::control(hovered),
+        let fill = match action {
+            Some(_) => crate::motion::near(ui, &response, theme::PRIMARY, theme::PRIMARY_HOVER),
+            None => crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER),
         };
         theme::fill(&painter, place, 8.0, fill);
         if action.is_none() {
@@ -370,12 +377,12 @@ impl App {
             opens |= word_button(ui, place.left() - 12.0, place.center().y, "Open provider setup");
         }
         if opens {
-            self.pages.account = Some(id);
+            self.pages.account = Some(id.to_owned());
             self.open_sheet(Sheet::Settings);
         }
         let cross = square(left + wide + 8.0, card.top() + 13.0, 24.0);
         if icon_button(ui, cross, "Dismiss the note about the agent", icons::X, 14.0, MUTED).clicked() {
-            self.seen_notes.insert(key);
+            self.seen_notes.insert(key.to_owned());
         }
     }
 }
@@ -387,7 +394,7 @@ fn word_button(ui: &Ui, right: f32, middle: f32, words: &str) -> bool {
     let text = sm(TEXT).weight(500.0).lay(ui.painter(), words, 220.0);
     let place = Rect::from_min_size(pos2(right - text.size().x, middle - text.size().y / 2.0), text.size());
     let response = ui.interact(place, ui.scope_id().with(words), Sense::click());
-    let color = if response.hovered() { MUTED } else { TEXT };
+    let color = crate::motion::near(ui, &response, TEXT, MUTED);
     ui.painter().galley_with_override_text_color(place.min, text, color);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }

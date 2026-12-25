@@ -29,6 +29,7 @@ mod file_picker;
 mod file_tree;
 mod find;
 mod floating;
+mod flow;
 mod folds;
 mod highlight;
 mod inside;
@@ -85,6 +86,7 @@ mod to_box;
 mod viewers;
 mod warnings;
 mod windows;
+mod writing;
 
 use eframe::egui;
 use slop_factory_webview as webview;
