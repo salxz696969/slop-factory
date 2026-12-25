@@ -331,7 +331,6 @@ pub fn register(registry: &mut Registry) {
     });
     // Nothing here ever changes on this server, so each says so once and stays open.
     for (name, first) in [
-        ("subscribeProjectClones", "[]"),
         ("orchestration.subscribePromptSuggestion", "null"),
         ("subscribeHtmlPreviewTheme", "true"),
     ] {

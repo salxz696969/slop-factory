@@ -7,6 +7,7 @@
 pub mod accounts;
 mod claude;
 mod claude_end;
+mod clones;
 mod codex;
 mod commands;
 pub mod events;
@@ -141,6 +142,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     commands::register(registry);
     launch::register(registry);
     projects::register(registry);
+    clones::register(registry, config);
     providers::register(registry, config);
     questions::register(registry);
     find::register(registry);

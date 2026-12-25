@@ -151,7 +151,7 @@ fn append(
     Ok(sequence)
 }
 
-fn taken(tx: &Connection, root: &str, id: &str) -> Result<Option<String>, Failure> {
+pub fn taken(tx: &Connection, root: &str, id: &str) -> Result<Option<String>, Failure> {
     // Windows does not tell capital letters apart in names of folders.
     let same = if cfg!(windows) { "COLLATE NOCASE" } else { "" };
     Ok(tx
@@ -308,19 +308,29 @@ fn decide(tx: &Transaction, input: &Value) -> Result<Decided, Failure> {
 }
 
 async fn mutate(call: Call) -> Outcome {
-    let (app, mut input) = (call.app, call.payload);
-    let command = text(&input, "commandId").to_owned();
+    let command = text(&call.payload, "commandId").to_owned();
+    Ok(match change(&call.app, call.payload).await? {
+        Ok(project) => Ok(project.to_string()),
+        Err((name, message)) => Err(refused(&command, name, &message)),
+    })
+}
+
+/// Carries out a command about a project. Gives the project, or the name of the error and its message.
+pub async fn change(
+    app: &App,
+    mut input: Value,
+) -> Result<Result<Value, (&'static str, String)>, Failure> {
     if let Some(asked) = input["workspaceRoot"].as_str() {
         let path = crate::paths::from_client(asked);
         let path = crate::paths::tidy(&std::path::absolute(&path).unwrap_or(path));
         if !path.is_dir() {
             if input["createWorkspaceRootIfMissing"] != true {
                 let message = format!("Workspace root does not exist: {}", path.display());
-                return Ok(Err(refused(&command, "ProjectInvalidError", &message)));
+                return Ok(Err(("ProjectInvalidError", message)));
             }
             if let Err(error) = tokio::fs::create_dir_all(&path).await {
                 let message = format!("The folder {} could not be made: {error}", path.display());
-                return Ok(Err(refused(&command, "ProjectInvalidError", &message)));
+                return Ok(Err(("ProjectInvalidError", message)));
             }
         }
         input["workspaceRoot"] = json!(crate::paths::plain(path));
@@ -328,14 +338,14 @@ async fn mutate(call: Call) -> Outcome {
     match app.db.write(move |tx| decide(tx, &input)).await? {
         Ok((mut project, then)) => {
             for (thread, then) in then {
-                commands::carry_out(&app, &thread, then).await;
+                commands::carry_out(app, &thread, then).await;
             }
             if let Some(project) = project.as_object_mut() {
                 project.remove("hasCustomTitle");
             }
-            Ok(Ok(project.to_string()))
+            Ok(Ok(project))
         }
-        Err((name, message)) => Ok(Err(refused(&command, name, &message))),
+        Err(refused) => Ok(Err(refused)),
     }
 }
 
