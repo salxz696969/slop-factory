@@ -362,7 +362,7 @@ impl App {
         }
         for one in std::mem::take(&mut self.stored.under_way) {
             // Nobody knows whether it arrived.
-            self.say("The program ended while a message was on its way. It is in its box again.");
+            self.say("The program ended while a message was on its way. It is in its box again, and may have arrived already.");
             let UnderWay { draft, text, files, reply, records, model, mode, worktree, earlier } = one;
             if let Some(earlier) = earlier {
                 self.rewound(&draft, &text, earlier, records.into_iter().map(|(_, record)| record).collect());

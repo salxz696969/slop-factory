@@ -100,6 +100,11 @@ These rules came out of `trial/REVIEW-rust-only.md`. Fifteen of its findings had
   closes (`adopt`).
 - **The box holds `box_key`, not always the draft:** the words for an open question are kept under `answer_key`. Fields that
   show different texts need different ids or `clear_undoer`, because egui keeps what can be undone by the id.
+- **What is sent goes as it was when Enter was pressed.** If it has to wait, as for a change of the access, it waits whole
+  (`Composer::hold`), and never as "send again later". An answer empties only the field it came from, and only when that
+  still holds the same words (`save_idea`).
+- **What is on its way is written down too** (`UnderWay`), so a crash loses nothing. A new topic with text in it belongs there.
+- A file is named by its folder and path with a NUL in between (`place_of`), because both can hold any other letter.
 - When the connection ends right after sending, nobody knows whether the message arrived. It comes back into the box, so
   it can be there twice, but never not at all.
 - Changed files are known by folder and path (`App::edits`), and a save says which content it replaces.

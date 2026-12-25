@@ -1,3 +1,6 @@
+**All 18 findings are fixed on 25 December 2026.** Each was compared with the source first, and all of them were right.
+**State** under each says what came out.
+
 # Rust-only app — third review
 
 Reviewed `9f2f3dca..ceb71f66` on `origin/cloud/rust-full`. The branch advanced during the review, so the findings below refer to the latter commit.
@@ -13,7 +16,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Select Supervised, type a message and press Enter. While the server confirms the change, replace the message with different text. The confirmation automatically sends the replacement text.
 - **Confidence:** High.
 - **Fix:** Capture the complete message when Enter is pressed and dispatch that snapshot after confirming access.
-- **State:** Fixed. The whole message leaves the box with Enter and waits as it was; it goes also when another thread is open by then. The output of a `!` command and `/side` did not wait at all or went with the text on the screen, and wait the same way now. A refused change brings all of it back.
+- **State:** Fixed. The whole message leaves the box with Enter and waits as it was; it goes also when another thread is open by then. The output of a `!` command and `/side` did not wait at all or went with the text on the screen, and wait the same way now. A refused change brings all of it back. Seen in the window with a server that was held still: Supervised, a message, Enter, other words. Only the message arrived, the agent asked first, and the other words stayed in the box.
 
 **2. High — Returning to an unfinished thread can silently reset its access.**
 
@@ -40,7 +43,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Send a message with an attachment. If the periodic state save runs before the server confirms delivery, the saved state excludes both the message and its attachments. Terminating the program at that point loses them if the server never received the message.
 - **Confidence:** High.
 - **Fix:** Persist pending sends alongside ordinary drafts until delivery is confirmed.
-- **State:** Fixed. The file of the window also holds what is on its way: messages, side chats, words that decline a request, a message the thread goes back to, and commands that run. The next start puts it into its box again and says so. If the answer came in the last second before the end, the message can be there twice, but never not at all.
+- **State:** Fixed. The file of the window also holds what is on its way: messages, side chats, words that decline a request, a message the thread goes back to, and commands that run. The next start puts it into its box again and says so. If the answer came in the last second before the end, the message can be there twice, but never not at all. Seen in the window, ended by force while the server was held still.
 
 **5. High — Attachment cleanup can delete unrelated files.**
 
@@ -99,7 +102,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Edit an earlier message containing files while the HTTP connection briefly fails. If the WebSocket remains connected, the download error removes the attachment's restoration record. The message can subsequently be submitted without that file.
 - **Confidence:** High.
 - **Fix:** Keep failed restoration records and provide retry and removal actions.
-- **State:** Fixed. A file that did not come back stays with the draft as a line that says why, with buttons to try again and to remove it, and the message cannot go without it unnoticed. A new connection tries again by itself.
+- **State:** Fixed. A file that did not come back stays with the draft as a line that says why, with buttons to try again and to remove it, and the message cannot go without it unnoticed. A new connection tries again by itself. Seen in the window.
 
 **12. Medium — Closing a window discards answers selected in another window.**
 

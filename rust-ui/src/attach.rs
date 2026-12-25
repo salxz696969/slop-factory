@@ -491,7 +491,8 @@ impl App {
         self.attachments.coming.remove(&wanted(draft, &file));
         let relative = match outcome {
             Err(problem) if problem == client::LOST || problem == client::AWAY => return,
-            Err(problem) => return self.not_back(draft, &file, problem),
+            Err(problem) if !problem.contains("NotFound") => return self.not_back(draft, &file, problem),
+            Err(_) => None,
             Ok(answer) => answer["relativeUrl"].as_str().map(str::to_owned),
         };
         let Some(relative) = relative else {
