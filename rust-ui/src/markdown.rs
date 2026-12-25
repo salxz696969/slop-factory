@@ -551,11 +551,12 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
     if let Some(pointer) = response.ctx.pointer_interact_pos().filter(|_| response.contains_pointer()) {
         crate::copied::on_letter(ui, id, galley.cursor_from_pos(pointer - at).index.into());
     }
+    let mut on_link = false;
     if !links.is_empty()
         && let Some(pointer) = response.hover_pos()
         && let Some((range, address, row)) = link_at(galley, links, pointer - at)
     {
-        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+        on_link = true;
         // The address is shown first, because the words of a link can say anything.
         crate::copied::over_link(ui, (id, range.start), address, row.translate(at.to_vec2()));
         if response.clicked() {
@@ -577,6 +578,10 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
         TEXT,
         Stroke::NONE,
     );
+    // The selection of egui sets the cursor for text, so the hand comes after it.
+    if on_link {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     crate::find::mark(ui, at, galley);
 }
 
@@ -801,15 +806,14 @@ impl Words {
     }
 
     fn code(&mut self, text: &str, look: Inline) {
-        let mut format = Type { size: 11.9, ..self.base }.mono().format();
+        let mut format = self.base.code(theme::CODE_IN_CHAT);
         if look.link {
             format.color = LINK_TEXT;
         }
         format.background = tint(TEXT, 0.1);
         format.expand_bg = 0.0;
-        format.background_margin = Margin { left: 5, right: 5, top: 1, bottom: 3 };
+        format.background_margin = Margin { left: 5, right: 5, top: 0, bottom: 2 };
         format.background_corner_radius = CornerRadius::same(4);
-        format.valign = egui::Align::Center;
         self.add(text, format);
     }
 
@@ -1491,6 +1495,16 @@ pub mod tests {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| document.update(ui.painter(), text, 728.0));
         out.textures_delta.clear();
         document
+    }
+
+    #[test]
+    fn code_stands_on_the_line_of_the_words_beside_it() {
+        for text in ["words `code` words", "words **bold `code`**", "# Words `code`", "## Words `code`"] {
+            let document = laid_out(text);
+            let Part::Text { galley, .. } = &document.blocks[0].parts[0] else { panic!("{text} is no text") };
+            let lines: Vec<f32> = galley.rows[0].glyphs.iter().map(|glyph| glyph.pos.y).collect();
+            assert!(lines.iter().all(|line| *line == lines[0]), "{text}: {lines:?}");
+        }
     }
 
     #[test]

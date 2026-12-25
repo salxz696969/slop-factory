@@ -105,6 +105,15 @@ pub const PROJECT_COLORS: [(&str, Color32, Color32); 18] = [
     ("rose", rgb(0xff637e), rgb(0xff2056)),
 ];
 
+/// How big code is among other words, as a part of their size: in the chat and in the message box.
+pub const CODE_IN_CHAT: f32 = 0.85;
+pub const CODE_IN_DRAFT: f32 = 0.92;
+
+/// The fonts of code that stands among other words, see [`Type::code`].
+fn code_family(part: f32, bold: bool) -> FontFamily {
+    FontFamily::Name(format!("code {part}{}", if bold { " bold" } else { "" }).into())
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::empty();
     let mut add = |name: &str, data: FontData| {
@@ -120,6 +129,14 @@ pub fn install(ctx: &egui::Context) {
     let icon = FontTweak { hinting_target: HintingTarget::Mono, ..FontTweak::default() };
     add("brands", FontData::from_static(include_bytes!("../assets/brands.ttf")).tweak(icon.clone()));
     add("lucide", FontData::from_static(include_bytes!("../assets/lucide.ttf")).tweak(icon));
+    // All letters of a family stand on the line of its first font. This one has the measures of Inter and no letters,
+    // so code stands on the same line as the words around it, as in a browser.
+    for part in [CODE_IN_CHAT, CODE_IN_DRAFT] {
+        let line = FontData::from_static(include_bytes!("../assets/inter-line.ttf"));
+        // A hair more than 1, because a size a hair too small is rounded to another pixel than the words.
+        let scale = 1.000_001 / part;
+        add(&format!("line {part}"), line.tweak(FontTweak { scale, ..FontTweak::default() }));
+    }
     let mut mono = Vec::new();
     if let Some(data) = system_mono(false) {
         add("mono", FontData::from_owned(data));
@@ -133,6 +150,12 @@ pub fn install(ctx: &egui::Context) {
     let sans = ["inter", "inter-ext", "inter-vietnamese", "inter-greek", "inter-cyrillic"].map(str::to_owned);
     mono.extend(sans.iter().cloned());
     mono_bold.extend(mono.iter().cloned());
+    for part in [CODE_IN_CHAT, CODE_IN_DRAFT] {
+        for (bold, letters) in [(false, &mono), (true, &mono_bold)] {
+            let line = std::iter::once(format!("line {part}"));
+            fonts.families.insert(code_family(part, bold), line.chain(letters.iter().cloned()).collect());
+        }
+    }
     fonts.families.insert(FontFamily::Name("mono-bold".into()), mono_bold);
     fonts.families.insert(FontFamily::Proportional, sans.to_vec());
     fonts.families.insert(FontFamily::Monospace, mono);
@@ -266,6 +289,12 @@ impl Type {
             coords: VariationCoords::new([(b"wght", self.weight)]),
             ..TextFormat::default()
         }
+    }
+
+    /// Code among words of this look, on the same line as they are.
+    pub fn code(self, part: f32) -> TextFormat {
+        let font_id = FontId::new(self.size * part, code_family(part, self.weight > 600.0));
+        TextFormat { font_id, ..self.format() }
     }
 
     /// One line, cut off with dots where it gets wider than `width`.
