@@ -18,8 +18,8 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 13    | T3 Code updates                                    | Done, merged (group Updates)                |
 | 21    | Quieter grays                                      | Done                                        |
 | 19    | Zoom like a website                                | Done                                        |
-| 20    | Copying by selecting, a card for links             | Built, being compared with the job (work goes on, 25 December, 16:15 UTC)                                      |
-| 9     | Small windows                                      | Last                                        |
+| 20    | Copying by selecting, a card for links             | Done                                        |
+| 9     | Small windows                                      | Done                                        |
 | 5, 15 | The browser in two places                          | Postponed by the owner. Nothing of it was built |
 
 ## New shortcuts
@@ -63,6 +63,39 @@ Settings page, Alt+Up and Alt+Down move it.
   With the keys, what is at the mouse stays where it is, or the middle of the chat when the mouse is elsewhere. While a PDF is in front and
   was clicked last, the keys zoom only the PDF, as in a web page. The size is `zoom` in `window.json`.
 
+- **20:** "The output of a command" is the one in the conversation. In a terminal selecting works as before, because what is typed there is a
+  field too. A code file beside the chat copies like code in the chat. Shift with a click makes a selection longer and copies nothing.
+  The address of an e-mail link is copied without `mailto:`. Escape, scrolling or a click beside the card closes it.
+
+#### Point 9: what gives way
+
+`src/room.rs` decides it, by the width of the window in its own points (a window of 1440 x 900 at 150% counts as 960 x 600).
+
+| Width | With the chat alone | With views beside the chat |
+| --- | --- | --- |
+| 856 and more | List, chat | List, views, chat |
+| 580 to 855 | List, chat (from 556 on) | Views, chat |
+| below 580 | List, chat (from 556 on), else only the chat | Only the views |
+
+- **The thread list** then lies over the chat when it is asked for, with Ctrl+B or its button at the top left. A click beside it, Escape, Alt+C or
+  choosing a thread takes it away. In a larger window it is back, as it was chosen there.
+- **Without room for both, the views take the place of the chat.** Alt+C, the button with the bubble, and everything that opens something in the
+  chat, such as the list of models, bring the chat back. The tabs stay, and a button at the right of the heading or Ctrl+Alt+B shows them again.
+- Lists, dialogs and pages get as wide and high as the window lets them, and scroll inside. In the settings an account stands below the
+  list of accounts, and a field below its words.
+- In a low window the message box scrolls after fewer lines, a question with its answers scrolls above the box, and the page for a
+  new thread leaves out its heading.
+- The effort beside the model goes before the name of the model is cut.
+- The buttons over changes get a row of their own. The tree beside a file goes; the view "Files" has it too.
+
+Looked at with pictures before and after, with made-up threads, at 1440x900, 1000x700, 960x600, 800x600, 640x480, 533x400 and 480x320 (the
+smallest one): thread list, conversation, message box with its lists, tips, question, approval, error, menus, dialogs, usage, settings, activity,
+files, changes, browser tab without a page, terminal, side chat, floating chat. The other sizes with 120 and 150 percent have the room of one of these: 640x480 at
+150% is less than the smallest window, so the window cannot get that small there. T3 Code updates has no review yet, so a test checks
+its words at three widths. A real web page was not seen, as WebView2 is missing here.
+
+Left as it is: at 480x320 with a terminal and a question open, only the title of the question is seen until the terminal is closed.
+
 ### To try on the laptop
 
 1. Close, move and scroll project tabs with the mouse, also with more tabs than fit.
@@ -70,6 +103,8 @@ Settings page, Alt+Up and Alt+Down move it.
 3. Two fingers on the touchpad over the chat: the window zooms and does not scroll. Windows sends this as a wheel with Ctrl that nobody holds, and
    `window_procedure` in `webview2.rs` catches it. It was only tried with such messages made by a test.
 4. The zoom with a web page open: Ctrl++ in the page changes only the page, and after a zoom of the window the page stands in its place.
+5. Select words in a reply, in code and in a side chat, several times one after another, and paste. Rest the mouse on a link and paste.
+6. Make the window small with a web page open: the page takes the whole width, Alt+C brings the chat back, and Ctrl+B shows the list over the page.
 
 ## Group Motion: points 17 and 18
 
@@ -168,7 +203,6 @@ is dragged, **Escape** puts it back.
 
 - No real reset was ever used. Codex was clicked through with the stand-in; Claude's service was a stand-in in tests only, so **how Claude's
   resets look in the window was not seen.**
-- At 640 x 480 the settings of an account overlap on the Settings page. That was so before and belongs to point 9.
 
 ### To try on the laptop
 
@@ -355,5 +389,8 @@ work that began before the click, small windows. The whole program was tried on 
 3. A choice without internet, then a new start with internet.
 
 ## Programs
+
+The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
+settings is the one of the server, which the phone app compares, so it stays.
 
 On `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
