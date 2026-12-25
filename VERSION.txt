@@ -1,6 +1,6 @@
-slop-factory.exe for Windows (x86_64)
+slop-factory.exe for Windows (x86_64), version 2
 
-SHA-256: b4501338206f70edf9839dbff5807b8232a3b82e07eebe0610fca0edbbc808f4
-Commit:  d22fdaff1d63046065863d44516c0c1caf1e11ab of cloud/rust-features
+SHA-256: 2f1743b6a99a5ac642aeda3cda777a9de8e46dd48b4903940139e849351cc6ef
+Commit:  e80a5ad59ab644e42469f0a4c79ef9fcb482743c of cloud/rust-features
 
-New: all points of the five groups: saved resets, accounts dragged into order, Alt+C, the floating chat, size of the context window, tips, replies written out, motion in the chat, T3 Code updates.
+New: the whole window zooms like a page in Chrome; quieter grays; selected text is copied when the mouse is let go; a card at a link shows its address and copies it; everything fits small windows, where the thread list and then the chat give way.
