@@ -47,6 +47,7 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShells,
+  useShellsStillLoading,
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
@@ -229,6 +230,8 @@ it("offers a way back when the environment filter hides every thread", async () 
   ]);
   vi.mocked(useProjects).mockReturnValue([local, remote]);
   vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(local.id, 0)]);
+  vi.mocked(useShellsStillLoading).mockReturnValue(false);
+  stack.defer(() => vi.mocked(useShellsStillLoading).mockRestore());
   stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
   stack.defer(() => vi.mocked(useProjects).mockRestore());
   stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());

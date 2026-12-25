@@ -94,6 +94,25 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
   return true;
 }).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
 
+/** Whether an empty list says nothing yet: a cache can be older than the threads on the server. */
+export const shellsStillLoadingAtom = Atom.make((get) => {
+  if (!get(allEnvironmentShellsBootstrappedAtom)) return true;
+  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    if (get(environmentShell.statusAtom(environmentId)) === "live") continue;
+    const connection = AsyncResult.getOrElse(
+      get(environmentCatalog.stateAtom(environmentId)),
+      () => AVAILABLE_CONNECTION_STATE,
+    );
+    if (
+      connection.phase === "available" ||
+      connectionProjectionPhase(connection) !== "disconnected"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}).pipe(Atom.withLabel("web-shells-still-loading"));
+
 // Catalog can precede primary discovery; an empty or incomplete catalog cannot prove absence.
 function catalogIsComplete(
   catalog: EnvironmentCatalogState,

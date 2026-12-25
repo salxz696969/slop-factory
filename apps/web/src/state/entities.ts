@@ -47,6 +47,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
+  shellsStillLoadingAtom,
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -211,6 +212,10 @@ export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> 
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
+}
+
+export function useShellsStillLoading(): boolean {
+  return useAtomValue(shellsStillLoadingAtom);
 }
 
 export function useAllEnvironmentProjectSnapshotsReady(): boolean {

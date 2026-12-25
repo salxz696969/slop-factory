@@ -158,6 +158,7 @@ import {
   useDelegatedUnderParent,
   useProjects,
   useServerConfigEnvironmentIds,
+  useShellsStillLoading,
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
@@ -2380,8 +2381,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
+  const shellsStillLoading = useShellsStillLoading();
   const canShowEmptyState =
     showThreadList &&
+    !shellsStillLoading &&
     draftIds.length === 0 &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
