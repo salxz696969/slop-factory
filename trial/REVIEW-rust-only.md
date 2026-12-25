@@ -1,3 +1,5 @@
+Findings 13 to 20, 29 and 32 to 34 are being done on cloud/rust-full-rest.
+
 # Rust-only app review
 
 Reviewed `origin/cloud/rust-full` at `a5cd1254` against `origin/main` at `3d35ecc1`. This is a source-only review. Documented missing features are excluded.
