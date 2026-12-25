@@ -128,10 +128,13 @@ impl eframe::App for Windows {
         }
         for extra in &self.extras {
             // Those that can be seen are drawn when they have news, and listen then.
+            let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
             if is_hidden(extra.id) {
-                let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
                 app.listen_hidden();
                 app.serve_agents(ctx);
+            } else if app.browser.has_pages() {
+                // News of any web page wakes only the first window.
+                ctx.request_repaint_of(extra.id);
             }
         }
     }

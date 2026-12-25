@@ -257,6 +257,10 @@ impl Browser {
         self.tabs.iter().find(|(_, tab)| tab.server.as_deref() == Some(server)).map(|(id, _)| id.clone())
     }
 
+    pub fn has_pages(&self) -> bool {
+        !self.tabs.is_empty()
+    }
+
     pub fn close_all(&mut self) {
         let tabs: Vec<String> = self.tabs.keys().cloned().collect();
         tabs.iter().for_each(|tab| self.close(tab));
@@ -267,11 +271,11 @@ impl Browser {
         if self.window().is_some() {
             return;
         }
-        let (window, ctx) = (self.window.clone(), ui.ctx().clone());
+        let (window, wake) = (self.window.clone(), crate::windows::waker(ui.ctx()));
         let callback = eframe::egui_glow::CallbackFn::new(move |_, _| {
             if let Some(found) = webview::window_being_drawn() {
                 window.store(found.0, Ordering::Relaxed);
-                ctx.request_repaint();
+                wake();
             }
         });
         let corner = Rect::from_min_size(ui.max_rect().min, egui::vec2(1.0, 1.0));
