@@ -875,7 +875,7 @@ mod tests {
         let (id, _) = wire.asked("assets.createUrl");
         assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
         app.finish(id, Err("Busy.".into()));
-        assert_eq!(app.stored.restoring["a"], [file.clone()]);
+        assert_eq!(app.stored.restoring["a"], std::slice::from_ref(&file));
         app.send(false);
         assert_eq!(app.stored.draft("a"), "words");
         app.fetch_restoring();

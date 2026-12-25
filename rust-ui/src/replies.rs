@@ -175,7 +175,10 @@ impl App {
         for file in files {
             self.bring_back(thread, file);
         }
-        self.composer.focus = true;
+        // The person may write somewhere else by now.
+        if self.open.as_deref() == Some(thread) {
+            self.composer.focus = true;
+        }
     }
 
     pub fn rewind_window(&mut self, ui: &mut Ui) {

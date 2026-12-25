@@ -1702,6 +1702,21 @@ pub mod tests {
     }
 
     #[test]
+    fn words_typed_while_a_thread_starts_go_along_with_it() {
+        let (mut app, mut wire) = window();
+        app.show_draft();
+        app.stored.set_draft("new:p", "start".into());
+        app.send(false);
+        app.stored.set_draft("new:p", "and then".into());
+        let (id, _) = wire.asked("orchestration.launchThread");
+        app.finish(id, Ok(json!({ "threadId": "a" })));
+        assert_eq!(
+            (app.open.as_deref(), app.stored.draft("a"), app.stored.draft("new:p")),
+            (Some("a"), "and then", "")
+        );
+    }
+
+    #[test]
     fn a_new_thread_starts_with_the_model_of_the_open_one_and_the_usual_access() {
         let (mut app, mut wire) = window();
         app.show_draft();

@@ -63,8 +63,16 @@ pub struct Held {
     pub files: Vec<Value>,
     pub model: ModelSelection,
     pub queued: bool,
+    pub kind: Kind,
+}
+
+/// What a message that waits does.
+pub enum Kind {
+    Message,
     /// It starts a side chat.
-    pub side: bool,
+    Side,
+    /// It goes on with this reply, which ended at a limit.
+    GoOn(String),
 }
 
 impl Composer {
@@ -642,7 +650,7 @@ impl App {
         queued: bool,
     ) {
         // The message must not run with the access that is being taken away.
-        let held = Held { unsent, files, model: model.clone(), queued, side: false };
+        let held = Held { unsent, files, model: model.clone(), queued, kind: Kind::Message };
         let Some(Held { unsent, files, .. }) = self.composer.hold(&thread, held) else { return };
         let text = match &unsent.reply {
             Some(record) => crate::replies::with_reference(record, &unsent.text),
@@ -734,6 +742,8 @@ impl App {
                 // The person may be somewhere else by now, and stays there.
                 let waits = launch && !stays && self.draft_key() == draft;
                 if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
+                    // What was typed meanwhile is for the thread that comes to the screen now.
+                    self.move_draft(draft, thread);
                     self.go_on_as(thread);
                 }
             }
@@ -1514,10 +1524,11 @@ impl App {
                 if let Some(known) = self.shell.threads.get_mut(thread) {
                     mode.clone_into(&mut known.runtime_mode);
                 }
-                for Held { unsent, files, model, queued, side } in waits {
-                    match side {
-                        true => self.ask_for_side(thread, unsent, files, model),
-                        false => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
+                for Held { unsent, files, model, queued, kind } in waits {
+                    match kind {
+                        Kind::Message => self.dispatch(thread.to_owned(), unsent, files, &model, queued),
+                        Kind::Side => self.ask_for_side(thread, unsent, files, model),
+                        Kind::GoOn(run) => self.ask_to_go_on(thread, &run, &model),
                     }
                 }
             }

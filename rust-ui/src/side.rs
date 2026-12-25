@@ -4,7 +4,7 @@
 use crate::actions::Question;
 use crate::app::{App, Page, Topic, new_id};
 use crate::bar::{icon_button, square};
-use crate::composer::Held;
+use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
@@ -72,7 +72,7 @@ impl App {
         let whole = self.stored.draft(&parent).to_owned();
         let unsent = self.take_draft(&parent, &whole);
         // The copy has the access that its thread has then.
-        let held = Held { unsent, files, model, queued: false, side: true };
+        let held = Held { unsent, files, model, queued: false, kind: Kind::Side };
         if let Some(Held { unsent, files, model, .. }) = self.composer.hold(&parent, held) {
             self.ask_for_side(&parent, unsent, files, model);
         }

@@ -170,3 +170,10 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 All 18 findings are based on source inspection. I established no additional deterministic text-triggered indexing panic in the reviewed changes beyond the excluded known Markdown crash.
 
 No files were changed, and no servers or subagents were started.
+
+## More of the same kind, found while fixing
+
+- **Going on after a reached limit** did not wait for a change of the access that was on its way. It waits now, as a message does.
+- **Words typed while a new thread starts** stayed on the page for new threads when the thread came to the screen. They go along with it, as in the web app.
+- **The words of an earlier message that come back** took the keyboard to the message box, also when another thread was on the screen by then. Now only in their own thread.
+- **Left as they are, the same in the web app:** a new project comes to the screen when the server has it, and a new thread does not wait for a change of the branch.

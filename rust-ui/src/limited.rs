@@ -4,8 +4,9 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::clock;
+use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
-use crate::model::{Conversation, Item};
+use crate::model::{Conversation, Item, ModelSelection};
 use crate::theme::{self, ERROR_TEXT, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -60,14 +61,23 @@ impl App {
     pub fn go_on(&mut self) {
         let run = self.conversation.limit().and_then(|item| item.run_id.clone());
         let (Some(run), Some(thread)) = (run, self.open.clone()) else { return };
+        let (unsent, files, model) = (Unsent::default(), Vec::new(), self.chosen_model());
+        // The reply must not go on with the access that is being taken away.
+        let held = Held { unsent, files, model, queued: false, kind: Kind::GoOn(run.clone()) };
+        if let Some(Held { model, .. }) = self.composer.hold(&thread, held) {
+            self.ask_to_go_on(&thread, &run, &model);
+        }
+    }
+
+    pub fn ask_to_go_on(&mut self, thread: &str, run: &str, model: &ModelSelection) {
         let mut command = json!({
             "type": "message.dispatch", "threadId": thread, "createdBy": "user", "creationSource": "web",
-            "messageId": new_id(), "text": "", "attachments": [], "modelSelection": self.chosen_model(),
+            "messageId": new_id(), "text": "", "attachments": [], "modelSelection": model,
             "commandId": new_id(), "manualContinuationOfRunId": run,
         });
         command["dispatchMode"] = json!({ "type": "start_immediately" });
         command["deliveryIntent"] = "auto".into();
-        let topic = Topic::Sent { draft: thread, unsent: Unsent::default(), launch: false, stays: true };
+        let topic = Topic::Sent { draft: thread.to_owned(), unsent: Unsent::default(), launch: false, stays: true };
         self.ask("orchestration.dispatchCommand", command, topic);
     }
 
@@ -171,6 +181,23 @@ mod tests {
         // It is a part of the past once another reply runs.
         open.runs.insert("r2".into(), serde_json::from_value(run("r2", 2, "running")).unwrap());
         assert_eq!(hidden(&open), [false, false, false]);
+    }
+
+    #[test]
+    fn a_reply_goes_on_only_with_the_new_access() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let failure = json!({ "class": "usage_limit" });
+        let item = json!({ "id": "e", "runId": "r1", "type": "error", "status": "failed", "failure": failure });
+        app.conversation.items.push(serde_json::from_value(item).unwrap());
+        let run = json!({ "id": "r1", "ordinal": 1, "status": "failed" });
+        app.conversation.runs.insert("r1".into(), serde_json::from_value(run).unwrap());
+        app.change_mode("approval-required");
+        app.go_on();
+        let (id, sent) = wire.command();
+        assert_eq!(sent["type"], "thread.runtime-mode.set");
+        assert!(wire.open.iter().all(|(_, _, payload)| payload["type"] != "message.dispatch"));
+        app.finish(id, Ok(Value::Null));
+        assert_eq!(wire.command().1["manualContinuationOfRunId"], "r1");
     }
 
     #[test]

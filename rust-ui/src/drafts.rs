@@ -263,6 +263,17 @@ impl App {
         }
     }
 
+    /// What is in one box goes into another.
+    pub fn move_draft(&mut self, from: &str, to: &str) {
+        let text = self.stored.drafts.remove(from).unwrap_or_default();
+        self.stored.put_text(to, &text);
+        if let Some(reply) = self.stored.replies.remove(from) {
+            self.stored.put_reply(to, reply);
+        }
+        let files = self.attachments.take(from);
+        self.take_files_over(to, files);
+    }
+
     /// What did not arrive comes back into its box, wherever that is now.
     pub fn put_back(&mut self, key: &str, unsent: Unsent) {
         if let Some(side) = self.sides.get_mut(key) {
@@ -311,7 +322,8 @@ impl App {
         let held = self.composer.held().map(|(thread, unsent)| UnderWay::of(thread, unsent));
         let runs = self.runs.typed().map(|(draft, text)| UnderWay { draft, text, ..UnderWay::default() });
         let sides = self.sides.values().flat_map(|side| side.under_way());
-        asked.chain(held).chain(runs).chain(sides).collect()
+        let is_something = |one: &UnderWay| !(one.text.is_empty() && one.files.is_empty() && one.reply.is_none());
+        asked.chain(held).chain(runs).chain(sides).filter(is_something).collect()
     }
 
     /// Writes down what is not sent, also in the side chats, so that the next start has it.
@@ -419,7 +431,7 @@ impl App {
         self.stored.aside.push((place.to_owned(), edit.unsaved()));
         self.write_aside();
         if !self.stored.aside.is_empty() {
-            let path = path_in(&place);
+            let path = path_in(place);
             self.say(format!(
                 "{path} was changed in two windows. The text of the closed one could not be written down yet, and it is tried again."
             ));
