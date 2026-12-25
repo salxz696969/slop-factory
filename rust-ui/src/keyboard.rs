@@ -581,4 +581,59 @@ mod tests {
         assert_eq!(copied.into_inner().as_deref(), Some("a"));
         assert!(!Popup::is_any_open(&app.ctx));
     }
+
+    /// A click on something in the window, by its place in a window of 1400 x 900.
+    fn click(app: &mut App, x: f32, y: f32, button: PointerButton) {
+        let pos = pos2(x, y);
+        let press = |pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        draw(app, vec![Event::PointerMoved(pos)]);
+        draw(app, vec![press(true)]);
+        draw(app, vec![press(false)]);
+        draw(app, Vec::new());
+    }
+
+    #[test]
+    fn nothing_that_is_open_lets_words_or_enter_through_to_the_agent() {
+        type Open = fn(&mut App);
+        let popups: [(&str, Open); 5] = [
+            ("title", |app| click(app, 400.0, 71.0, PointerButton::Primary)),
+            ("tab", |app| click(app, 224.0, 22.0, PointerButton::Primary)),
+            ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
+            ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
+            ("thread", |app| click(app, 100.0, 150.0, PointerButton::Secondary)),
+        ];
+        let others: [(&str, Open); 14] = [
+            ("question", |app| app.question = Some(crate::actions::Question::DeleteLog)),
+            ("project", |app| app.open_add_project()),
+            ("icon", |app| app.open_icon_picker("p")),
+            ("settings", |app| app.open_sheet(crate::pages::Sheet::Settings)),
+            ("usage", |app| app.open_sheet(crate::pages::Sheet::Usage)),
+            ("activity", |app| app.open_sheet(crate::pages::Sheet::Activity)),
+            ("commands", |app| app.open_palette()),
+            ("contents", |app| app.open_contents(false)),
+            ("files", |app| app.open_file_picker()),
+            ("idea", |app| app.open_idea_box()),
+            ("picture", |app| app.enlarged = Some(("x".into(), false))),
+            ("find", |app| app.open_find()),
+            ("search", |app| app.open_search()),
+            ("name", |app| app.rename_open()),
+        ];
+        for (name, open) in popups.into_iter().chain(others) {
+            let (mut app, mut wire) = window();
+            for thread in app.shell.threads.values_mut() {
+                (thread.latest_run_id, thread.title) = (Some("r".into()), "A thread with a long title".into());
+            }
+            draw(&mut app, Vec::new());
+            write(&mut app, "words");
+            open(&mut app);
+            draw(&mut app, Vec::new());
+            let popup = popups.iter().any(|(known, _)| *known == name);
+            assert_eq!(Popup::is_any_open(&app.ctx), popup, "{name}");
+            // Words that nothing has, so that Enter chooses nothing either.
+            write(&mut app, "qzx");
+            press(&mut app, Key::Enter);
+            assert_eq!(app.stored.draft("a"), "words", "{name}");
+            assert!(!sent(&mut wire), "{name}");
+        }
+    }
 }
