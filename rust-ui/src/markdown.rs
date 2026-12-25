@@ -462,7 +462,13 @@ impl<'a> Builder<'a> {
                 Event::Text(text) => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) if self.keep_tags => words.push(&text, look),
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
-                Event::Code(text) => words.code(&text, look),
+                Event::Code(text) => {
+                    let start = words.letters;
+                    words.code(&text, look);
+                    if !look.link && crate::links::is_file(&text) {
+                        words.links.push((start..words.letters, text.to_string()));
+                    }
+                }
                 Event::SoftBreak if !self.keep_tags && words.job.text.ends_with(' ') => {}
                 Event::SoftBreak => words.push(" ", look),
                 Event::HardBreak => words.push("\n", look),

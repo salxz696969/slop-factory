@@ -92,8 +92,7 @@ pub struct Timeline {
     near: Option<usize>,
     /// An older page of the conversation that is on its way.
     older: Option<Older>,
-    /// When older messages could not be loaded. They are asked for again when the person scrolls up, or
-    /// after a new connection.
+    /// When the server could not give older messages. It is asked again after the person did something.
     pub older_failed: Option<i64>,
     /// How far the person scrolled and how high everything was in the last picture.
     offset: f32,
@@ -112,17 +111,17 @@ pub struct Timeline {
     placed: bool,
 }
 
+struct Older {
+    /// Where the page ends. After a new start of the conversation it does not fit any more.
+    cursor: String,
+    answer: mpsc::Receiver<Result<Value, String>>,
+}
+
 /// A row, and how far its top is below the upper edge of the screen.
 #[derive(Clone, Debug)]
 pub struct Place {
     row: (u8, String),
     down: f32,
-}
-
-struct Older {
-    /// Where the page ends. After a new start of the conversation it does not fit any more.
-    cursor: String,
-    answer: mpsc::Receiver<Result<Value, String>>,
 }
 
 impl Timeline {
@@ -557,7 +556,7 @@ impl App {
     /// The conversation in `area`. Only what is visible is drawn.
     /// Asks for older messages when the person comes near the first one that is here, or looks for
     /// words in the whole thread. Gives whether an older page was added.
-    fn load_older(&mut self, ui: &Ui, area: Rect) -> bool {
+    fn load_older(&mut self, scrolls_up: bool) -> bool {
         if let Some(outcome) = self.timeline.older.as_ref().and_then(|older| older.answer.try_recv().ok()) {
             let asked = self.timeline.older.take().map(|older| older.cursor);
             match outcome {
@@ -573,12 +572,8 @@ impl App {
                 }
             }
         }
-        if self.timeline.older_failed.is_some_and(|at| self.now - at > 2_000)
-            && ui.rect_contains_pointer(area)
-            && ui.input(|input| input.smooth_scroll_delta().y > 0.0)
-        {
-            self.timeline.older_failed = None;
-        }
+        let asks = scrolls_up || self.timeline.goto.is_some();
+        self.timeline.older_failed.take_if(|failed| asks && self.now - *failed > 1_000);
         // Before the first picture nobody knows yet how far it is to the top.
         let near = self.timeline.total > 0.0 && self.timeline.offset < 1500.0;
         let wanted = near || self.find.is_some() || self.timeline.goto.is_some();
@@ -598,7 +593,8 @@ impl App {
     }
 
     pub fn timeline(&mut self, ui: &mut Ui, area: Rect) {
-        let grew = self.load_older(ui, area);
+        let up = ui.rect_contains_pointer(area) && ui.input(|input| input.smooth_scroll_delta().y > 0.0);
+        let grew = self.load_older(up);
         let rows = rows(&self.conversation, &self.timeline.opened);
         let (left, width) = column(area);
         let id = self.open.clone().unwrap_or_default();

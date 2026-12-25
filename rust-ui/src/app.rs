@@ -59,6 +59,11 @@ pub enum Topic {
     /// The entries of a folder, by its path in the project.
     Folder(String),
     Found(String),
+    /// A file that a reply names, and the line in it.
+    Named {
+        path: String,
+        line: Option<usize>,
+    },
     File(String),
     Picture(String),
     ProjectIcon(String),
@@ -173,6 +178,7 @@ impl Topic {
             Topic::Item(_) | Topic::Forked(_) => asked.thread == now.thread && asked.project == now.project,
             Topic::Folder(_)
             | Topic::Found(_)
+            | Topic::Named { .. }
             | Topic::File(_)
             | Topic::Pdf(_)
             | Topic::Changes(_)
@@ -600,7 +606,7 @@ impl App {
             Event::Values(id, values) => {
                 self.hear(id, values);
                 if let Some(client) = &self.client {
-                    client.took(id);
+                    client.heard(id);
                 }
             }
             Event::Done(id, outcome) => self.finish(id, outcome),
@@ -751,6 +757,7 @@ impl App {
             (Some(Topic::Written(owner, id)), outcome) => self.hear_written(owner, id, outcome),
             (Some(Topic::Folder(path)), outcome) => self.hear_folder(path, outcome),
             (Some(Topic::Found(query)), outcome) => self.hear_found(&query, outcome),
+            (Some(Topic::Named { path, line }), outcome) => self.hear_named(path, line, outcome),
             (Some(Topic::File(path)), outcome) => self.hear_file(path, outcome),
             (Some(Topic::ProjectIcon(key)), outcome) => self.hear_project_icon(key, outcome),
             (Some(Topic::Picture(key)), outcome) => self.hear_picture(key, outcome),
@@ -1295,7 +1302,7 @@ pub mod fake {
                 match order {
                     Order::Request { id, tag, payload } => self.open.push((id, tag, payload)),
                     Order::Cancel(id) => self.open.retain(|(known, ..)| *known != id),
-                    Order::Took(_) => {}
+                    Order::Heard(_) => {}
                 }
             }
             let place = self.open.iter().position(|(_, known, _)| *known == tag);

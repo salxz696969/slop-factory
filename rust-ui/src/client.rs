@@ -33,8 +33,8 @@ pub enum Order {
         payload: Value,
     },
     Cancel(u64),
-    /// The window has taken a chunk of this stream, so the server may send another one.
-    Took(u64),
+    /// The window has taken in a chunk of this stream.
+    Heard(u64),
 }
 
 pub struct Client {
@@ -88,10 +88,10 @@ impl Client {
         let _ = self.orders.send(Order::Cancel(id));
     }
 
-    /// Chunks are confirmed once they were used. So the server waits for a slow or hidden window, and no
-    /// more than its few unconfirmed chunks of a stream are ever kept here.
-    pub fn took(&self, id: u64) {
-        let _ = self.orders.send(Order::Took(id));
+    /// Says that a chunk was taken in. The server sends only so many ahead, so a window that does not get to
+    /// it, for example because it is hidden, does not fill the memory.
+    pub fn heard(&self, id: u64) {
+        let _ = self.orders.send(Order::Heard(id));
     }
 }
 
@@ -131,7 +131,7 @@ async fn stay_connected(
                             return;
                         }
                     }
-                    Some(Order::Cancel(_) | Order::Took(_)) => {}
+                    Some(Order::Cancel(_) | Order::Heard(_)) => {}
                     None => return,
                 },
             }
@@ -179,7 +179,7 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
                         out.push(json!({ "_tag": "Interrupt", "requestId": id }));
                     }
                 }
-                Some(Order::Took(id)) => {
+                Some(Order::Heard(id)) => {
                     if let Some((tag, chunks)) = open.get_mut(&id) {
                         *chunks += 1;
                         // The output of a terminal is confirmed piece by piece.
@@ -390,7 +390,7 @@ mod tests {
             };
             let soon = Duration::from_millis(100);
             assert!(tokio::time::timeout(soon, acks()).await.is_err());
-            client.took(id);
+            client.heard(id);
             acks().await;
         });
     }
