@@ -66,6 +66,19 @@ pub fn stamp(at: i64, now: i64) -> String {
     }
 }
 
+/// A time to come, such as "7:10 AM" or "tomorrow at 7:10 AM". The same rule as `formatUpcomingTimestamp`.
+pub fn upcoming(at: i64, now: i64) -> String {
+    let local = |ms| DateTime::from_timestamp_millis(ms).map(|time| time.with_timezone(&Local).naive_local());
+    let (Some(then), Some(today)) = (local(at), local(now)) else { return String::new() };
+    let format = match (then.date() - today.date()).num_days() {
+        ..=0 => return stamp(at, now),
+        1 => "tomorrow at %-I:%M %p",
+        _ if then.year() == today.year() => "%-m/%-d %-I:%M %p",
+        _ => "%-m/%-d/%Y %-I:%M %p",
+    };
+    then.format(format).to_string()
+}
+
 fn stamp_of(at: NaiveDateTime, now: NaiveDateTime) -> String {
     let format = match (now.date() - at.date()).num_days() {
         ..=0 => "%-I:%M %p",

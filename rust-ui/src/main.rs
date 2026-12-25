@@ -26,6 +26,7 @@ mod highlight;
 mod inside;
 mod keyboard;
 mod light;
+mod limited;
 mod limits;
 mod links;
 mod log;
@@ -43,7 +44,9 @@ mod pictures;
 mod project_icons;
 mod replies;
 mod review;
+mod safe;
 mod search;
+mod shell_block;
 mod shortcuts;
 mod side;
 mod sidebar;
@@ -216,21 +219,28 @@ fn main() -> std::process::ExitCode {
         }
         Err(problem) => return show_problem(problem),
     };
+    safe::note_problems(&options.state_dir);
     let last = stored::Stored::read(&options.state_dir).window.unwrap_or(([1440.0, 900.0], false));
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
-    let started = eframe::run_native(
-        "slop-factory",
-        window(size, full, scale),
-        Box::new(move |context| {
-            context.egui_ctx.set_zoom_factor(scale);
-            let status = status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
-            Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
-        }),
-    );
-    match started {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => {
+    let run = move || {
+        eframe::run_native(
+            "slop-factory",
+            window(size, full, scale),
+            Box::new(move |context| {
+                context.egui_ctx.set_zoom_factor(scale);
+                let status =
+                    status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
+                Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
+            }),
+        )
+    };
+    match safe::tried(run) {
+        Some(Ok(())) => std::process::ExitCode::SUCCESS,
+        // What was open is gone, but a new start brings it back.
+        None if safe::start_again() => std::process::ExitCode::SUCCESS,
+        None => std::process::ExitCode::FAILURE,
+        Some(Err(error)) => {
             eprintln!("The window could not open: {error}");
             std::process::ExitCode::FAILURE
         }

@@ -82,6 +82,8 @@ pub struct Thread {
     pub status: String,
     pub last_error: Option<String>,
     pub last_error_class: Option<String>,
+    /// Whether the thread goes on by itself when a limit is reset.
+    pub limit_recovery: Value,
     pub pending_runtime_request: Option<Pending>,
     #[serde(deserialize_with = "or_default")]
     pub pending_guest_message_count: u32,
