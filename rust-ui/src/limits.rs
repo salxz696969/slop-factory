@@ -94,7 +94,7 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
 }
 
 impl App {
-    /// The account in use with its rings, from the right end of the bottom bar to `most_left`. All of it is one
+    /// The account that is chosen in the message box with its rings, from the right end of the bottom bar to `most_left`. All of it is one
     /// button for the usage page.
     pub fn plan_button(&mut self, ui: &Ui, right: f32, line: f32, most_left: f32) {
         let painter = ui.painter();
@@ -115,10 +115,7 @@ impl App {
 
     /// Gives where the words begin, and what they say in full.
     fn plan_rings(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
-        let instance = match self.open_thread() {
-            Some(thread) => thread.provider_instance_id.clone(),
-            None => self.new_model().instance_id,
-        };
+        let instance = self.chosen_model().instance_id;
         let room = |right: f32| (right - most_left).max(0.0);
         let provider = self.config.provider(&instance).filter(|provider| !provider["usageLimits"].is_null());
         let Some(provider) = provider else {
@@ -305,6 +302,18 @@ mod tests {
             draw(&mut app, vec![press(false)]);
             assert_eq!(app.sheet, Some(crate::pages::Sheet::Usage), "{x}");
         }
+    }
+
+    #[test]
+    fn the_bar_shows_the_account_of_the_message_box_at_once() {
+        let mut app = with_accounts();
+        assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
+        let choice = crate::model::ModelSelection { instance_id: "j".into(), model: "m".into(), options: None };
+        app.composer.put_choices("a", Some(choice), None, None);
+        assert_eq!(bar_words(&mut app), "Second\nWeek: 70% used");
+        // Another thread has its own.
+        app.show_thread("b");
+        assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
     }
 
     #[test]
