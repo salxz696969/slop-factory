@@ -61,7 +61,13 @@ impl Covers {
                 let radius = if place == whole { it.corner_radius.average() * moved.scaling } else { 0.0 };
                 self.add(page, place, radius);
             }
-            other => self.add(page, (moved * other.visual_bounding_rect()).intersect(clip), 0.0),
+            other => {
+                // Empty text has a place without numbers in it, which would count as everywhere.
+                let place = other.visual_bounding_rect();
+                if place.is_finite() && place.is_positive() {
+                    self.add(page, (moved * place).intersect(clip), 0.0);
+                }
+            }
         }
     }
 }

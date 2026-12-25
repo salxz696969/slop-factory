@@ -987,6 +987,35 @@ mod tests {
         assert!(!page(id).unwrap().place.covered && app.browser.tabs[&tab].picture.is_none());
     }
 
+    fn click(app: &mut App, at: egui::Pos2) {
+        draw_with(app, 1.0, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let button = egui::PointerButton::Primary;
+            let event = egui::Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+            draw_with(app, 1.0, vec![event]);
+        }
+    }
+
+    #[test]
+    fn the_menu_of_the_page_is_seen_at_once() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let area = page(id).unwrap().place.area;
+        let button = pos2(area.right() as f32 - 20.0, area.y as f32 - 26.0);
+        click(&mut app, button);
+        assert!(egui::Popup::is_any_open(&app.ctx));
+        draw_with(&mut app, 1.0, Vec::new());
+        let holes = page(id).unwrap().place.holes;
+        assert_eq!(holes.len(), 1, "in the picture after the click: {holes:?}");
+        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 8, "{holes:?}");
+        // A click into the page closes the menu.
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert_eq!(page(id).unwrap().place.holes, []);
+    }
+
     #[test]
     fn a_page_can_open_another_and_close_it() {
         let (mut app, _wire) = window();
