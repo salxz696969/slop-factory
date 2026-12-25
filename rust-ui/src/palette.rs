@@ -197,7 +197,7 @@ impl App {
             }
             let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
             add(icons::PIN, pin, "thread.pin", "", Run::Keys("thread.pin"));
-            let settle = if thread.settled_at.is_some() { "Take out of Archive" } else { "Move to Archive" };
+            let settle = if thread.is_archived() { "Take out of Archive" } else { "Move to Archive" };
             add(icons::ARCHIVE, settle, "thread.settle", "", Run::Keys("thread.settle"));
             add(icons::REFRESH_CW, "Regenerate title", "", "", Run::Regenerate);
             if thread.can_be_unread() {
@@ -763,10 +763,7 @@ impl App {
                 }
             }
             Run::Restart => self.restart_agent(&id),
-            Run::MarkUnread => {
-                let command = json!({ "type": "thread.mark-unread", "threadId": id });
-                self.command("The thread was not marked as unread", command);
-            }
+            Run::MarkUnread => self.mark_unread(&id),
             Run::Copy(text) => self.ctx.copy_text(text),
             Run::Delete => {
                 let title = self.open_thread().map(|thread| thread.title.clone()).unwrap_or_default();
@@ -975,7 +972,12 @@ fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
         Status::Working => ("Working", blue),
         Status::Preparing => ("Connecting", blue),
         Status::Waiting => ("Waiting", MUTED),
+        Status::Checking => ("Checking", MUTED),
         Status::Failed | Status::Limited => ("Failed", tint(rgb(0xffa2a2), 0.9)),
+        Status::Stopped => ("Stopped", theme::WARNING),
+        Status::Asks => ("Asks you", tint(rgb(0xa3b3ff), 0.9)),
+        Status::Unfinished => ("Not finished", theme::WARNING),
+        Status::Unchecked => ("Not checked", theme::WARNING),
         Status::Ready if thread.interaction_mode == "plan" && thread.has_actionable_proposed_plan => {
             ("Plan Ready", tint(rgb(0xc4b4ff), 0.9))
         }

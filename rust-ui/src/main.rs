@@ -61,6 +61,7 @@ mod picker;
 mod pictures;
 mod priority;
 mod project_icons;
+mod reading;
 mod replies;
 mod resets;
 mod review;

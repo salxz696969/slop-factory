@@ -82,7 +82,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `folds.rs`         | What stays of a finished turn when its work is folded                                 |
 | `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads                    |
 | `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                                |
-| `switcher.rs`      | The list of threads while Ctrl+Tab is held                                            |
+| `switcher.rs`      | Ctrl+Tab: which row of the thread list is lit while Ctrl is held                      |
+| `reading.rs`       | When a reply counts as read, which takes a done thread to Archive                     |
 | `replies.rs`       | Answering one reply, going back to an earlier message                                 |
 | `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed          |
 | `chips.rs`         | Files and threads in the message box as chips                                         |
@@ -107,6 +108,19 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`          |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
+
+## In which group a thread is
+
+- "Recently done" holds only what is done and not read. The server says how a reply ended (`ending`, see `rust/NOTES.md`);
+  until then the thread is at "Working" as "Checking". What stopped, failed, asks, is not finished or could not be
+  checked is at "Needs my input" and stays there after it was read, until the person answers or moves it.
+- A done thread is in Archive as soon as it is read. Nothing is stored for that: `Thread::was_read` compares the last
+  visit with the end of the reply. So its agent and its terminals go on, "Mark unread" brings it back, and so does
+  the next message. `settledAt` is only for what was moved by hand or by the server after a week.
+  Ask `is_archived()`, not `settled_at`, whether a thread is in Archive.
+- Read means 10 seconds on the screen (`reading.rs`), with the window in front and without unsent words in the box. The
+  seconds begin when the person opens the thread, or first moves something after the reply came: a reply that came
+  while nobody was there stays unread.
 
 ## Requests, places and unsent text
 
@@ -572,7 +586,7 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
    goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
    arrows of the field, and with a new word after them. This is what went wrong before.
-   Then, without a click: Ctrl+Tab held shows the list of threads and letting go opens one; type a letter, which must be in the
+   Then, without a click: Ctrl+Tab held lights a row of the thread list and letting go opens it; type a letter, which must be in the
    message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
 4. Menu with three dots, right click on the tab, Ctrl+Shift+P, Alt+N, settings, Ctrl+F: all on top of the page, at once.
 5. Click into the page and type there; click into the message box and type there. Each time the words go to the right

@@ -257,6 +257,9 @@ impl App {
     pub fn chat_only(&mut self, ui: &mut Ui) {
         self.listen();
         self.keep_time();
+        if ui.input(|input| input.focused) || self.browser.active {
+            self.visit();
+        }
         self.pictures.take_loaded(ui.ctx());
         self.take_files(ui);
         self.take_commands();

@@ -122,6 +122,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Where:** `shortcuts.rs`, `thread.next` and `neighbour`. The original is `components/recentThreads/`.
 - **State:** repaired, by tests and in the window. Ctrl+Tab shows the threads of the group, the last visited first, each Tab goes one further
   and letting go of Ctrl opens the marked one (`switcher.rs`). Escape, a click beside it or another window leave all as it was.
+- **Since then:** the owner wanted no window for it. The row in the thread list is lit instead: first the thread that was open before,
+  then Recently done, Needs my input and Working from the top.
 
 ### S11. A click on Archive leaves the open thread
 

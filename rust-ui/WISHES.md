@@ -30,7 +30,7 @@ wishes replace earlier ones, so what counts is how `main` behaves now.
 | `13337f58`                         | Archive is gray, and closed at each start                                                                             | repaired now | seen, test         |
 | `a2e139cb`                         | Ctrl+Shift+S moves the open thread to Archive, Ctrl+Z brings it back                                                  | in           | seen; Ctrl+Z: test |
 | `cf975afc`                         | The same in the menu of a thread. "Take out of Archive" was called differently, and "Mark unread" was there too often | repaired now | read               |
-| `4d3dfebd`                         | Ctrl+Tab shows the threads, the last visited first                                                                    | in           | test               |
+| `4d3dfebd`                         | Ctrl+Tab shows the threads, the last visited first. Later: it lights the rows of the list instead of a window         | in           | test               |
 | `9c8a166a`                         | A new thread starts in the project of the open tab                                                                    | in           | seen               |
 
 ## The message box and the conversation

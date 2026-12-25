@@ -309,7 +309,8 @@ impl App {
         let state = self.shell.threads.get(id).and_then(|thread| match thread.status() {
             Status::Approval | Status::Input | Status::Action => Some((theme::WARNING, "Needs your input")),
             Status::Working | Status::Preparing | Status::Waiting => Some((theme::INFO_TEXT, "Working")),
-            Status::Failed | Status::Limited => Some((theme::ERROR_TEXT, "Failed")),
+            Status::Limited => Some((theme::ERROR_TEXT, "Failed")),
+            Status::Failed if thread.is_unread() => Some((theme::ERROR_TEXT, "Failed")),
             _ if thread.is_unread() => Some((theme::SUCCESS, "New reply")),
             _ => None,
         });

@@ -101,12 +101,28 @@ pub struct Thread {
     pub archived_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub settled_at: Option<i64>,
+    /// When it was taken out of Archive last.
+    #[serde(deserialize_with = "time")]
+    pub unsettled_at: Option<i64>,
+    pub ending: Option<Ending>,
     #[serde(deserialize_with = "time")]
     pub pinned_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub last_visited_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub deleted_at: Option<i64>,
+}
+
+/// How a reply that ended normally left the work, as a small model of the server read it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ending {
+    pub run_id: String,
+    /// `done`, `asks`, `unfinished` or `unknown`.
+    pub kind: String,
+    /// What it asks for, or what is left.
+    #[serde(deserialize_with = "or_default")]
+    pub why: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -127,8 +143,16 @@ pub enum Status {
     Preparing,
     Working,
     Waiting,
+    /// The reply ended, and the server still reads whether it is done.
+    Checking,
     Failed,
     Limited,
+    Stopped,
+    /// The reply ended with a question in its words.
+    Asks,
+    Unfinished,
+    /// Nobody could say how the reply ended.
+    Unchecked,
     Ready,
 }
 
@@ -194,27 +218,61 @@ impl Thread {
             Some("preparing") => Status::Preparing,
             Some("queued" | "starting" | "running" | "waiting") => Status::Working,
             Some("idle") => Status::Waiting,
+            // What the person put into Archive needs nothing any more.
+            _ if self.settled_at.is_some() => Status::Ready,
             Some("failed") if self.last_error_class.as_deref() == Some("usage_limit") => Status::Limited,
-            Some("failed") if self.failure_is_new() => Status::Failed,
+            Some("failed") => Status::Failed,
+            Some("interrupted" | "cancelled" | "rolled_back") => Status::Stopped,
+            Some("completed") => self.ended(),
             _ => Status::Ready,
         }
     }
 
-    /// A failure the person has already opened is not new any more, like a finished reply.
-    fn failure_is_new(&self) -> bool {
-        let failed = self.latest_run_completed_at.or(self.latest_run_started_at).or(self.latest_run_requested_at);
-        match (failed, self.last_visited_at) {
-            (Some(failed), Some(visited)) => self.status != "failed" || failed > visited,
-            _ => true,
+    /// An agent ends its reply in the same way when it is done and when it asks something.
+    fn ended(&self) -> Status {
+        let is_of_last = |ending: &&Ending| Some(&ending.run_id) == self.latest_run_id.as_ref();
+        match self.ending.as_ref().filter(is_of_last).map(|ending| ending.kind.as_str()) {
+            Some("done") => Status::Ready,
+            Some("asks") => Status::Asks,
+            Some("unfinished") => Status::Unfinished,
+            Some(_) => Status::Unchecked,
+            // The server reads no side chats, and nothing that was read before it did this.
+            None if self.is_unread() && !self.lineage.side_chat => Status::Checking,
+            None => Status::Ready,
         }
+    }
+
+    /// What the thread waits for, in words for its row.
+    pub fn reason(&self) -> Option<String> {
+        let (begin, alone) = match self.status() {
+            Status::Asks => ("Asks", "Asks you"),
+            Status::Unfinished => ("Not finished", "Not finished"),
+            _ => return None,
+        };
+        let why = self.ending.as_ref().map_or("", |ending| ending.why.trim());
+        Some(if why.is_empty() { alone.to_owned() } else { format!("{begin}: {why}") })
     }
 
     pub fn is_unread(&self) -> bool {
         let quiet = self.latest_run_quiet || matches!(self.status.as_str(), "interrupted" | "cancelled");
-        match (self.latest_run_completed_at, self.last_visited_at) {
-            (Some(done), Some(visited)) => !quiet && done > visited,
-            _ => false,
-        }
+        !quiet && self.latest_run_completed_at.is_some_and(|done| self.last_visited_at.is_none_or(|seen| done > seen))
+    }
+
+    /// A plan waits for the person to say yes.
+    fn has_plan(&self) -> bool {
+        self.interaction_mode == "plan" && self.has_actionable_proposed_plan
+    }
+
+    /// It is done and the person has read it, so it left "Recently done" by itself. It comes back when it is marked as
+    /// unread or taken out, and the next message takes it to "Working".
+    fn was_read(&self) -> bool {
+        let read = self.latest_run_completed_at.is_some() && self.last_visited_at >= self.latest_run_completed_at;
+        let stays = self.pinned_at.is_some() || self.unsettled_at > self.last_visited_at;
+        read && !stays && self.status() == Status::Ready && !self.has_plan()
+    }
+
+    pub fn is_archived(&self) -> bool {
+        self.settled_at.is_some() || self.was_read()
     }
 
     pub fn is_running(&self) -> bool {
@@ -235,14 +293,15 @@ impl Thread {
     }
 
     pub fn group(&self) -> Group {
-        if self.settled_at.is_some() {
+        if self.is_archived() {
             return Group::Archive;
         }
         match self.status() {
             Status::Approval | Status::Input | Status::Action | Status::Request => Group::Input,
-            Status::Failed | Status::Limited => Group::Input,
-            Status::Preparing | Status::Working | Status::Waiting => Group::Working,
-            Status::Ready if self.interaction_mode == "plan" && self.has_actionable_proposed_plan => Group::Input,
+            Status::Failed | Status::Limited | Status::Stopped => Group::Input,
+            Status::Asks | Status::Unfinished | Status::Unchecked => Group::Input,
+            Status::Preparing | Status::Working | Status::Waiting | Status::Checking => Group::Working,
+            Status::Ready if self.has_plan() => Group::Input,
             Status::Ready => Group::Done,
         }
     }
@@ -345,7 +404,7 @@ impl Shell {
         threads.sort_by_key(|thread| {
             let time = match group {
                 Group::Done => thread.finished_at(),
-                Group::Archive => thread.settled_at.unwrap_or(0),
+                Group::Archive => thread.settled_at.or(thread.last_visited_at).unwrap_or(0),
                 _ => thread.created_at.unwrap_or(0),
             };
             (thread.pinned_at.is_none(), -time, thread.id.clone())
@@ -718,8 +777,8 @@ mod tests {
 
     #[test]
     fn threads_are_in_the_group_of_what_they_need() {
-        assert_eq!(thread(json!({})).group(), Group::Done);
-        assert!(thread(json!({})).is_unread());
+        assert_eq!(thread(ended("done")).group(), Group::Done);
+        assert!(thread(ended("done")).is_unread());
         let asks = json!({ "status": "waiting", "pendingRuntimeRequest": { "kind": "command" } });
         assert_eq!(thread(asks.clone()).status(), Status::Approval);
         assert_eq!(thread(asks).group(), Group::Input);
@@ -729,11 +788,52 @@ mod tests {
         assert_eq!(thread(json!({ "settledAt": "2026-01-02T00:00:00.000Z" })).group(), Group::Archive);
     }
 
+    fn ended(kind: &str) -> Value {
+        json!({ "ending": { "runId": "r", "kind": kind, "why": "update now?" } })
+    }
+
+    /// The same thread after the person has read it.
+    fn read(mut thread: Thread) -> Thread {
+        thread.last_visited_at = clock::parse("2026-01-01T00:00:20.000Z");
+        thread
+    }
+
     #[test]
-    fn a_failure_needs_input_until_it_was_seen() {
-        assert_eq!(thread(json!({ "status": "failed" })).group(), Group::Input);
-        let seen = json!({ "status": "failed", "lastVisitedAt": "2026-01-01T00:00:11.000Z" });
-        assert_eq!(thread(seen).group(), Group::Done);
+    fn only_what_is_done_is_under_recently_done() {
+        for status in ["failed", "interrupted", "cancelled"] {
+            let stopped = thread(json!({ "status": status }));
+            assert_eq!((stopped.group(), read(stopped).group()), (Group::Input, Group::Input), "{status}");
+        }
+        for kind in ["asks", "unfinished", "unknown"] {
+            let waits = thread(ended(kind));
+            assert_eq!((waits.group(), read(waits).group()), (Group::Input, Group::Input), "{kind}");
+        }
+        assert_eq!(thread(ended("asks")).reason().as_deref(), Some("Asks: update now?"));
+        assert_eq!(thread(ended("done")).reason(), None);
+        // Until the server has read the reply. What it said about the reply before does not count.
+        assert_eq!(thread(json!({})).group(), Group::Working);
+        let mut old = ended("done");
+        old["ending"]["runId"] = json!("q");
+        assert_eq!(thread(old).status(), Status::Checking);
+        // From before there were endings, and a side chat, which nobody judges.
+        assert_eq!(read(thread(json!({}))).group(), Group::Archive);
+        assert_eq!(thread(json!({ "lineage": { "sideChat": true } })).status(), Status::Ready);
+    }
+
+    #[test]
+    fn what_is_done_and_read_is_in_the_archive_until_something_brings_it_back() {
+        let done = read(thread(ended("done")));
+        assert_eq!(done.group(), Group::Archive);
+        let taken_out = clock::parse("2026-01-01T00:00:30.000Z");
+        assert_eq!(Thread { unsettled_at: taken_out, ..done.clone() }.group(), Group::Done);
+        assert_eq!(Thread { pinned_at: taken_out, ..done.clone() }.group(), Group::Done);
+        assert_eq!(Thread { last_visited_at: None, ..done.clone() }.group(), Group::Done);
+        assert_eq!(Thread { status: "running".into(), ..done.clone() }.group(), Group::Working);
+        let plan = Thread { interaction_mode: "plan".into(), has_actionable_proposed_plan: true, ..done };
+        assert_eq!(plan.group(), Group::Input);
+        // What the person moved there by hand says nothing about how it ended.
+        let settled = thread(json!({ "status": "failed", "settledAt": "2026-01-02T00:00:00.000Z" }));
+        assert_eq!((settled.group(), settled.status()), (Group::Archive, Status::Ready));
     }
 
     #[test]
