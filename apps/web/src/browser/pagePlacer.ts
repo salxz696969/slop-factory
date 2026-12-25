@@ -1,6 +1,7 @@
 import type { BrowserSurfaceRect } from "./browserSurfaceStore";
-import { pageCovers } from "./pageCovers";
-import { pageOverlay, pagePicture, type PagePlace, placePage } from "./tauriPages";
+import { settleFocus } from "./tauriFocus";
+import { type PageCover, pageCovers } from "./pageCovers";
+import { type PageHole, pageOverlay, pagePicture, type PagePlace, placePage } from "./tauriPages";
 
 /** Without a picture by then, the menu shows over an empty panel rather than behind the page. */
 const PICTURE_WAIT_MS = 400;
@@ -25,10 +26,16 @@ export function toScreen(rect: BrowserSurfaceRect): BrowserSurfaceRect {
   };
 }
 
+const toHole = (cover: PageCover): PageHole => ({
+  ...toScreen(cover),
+  radius: Math.round(cover.radius * window.devicePixelRatio),
+});
+
 /**
  * Keeps a real page over `box`. The page is a window of its own above the app, so whatever the app
- * draws there is behind it. While a menu or dialog covers a part of it, `picture` stands in for the
- * page; hints and messages get a hole in the page instead.
+ * draws there is behind it. A menu gets a hole in the page. A dialog also darkens the page, which a
+ * hole cannot do, so `picture` stands in for the page as soon as it is there. With the option
+ * `--overlay picture` it does so for menus as well.
  */
 export function createPagePlacer(
   tabId: string,
@@ -83,14 +90,18 @@ export function createPagePlacer(
     const { x, y, width, height } = box.getBoundingClientRect();
     const area = { x, y, width, height };
     const covers = isActive ? pageCovers(area) : [];
-    const stays = pageOverlay() === "holes" || covers.every((item) => item.passing);
+    const holes = pageOverlay() === "holes";
+    const stays = covers.every((item) => item.passing || (holes && !item.veil));
     const covered = !stays && standIn === "there";
     const done = send({
       area: toScreen(area),
       shown: isActive,
       covered,
-      holes: covered ? [] : covers.filter((item) => stays || item.passing).map(toScreen),
+      holes: covered
+        ? []
+        : covers.filter((item) => item.passing || (holes && !item.veil)).map(toHole),
     });
+    if (isActive) settleFocus(tabId);
     if (!stays && standIn === "none") void cover();
     if (stays && standIn !== "none") void uncover(done);
   }

@@ -2,25 +2,66 @@ import type { BrowserSurfaceRect } from "./browserSurfaceStore";
 
 /** Something of the app that is drawn over a web page. */
 export interface PageCover extends BrowserSurfaceRect {
+  /** Of its corners, or 0 when one of them is square. */
+  readonly radius: number;
   /** Hints and messages come and go by themselves, so the page should not stop for them. */
   readonly passing: boolean;
+  /** Only darkens the page, as behind a dialog. */
+  readonly veil: boolean;
 }
 
-const PASSING = '[data-slot="tooltip-popup"], [data-slot="toast-portal"], [role="tooltip"]';
+const PASSING =
+  '[data-slot="tooltip-popup"], [data-slot="toast-portal"], [role="tooltip"], [data-over-page]';
 const APP_ROOT_ID = "root";
+/** Longer movements, such as the time a message has left, do not change where something is. */
+const LONGEST_MOVE_MS = 1000;
 
-function isSeeThrough(color: string): boolean {
-  return color === "transparent" || /(?:,\s*|\/\s*)0(?:\.0+)?%?\)$/.test(color);
+/** Parts of the panel itself that are drawn over the page, such as the find bar. */
+const inPanel = new Set<Element>();
+const watchers = new Set<() => void>();
+
+/** For the `ref` of an element that is drawn over a web page and is not in a portal. */
+export function overPage(element: Element | null): (() => void) | undefined {
+  if (!element) return undefined;
+  const tell = () => {
+    for (const watcher of watchers) watcher();
+  };
+  element.setAttribute("data-over-page", "");
+  inPanel.add(element);
+  tell();
+  return () => {
+    inPanel.delete(element);
+    tell();
+  };
+}
+
+function opacityOf(color: string): number {
+  if (color === "transparent") return 0;
+  const alpha =
+    /\/\s*([\d.]+)(%?)\s*\)$/.exec(color) ?? /^rgba\(.*,\s*([\d.]+)(%?)\s*\)$/.exec(color);
+  return alpha ? Number(alpha[1]) / (alpha[2] ? 100 : 1) : 1;
 }
 
 /** Whether an element draws anything itself. */
 function draws(style: CSSStyleDeclaration): boolean {
   return (
-    !isSeeThrough(style.backgroundColor) ||
+    opacityOf(style.backgroundColor) > 0 ||
     style.backgroundImage !== "none" ||
     style.backdropFilter !== "none" ||
     (style.borderTopStyle !== "none" && Number.parseFloat(style.borderTopWidth) > 0)
   );
+}
+
+/** A round hole may only leave out what the element leaves out, so its smallest corner counts. */
+function radiusOf(style: CSSStyleDeclaration, rect: DOMRect): number {
+  const half = Math.min(rect.width, rect.height) / 2;
+  const corners = [
+    style.borderTopLeftRadius,
+    style.borderTopRightRadius,
+    style.borderBottomLeftRadius,
+    style.borderBottomRightRadius,
+  ].map((corner) => (corner.endsWith("%") ? 0 : Number.parseFloat(corner) || 0));
+  return Math.min(half, ...corners);
 }
 
 function collect(element: Element, area: BrowserSurfaceRect, covers: PageCover[]): void {
@@ -28,12 +69,25 @@ function collect(element: Element, area: BrowserSurfaceRect, covers: PageCover[]
   if (style.display === "none" || style.opacity === "0") return;
   if (style.visibility === "visible" && draws(style)) {
     const rect = element.getBoundingClientRect();
-    const x = Math.max(area.x, rect.left);
-    const y = Math.max(area.y, rect.top);
-    const width = Math.min(area.x + area.width, rect.right) - x;
-    const height = Math.min(area.y + area.height, rect.bottom) - y;
-    if (width > 0 && height > 0) {
-      covers.push({ x, y, width, height, passing: element.closest(PASSING) !== null });
+    const beside =
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      rect.left >= area.x + area.width ||
+      rect.right <= area.x ||
+      rect.top >= area.y + area.height ||
+      rect.bottom <= area.y;
+    if (!beside) {
+      const { x, y, width, height } = rect;
+      const wide = width >= window.innerWidth && height >= window.innerHeight;
+      covers.push({
+        x,
+        y,
+        width,
+        height,
+        radius: radiusOf(style, rect),
+        passing: element.closest(PASSING) !== null,
+        veil: wide && element.childElementCount === 0 && opacityOf(style.backgroundColor) < 1,
+      });
       return;
     }
   }
@@ -46,13 +100,20 @@ const portals = (): Element[] =>
     (element) => element.id !== APP_ROOT_ID && !["SCRIPT", "STYLE"].includes(element.tagName),
   );
 
+/** With their whole size, also the part beside the page, so that round corners stay in place. */
 export function pageCovers(area: BrowserSurfaceRect): PageCover[] {
   const covers: PageCover[] = [];
-  for (const portal of portals()) collect(portal, area, covers);
+  for (const element of [...portals(), ...inPanel]) collect(element, area, covers);
   return covers;
 }
 
-/** Calls back in the next frame after something outside the app's root changed. */
+const isMoving = (element: Element): boolean =>
+  element.getAnimations({ subtree: true }).some((animation) => {
+    const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+    return animation.playState === "running" && end <= LONGEST_MOVE_MS;
+  });
+
+/** Calls back in the next frame after something over the page changed, and while it moves. */
 export function watchPageCovers(changed: () => void): () => void {
   let frame = 0;
   const later = () => {
@@ -60,13 +121,15 @@ export function watchPageCovers(changed: () => void): () => void {
     frame = requestAnimationFrame(() => {
       frame = 0;
       changed();
+      // A menu grows into its place, and is smaller while it does.
+      if ([...portals(), ...inPanel].some(isMoving)) later();
     });
   };
   const inside = new MutationObserver(later);
   const follow = () => {
     inside.disconnect();
-    for (const portal of portals()) {
-      inside.observe(portal, {
+    for (const element of [...portals(), ...inPanel]) {
+      inside.observe(element, {
         childList: true,
         subtree: true,
         attributes: true,
@@ -77,18 +140,12 @@ export function watchPageCovers(changed: () => void): () => void {
   };
   const outside = new MutationObserver(follow);
   outside.observe(document.body, { childList: true });
+  watchers.add(follow);
   follow();
-  // A menu grows into its place, and is smaller while it does.
-  const ended = (event: Event) => {
-    if (event.target instanceof Element && !event.target.closest(`#${APP_ROOT_ID}`)) later();
-  };
-  document.addEventListener("transitionend", ended, true);
-  document.addEventListener("animationend", ended, true);
   return () => {
     cancelAnimationFrame(frame);
     inside.disconnect();
     outside.disconnect();
-    document.removeEventListener("transitionend", ended, true);
-    document.removeEventListener("animationend", ended, true);
+    watchers.delete(follow);
   };
 }

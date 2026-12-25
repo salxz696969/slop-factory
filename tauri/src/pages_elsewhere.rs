@@ -22,6 +22,10 @@ pub fn act(app: &AppHandle, label: &str, tab: &str, action: Action) {
     }
 }
 
+pub fn set_keys(keys: std::collections::HashSet<String>) {
+    println!("keys {}", keys.len());
+}
+
 pub fn picture(_label: &str, _tab: &str, _done: impl FnOnce(Vec<u8>) + 'static) {}
 
 pub fn clear(

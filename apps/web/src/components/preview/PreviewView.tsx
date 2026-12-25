@@ -75,7 +75,9 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
-import { focusPage, tauriPreview } from "~/browser/tauriPages";
+import { overPage } from "~/browser/pageCovers";
+import { attachPageField } from "~/browser/tauriFocus";
+import { tauriPreview } from "~/browser/tauriPages";
 import {
   alternatePreviewRuntime,
   useDesktopLoadsLoopback,
@@ -138,10 +140,25 @@ function ServerTabFileNotShown(props: {
 }
 
 function focusPreviewWebview(runtimeTabId: string) {
-  if (tauriPreview) return void focusPage(runtimeTabId);
-  document
-    .querySelector<HTMLElement>(`[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`)
-    ?.focus();
+  const page = tauriPreview
+    ? `textarea[data-tauri-page-field="${CSS.escape(runtimeTabId)}"]`
+    : `[data-preview-viewport="${CSS.escape(runtimeTabId)}"] webview`;
+  document.querySelector<HTMLElement>(page)?.focus();
+}
+
+/** Stands for a real page of the Tauri version wherever the app looks for the focus. */
+function TauriPageField({ tabId, label }: { readonly tabId: string; readonly label: string }) {
+  const attach = (field: HTMLTextAreaElement) => attachPageField(tabId, field);
+  return (
+    <textarea
+      ref={attach}
+      data-browser-focus=""
+      data-tauri-page-field={tabId}
+      aria-label={label}
+      className="sr-only"
+      readOnly
+    />
+  );
 }
 
 function focusPreviewPage(runtimeTabId: string) {
@@ -356,8 +373,6 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
 
   const canFindInPage =
     previewBridge !== null &&
-    // WebView2 has its own find bar, which opens in the page.
-    tauriPreview === null &&
     runtimeTabId !== null &&
     desktopOverlay !== null &&
     !isServerTab &&
@@ -583,12 +598,17 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         />
       ) : null}
       {find && canFindInPage && find.tabId === runtimeTabId ? (
-        <PreviewFindBar
-          key={find.tabId}
-          tabId={find.tabId}
-          focusRequestId={find.requestId}
-          onClose={closeFind}
-        />
+        <div ref={overPage} className="contents">
+          <PreviewFindBar
+            key={find.tabId}
+            tabId={find.tabId}
+            focusRequestId={find.requestId}
+            onClose={closeFind}
+          />
+        </div>
+      ) : null}
+      {tauriPreview && runtimeTabId && !showEmptyState && !isUnreachable ? (
+        <TauriPageField key={runtimeTabId} tabId={runtimeTabId} label={gt`Web page`} />
       ) : null}
     </>
   );
@@ -606,7 +626,11 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
-        addressTakesFocus={showEmptyState || isUnreachable || pdfUrl !== null || !isServerTab}
+        addressTakesFocus={
+          showEmptyState ||
+          isUnreachable ||
+          (tauriPreview === null && (pdfUrl !== null || !isServerTab))
+        }
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}

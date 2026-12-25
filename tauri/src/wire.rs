@@ -1,7 +1,7 @@
 //! What the app asks of a page and what it hears about it. The other side is
 //! `apps/web/src/browser/tauriPages.ts`.
 
-use crate::rules::Press;
+use crate::rules::{Press, brief};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -22,7 +22,15 @@ pub struct Place {
     /// A picture stands in for the page. It keeps running, so that it is back at once.
     pub covered: bool,
     /// Where menus of the app are.
-    pub holes: Vec<Box>,
+    pub holes: Vec<Hole>,
+}
+
+/// The shape of a menu over the page, with round corners.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+pub struct Hole {
+    #[serde(flatten)]
+    pub area: Box,
+    pub radius: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +60,18 @@ pub enum Action {
         muted: bool,
     },
     Focus,
+    /// Gives the keyboard back to the app.
+    Leave,
+    /// Takes the page that a page opened as a window of its own.
+    Adopt {
+        popup: u32,
+    },
+    Find {
+        text: String,
+        forward: bool,
+        new_session: bool,
+    },
+    StopFind,
     Close,
 }
 
@@ -94,6 +114,19 @@ pub struct State {
     pub audible: bool,
 }
 
+impl State {
+    /// Titles and addresses belong to strange pages, so they can be of any length.
+    pub fn brief(&self, url_length: usize, title_length: usize) -> State {
+        let mut state = self.clone();
+        let (Nav::Loading { url, title }
+        | Nav::Success { url, title }
+        | Nav::LoadFailed { url, title, .. }) = &mut state.nav_status;
+        *url = brief(url, url_length);
+        *title = brief(title, title_length);
+        state
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Told<'a> {
@@ -106,11 +139,23 @@ pub enum Told<'a> {
         tab: &'a str,
     },
     Key {
+        tab: &'a str,
         press: &'a Press,
     },
     Link {
         tab: &'a str,
         url: &'a str,
+        /// The page is there already and waits for its tab.
+        popup: Option<u32>,
+    },
+    /// A page that was opened by another one closed itself.
+    Closed {
+        tab: &'a str,
+    },
+    Found {
+        tab: &'a str,
+        active: i32,
+        matches: i32,
     },
 }
 
@@ -130,14 +175,22 @@ mod tests {
 
     #[test]
     fn the_app_and_the_shell_write_the_same() {
-        let place = r#"{"do":"place","place":{"area":{"x":1,"y":2,"width":3,"height":4},"shown":true,"covered":false,"holes":[]}}"#;
+        let place = r#"{"do":"place","place":{"area":{"x":1,"y":2,"width":3,"height":4},"shown":true,"covered":false,"holes":[{"x":1,"y":1,"width":2,"height":2,"radius":8}]}}"#;
         assert!(matches!(
             serde_json::from_str(place).unwrap(),
-            Action::Place { place } if place.shown && place.area.height == 4
+            Action::Place { place } if place.shown && place.area.height == 4 && place.holes[0].radius == 8
         ));
         assert!(matches!(
             serde_json::from_str(r#"{"do":"hardReload"}"#).unwrap(),
             Action::HardReload
+        ));
+        let find = r#"{"do":"find","text":"a","forward":true,"newSession":true}"#;
+        assert!(matches!(
+            serde_json::from_str(find).unwrap(),
+            Action::Find {
+                new_session: true,
+                ..
+            }
         ));
         let state = State {
             nav_status: Nav::Success {

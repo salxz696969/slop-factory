@@ -2,6 +2,7 @@ fn main() {
     // Only these commands exist, and a page needs a capability for each of them.
     let commands = tauri_build::AppManifest::new().commands(&[
         "page",
+        "page_keys",
         "page_picture",
         "clear_profile",
         "pages_ready",

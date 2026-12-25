@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { overPage } from "~/browser/pageCovers";
 import { cn } from "~/lib/utils";
 
 const HIDE_AFTER_MS = 1500;
@@ -36,6 +37,7 @@ export function ZoomIndicator({ zoomFactor }: Props) {
 
   return (
     <div
+      ref={overPage}
       aria-hidden={!visible}
       className={cn(
         "pointer-events-none absolute top-3 right-3 z-20 select-none rounded-full border border-border/70 bg-popover/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-md/10 backdrop-blur transition-all duration-200 ease-out",

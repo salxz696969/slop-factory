@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 
 import type { BrowserSurfaceRect } from "./browserSurfaceStore";
+import { pressAppKey } from "./tauriFocus";
 
 /**
  * The browser panel of the Tauri version. A page is a WebView2 of its own above this one, so this
@@ -34,14 +35,30 @@ type PageState = Pick<
 type Told =
   | { readonly type: "state"; readonly tab: string; readonly state: PageState }
   | { readonly type: "focus"; readonly tab: string }
-  | { readonly type: "key"; readonly press: KeyboardEventInit }
-  | { readonly type: "link"; readonly tab: string; readonly url: string };
+  | { readonly type: "key"; readonly tab: string; readonly press: KeyboardEventInit }
+  | {
+      readonly type: "link";
+      readonly tab: string;
+      readonly url: string;
+      readonly popup: number | null;
+    }
+  | { readonly type: "closed"; readonly tab: string }
+  | {
+      readonly type: "found";
+      readonly tab: string;
+      readonly active: number;
+      readonly matches: number;
+    };
+
+export interface PageHole extends BrowserSurfaceRect {
+  readonly radius: number;
+}
 
 export interface PagePlace {
   readonly area: BrowserSurfaceRect;
   readonly shown: boolean;
   readonly covered: boolean;
-  readonly holes: readonly BrowserSurfaceRect[];
+  readonly holes: readonly PageHole[];
 }
 
 type Action =
@@ -56,8 +73,24 @@ type Action =
   | { readonly do: "navigate"; readonly url: string }
   | { readonly do: "zoom"; readonly factor: number }
   | { readonly do: "mute"; readonly muted: boolean }
+  | { readonly do: "adopt"; readonly popup: number }
   | {
-      readonly do: "back" | "forward" | "reload" | "hardReload" | "stop" | "focus" | "close";
+      readonly do: "find";
+      readonly text: string;
+      readonly forward: boolean;
+      readonly newSession: boolean;
+    }
+  | {
+      readonly do:
+        | "back"
+        | "forward"
+        | "reload"
+        | "hardReload"
+        | "stop"
+        | "focus"
+        | "leave"
+        | "stopFind"
+        | "close";
     };
 
 interface Page {
@@ -73,9 +106,21 @@ const pages = new Map<string, Page>();
 const stateListeners = new Set<Parameters<DesktopPreviewBridge["onStateChange"]>[0]>();
 const linkListeners = new Set<(event: DesktopPreviewOpenLinkEvent) => void>();
 const focusListeners = new Set<(tabId: string) => void>();
+const findListeners = new Set<Parameters<DesktopPreviewBridge["onFindResult"]>[0]>();
+const popupListeners = new Set<(event: PagePopupEvent) => void>();
+const closeListeners = new Set<(tabId: string) => void>();
+/** Popups whose page is there, for tabs that are still being made. */
+const popups = new Map<string, { readonly popup: number; readonly profile: string }>();
+
+/** A page opened a window of its own that it goes on talking to. */
+export interface PagePopupEvent {
+  readonly openerTabId: string;
+  readonly url: string;
+  readonly popup: number;
+}
 
 /** What a menu over a page does with it, once the shell has answered. */
-let overlay: "picture" | "holes" = "picture";
+let overlay: "picture" | "holes" = "holes";
 export const pageOverlay = () => overlay;
 
 async function ask(tabId: string, action: Action): Promise<void> {
@@ -116,23 +161,28 @@ function hear(told: Told): void {
       return;
     }
     case "focus": {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       for (const listener of focusListeners) listener(told.tab);
       return;
     }
     case "key":
-      (document.activeElement ?? document.body).dispatchEvent(
-        new KeyboardEvent("keydown", {
-          ...told.press,
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        }),
-      );
+      pressAppKey(told.tab, told.press);
       return;
     case "link":
+      if (told.popup !== null) {
+        const event = { openerTabId: told.tab, url: told.url, popup: told.popup };
+        for (const listener of popupListeners) listener(event);
+        return;
+      }
       for (const listener of linkListeners) {
         listener({ tabId: told.tab, url: told.url, background: false });
+      }
+      return;
+    case "closed":
+      for (const listener of closeListeners) listener(told.tab);
+      return;
+    case "found":
+      for (const listener of findListeners) {
+        listener({ tabId: told.tab, activeMatchOrdinal: told.active, matches: told.matches });
       }
   }
 }
@@ -140,7 +190,7 @@ function hear(told: Told): void {
 if (internals) {
   window.slopPages = hear;
   void internals.invoke("pages_ready").then((answer) => {
-    overlay = answer === "holes" ? "holes" : "picture";
+    overlay = answer === "picture" ? "picture" : "holes";
   });
 }
 
@@ -165,11 +215,50 @@ export function setPageProfile(tabId: string, profile: string): void {
 
 export const placePage = (tabId: string, place: PagePlace) =>
   askOpened({ do: "place", place })(tabId);
+/** Gives the keyboard back to this page while the web page has it. */
+export const leavePage = (tabId: string) => askOpened({ do: "leave" })(tabId);
 export const focusPage = (tabId: string) => askOpened({ do: "focus" })(tabId);
 
 export function onPageFocus(listener: (tabId: string) => void): () => void {
   focusListeners.add(listener);
   return () => focusListeners.delete(listener);
+}
+
+/** Which keys go to the app while a web page has the keyboard, such as `ctrl+shift+s`. */
+export async function setAppKeys(keys: readonly string[]): Promise<void> {
+  await internals?.invoke("page_keys", { keys });
+}
+
+export function onPagePopup(listener: (event: PagePopupEvent) => void): () => void {
+  popupListeners.add(listener);
+  return () => popupListeners.delete(listener);
+}
+
+/** A page that another page opened has closed itself. */
+export function onPageClosed(listener: (tabId: string) => void): () => void {
+  closeListeners.add(listener);
+  return () => closeListeners.delete(listener);
+}
+
+/** The tab shows the page of the popup, now or as soon as it exists. */
+export function adoptPopup(tabId: string, { openerTabId, popup }: PagePopupEvent): void {
+  popups.set(tabId, { popup, profile: pages.get(openerTabId)?.profile ?? "default" });
+  void takePopup(tabId);
+}
+
+/** No tab could be made for it. */
+export async function dropPopup({ popup }: PagePopupEvent): Promise<void> {
+  await ask(`popup-${popup}`, { do: "close" });
+}
+
+async function takePopup(tabId: string): Promise<void> {
+  const page = pages.get(tabId);
+  const taken = popups.get(tabId);
+  if (!page || !taken) return;
+  popups.delete(tabId);
+  page.opened = true;
+  page.profile = taken.profile;
+  await ask(tabId, { do: "adopt", popup: taken.popup });
 }
 
 /** A picture of the page as it is now, or null when there is none in time. */
@@ -213,7 +302,7 @@ function createTab(tabId: string, defaults?: DesktopPreviewTabDefaults): Promise
       state: null,
     });
   }
-  return Promise.resolve();
+  return takePopup(tabId);
 }
 
 async function reload(tabId: string, how: "reload" | "hardReload"): Promise<void> {
@@ -255,6 +344,9 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
           webPreferences: "",
           preloadUrl: null,
         }),
+      findInPage: (tabId, text, options) => askOpened({ do: "find", text, ...options })(tabId),
+      stopFindInPage: askOpened({ do: "stopFind" }),
+      onFindResult: listen(findListeners),
       onStateChange: listen(stateListeners),
       onOpenLink: listen(linkListeners),
       registerWebview: nothing,
@@ -264,7 +356,6 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
       setCaptureDrawn: nothing,
       setAnnotationTheme: nothing,
       setAnnotationSendEnabled: nothing,
-      stopFindInPage: nothing,
       cancelPickElement: nothing,
       stopPortForward: nothing,
       resolveTunnelAccess: nothing,
@@ -274,10 +365,7 @@ export const tauriPreview: DesktopPreviewBridge | null = internals
       onTunnelAccessRequest: silent,
       onPortForwards: silent,
       onPointerEvent: silent,
-      onFindResult: silent,
       annotationVoice: { onEvent: silent, update: nothing },
-      // Ctrl+F in the page opens the find bar of WebView2.
-      findInPage: missing,
       openDevTools: missing,
       forwardPort: missing,
       importBrowserCookies: missing,
