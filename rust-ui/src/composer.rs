@@ -247,14 +247,12 @@ impl App {
         let edit_height = ahead(ui, "text", text_height, crate::motion::ROOM, settles);
         let files = ahead(ui, "files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
         let height = 17.0 + files + edit_height + 53.0;
-        // Where the box stands, from the lower edge.
-        let low = match self.open {
-            Some(_) => 20.0,
-            None => area.bottom() - height - (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
-        };
-        let stays = settles && !self.composer.moves;
-        let low = ahead(ui, "place", low, crate::motion::TRAVEL, stays);
-        let top = area.bottom() - low - height;
+        // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
+        let below = area.bottom() - 20.0 - height;
+        let middle = (area.center().y - 79.0).min(area.bottom() - 60.0 - height);
+        let up = f32::from(u8::from(self.open.is_none()));
+        let up = ahead(ui, "place", up, crate::motion::TRAVEL, settles && !self.composer.moves);
+        let top = below + (middle - below) * up;
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
         // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
         if ui.interact(frame, ui.scope_id().with("box"), Sense::click_and_drag()).clicked() {
@@ -2077,6 +2075,22 @@ mod tests {
         draw(&mut app, 3.3, vec![]);
         draw(&mut app, 3.4, vec![]);
         assert_eq!(app.room, high);
+        // The page for a new thread: the box goes to its middle, and then its upper edge stays while it grows.
+        app.stored.set_draft("a", String::new());
+        (app.open, app.composer.moves) = (None, true);
+        let key = app.draft_key();
+        let mut rooms = Vec::new();
+        for (time, text) in
+            [(4.0, ""), (4.09, ""), (4.4, ""), (4.5, ""), (4.6, "1\n2\n3\n4\n5"), (4.62, ""), (4.65, ""), (5.0, "")]
+        {
+            if !text.is_empty() {
+                app.stored.set_draft(&key, text.into());
+            }
+            draw(&mut app, time, vec![]);
+            rooms.push(app.room);
+        }
+        assert!(rooms[1] > low + 20.0 && rooms[1] < rooms[3] - 20.0, "{low} {rooms:?}");
+        assert!(rooms[3..].iter().all(|room| (room - rooms[3]).abs() < 0.1), "{rooms:?}");
     }
 
     #[test]

@@ -89,6 +89,23 @@ Linux in the cloud, optimized, with a renderer that runs on the processor, the s
 The processor at rest differs from run to run (8.1% before and 7.8% with ClearType in an earlier, quieter run of 30 seconds), and the requests to the screen
 show that nothing is drawn more often. The time of a single picture was not measured, only the processor time while scrolling.
 
+### The motion of the conversation
+
+A thread of 2,000 rows with the message box, 1000 x 800, optimized, without the graphics card: `cargo test --release -- --ignored --nocapture pictures_take`.
+Before means `98dafe1d`, where each of these was one picture.
+
+| What moves               | Pictures now | Each now | Slowest now | Before  |
+| ------------------------ | ------------ | -------- | ----------- | ------- |
+| A fold of 100 rows opens | 16           | 1.0 ms   | 2.1 ms      | 1.3 ms  |
+| It closes                | 12           | 0.8 ms   | 1.1 ms      | 0.6 ms  |
+| A reply of 1,600         | 100          | 0.8 ms   | 3.5 ms      | 3.0 ms  |
+| A reply of 20,000        | 188          | 0.8 ms   | 3.0 ms      | 1.7 ms  |
+| The box grows by 4 lines | 12           | 0.8 ms   | 1.1 ms      | 0.6 ms  |
+| Nothing                  | 1            | 0.7 ms   |             | 0.5 ms  |
+
+The program at rest with a thread open for 25 seconds took 0.37 s of the processor (before: 0.43 s) and 49 MB (before: 49 MB).
+In the window a reply of 1,600 letters after a tool call changed the screen twice before, and now in about 80 pictures in a row.
+
 ## What the laptop must check
 
 1. Text beside Chrome: the same sentence in both. Also code in Consolas, and text in menus and on the blue messages.
@@ -98,5 +115,8 @@ show that nothing is drawn more often. The time of a single picture was not meas
 5. A dialog over a page of the browser, and a menu over it: no flash, no wrong place.
 6. A second window on a screen with another scaling: text, blur and motion.
 7. Memory and processor at rest, minimized too, against the program from `cloud/rust-full-build`.
+
+8. The chat at the speed of the screen: send a message that uses tools, open and close "Worked for …" quickly, scroll up while a reply is
+   written, change between two long threads, type five lines and send them.
 
 Seen in Wine only: the program starts, asks Windows for ClearType and draws it, and blurs behind the palette.

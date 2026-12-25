@@ -40,6 +40,23 @@ See "Motion" in [NOTES.md](../NOTES.md). For whoever adds something to the chat:
 - When the page for a new thread becomes that thread, the box glides down. Its words fade.
 - The width of the chat still changes at once when a view opens beside it. Its text goes over into the shorter lines.
 
+## Tried
+
+With stand-ins, filmed at 60 pictures a second: a reply in one lump ("lump 1600"), in small pieces ("drip 900") and in paragraphs
+("stream 300 20"), also in a side chat; a turn with tools that ends; folds, also clicked twice; a question that opens, folds and is
+answered; a reached limit; a message that waits; the box with more lines; "Scroll to end"; finding words; another thread; a new one.
+Not filmed: the approval card, files in the box, an error, the note about an account and the bar of a broken agent. They use the same parts.
+The numbers are in [LOOK.md](../LOOK.md).
+
+## To try on the laptop
+
+1. Ask for something that needs a tool: the answer after it should be written out, not appear.
+2. Open and close "Worked for …" quickly, also twice in a row.
+3. Scroll up, or select words, while a reply is written.
+4. Change between two long threads, and open a side chat with `/btw`.
+5. Type five lines and send them.
+6. Switch "Animation effects" of Windows off: everything is there at once.
+
 ## Not done
 
 - Text of a line that changes in place, such as "Ran 2 commands" into "Ran 3 commands", changes at once.
