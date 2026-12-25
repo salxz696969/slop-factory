@@ -20,7 +20,9 @@ seen in both apps side by side before and after, unless it says something else.
 - **M7. Moving a thread to the Archive goes to another thread. State:** done, with "Done, Ctrl+Z to undo" for five seconds.
   Another key ends the claim on Ctrl+Z, which then undoes typing again.
 - **M8. Renaming breaks the list. State:** done.
-- **M9. The command palette has less. State:** taken by cloud/rust-full-medium-2.
+- **M9. The command palette has less. State:** done: the same actions as in today's app, the lists behind "New thread in..."
+  and "Copy other", the threads used last, and Ctrl+Shift+F to search in the files. What only this window had is gone.
+  "Move to project…" and "New project" are missing, because the Rust server cannot do them. "Go to file" does what Ctrl+P does.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
   beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.

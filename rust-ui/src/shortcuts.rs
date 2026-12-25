@@ -9,7 +9,7 @@ use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
 
-const USUAL: [(&str, &str, &str); 50] = [
+const USUAL: [(&str, &str, &str); 51] = [
     ("ctrl+b", "sidebar.toggle", ""),
     ("ctrl+[", "navigation.back", "!terminalFocus"),
     ("ctrl+]", "navigation.forward", "!terminalFocus"),
@@ -22,6 +22,7 @@ const USUAL: [(&str, &str, &str); 50] = [
     ("ctrl+shift+j", "preview.toggle", ""),
     ("ctrl+shift+p", "commandPalette.toggle", "!terminalFocus"),
     ("ctrl+p", "filePicker.toggle", "!terminalFocus"),
+    ("ctrl+shift+f", "projectSearch.toggle", "!terminalFocus"),
     ("ctrl+u", "usage.open", "!terminalFocus"),
     ("escape", "thread.stop", "!terminalFocus && composerEmpty"),
     ("ctrl+shift+enter", "thread.steerQueuedMessage", "!terminalFocus"),
@@ -261,7 +262,7 @@ impl App {
     }
 
     /// Does what the command says. Gives whether there is such a command, and something for it to do.
-    fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
+    pub fn run_command(&mut self, ui: &Ui, command: &str) -> bool {
         match command {
             "sidebar.toggle" => self.stored.sidebar_hidden = !self.stored.sidebar_hidden,
             "navigation.back" | "navigation.forward" => {
@@ -285,6 +286,7 @@ impl App {
             preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" | "commandPalette.open" => self.open_palette(),
             "filePicker.toggle" => self.open_file_picker(),
+            "projectSearch.toggle" => self.open_contents(false),
             "usage.open" if self.sheet == Some(Sheet::Usage) => self.sheet = None,
             "usage.open" if self.sheet.is_none() => self.open_sheet(Sheet::Usage),
             "usage.limits" | "usage.cost" | "usage.tokens" => {

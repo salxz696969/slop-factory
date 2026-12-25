@@ -105,6 +105,10 @@ pub enum Topic {
     PageEvents,
     /// What agents want from the pages of this window.
     PageQuestions,
+    /// Words in the files of the project, with the number of the question.
+    Contents(u64),
+    /// The agents of a thread, to end them.
+    Sessions(String),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -217,6 +221,7 @@ impl Topic {
             | Topic::Pdf(_)
             | Topic::Changes(_)
             | Topic::Commits
+            | Topic::Contents(_)
             | Topic::Mention(_) => asked == now,
             _ => true,
         }
@@ -888,6 +893,8 @@ impl App {
                     self.say(format!("The thread did not go back. {problem}"));
                 }
             },
+            (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
+            (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
             (Some(Topic::Side { id, parent, unsent, files, model }), outcome) => match outcome {

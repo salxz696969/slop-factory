@@ -1152,7 +1152,7 @@ mod tests {
     #[test]
     fn every_field_keeps_what_is_written_in_it() {
         type Field = (&'static str, fn(&mut App), fn(&App) -> String);
-        let fields: [Field; 9] = [
+        let fields: [Field; 10] = [
             (
                 "address",
                 |app| assert!(app.page_command("preview.focusUrl")),
@@ -1165,6 +1165,11 @@ mod tests {
             ),
             ("search", |app| app.open_search(), |app| app.search.text.clone()),
             ("palette", |app| app.open_palette(), |app| app.palette.text.clone()),
+            (
+                "words in files",
+                |app| app.open_contents(false),
+                |app| app.palette.contents.as_ref().map(|contents| contents.text().to_owned()).unwrap_or_default(),
+            ),
             ("idea", |app| app.open_idea_box(), |app| app.idea.text.clone()),
             (
                 "folder",

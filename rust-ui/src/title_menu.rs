@@ -1,6 +1,6 @@
 //! What can be done with the open thread, behind its title, and with a project, behind its tab.
 
-use crate::actions::{Question, Renaming};
+use crate::actions::Question;
 use crate::app::App;
 use crate::bar::menu_label;
 use crate::theme::{self, ERROR_TEXT, Icon, MUTED, TEXT, icons, sm, tint, xs};
@@ -83,8 +83,7 @@ impl App {
         if line(ui, icons::TEXT_SEARCH, "Find in thread", "", false) {
             self.open_find();
         }
-        let folder = thread.worktree_path.clone().or_else(|| self.root_of(&thread.project_id)).unwrap_or_default();
-        if let Some(branch) = thread.branch.clone().or_else(|| self.branches.current_of(&folder))
+        if let Some(branch) = self.branch_of(&thread)
             && line(ui, icons::MESSAGE_SQUARE_PLUS, &format!("New thread on {branch}"), "", false)
         {
             self.draft_beside(&thread);
@@ -94,15 +93,14 @@ impl App {
             self.toggle_pin();
         }
         let settled = thread.settled_at.is_some();
-        let settle = if settled { "Move out of Archive" } else { "Move to Archive" };
+        let settle = if settled { "Take out of Archive" } else { "Move to Archive" };
         if line(ui, icons::ARCHIVE, settle, &self.shortcuts.label("thread.settle"), false) {
             self.settle_open();
         }
         divider(ui);
         if line(ui, icons::PENCIL, "Rename thread", "", false) {
             self.stored.sidebar_hidden = false;
-            self.renaming =
-                Some(Renaming { thread: thread.id.clone(), text: thread.title.clone(), started: false, tries: 0 });
+            self.rename_open();
         }
         if line(ui, icons::REFRESH_CW, "Regenerate title", "", false) {
             let command = json!({ "type": "thread.metadata.update", "threadId": thread.id, "regenerateTitle": true });

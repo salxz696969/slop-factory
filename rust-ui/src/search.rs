@@ -252,12 +252,8 @@ impl App {
     }
 
     /// The second line of a hit in Ctrl+K, and when it was written.
-    pub fn hit_line(&self, ui: &Ui, row: Rect, hit: &Hit) {
-        let ago = hit.at.map(|at| clock::ago(at, self.now)).unwrap_or_default();
-        let ago = xs(tint(MUTED, 0.55)).lay(ui.painter(), &ago, 60.0);
-        let room = row.width() - 48.0 - ago.size().x;
-        ui.painter().galley(pos2(row.right() - 8.0 - ago.size().x, row.center().y - 8.0), ago, MUTED);
-        said(ui.painter(), row.min + vec2(32.0, 26.0), hit, &self.palette.messages.query, room);
+    pub fn hit_line(&self, ui: &Ui, at: egui::Pos2, width: f32, hit: &Hit) {
+        said(ui.painter(), at, hit, &self.palette.messages.query, width);
     }
 
     /// The threads that fit, instead of the groups. Gives whether something is looked for.

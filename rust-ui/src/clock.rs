@@ -26,6 +26,14 @@ pub fn ago(at: i64, now: i64) -> String {
     }
 }
 
+/// The same with a word: `just now` or `5m ago`.
+pub fn ago_in_words(at: i64, now: i64) -> String {
+    match ago(at, now).as_str() {
+        "now" => "just now".into(),
+        time => format!("{time} ago"),
+    }
+}
+
 /// How long something has been running, in the thread list.
 pub fn running(from: i64, now: i64) -> String {
     let seconds = (now - from).max(0) / 1000;

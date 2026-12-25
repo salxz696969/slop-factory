@@ -3,7 +3,7 @@
 use crate::app::{App, Topic};
 use crate::file_icons;
 use crate::keyboard::{field_id, list_keys};
-use crate::palette::{SCRIM, key_cap, sheet_frame};
+use crate::palette::{SCRIM, foot, sheet_frame};
 use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
@@ -105,15 +105,21 @@ impl App {
         picker.takes_first |= enter && picker.waits;
         let mut chosen = picker.found.get(picker.marked).filter(|_| enter && !picker.waits).cloned();
         let window = ui.ctx().content_rect();
-        let list_height = (window.height() * 0.76).min(544.0);
-        let area = egui::Modal::default_area(egui::Id::unique("file picker"))
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, -15.0));
+        let most = (window.height() * 0.76).min(544.0);
+        let whole = 44.0 + picker.found.len() as f32 * ROW;
+        let list_height = if picker.found.is_empty() { 100.0 } else { whole.min(most) };
+        // The scroll bar has its own place beside the entries.
+        let wide = if whole > most { 552.0 } else { 558.0 };
+        // It begins where the command palette does.
+        let top = ((window.height() - 420.0) / 2.0 - 15.0).max(0.0);
+        let area =
+            egui::Modal::default_area(egui::Id::unique("file picker")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("file picker")).frame(sheet_frame(12)).area(area);
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(574.0, list_height + 90.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(574.0, list_height + 88.0), Sense::hover());
             let painter = ui.painter().clone();
             icons::SEARCH.at(&painter, rect.min + vec2(19.0, 16.0), 16.0, MUTED);
-            let field = Rect::from_min_size(rect.min + vec2(42.0, 14.0), vec2(510.0, 20.0));
+            let field = Rect::from_min_size(rect.min + vec2(41.0, 14.0), vec2(510.0, 20.0));
             let edit = egui::TextEdit::singleline(&mut picker.text).frame(egui::Frame::NONE);
             let edit = edit.id(field_id(ui, "file to open")).margin(egui::Margin::ZERO);
             let edit = ui.put(field, edit.font(sm(TEXT).format().font_id));
@@ -126,14 +132,8 @@ impl App {
             if !edit.has_focus() {
                 edit.request_focus();
             }
-            let foot = rect.bottom() - 40.0;
-            theme::rule(&painter, rect.left(), rect.right(), foot, theme::BORDER);
-            let mut x = rect.left() + 17.0;
-            for (key, words) in [("↑↓", "Navigate"), ("Enter", "Open file"), ("Esc", "Back")] {
-                x = key_cap(ui, pos2(x, foot + 10.0), key) + 6.0;
-                x += sm(MUTED).weight(500.0).at(&painter, pos2(x, foot + 10.0), words) + 14.0;
-            }
-            let list = Rect::from_min_max(rect.min + vec2(9.0, 50.0), pos2(rect.right() - 7.0, foot));
+            foot(ui, rect, "", "Open file", "Back");
+            let list = Rect::from_min_max(rect.min + vec2(8.0, 48.0), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
             if picker.found.is_empty() {
                 let words = match (&picker.problem, picker.waits, picker.text.trim().is_empty()) {
                     _ if folder.is_empty() => "Open a project to search its files.",
@@ -149,17 +149,20 @@ impl App {
             }
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
             egui::ScrollArea::vertical().id_salt("files to open").auto_shrink(false).show(&mut inside, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(8.0);
                 let (head, _) = ui.allocate_exact_size(vec2(558.0, 28.0), Sense::hover());
                 xs(MUTED).weight(500.0).within(ui.painter(), head.min + vec2(8.0, 6.0), &project, 500.0);
                 for (place, path) in picker.found.iter().enumerate() {
-                    let (row, response) = ui.allocate_exact_size(vec2(556.0, ROW), Sense::click());
+                    let (row, response) = ui.allocate_exact_size(vec2(wide, ROW), Sense::click());
                     if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                         picker.marked = place;
                     }
                     if place == picker.marked {
                         theme::fill(ui.painter(), row, 8.0, tint(TEXT, 0.08));
                         if moved {
-                            response.scroll_to_me(None);
+                            let edge = if place == 0 { 40.0 } else { 24.0 };
+                            ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
                         }
                     }
                     if ui.is_rect_visible(row) {

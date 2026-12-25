@@ -112,7 +112,7 @@ impl App {
         self.open_file_at(found.unwrap_or(path), line);
     }
 
-    fn open_file_at(&mut self, path: String, line: Option<usize>) {
+    pub fn open_file_at(&mut self, path: String, line: Option<usize>) {
         self.viewers.full = false;
         self.open_view(View::File(path.clone()));
         if let Some(line) = line {
