@@ -68,7 +68,9 @@ fn from_seconds(value: &Value) -> Option<String> {
 fn from_text(value: &Value) -> Option<String> {
     let at: jiff::Timestamp = value.as_str()?.parse().ok()?;
     // Claude gives another part of a second each time, so the same reset would look like a new one.
-    Some(time::iso((at.as_millisecond() + 500).div_euclid(1000) * 1000))
+    Some(time::iso(
+        (at.as_millisecond() + 500).div_euclid(1000) * 1000,
+    ))
 }
 
 fn in_order(mut windows: Vec<Value>) -> Vec<Value> {
@@ -453,9 +455,13 @@ mod tests {
                 "seven_day": { "utilization": 0.66, "resetsAt": 1_798_700_400, "status": "allowed" } } });
         let told = claude_event(&info, None);
         assert_eq!((told.len(), &told[0]["usedPercent"]), (2, &json!(8.0)));
-        assert_eq!((&told[1]["id"], &told[1]["usedPercent"]), (&json!("seven_day"), &json!(66.0)));
+        assert_eq!(
+            (&told[1]["id"], &told[1]["usedPercent"]),
+            (&json!("seven_day"), &json!(66.0))
+        );
         // An older one names one limit, and says how much is used only when that is a lot.
-        let old = json!({ "rateLimitType": "seven_day", "utilization": 0.5, "resetsAt": 1_798_700_400 });
+        let old =
+            json!({ "rateLimitType": "seven_day", "utilization": 0.5, "resetsAt": 1_798_700_400 });
         assert_eq!(claude_event(&old, None)[0]["usedPercent"], 50.0);
         assert!(claude_event(&json!({ "rateLimitType": "five_hour" }), None).is_empty());
         // What Claude answers when it is asked is the same number.
@@ -463,7 +469,10 @@ mod tests {
             "five_hour": { "utilization": 9, "utilization_precise": 8.4 } } });
         assert_eq!(of_claude(Some(&asked))["windows"][0]["usedPercent"], 8.4);
         let reset = |at: &str| from_text(&json!(at));
-        assert_eq!(reset("2026-12-26T08:59:59.912Z"), reset("2026-12-26T09:00:00.204Z"));
+        assert_eq!(
+            reset("2026-12-26T08:59:59.912Z"),
+            reset("2026-12-26T09:00:00.204Z")
+        );
     }
 
     #[test]

@@ -415,9 +415,11 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 ### After version 2
 
 - **Buttons at the top right** open the files, the browser, the changes, the terminal and a side chat, and put them away again. The tabs stay.
+  One that is not available stays dim and says why.
 - **Files** opens the folder of the project with the tree at the left. It goes back to the last file when one was open.
 - **The tab of the open project** has a lighter shade of the color of its bar. Gray is only for Home.
 - **The logo of the agent** is back beside the model in the message box, and stands in the bottom bar in place of its name.
+  Beside it is the email, or the name of the account without one. The words of the mouse have both.
 - **The limits in the bottom bar follow the work.** The server dropped what a newer Claude says about them, so only its look every five minutes
   changed the numbers. Now it reads that, and asks the Claude that works at most every five seconds and at the end of each turn. This costs nothing of the plan.
 
