@@ -2,7 +2,7 @@
 
 Slop Factory is the owner's personal fork of T3 Code. The rules in this section override the upstream guide below.
 
-- **This app is tailored to one person, its owner.** Build what the owner asks for, not what a general audience might want. When the owner has no use for something, remove it instead of adding a switch: they change the source when they want something different. Choices so far: dark only, no light mode; one short Settings page; a permanent "My laptop" tab first on the left, for general questions and work anywhere on the laptop, with every project in its own tab; four thread groups in the order Recently done, Needs my input, Working and a closed Archive, which threads enter with Ctrl+Shift+S or after a week; each group is a panel in its own color that brightens while its thread is open, with the open thread brightest and hover in the same color, never gray. Do not bring removed things back, including during an upstream update. The owner has asked for four of them again, in a minimal form: the in-app browser, the file viewer, the terminal at the bottom, and diffs for review.
+- **This app is tailored to one person, its owner.** Build what the owner asks for, not what a general audience might want. When the owner has no use for something, remove it instead of adding a switch: they change the source when they want something different. Choices so far: dark only, no light mode; one short Settings page; a permanent "My laptop" tab first on the left, for general questions and work anywhere on the laptop, with every project in its own tab; four thread groups in the order Recently done, Needs my input, Working and a gray Archive, closed at each start, which threads enter with Ctrl+Shift+S or after a week; each group is a panel in its own color that brightens while its thread is open, with the open thread brightest and hover in the same color: only Archive is gray. Do not bring removed things back, including during an upstream update. The owner has asked for four of them again, in a minimal form: the in-app browser, the file viewer, the terminal at the bottom, and diffs for review.
 - **Push every change without asking.** The owner wants the GitHub repo to always match the working app. After each finished, working change, commit to `main` and push to `origin` yourself. Several agents share this checkout, so stage only your own files by name. Never push to `upstream`.
 - **Keep the phone app working.** The official T3 Code phone app connects to this server. Do not change `packages/contracts`, pairing, auth or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it. Remove features from the UI, not from the server.
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
@@ -29,6 +29,14 @@ The owner works in one copy and changes the other. Both run from source, because
   - `activity/YYYY-MM.ndjson` shows what the owner uses: time per project, thread and panel, shortcuts, commands, files and sites. Only read it. Keep message text, typed text, full web addresses and secrets out of it.
   - Never commit either one, quote them in a commit or send them anywhere: this repo is public.
 - **Start Dev** with its desktop shortcut or `vp run dev`. The Git-ignored `.env.local` gives it its own data and ports, so do not delete it.
+
+## Long-term goal: all Rust
+
+The owner wants this app to become all Rust in the end, server and screens, and to stay small and made for them. They do not want to follow T3 Code closely, because they dislike its interface and clutter.
+
+- **Update only for a reason.** Take something from T3 Code when it keeps the app working (new Claude or Codex versions, Windows), fixes lost data or a security hole, makes something the owner uses clearly faster, or is a feature the owner would use. Leave the rest, above all new interface, settings, providers and mobile clients.
+- **Review each stable release, not the nightly ones.** A weekly cloud task does this and writes `UPSTREAM-REVIEW.md` on the branch `cloud/upstream-review`: what is worth rewriting in Rust, what is not, and why. It changes no code.
+- **The owner decides.** Tell them when that file has a review they have not answered. Rewrite only what they agree to, in the style of the Rust code, and do not merge upstream for it.
 
 ## Updating from upstream
 
