@@ -110,6 +110,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Save a file, type further changes while that save is pending, then close its tab. The close attempts another save, which returns immediately. When the first save succeeds, the newer changes remain in application state without being written to the file.
 - **Confidence:** High.
 - **Fix:** Flush the latest contents after the pending save completes when the editor has closed.
+- **State:** Fixed. When a save arrives and its editor is closed by then, what was typed meanwhile is saved after it.
 
 **14. Medium — An older image response can replace a newer preview.**
 

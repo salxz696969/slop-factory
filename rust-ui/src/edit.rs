@@ -156,6 +156,9 @@ impl App {
                 }
                 if shown {
                     self.reload_file(path);
+                } else {
+                    // The editor closed during the save, which could not take what was typed last.
+                    self.save_file(place);
                 }
             }
             Err(problem) => {
@@ -303,6 +306,24 @@ mod tests {
         // It is not written over the other program's text without the person.
         app.save_edits();
         assert!(!app.waits());
+    }
+
+    #[test]
+    fn what_was_typed_during_a_save_is_written_when_the_editor_closes() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.open_view(View::File("a.txt".into()));
+        let place = place_of("/p", "a.txt");
+        app.edits.insert(place.clone(), Edit { text: "one".into(), ..Edit::new("old").unwrap() });
+        app.save_file(&place);
+        app.edits.get_mut(&place).unwrap().text = "two".into();
+        app.close_view(0);
+        let (id, sent) = wire.asked("projects.writeFile");
+        assert_eq!(sent["contents"], "one");
+        app.finish(id, Ok(Value::Null));
+        let (id, sent) = wire.asked("projects.writeFile");
+        assert_eq!((sent["contents"].as_str(), &sent["ifRevisions"]), (Some("two"), &json!([revision("one")])));
+        app.finish(id, Ok(Value::Null));
+        assert!(!app.edits[&place].is_changed() && !app.waits());
     }
 
     #[test]
