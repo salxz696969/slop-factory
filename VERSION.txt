@@ -1,0 +1,4 @@
+Commit:  b1b26084c7d0e488d9e36476d7ccfb007ef11f8e
+Branch:  cloud/rust-full-browser
+SHA-256: 45f552050b057ef3e90cfb81dcc05934738c3d2751492ab8b3d60f5e5c3753a4
+Try it:  rust-ui/NOTES.md, "The browser on the laptop"
