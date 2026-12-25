@@ -14,13 +14,17 @@ use crate::App;
 use crate::db::Failure;
 use crate::extra::checkpoints::service::Checkpoints;
 use crate::paths;
+use crate::reservations;
 use crate::time;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const WORK: &str = "provider-thread.rollback";
 const SHARED: &str = "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
+/// Said to who wants another account while files and conversation go back.
+pub const WAIT: &str = "Wait for the thread to finish rewinding before changing providers.";
 const FAILED: &str = "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
 
 type Decided = Result<(Vec<Event>, Vec<Then>), String>;
@@ -74,10 +78,14 @@ pub fn decide(tx: &Transaction, thread: &Value, command: &Value) -> Result<Decid
         return Ok(Err(SHARED.to_owned()));
     }
     if ordinal > 0 {
-        let runs = list(tx, Table::Runs, id, "AND status <> 'rolled_back'")?;
-        if !runs.iter().any(|run| run["ordinal"] == ordinal) {
+        let Some((turn, conversation)) = turn_at(tx, id, ordinal)? else {
             return Ok(Err(format!(
                 "Cannot roll back to checkpoint {wanted}: its provider turn is unavailable."
+            )));
+        };
+        if conversation != active {
+            return Ok(Err(format!(
+                "Cannot roll back provider thread {active} to checkpoint {wanted}: target provider turn {turn} belongs to provider thread {conversation}."
             )));
         }
     }
@@ -116,6 +124,56 @@ pub fn decide(tx: &Transaction, thread: &Value, command: &Value) -> Result<Decid
     )))
 }
 
+/// The turn that an agent did for a run that still counts, and the conversation it belongs to.
+fn turn_at(
+    tx: &Connection,
+    thread: &str,
+    ordinal: i64,
+) -> Result<Option<(String, String)>, Failure> {
+    let mut turns = tx.prepare_cached(
+        "SELECT t.provider_turn_id, t.provider_thread_id FROM orchestration_v2_projection_runs r
+         JOIN orchestration_v2_projection_provider_turns t
+           ON t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+         WHERE r.thread_id = ?1 AND r.ordinal = ?2 AND r.status <> 'rolled_back'
+         ORDER BY t.ordinal DESC LIMIT 1",
+    )?;
+    let found = turns.query_row(params![thread, ordinal], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    });
+    Ok(found.optional()?)
+}
+
+/// Whether a thread still has to go back. With `run`, only when that was asked before its start.
+pub fn is_pending(tx: &Connection, thread: &str, run: Option<&str>) -> Result<bool, Failure> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox
+           WHERE thread_id = ?1 AND effect_type = ?2 AND status IN ('pending', 'running')
+             AND (?3 IS NULL OR rowid < (SELECT max(rowid) FROM orchestration_v2_effect_outbox
+               WHERE thread_id = ?1 AND effect_type = 'provider-turn.start'
+                 AND json_extract(payload_json, '$.runId') = ?3)))",
+        params![thread, WORK, run],
+        |row| row.get(0),
+    )?)
+}
+
+/// Waits with a start until the thread went back, if that was asked before.
+pub async fn done_before(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
+    loop {
+        let (id, run) = (thread.to_owned(), run.to_owned());
+        let mut newest = app.db.events();
+        newest.borrow_and_update();
+        if !app
+            .db
+            .read(move |tx| is_pending(tx, &id, Some(&run)))
+            .await?
+        {
+            return Ok(());
+        }
+        // Its end is not always an event, so it looks again by itself too.
+        let _ = tokio::time::timeout(Duration::from_millis(100), newest.changed()).await;
+    }
+}
+
 /// The number of the run after which a snapshot was taken. The one from before the first run is 0.
 fn ordinal_of(checkpoint: &Value) -> i64 {
     let own = checkpoint["appRunOrdinal"].as_i64();
@@ -123,27 +181,10 @@ fn ordinal_of(checkpoint: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-/// The real place of a folder. When it is gone, the real place of what is left of its path.
-fn place(folder: &str) -> Option<PathBuf> {
-    let folder = paths::tidy(&paths::from_client(folder));
-    // To look there would sign in on another computer, and nobody knows who else uses it.
-    if paths::is_network(&folder.to_string_lossy()) {
-        return None;
-    }
-    let mut rest = Vec::new();
-    let mut known = folder.as_path();
-    loop {
-        if let Some(real) = paths::real(known) {
-            return Some(rest.iter().rev().fold(real, |path, name| path.join(name)));
-        }
-        rest.push(known.file_name()?.to_owned());
-        known = known.parent()?;
-    }
-}
-
 /// Whether a thread is the only one that works in its folder. Putting files back would undo what
 /// another one did there, so every doubt is a no.
 fn is_alone(tx: &Connection, thread: &Value, cwd: &str) -> Result<bool, Failure> {
+    let place = |folder: &str| paths::place(&paths::from_client(folder));
     let Some(own) = thread["worktreePath"].as_str().and_then(place) else {
         return Ok(false);
     };
@@ -210,20 +251,31 @@ fn read(tx: &Connection, id: &str, work: &Value) -> Result<Result<Option<Back>, 
     ) else {
         return failed();
     };
-    let busy = list(tx, Table::Runs, id, "")?.iter().any(runs::is_active);
+    for run in list(tx, Table::Runs, id, "")? {
+        // A message that came after this was asked waits for it, see `done_before`.
+        let later = run["status"] == "starting" && is_pending(tx, id, Some(text(&run, "id")))?;
+        if runs::is_active(&run) && !later {
+            return failed();
+        }
+    }
+    let active = text(work, "providerThreadId");
+    let conversation = get(tx, Table::ProviderThreads, active)?.unwrap_or_default();
     // Another account since then has a conversation of its own.
-    if busy
-        || checkpoint["status"] == "stale"
-        || thread["activeProviderThreadId"] != work["providerThreadId"]
+    if checkpoint["status"] == "stale"
+        || thread["activeProviderThreadId"] != active
+        || conversation["providerInstanceId"] != thread["modelSelection"]["instanceId"]
     {
         return failed();
     }
+    let ordinal = ordinal_of(&checkpoint);
+    if ordinal > 0 && turn_at(tx, id, ordinal)?.is_none_or(|(_, of)| of != active) {
+        return failed();
+    }
     let cwd = text(&scope, "cwd").to_owned();
-    let files = work["restoreFiles"] != false;
+    let files = work["restoreFiles"] != false && work["files"] != "restored";
     if files && !is_alone(tx, &thread, &cwd)? {
         return Ok(Err(SHARED.to_owned()));
     }
-    let ordinal = ordinal_of(&checkpoint);
     Ok(Ok(Some(Back {
         thread,
         ordinal,
@@ -258,7 +310,7 @@ async fn go_back(app: &App, thread: &str, request: &str) -> Result<Result<(), St
     // Held to the end, so that no turn begins while its files change.
     let mut agent = slot.lock().await;
     let (id, command) = (thread.to_owned(), request.to_owned());
-    let (work, open) = app
+    let (work, open, folder) = app
         .db
         .read(move |tx| {
             let work: String = tx.query_row(
@@ -266,15 +318,32 @@ async fn go_back(app: &App, thread: &str, request: &str) -> Result<Result<(), St
                 [&command, WORK],
                 |row| row.get(0),
             )?;
+            let known = get(tx, Table::Threads, &id)?.unwrap_or_default();
             Ok((
                 serde_json::from_str::<Value>(&work)?,
                 recovery::open_captures(tx, Some(&id))?,
+                known["worktreePath"].as_str().map(paths::from_client),
             ))
         })
         .await?;
+    let checkpoints = app.shared::<Checkpoints>();
+    if let Some(numbers) = work["forget"].as_array() {
+        // The server stopped after everything else was done.
+        let numbers: Vec<_> = numbers.iter().filter_map(Value::as_i64).collect();
+        let cwd = PathBuf::from(text(&work, "cwd"));
+        if cwd.is_dir() {
+            checkpoints.forget(thread, &cwd, &numbers).await;
+        }
+        return Ok(Ok(()));
+    }
     for turn in open {
         runs::capture(app, &turn).await;
     }
+    // From before the look at who else works there, until the files are back.
+    let _alone = match folder.filter(|_| work["restoreFiles"] != false) {
+        Some(folder) => Some(reservations::alone(&folder).await),
+        None => None,
+    };
     let (id, asked) = (thread.to_owned(), work.clone());
     let back = match app.db.read(move |tx| read(tx, &id, &asked)).await? {
         Ok(Some(back)) => back,
@@ -286,15 +355,26 @@ async fn go_back(app: &App, thread: &str, request: &str) -> Result<Result<(), St
         agent.close().await;
         super::commands::closed(app, thread).await;
     }
-    let (checkpoints, cwd) = (app.shared::<Checkpoints>(), PathBuf::from(&back.cwd));
+    let cwd = PathBuf::from(&back.cwd);
     if back.files {
-        checkpoints.go_back(thread, &cwd, back.ordinal).await?;
+        // Written down on both sides, so that a stop in between does not do it twice: the person
+        // may have changed files since.
+        let again = work["files"] == "restoring";
+        note(app, request, json!({ "files": "restoring" })).await?;
+        checkpoints
+            .go_back(thread, &cwd, back.ordinal, again)
+            .await?;
+        note(app, request, json!({ "files": "restored" })).await?;
     }
-    let (id, ordinal) = (thread.to_owned(), back.ordinal);
+    let (id, ordinal, command) = (thread.to_owned(), back.ordinal, request.to_owned());
     let old = back.thread["activeProviderThreadId"].clone();
     let numbers = app
         .db
-        .write(move |tx| take_back(tx, &id, old.as_str().unwrap_or_default(), ordinal))
+        .write(move |tx| {
+            let numbers = take_back(tx, &id, old.as_str().unwrap_or_default(), ordinal)?;
+            write_note(tx, &command, &json!({ "forget": numbers, "cwd": back.cwd }))?;
+            Ok(numbers)
+        })
         .await?;
     if Path::new(&cwd).is_dir() {
         // The next turn takes a new snapshot of how the files are now.
@@ -302,6 +382,23 @@ async fn go_back(app: &App, thread: &str, request: &str) -> Result<Result<(), St
     }
     app.shared::<crate::branches::Changed>().tell();
     Ok(Ok(()))
+}
+
+/// How far it is, in the record of the work itself.
+fn write_note(tx: &Transaction, request: &str, more: &Value) -> Result<(), Failure> {
+    tx.execute(
+        "UPDATE orchestration_v2_effect_outbox SET payload_json = json_patch(payload_json, ?1), updated_at = ?2
+         WHERE command_id = ?3 AND effect_type = ?4",
+        params![more.to_string(), time::now(), request, WORK],
+    )?;
+    Ok(())
+}
+
+async fn note(app: &App, request: &str, more: Value) -> Result<(), Failure> {
+    let request = request.to_owned();
+    app.db
+        .write(move |tx| write_note(tx, &request, &more))
+        .await
 }
 
 /// Marks what came after a point as taken back. Gives the numbers of the snapshots that are not
@@ -314,21 +411,40 @@ fn take_back(
 ) -> Result<Vec<i64>, Failure> {
     let now = time::now();
     let mut events = Vec::new();
-    let conversation = get(tx, Table::ProviderThreads, conversation)?.ok_or("no conversation")?;
-    let account = json!({ "driver": conversation["driver"], "providerInstanceId": conversation["providerInstanceId"] });
-    let mut changed = conversation;
-    merge(
-        &mut changed,
-        &json!({
-            "nativeThreadRef": null, "nativeConversationHeadRef": null, "contextUsage": null,
-            "status": "not_loaded", "lastRunOrdinal": (ordinal > 0).then_some(ordinal), "updatedAt": now,
-        }),
-    );
-    events.push(Event::new(
-        "provider-thread.updated",
-        changed,
-        account.clone(),
-    ));
+    let active = get(tx, Table::ProviderThreads, conversation)?.ok_or("no conversation")?;
+    let account =
+        json!({ "driver": active["driver"], "providerInstanceId": active["providerInstanceId"] });
+    let runs = list(tx, Table::Runs, id, "ORDER BY ordinal")?;
+    let mut others = list(tx, Table::ProviderThreads, id, "AND owner_node_id IS NULL")?;
+    others.retain(|other| {
+        other["id"] != conversation
+            && runs.iter().any(|run| {
+                run["providerThreadId"] == other["id"] && run["ordinal"].as_i64() > Some(ordinal)
+            })
+    });
+    // Another account that did a part of what is taken back would remember it, when the person
+    // comes back to it.
+    for mut changed in std::iter::once(active).chain(others) {
+        let last = if changed["id"] == conversation {
+            (ordinal > 0).then_some(ordinal)
+        } else {
+            let own = runs
+                .iter()
+                .filter(|run| run["providerThreadId"] == changed["id"]);
+            own.filter_map(|run| run["ordinal"].as_i64())
+                .filter(|own| *own <= ordinal)
+                .max()
+        };
+        let meta = json!({ "driver": changed["driver"], "providerInstanceId": changed["providerInstanceId"] });
+        merge(
+            &mut changed,
+            &json!({
+                "nativeThreadRef": null, "nativeConversationHeadRef": null, "contextUsage": null,
+                "status": "not_loaded", "lastRunOrdinal": last, "updatedAt": now,
+            }),
+        );
+        events.push(Event::new("provider-thread.updated", changed, meta));
+    }
     let mut numbers = Vec::new();
     for mut stale in list(tx, Table::Checkpoints, id, "AND status <> 'stale'")? {
         if ordinal_of(&stale) <= ordinal {
@@ -406,7 +522,7 @@ async fn finish(
         .await
 }
 
-/// Goes on with what the last stop cut off. Doing it twice gives the same.
+/// Goes on with what the last stop cut off, from where it was.
 pub async fn left_over(app: &App) -> Result<(), Failure> {
     let left: Vec<(String, String)> = app
         .db

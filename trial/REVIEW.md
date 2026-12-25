@@ -2,9 +2,9 @@
 
 # Reviews of the Rust server
 
-Three reviews, numbered on. The first looked at commit b6bad8ff, the second at `rust/src/core` in 04e7c4f2, the third at everything the web app needs in 2be7dd42. Check each finding against the source, because it can be wrong or fixed already.
+Four reviews, numbered on. The first looked at commit b6bad8ff, the second at `rust/src/core` in 04e7c4f2, the third at everything the web app needs in 2be7dd42. Check each finding against the source, because it can be wrong or fixed already.
 
-Every finding was checked against both sources in the night of 24 December, and **State** under it says what came out: 59 are fixed or were fixed already, 9 and 34 mostly, and 45 is open. `rust/standins/check.mjs` tries 27 cases on a running server; the program from before this night passes 2 of the first 22.
+Every finding was checked against both sources in the night of 24 December, and **State** under it says what came out: of the first 62 findings 59 are fixed or were fixed already, 9 and 34 mostly, and 45 is open. The fourth review came at the end of that night, and all of it (63 to 73) is fixed. `rust/standins/check.mjs` tries 29 cases on a running server; the program from before this night passes 2 of the first 22.
 
 ## Fix first
 
@@ -911,3 +911,277 @@ The original launch error includes `threadIdTaken: true` when a requested ID bel
 **Smallest fix:** Include `threadIdTaken: true` for confirmed thread-ID collisions.
 
 **State:** Fixed in `26e20a27`.
+
+## Fourth review, of the changes up to dc980a75
+
+Findings 63, 65, 66, 68, 71 and 72 were compared with the source once more and hold; 63 is still open in `e785f503` and comes first. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
+
+The review of the Rust only app is `rust-full.md` on the branch `cloud/reviews`.
+
+Reviewed `origin/cloud/rust-app` at `dc980a75`, limited to changes since `04e7c4f2`, against `origin/main`. All findings are from source inspection.
+
+### Security
+
+#### 63. Critical — Settings permission grants local code execution
+
+- **Rust:** `rust/src/preferences.rs:58,249–254,499–575`, `rust/src/core/providers.rs:73–77`
+- **Original:** `apps/server/src/auth/RpcAuthorization.ts:294–309,359`
+- **Failure:** A client holding `settings:write` can change a provider's executable without `providers:manage`. Changing the provider configuration triggers a refresh that launches the chosen executable on the host.
+- **Confidence:** High.
+- **Smallest fix:** Apply the original payload-dependent authorization before processing settings mutations.
+
+**State:** Fixed. It was right, and the worst of all: every settings change asked only for `settings:write`. The rights now follow from what is in the change, as `requiredScopesForServerSettingsPatch` decides it: an account needs `providers:manage`, a project's scripts need `orchestration:operate`. Tested.
+
+#### 64. High — Automatic titles and commit messages can use the wrong provider endpoint
+
+- **Rust:** `rust/src/core/titles.rs:313–331,413–482`, `rust/src/git_actions.rs:373–390`
+- **Original:** `apps/server/src/textGeneration/CodexTextGeneration.ts:337–395`, `apps/server/src/provider/codexLaunchArgs.ts:87–92`
+- **Failure:** Text generation ignores the account's configured launch arguments. If those arguments select a private model endpoint or a separate profile, conversation text and repository patches can instead be sent through the default endpoint.
+- **Confidence:** High.
+- **Smallest fix:** Preserve the original filtering and application of account launch arguments for text generation.
+
+**State:** Fixed for both agents. Codex gets the arguments that the original lets through (`-c`, `--profile`, `--oss` and so on), also when its servers are listed. Claude gets the `--settings` of the account. The same was wrong in conversations: a second `--settings` replaced the ones of this server, and now they are joined. Tested.
+
+### Lost or damaged data
+
+#### 65. High — Deleting a thread can erase history needed by a surviving fork
+
+- **Rust:** `rust/src/core/fork.rs:327–347`, `rust/src/core/commands.rs:560–601`
+- **Original:** `apps/server/src/orchestration-v2/ProjectionStore.ts:10028–10060`
+- **Failure:** Fork A into B, then B into C. Delete B, followed by A. The deletion check examines only immediate, undeleted forks, so A's messages and runs are purged even though C still inherits them.
+- **Confidence:** High.
+- **Smallest fix:** Recursively check surviving descendant forks before purging ancestor records.
+
+**State:** Fixed. All forks below a thread count, also through a deleted one. `standins/check.mjs` tries it, and the version before fails there.
+
+#### 66. High — A commit can land on an unintended branch
+
+- **Rust:** `rust/src/git_actions.rs:514–543`
+- **Original:** `apps/server/src/vcs/GitVcsDriverCore.ts:6373–6374`
+- **Failure:** Rust verifies the expected branch before preparing the index and staging files. Another window or terminal can switch branches during those operations. The subsequent commit then lands on the newly checked-out branch.
+- **Confidence:** High for the race.
+- **Smallest fix:** Repeat the expected-branch check immediately before committing.
+
+**State:** Fixed. The branch is checked again after staging, right before the commit. A moment of milliseconds stays, as in the original.
+
+#### 67. High — Failed commits can overwrite concurrent staging changes
+
+- **Rust:** `rust/src/git_actions.rs:51–54,471–505,530–555`
+- **Original:** `apps/server/src/vcs/GitVcsDriverCore.ts:6146–6155`
+- **Failure:** The index comparison uses output limited to 1 MB and runs from the requested working directory. In a large repository, or when committing from a subdirectory, another process can stage a file outside the compared entries. A failed commit then restores the entire old index, erasing that newer staging change.
+- **Confidence:** High.
+- **Smallest fix:** Compare complete index entries from the repository root and preserve independently changed entries.
+
+**State:** Fixed. The whole index is compared, from the top folder, up to 512 MB. If something else was staged meanwhile, all of it stays, also what this commit had staged. Tested.
+
+#### 68. Medium — Failed settings updates can overwrite existing credentials
+
+- **Rust:** `rust/src/preferences.rs:258–273`
+- **Original:** `apps/server/src/serverSettings.ts:1489–1522,1656–1666`
+- **Failure:** Secret values are overwritten before `settings.json` is saved. If the settings write fails, the interface reports failure while the account's previous credential has already been replaced.
+- **Confidence:** High.
+- **Smallest fix:** Save previous secret values and restore them if any part of the update fails.
+
+**State:** Fixed. When the file cannot be saved, or one of several values cannot, the earlier values come back. Tested.
+
+#### 69. Medium — A second crash can discard a prepared restart continuation
+
+- **Rust:** `rust/src/core/recovery.rs:300–317,579–589,731–786`
+- **Original:** `apps/server/src/orchestration-v2/RestartContinuation.ts:153–158,230–234`
+- **Failure:** A restart creates a continuation run. If the server crashes again before delivering its message, recovery cancels that unstarted run. Its message is system-generated, so it is neither requeued nor eligible for another continuation.
+- **Confidence:** High.
+- **Smallest fix:** Recognize prepared continuations during recovery and retain their pending start effects.
+
+**State:** Fixed. Such a run stays and is started at the next start, up to three times. `standins/check.mjs` ends the server twice, the second time just before the message is sent. The version before fails there.
+
+#### 70. Medium — Interrupted worktree removal can strand its files
+
+- **Rust:** `rust/src/git_actions.rs:901–921`, `rust/src/rpc.rs:276–282`
+- **Original:** `apps/server/src/vcs/worktreeRemoval.ts:300–322`
+- **Failure:** Rust renames the worktree before awaiting Git's removal command. If the request is cancelled or the server crashes during that interval, the restoration code is never reached. The worktree's files remain under an unexpected temporary name.
+- **Confidence:** High.
+- **Smallest fix:** Make the removal recoverable across cancellation and restart, including restoration of the renamed directory.
+
+**State:** Fixed. A removal that began goes on when the window is closed. After a crash the folder keeps its other name until someone removes the worktree again: that first gives it its old name back, or deletes what is left of it when Git had forgotten it. Tested.
+
+### User-visible behaviour
+
+#### 71. High — Restart continuation ignores project-specific settings
+
+- **Rust:** `rust/src/core/recovery.rs:179–181,241–255,724–726`
+- **Original:** `apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts:1306–1332`, `apps/server/src/orchestration-v2/RestartContinuation.ts:221–225`
+- **Failure:** Disable automatic continuation for a particular project while keeping it enabled globally. After restarting the server, interrupted work in that project can resume and execute further commands.
+- **Confidence:** High.
+- **Smallest fix:** Resolve the effective project setting both when preparing and when starting a continuation.
+
+**State:** Fixed for both moments. Tried in the same check as 69: the project that does not want it stays stopped.
+
+#### 72. Medium — Push can report success when the remote branch is gone
+
+- **Rust:** `rust/src/git_actions.rs:143–148,197–208`
+- **Original:** `apps/server/src/vcs/GitVcsDriverCore.ts:6730–6768`
+- **Failure:** Delete a published branch remotely without refreshing the local tracking reference. Rust sees that the cached reference contains the local commits and skips the push. The remote branch remains deleted. A separate push URL creates a similar discrepancy.
+- **Confidence:** High.
+- **Smallest fix:** Verify the actual publication destination before skipping a push.
+
+**State:** Fixed. Git now always asks the remote, and the answer decides whether there was something to push. That also covers another push address. Without a network a push says that it failed, also when there was nothing to push. Tested.
+
+### Memory, handles and processes
+
+#### 73. Medium — Automatic text generation can leave child processes running
+
+- **Rust:** `rust/src/core/titles.rs:82–93,313–339,432–487`
+- **Original:** `apps/server/src/textGeneration/CodexTextGeneration.ts:397–405,442–478`, `apps/server/src/process/SpawnWorker.ts:398`
+- **Failure:** The automatic title generator uses `kill_on_drop` on the immediate child without the Windows Job Object used by regular conversations. A timeout can leave descendant processes running. Cancellation during Codex generation also skips removal of the temporary schema and answer files.
+- **Confidence:** High for the missing cleanup, conditional on the executable spawning descendants.
+- **Smallest fix:** Reuse the process-tree runner and make temporary-file cleanup cancellation-safe.
+
+**State:** Fixed. Titles and commit messages use the same runner as other commands, which ends the whole tree when the time is over or nobody waits any more, and the two files go away in every case. When the server itself is killed on Windows, such a program ends by itself, because its input is closed.
+
+### Earlier findings that are still open
+
+The following findings above remain wholly or partially open in the inspected source.
+
+| Finding | State                                            | Current location                                 |
+| ------- | ------------------------------------------------ | ------------------------------------------------ |
+| 1       | Conditional, depending on filesystem permissions | `rust/src/home.rs:94–105`                        |
+| 14      | Partially open                                   | `rust/src/thread.rs:982–993`, `1137–1169`        |
+| 15      | Partially open                                   | `rust/src/thread.rs:890–978`                     |
+| 34      | Still open                                       | `rust/src/core/commands.rs:332–395`              |
+| 36      | Partially open                                   | `rust/src/core/codex.rs:678–688,753–770,942–982` |
+| 38      | Partially open for queued work                   | `rust/src/core/runs.rs:663–786`                  |
+
+**State:** Looked at again.
+
+- **1:** The folder is closed with mode 0700 before anything is in it. On a disk that knows no such rights this server warns and goes on, because the original does not do more.
+- **14 and 15:** Nothing open was found. A deleted thread gives no snapshot and no history, and what a window missed starts at the deletion. History takes the entry, the start, the gap and the view.
+- **34:** Still open in part, for the reason under it.
+- **36:** Nothing open was found in the source: commands are remembered while they run, ended on a stop, and an end that is not confirmed keeps the run open. It was never tried with the real Codex.
+- **38:** Right. A message that waited while its account was turned off was still sent. Fixed: the run ends and says why. `standins/check.mjs` tries it.
+
+The source fix for finding 62 is present. Real Windows behaviour remains unverified.
+
+No files changed, servers started, or runtime tests performed.
+
+## Fifth review, of the changes from dc980a75 to cecc092f
+
+Findings 74 and 77 were compared with the source once more and hold. 74 comes first: it can delete a folder that is not ours. Check each finding against the source, because it can be wrong or fixed already, and write **State** under it with what came out.
+
+Reviewed `origin/cloud/rust-app` at `cecc092f`, limited to changes since `dc980a75`, against `origin/main` at `3d35ecc1`.
+
+All findings are based on source inspection. No files changed, servers started or runtime tests performed.
+
+### Security
+
+#### 74. High — Worktree removal can delete unrelated folders
+
+- **Rust:** `rust/src/git_actions.rs:850–886`
+- **Original:** `apps/server/src/vcs/worktreeRemoval.ts:220–238,303–309`
+- **Failure:** A worktree removal request for a folder named `archive` can recursively delete an unrelated folder named `archive.removing-12345678`. The recovery code trusts the naming pattern and runs before validating worktree ownership, usage or the force flag. The target can be outside the project.
+- **Confidence:** High.
+- **Smallest fix:** Persist a removal record containing the verified worktree identity and temporary path. Recover only recorded removals.
+
+**State:** Fixed. It was right. A removal is now written down in the data folder (`removals`) after all checks and before the folder gets its other name. Only a folder that is written down there, and whose file `.git` still says the same, gets its name back or is deleted. `standins/check.mjs` puts a folder `….removing-12345678` beside a worktree and removes the worktree: the version before deletes it. Removals by the version before, if they were cut short, are left alone.
+
+### Lost or damaged data
+
+#### 75. High — Another thread can start working during a file rewind
+
+- **Rust:** `rust/src/core/rewind.rs:202–231,256–292`, `rust/src/core/runs.rs:134–181`
+- **Original:** `apps/server/src/workspace/workspaceLease.ts:206–225`, `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:3824`
+- **Failure:** After the isolation check passes, another window can launch a thread in an overlapping folder. Its agent can modify files while the rewind restores or deletes them.
+- **Confidence:** High for the race.
+- **Smallest fix:** Reserve overlapping workspaces exclusively during restoration and make provider startup respect that reservation.
+
+**State:** Fixed. Going back with files, and removing a worktree, now need the folder for themselves, with everything above and inside it; the start of an agent, a commit and a change of branch wait for that (`reservations.rs`, as in the original). Who else works there is looked at after the folder is taken. `standins/check.mjs` tries it with a Git filter that takes seven seconds: the version before loses the file of the other thread.
+
+#### 76. High — A refused commit can corrupt the newly checked-out branch's index
+
+- **Rust:** `rust/src/git_actions.rs:488–515,542–576`
+- **Original:** `apps/server/src/vcs/GitVcsDriverCore.ts:6160–6162`
+- **Failure:** Start a commit on branch A and switch to branch B during staging. The new branch check refuses the commit, but the subsequent recovery can install branch A's saved index into branch B.
+- **Confidence:** High.
+- **Smallest fix:** Save the original HEAD identity and verify it under the index lock before restoring the index.
+
+**State:** Fixed. The commit that is checked out is remembered, and compared under Git's own lock before the index comes back. A change of branch is also noticed before anything is staged, because staging now holds that lock. Tested with a branch that changes between staging and the commit.
+
+#### 77. High — Restart can repeat a completed file rewind
+
+- **Rust:** `rust/src/core/rewind.rs:290–302,380–391,410–424`
+- **Failure:** Kill the server after the rewind's database transaction commits but before its outbox entry is completed. Edit a file while the server is stopped. On restart, the pending rewind restores the old snapshot again, discarding the new edit. Interrupted checkpoint-reference cleanup can also be skipped because the affected records are already marked stale.
+- **Confidence:** High.
+- **Smallest fix:** Record the completed restoration and remaining reference cleanup durably in the same transaction as the rollback events.
+
+**State:** Fixed, and it goes a little further than the original. The record of the work says how far it is: files going back, files back, and, together with the events, which snapshots still have to go. A start only does the rest. When the server stops in the middle of putting files back, the next start does that part again and first keeps the files as they are then in `refs/t3/…/after-stop/…`, so nothing written since is lost. `standins/check.mjs` tries the case of the finding: the version before undoes the edit.
+
+#### 78. High — Rewinding across provider changes leaves discarded conversation history accessible
+
+- **Rust:** `rust/src/core/rewind.rs:76–83,317–325,344–365`
+- **Original:** `apps/server/src/orchestration-v2/Orchestrator.ts:17575–17596`
+- **Failure:** Complete two turns with Claude, switch to Codex and rewind to the first Claude turn. Rust accepts the checkpoint and marks later runs rolled back, but resets only Codex's native conversation. Switching back to Claude can resume the supposedly discarded second turn.
+- **Confidence:** High.
+- **Smallest fix:** Verify that the target provider turn belongs to the active provider conversation, following the original admission rule.
+
+**State:** Fixed. The original's rule holds when it is asked and again when it is done, with its words. To the very start of a thread is still allowed, as in the original; there, the conversations of all accounts that did a part of what is taken back begin anew, which the original does only for the one in use. `standins/check.mjs` tries both.
+
+#### 79. Medium — Rewinding a parent removes context from an existing fork
+
+- **Rust:** `rust/src/core/prompt.rs:463–489,502–508`, `rust/src/core/rewind.rs:355–366`
+- **Original:** `apps/server/src/orchestration-v2/ContextHandoffService.ts:171–185`
+- **Failure:** Fork a conversation containing an important instruction, then rewind its parent before that instruction. The fork still displays the inherited message, but its next agent session omits the message from its context.
+- **Confidence:** High.
+- **Smallest fix:** Construct inherited context using the fork's recorded run IDs.
+
+**State:** Fixed, with the runs that the fork wrote down when it was made. `standins/check.mjs` tries it.
+
+### User-visible behaviour
+
+#### 80. Medium — Provider changes can race with a pending rewind
+
+- **Rust:** `rust/src/core/commands.rs:1136–1139,1258–1269`, `rust/src/core/rewind.rs:213–219`
+- **Original:** `apps/server/src/orchestration-v2/Orchestrator.ts:5398–5409,3333–3359`
+- **Failure:** Request a rewind in one window and change providers in another. Rust accepts both commands without coordinating them. The pending rewind can fail or complete against the previous provider after the selection changes.
+- **Confidence:** High.
+- **Smallest fix:** Consult the pending rollback effect before accepting provider changes or starting queued work.
+
+**State:** Fixed. While a thread goes back, another account is refused with the words of the original, waiting messages stay where they are, and a new message with the same account starts right after. Before, such a message could also make going back fail. `standins/check.mjs` tries these.
+
+#### 81. Medium — Automatic Codex titles can inherit incompatible Daybreak settings
+
+- **Rust:** `rust/src/core/titles.rs:451–496`
+- **Original:** `apps/server/src/textGeneration/CodexTextGeneration.ts:346–357,386`
+- **Failure:** An account configured with `daybreak=true` can fail to generate a title when its text-generation model does not support Daybreak. The original overrides this setting where supported by the installed CLI.
+- **Confidence:** High for the configuration difference.
+- **Smallest fix:** Apply the original version-aware `daybreak=false` override.
+
+**State:** Fixed as in the original, also for commit messages: `daybreak=false` comes after the account's own arguments. With `--strict-config` Codex is asked for its version first, and an unknown one leaves the word out. `standins/check.mjs` tries it.
+
+### Earlier findings still wholly or partially open
+
+Numbers refer to `trial/REVIEW.md`.
+
+| Finding | Remaining issue                                                                                                                                                                                                            |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Conditional. `home.rs:101–110` continues when filesystem permission restrictions fail.                                                                                                                                     |
+| 9       | Partial. `branches.rs:187–255` still misses certain workspace-file repositories and repositories using a `.git` file.                                                                                                      |
+| 34      | Partial. Stop, steer and approval delivery still use transient tasks (`core/commands.rs:374–398`).                                                                                                                         |
+| 45      | Open. Multiple-repository worktree creation is explicitly refused (`core/launch.rs:226–231`).                                                                                                                              |
+| 64      | Partial. Codex text generation still omits the original's `T3CODE_CODEX_LAUNCH_ARGS` environment override (`core/accounts.rs:72–74`).                                                                                      |
+| 66      | Partial. The second branch check precedes an index listing of up to 512 MB (`git_actions.rs:549–563`), leaving a potentially substantial race window.                                                                      |
+| 67      | Partial. Staging changes made before the post-staging index comparison can still be overwritten (`git_actions.rs:546–576`).                                                                                                |
+| 69      | Partial. Prepared continuations survive a second crash, but their retry counter increments only upon completion, so repeated pre-delivery crashes bypass the limit (`core/recovery.rs:286–292`, `core/events.rs:749–754`). |
+| 70      | Partial. Crash recovery still requires another removal request (`git_actions.rs:850–886`).                                                                                                                                 |
+| 73      | Partial. The new text-generation runner uses asynchronous `taskkill` without a Windows Job Object or confirmed termination (`extra/process.rs:66–75,167–175`). Descendants can survive.                                    |
+
+**State of these.**
+
+- **70:** Fixed together with 74. The next start gives a worktree its name back when Git still knows it, before anyone can connect, and deletes what is left of one that Git forgot. `standins/check.mjs` tries both.
+- **66:** Fixed. Nothing is listed any more between the second look at the branch and the commit. Between staging and that look nobody can change the branch. A moment of milliseconds stays, as in the original.
+- **67:** Fixed. Staging happens on a copy while Git's lock is held, so what others stage cannot be mistaken for the work of this commit. When a commit is refused, only its own staging is undone, file by file, as in the original. If the server is killed in just the moment of staging, `index.lock` stays, as after a killed Git; the next commit names the file.
+- **64:** Fixed. `T3CODE_CODEX_LAUNCH_ARGS`, of the account or of the server, takes the place of the arguments in the settings, for titles, commit messages and conversations. Tested.
+- **73:** Fixed. On Windows, titles and commit messages run in a job, which ends with everything in it when the answer is there, when the time is over, when nobody waits any more, and when the server is killed. Tested in Wine with a program that starts another one.
+- **69:** Fixed. Each start that finds such a run unsent counts now, so a message that takes the server down with it is given up after three times. `standins/check.mjs` looks at the count.
+- **34:** The outbox would not help: the original throws the stop, the steer and the answer in it away at a restart as well, and what this server does then is the same as before (a stopped run is closed, an unread message waits again). But there was a real loss behind it: when a window was closed right after it sent a command, the command was stored and never carried out, so a new thread stayed "starting". Fixed: what changes something goes to its end, whoever asked. `standins/check.mjs` closes 12 windows in the middle, and the version before loses some of them.
+- **9:** Fixed. The folders of the first `.code-workspace` file that can be read count, and a repository whose `.git` is a file that leads to a history of its own. Worktrees and submodules still belong to another repository. Tested.
+- **1:** Not changed, for the reason given above: on a disk that knows no such rights the original goes on as well.
+- **45:** Still open. It needs the task folders of the original, which are a feature of their own. The app says so and makes nothing incomplete.

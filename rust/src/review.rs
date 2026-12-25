@@ -137,6 +137,19 @@ pub struct Output {
 /// An index of its own for reading untracked files, removed afterwards.
 pub struct Index(PathBuf);
 
+/// Copies an index with its time. Git looks at a file again when it changed after that time, so a
+/// newer one could hide a change.
+pub fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::time::{Duration, UNIX_EPOCH};
+    let modified = std::fs::metadata(from)?.modified()?;
+    std::fs::copy(from, to)?;
+    let seconds = modified
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs());
+    let copy = std::fs::File::options().write(true).open(to)?;
+    copy.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+}
+
 impl Index {
     /// A copy of the project's index, so that Git knows which files are unchanged.
     pub async fn copy_of(root: &Path) -> Result<Self, Failure> {
@@ -154,7 +167,7 @@ impl Index {
             .ok_or("no index path")?;
         let real = root.join(real);
         if real.exists() {
-            tokio::fs::copy(real, index.0.join("index")).await?;
+            copy_index(&real, &index.0.join("index"))?;
         }
         Ok(index)
     }

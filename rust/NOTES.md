@@ -21,6 +21,8 @@
 | `files.rs`          | Folders and files of a project; `workspaces.rs` knows which folders are known                                   |
 | `search.rs`         | Finding files by name and by what is in them                                                                    |
 | `git_actions.rs`    | Commit, push, pull, and removing the folder of a worktree                                                       |
+| `removals.rs`       | Removals of worktrees, written down so that a start can go on with them                                         |
+| `reservations.rs`   | Who works in which folder, so that no agent starts while files go back                                          |
 | `message_search.rs` | Search in all messages, with the index and the order of the original                                            |
 | `review.rs`         | What changed; `extra/checkpoints` per turn; `branches.rs` choosing a branch                                     |
 | `terminal/`         | Terminals: `text.rs` history, `pty.rs` the shell, `mod.rs` sessions                                             |
@@ -41,6 +43,9 @@ registry.method("projects.writeFile", "filesystem:write", |call| async move {
     }
     Ok(Ok(json!({ "relativePath": "a" }).to_string())) // JSON text
 });
+
+// The same for what changes something: it goes to its end when the window is closed meanwhile.
+registry.lasting("projects.mutate", "orchestration:operate", |call| async move { … });
 
 // A stream: send chunks, then return when it ends. `chunk` is false once the client is gone.
 registry.method("terminal.attach", "terminal:operate", |call| async move {
@@ -95,7 +100,7 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
 - `fork.rs` makes forks and side chats and brings a side chat back; `prompt.rs` tells the agent what was
   said before. `find.rs` is Ctrl+F in a thread.
 - `rewind.rs` goes back to an earlier point ("Edit from here"): the files first, then the records. Files go
-  back only when no other thread uses the folder.
+  back only when no other thread uses the folder. Its row in the outbox says how far it is; a start waits for it.
 - Before a run starts, `runs.rs` takes the snapshot of the run before if it is still open.
 - A stop, a forced stop and a start hold the slot to the end, so a stop can only end the run it was meant for.
 - `program.rs` starts programs: it looks through npm's `.cmd` files to start Node itself, because
@@ -168,4 +173,6 @@ console are not there. The tests run in it as well: `cargo test --no-run --targe
 x86_64-pc-windows-gnu`, then `wine target/x86_64-pc-windows-gnu/debug/deps/slop_factory_server-….exe`.
 Wine's console knows less than the real one, so the terminal test there needs a `conpty.dll` beside
 the program that leaves out the flags of `CreatePseudoConsole`, and a program in `SLOP_TEST_SHELL`
-that opens `CONIN$` and `CONOUT$` for `cmd.exe`.
+that opens `CONIN$` and `CONOUT$` for `cmd.exe`. A server that is killed in the very moment in which
+it starts a program can leave that program behind, suspended and doing nothing: `process-wrap` makes it
+suspended and only then puts it in the job that ends with the server.

@@ -76,10 +76,13 @@ impl Window {
         }
     }
 
-    async fn take(&self) {
-        if let Ok(permit) = self.free.acquire().await {
-            permit.forget();
-        }
+    /// `false` when nobody confirms any more.
+    async fn take(&self) -> bool {
+        self.free.acquire().await.map(|it| it.forget()).is_ok()
+    }
+
+    fn close(&self) {
+        self.free.close();
     }
 
     fn confirm(&self) {
@@ -91,7 +94,9 @@ impl Window {
 impl Reply {
     /// `false` once the client is gone.
     pub async fn chunk(&self, values: &str) -> bool {
-        self.window.take().await;
+        if !self.window.take().await {
+            return false;
+        }
         let frame = format!(
             r#"{{"_tag":"Chunk","requestId":{},"values":[{values}]}}"#,
             self.id
@@ -216,6 +221,7 @@ pub async fn serve(app: App, session: Session, socket: WebSocket, ack_window: us
                             open.0.remove(frame.request_id.to_string().as_str())
                         {
                             task.abort();
+                            reply.window.close();
                             let cause = json!({ "_tag": "Interrupt", "fiberId": null });
                             reply.exit(Err(cause)).await;
                         }
@@ -277,8 +283,9 @@ impl Requests {
 
 impl Drop for Requests {
     fn drop(&mut self) {
-        for (_, task) in self.0.values() {
+        for (reply, task) in self.0.values() {
             task.abort();
+            reply.window.close();
         }
     }
 }

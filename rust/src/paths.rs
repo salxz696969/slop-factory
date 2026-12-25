@@ -84,6 +84,24 @@ pub fn real(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok().map(plain)
 }
 
+/// The real place of a folder. When it is gone, the real place of what is left of its path.
+pub fn place(folder: &Path) -> Option<PathBuf> {
+    let folder = tidy(folder);
+    // To look there would sign in on another computer, and nobody knows who else uses it.
+    if is_network(&folder.to_string_lossy()) {
+        return None;
+    }
+    let mut rest = Vec::new();
+    let mut known = folder.as_path();
+    loop {
+        if let Some(real) = real(known) {
+            return Some(rest.iter().rev().fold(real, |path, name| path.join(name)));
+        }
+        rest.push(known.file_name()?.to_owned());
+        known = known.parent()?;
+    }
+}
+
 /// A path below a folder, by its name alone. Links are checked by `inside`.
 pub fn below(root: &Path, relative: &str) -> Option<PathBuf> {
     let relative = Path::new(relative);

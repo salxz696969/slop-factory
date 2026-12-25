@@ -55,7 +55,13 @@ struct Writer(Mutex<()>);
 
 pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     registry.share(Arc::new(Writer::default()));
-    registry.method("server.updateSettings", "settings:write", update);
+    registry.method_with_scopes(
+        "server.updateSettings",
+        |payload| {
+            crate::extra::permissions::of_call("server.updateSettings", "settings:write", payload)
+        },
+        update,
+    );
     registry.method(
         "server.getSettings",
         "orchestration:read",
@@ -256,16 +262,35 @@ fn change(
         return Ok(());
     }
     // The values first: a setting that names a value which is not there would break the account.
-    let failed = |_| refused("The settings could not be saved.");
-    for (name, value) in &secrets {
-        if let Some(value) = value {
-            store_secret(folder, name, value).map_err(failed)?;
-        }
-    }
     let mut text = serde_json::to_vec_pretty(&file)
         .map_err(|_| refused("The settings could not be saved."))?;
     text.push(b'\n');
-    crate::activity::replace(settings.path(), &text).map_err(failed)?;
+    let mut replaced = Vec::new();
+    let saved = secrets
+        .iter()
+        .filter_map(|(name, value)| Some((name, value.as_ref()?)))
+        .try_for_each(|(name, value)| {
+            let earlier = match std::fs::read(secret_file(folder, name)) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                earlier => Some(earlier?),
+            };
+            replaced.push((name, earlier));
+            store_secret(folder, name, value.as_bytes())
+        })
+        .and_then(|()| crate::activity::replace(settings.path(), &text));
+    if saved.is_err() {
+        // The account keeps the values that it had.
+        for (name, earlier) in replaced.into_iter().rev() {
+            let back = match earlier {
+                Some(earlier) => store_secret(folder, name, &earlier),
+                None => std::fs::remove_file(secret_file(folder, name)),
+            };
+            if back.is_err() {
+                eprintln!("A secret value of an account could not be put back.");
+            }
+        }
+        return Err(refused("The settings could not be saved."));
+    }
     for (name, value) in &secrets {
         if value.is_none() {
             let _ = std::fs::remove_file(secret_file(folder, name));
@@ -648,9 +673,9 @@ fn secret_file(folder: &Path, name: &str) -> PathBuf {
     folder.join("secrets").join(format!("{name}.bin"))
 }
 
-fn store_secret(folder: &Path, name: &str, value: &str) -> std::io::Result<()> {
+fn store_secret(folder: &Path, name: &str, value: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(folder.join("secrets"))?;
-    crate::activity::replace(&secret_file(folder, name), value.as_bytes())
+    crate::activity::replace(&secret_file(folder, name), value)
 }
 
 /// The secret value of a variable of an account.
@@ -700,6 +725,24 @@ mod tests {
             json!({ "providerInstanceMutation": { "operation": "remove", "instanceId": "work" } });
         assert!(change(&settings, &folder, &remove).is_ok());
         assert_eq!(secret_of(&folder, "work", "KEY"), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_failed_change_leaves_every_secret_as_it_was() {
+        let account = |one: &str, two: &str| {
+            let variable = |name: &str, value: &str| json!({ "name": name, "value": value, "sensitive": true });
+            json!({ "providerInstanceMutation": { "operation": "upsert", "instanceId": "work", "instance": {
+                "driver": "codex", "environment": [variable("ONE", one), variable("TWO", two)],
+            }}})
+        };
+        let (_, folder) = try_out("{}", &[account("old", "old")]);
+        let blocked = secret_file(&folder, &secret_name("work", "TWO"));
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        let settings = crate::settings::Settings::open(&folder);
+        assert!(change(&settings, &folder, &account("new", "new")).is_err());
+        assert_eq!(secret_of(&folder, "work", "ONE").as_deref(), Some("old"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

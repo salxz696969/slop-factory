@@ -36,17 +36,32 @@ const accounts = {
   claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   second: { driver: "claudeAgent", enabled: true, config: { binaryPath: agent("claude") } },
   off: { driver: "codex", enabled: false, config: { binaryPath: agent("codex") } },
+  // Writes the commit messages.
+  writer: {
+    driver: "codex",
+    enabled: true,
+    config: { binaryPath: agent("codex"), launchArgs: "-c not=used" },
+    environment: [{ name: "T3CODE_CODEX_LAUNCH_ARGS", value: "-c daybreak=true" }],
+  },
 };
-NodeFS.writeFileSync(settings, JSON.stringify({ providerInstances: accounts }));
+const sourceControlWriterModelSelection = { instanceId: "writer", model: "gpt-6-luna" };
+NodeFS.writeFileSync(
+  settings,
+  JSON.stringify({ providerInstances: accounts, sourceControlWriterModelSelection }),
+);
 
-const server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
-  env: { ...process.env, STANDIN_LOG: log },
-  stdio: ["ignore", "pipe", "pipe"],
-});
 let said = "";
-for (const stream of [server.stdout, server.stderr])
-  stream.on("data", (chunk) => (said += String(chunk)));
-const ended = new Promise((resolve) => server.once("exit", resolve));
+let server, ended;
+function begin() {
+  server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
+    env: { ...process.env, STANDIN_LOG: log },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [server.stdout, server.stderr])
+    stream.on("data", (chunk) => (said += String(chunk)));
+  ended = new Promise((resolve) => server.once("exit", resolve));
+}
+begin();
 
 async function until(what, test, limit = 20_000) {
   for (const end = Date.now() + limit; Date.now() < end; await sleep(40)) {
@@ -74,7 +89,7 @@ async function signIn() {
 
 const MODELS = { claudeAgent: "claude-sonnet-5-6", codex: "gpt-6-luna" };
 const LIVE = ["preparing", "starting", "running", "waiting"];
-let client, db, scratch;
+let client, cookie, db, scratch;
 
 class Thread {
   constructor(driver, mode = "full-access", project = scratch) {
@@ -160,6 +175,14 @@ class Thread {
     );
   }
 }
+/** Whether a thread still has to go back to an earlier point. */
+const pending = (thread) =>
+  db
+    .prepare(
+      `SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id = ?
+       AND effect_type = 'provider-thread.rollback' AND status IN ('pending', 'running')`,
+    )
+    .get(thread.id) !== undefined;
 const refused = async (promise, words) => {
   const error = await promise.then(
     () => undefined,
@@ -197,6 +220,20 @@ async function project(name) {
   });
   return { folder, git, projectId };
 }
+/** The snapshots of a thread, the one from before its first turn first. */
+const points = (thread, count) =>
+  until("the snapshots", () => {
+    const all = thread.rows("checkpoints").filter((one) => one.status === "ready");
+    return (
+      all.length === count &&
+      all.toSorted((a, b) => a.ordinalWithinScope - b.ordinalWithinScope).map((one) => ({
+        type: "checkpoint.rollback",
+        scopeId: one.scopeId,
+        checkpointId: one.id,
+      }))
+    );
+  });
+const inWorktree = { workspaceStrategy: { type: "worktree", baseRef: "main" } };
 const both = (check) => async () => {
   await Promise.all([check("claudeAgent"), check("codex")]);
 };
@@ -404,14 +441,36 @@ const checks = {
     await used.finished(1);
     used.model = { instanceId: "off", model: MODELS.codex };
     await refused(used.say("again"), /is disabled for project/);
+    // Turned off while a message waits for it.
+    const account = (operation, enabled) =>
+      client.call("server.updateSettings", {
+        patch: {},
+        providerInstanceMutation: {
+          operation,
+          instanceId: "late",
+          instance: { driver: "codex", enabled, config: accounts.codex.config },
+        },
+      });
+    await account("create", true);
+    const late = new Thread("late");
+    late.model.model = MODELS.codex;
+    await late.launch("stream 40 60");
+    await late.queue("tools");
+    await account("update", false);
+    const [first, second] = await late.finished(2);
+    NodeAssert.equal(first.status, "completed");
+    NodeAssert.equal(second.status, "failed");
+    NodeAssert.match(late.items("error")[0].failure.message, /is disabled for project/);
   },
   async waitingMessagesKeepAThreadOpen() {
     const thread = new Thread("codex");
-    await thread.launch("stream 20 60");
+    await thread.launch("stream 80 60");
     await thread.queue("later");
     await refused(thread.command({ type: "thread.settle" }), /is still running/);
     await thread.command({ type: "thread.stop" });
-    await until("the stop", () => thread.runs()[0].status === "interrupted");
+    const stopped = () => !LIVE.includes(thread.runs()[0].status);
+    await until("the stop", stopped);
+    NodeAssert.equal(thread.runs()[0].status, "interrupted");
     await refused(thread.command({ type: "thread.settle" }), /has a queued message/);
     await thread.command({ type: "queued-run.cancel", runId: thread.runs()[1].id });
     await thread.command({ type: "thread.pin" });
@@ -523,6 +582,116 @@ const checks = {
     await until("the start", () => thread.runs().every((run) => run.status === "rolled_back"));
     NodeAssert.equal(NodeFS.readFileSync(file, "utf8"), "mine");
   }),
+  async anotherAccountForgetsToo() {
+    const { projectId } = await project("two-accounts");
+    const thread = new Thread("claudeAgent", "full-access", projectId);
+    await thread.launch("the number is 41", inWorktree);
+    await thread.finished(1);
+    await thread.say("the secret is 99");
+    await thread.finished(2);
+    thread.model = { instanceId: "codex", model: MODELS.codex };
+    await thread.say("hello");
+    await thread.finished(3);
+    const [start, first] = await points(thread, 4);
+    // The turn to go back to belongs to Claude.
+    await refused(thread.command(first), /belongs to provider thread/);
+    await thread.command(start);
+    await until("the start", () => thread.runs().every((run) => run.status === "rolled_back"));
+    thread.model = { instanceId: "claudeAgent", model: MODELS.claudeAgent };
+    const known = thread.rows("provider_threads");
+    NodeAssert.deepEqual(
+      known.map((one) => one.nativeThreadRef),
+      [null, null],
+    );
+    await until("the end of going back", () => !pending(thread));
+    await thread.say("what now");
+    const runs = await until("the reply", () => {
+      const all = thread.runs();
+      return all.length === 4 && all[3].status === "completed" && all;
+    });
+    NodeAssert.equal(runs[3].providerInstanceId, "claudeAgent");
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+  },
+  async nothingOvertakesGoingBack() {
+    const { projectId } = await project("overtaken");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("the number is 41", inWorktree);
+    await thread.finished(1);
+    await thread.say("the secret is 99");
+    await thread.finished(2);
+    const [, first] = await points(thread, 3);
+    await thread.command(first);
+    const modelSelection = { instanceId: "second", model: MODELS.claudeAgent };
+    const wait = /finish rewinding before changing providers/;
+    await refused(thread.command({ type: "thread.model-selection.set", modelSelection }), wait);
+    await refused(thread.say("hello", { modelSelection }), wait);
+    // With the same account it comes right after.
+    await thread.say("which one");
+    const runs = await until("the reply", () => {
+      const all = thread.runs();
+      return all.length === 3 && all[2].status === "completed" && all;
+    });
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(runs[1].status, "rolled_back");
+    NodeAssert.match(thread.answers().at(-1), /the number is 41[^]*which one/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+  },
+  async anotherThreadWaitsWhileFilesGoBack() {
+    const { folder, git, projectId } = await project("slow-files");
+    NodeFS.writeFileSync(NodePath.join(folder, ".gitattributes"), "a.txt filter=slow\n");
+    git("add", ".");
+    git("commit", "-qm", "slow");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("hello", inWorktree);
+    await thread.finished(1);
+    const [, first] = await points(thread, 2);
+    const worktreePath = thread.rows("threads")[0].worktreePath;
+    NodeFS.writeFileSync(NodePath.join(worktreePath, "a.txt"), "changed\n");
+    // Longer than a start waits for its snapshot.
+    git("config", "filter.slow.smudge", "sleep 7; cat");
+    git("config", "filter.slow.clean", "cat");
+    await thread.command(first);
+    await sleep(700);
+    const other = new Thread("codex", "full-access", projectId);
+    await other.launch("tools", { workspaceStrategy: { type: "existing_worktree", worktreePath } });
+    await other.finished(1);
+    await until("the end of going back", () => !pending(thread));
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(worktreePath, "a.txt"), "utf8"), "a\n");
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(worktreePath, "standin.txt")), "work was lost");
+  },
+  async forkKeepsWhatItsSourceTookBack() {
+    const thread = new Thread("codex");
+    await thread.launch("hello");
+    await thread.finished(1);
+    await thread.say("the number is 41");
+    await thread.finished(2);
+    const next = new Thread("codex");
+    await client.call("orchestration.dispatchCommand", {
+      type: "thread.fork",
+      commandId: uuid(),
+      sourceThreadId: thread.id,
+      targetThreadId: next.id,
+      sourcePoint: { type: "run", runId: thread.runs()[1].id },
+      title: "a fork",
+      createdBy: "user",
+      creationSource: "web",
+      modelSelection: next.model,
+    });
+    const back = await until("the first snapshot", () =>
+      thread.rows("checkpoints").find((one) => one.ordinalWithinScope === 1),
+    );
+    await thread.command({
+      type: "checkpoint.rollback",
+      scopeId: back.scopeId,
+      checkpointId: back.id,
+      restoreFiles: false,
+    });
+    await until("the way back", () => thread.runs()[1].status === "rolled_back");
+    await next.say("which number");
+    await next.finished(1);
+    NodeAssert.match(next.answers()[0], /the number is 41[^]*which number/);
+  },
   async sharedFoldersGoBackWithoutFiles() {
     const { folder, projectId } = await project("shared");
     const thread = new Thread("codex", "full-access", projectId);
@@ -590,7 +759,12 @@ const checks = {
     await refused(remove({ force: false }), /modified or untracked/);
     await refused(remove({ path: folder }), /still used by the project/);
     await refused(remove({ path: outside }), /not a working tree/);
+    // A name like that of a folder that is being removed does not make it one.
+    const alike = `${path}.removing-12345678`;
+    NodeFS.mkdirSync(alike);
+    NodeFS.writeFileSync(NodePath.join(alike, "mine.txt"), "mine");
     await remove();
+    NodeAssert.equal(NodeFS.readFileSync(NodePath.join(alike, "mine.txt"), "utf8"), "mine");
     NodeAssert.ok(!NodeFS.existsSync(path));
     NodeAssert.equal(NodeFS.readFileSync(NodePath.join(outside, "keep.txt"), "utf8"), "keep");
     NodeAssert.equal(git("worktree", "list").split("\n").length, 1);
@@ -612,6 +786,10 @@ const checks = {
     const { result } = events.at(-1);
     NodeAssert.equal(result.branch.name, "feature/new-things");
     NodeAssert.equal(result.commit.subject, "Add what is new");
+    // A model without Daybreak wrote it, although the account asks for that.
+    const asked = heard(({ kind, value }) => kind === "start" && value.args.includes("exec"));
+    const own = asked.filter(({ value }) => value.args.includes("daybreak=true"));
+    NodeAssert.ok(own.length === 1 && !own[0].value.args.includes("not=used"));
     NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
     NodeAssert.equal(
       git("log", "--format=%s", "origin/feature/new-things"),
@@ -621,6 +799,67 @@ const checks = {
     NodeAssert.equal(again.commit.status, "skipped_no_changes");
     await refused(run("create_pr"), /cannot make pull requests yet/);
     await refused(run("push", { expectedBranch: "main" }), /no longer checked out/);
+  },
+  async forkOfAForkKeepsItsHistory() {
+    const first = new Thread("codex");
+    await first.launch("the number is 41");
+    await first.finished(1);
+    const fork = async (from) => {
+      const next = new Thread("codex");
+      await client.call("orchestration.dispatchCommand", {
+        type: "thread.fork",
+        commandId: uuid(),
+        sourceThreadId: from.id,
+        targetThreadId: next.id,
+        sourcePoint: { type: "run", runId: from.runs()[0].id },
+        title: "a fork",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: next.model,
+      });
+      return next;
+    };
+    const second = await fork(first);
+    await second.say("hello");
+    await second.finished(1);
+    const third = await fork(second);
+    await second.command({ type: "thread.delete" });
+    await first.command({ type: "thread.delete" });
+    NodeAssert.equal(first.runs().length, 1);
+    NodeAssert.equal(first.answers().length, 1);
+    await third.command({ type: "thread.delete" });
+    const left = () => first.runs().length + second.runs().length;
+    await until("the end of what nobody shows", () => left() === 0);
+  },
+  async closedWindowLosesNothing() {
+    const threads = Array.from({ length: 12 }, () => new Thread("codex"));
+    await Promise.all(
+      threads.map(async (thread, index) => {
+        const window = await connect(port, cookie);
+        window
+          .call("orchestration.launchThread", {
+            commandId: uuid(),
+            creationSource: "web",
+            threadId: thread.id,
+            projectId: scratch,
+            title: "closed",
+            generateTitle: false,
+            modelSelection: thread.model,
+            runtimeMode: thread.mode,
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { messageId: uuid(), text: "hello", attachments: [] },
+          })
+          .catch(() => {});
+        for (const end = performance.now() + index * 2; performance.now() < end; ) await null;
+        window.close();
+      }),
+    );
+    await sleep(1000);
+    const stored = threads.filter((thread) => thread.rows("threads").length);
+    NodeAssert.ok(stored.length > 0);
+    // What is stored also happens.
+    await Promise.all(stored.map((thread) => thread.finished(1)));
   },
   async deletedThreadLeavesNoTerminal() {
     const thread = new Thread("codex");
@@ -655,9 +894,133 @@ const checks = {
   },
 };
 
+/** These end the server in the middle of its work, so they run by themselves, after the others. */
+const crash = async (meanwhile = () => {}) => {
+  client.close();
+  server.kill("SIGKILL");
+  await ended;
+  meanwhile();
+  begin();
+};
+const alone = {
+  async goesBackOnlyOnce(connectAgain) {
+    const { git, projectId } = await project("once");
+    const thread = new Thread("codex", "full-access", projectId);
+    await thread.launch("hello", inWorktree);
+    await thread.finished(1);
+    await thread.say("tools");
+    await thread.finished(2);
+    const [, first] = await points(thread, 3);
+    const refs = () => git("for-each-ref", "--format=%(refname)", "refs/t3").split("\n").length;
+    await thread.command(first);
+    await until("the way back", () => !pending(thread));
+    NodeAssert.equal(refs(), 2);
+    const file = NodePath.join(thread.rows("threads")[0].worktreePath, "a.txt");
+    // As if the server ended after the records were stored and before the work was closed.
+    await crash(() => {
+      const writer = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"));
+      const changed = writer
+        .prepare(
+          `UPDATE orchestration_v2_effect_outbox SET status = 'pending', completed_at = NULL
+           WHERE thread_id = ? AND effect_type = 'provider-thread.rollback'`,
+        )
+        .run(thread.id);
+      writer.close();
+      NodeAssert.equal(changed.changes, 1);
+      const [, kept] = git("for-each-ref", "--format=%(refname)", "refs/t3").split("\n");
+      git("update-ref", kept.replace(/1$/, "2"), "HEAD");
+      NodeFS.writeFileSync(file, "written while it was off\n");
+    });
+    await connectAgain();
+    await until("the end of going back", () => !pending(thread));
+    NodeAssert.equal(NodeFS.readFileSync(file, "utf8"), "written while it was off\n");
+    NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
+    NodeAssert.equal(refs(), 2);
+  },
+  async worktreeComesBackAfterACrash(connectAgain) {
+    const { git, folder } = await project("cut-short");
+    const tree = NodePath.join(work, "cut-short-tree");
+    git("worktree", "add", "-q", tree);
+    const aside = `${tree}.removing-0a1b2c3d`;
+    const record = {
+      folder: tree,
+      aside,
+      records: NodePath.join(folder, ".git/worktrees/cut-short-tree"),
+      link: NodeFS.readFileSync(NodePath.join(tree, ".git"), "utf8"),
+      forgotten: false,
+    };
+    NodeFS.mkdirSync(NodePath.join(data, "removals"), { recursive: true });
+    const file = NodePath.join(data, "removals", `${uuid()}.json`);
+    NodeFS.writeFileSync(file, JSON.stringify(record));
+    NodeFS.renameSync(tree, aside);
+    await crash();
+    await connectAgain();
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(tree, "a.txt")));
+    // The files of one that Git forgot go away.
+    NodeFS.writeFileSync(file, JSON.stringify({ ...record, forgotten: true }));
+    NodeFS.renameSync(tree, aside);
+    await crash();
+    await connectAgain();
+    await until("the end of the files", () => !NodeFS.existsSync(aside));
+    await until("the end of the record", () => !NodeFS.existsSync(file));
+  },
+  async goesOnAfterTwoCrashes(connectAgain) {
+    const { projectId } = await project("stays-stopped");
+    await client.call("server.updateSettings", {
+      patch: {
+        projectSettingsOverrides: { [projectId]: { continueThreadsAfterServerUpdate: false } },
+      },
+    });
+    const threads = [
+      new Thread("codex"),
+      new Thread("claudeAgent"),
+      new Thread("codex", "full-access", projectId),
+    ];
+    await Promise.all(threads.map((thread) => thread.launch("be slow")));
+    await Promise.all(threads.map((thread) => thread.busy()));
+    await crash();
+    // The second one comes after the message that lets a thread go on is stored, and before the
+    // agent has it.
+    const [first] = threads;
+    for (const end = Date.now() + 20_000; first.runs().length < 2; await sleep(1))
+      NodeAssert.ok(Date.now() < end, "it did not go on");
+    NodeAssert.equal(first.runs()[1].status, "starting", "the crash came too late");
+    await crash();
+    await connectAgain();
+    for (const thread of threads.slice(0, 2)) {
+      const runs = await thread.finished(2);
+      NodeAssert.equal(runs.length, 2);
+      NodeAssert.equal(runs[1].status, "completed");
+      NodeAssert.equal(runs[1].restartContinuationOfRunId, runs[0].id);
+    }
+    // The second crash counts, or a message that ends the server would be sent for ever.
+    const { attempt_count: attempts } = db
+      .prepare(
+        `SELECT attempt_count FROM orchestration_v2_effect_outbox
+         WHERE effect_type = 'provider-turn.start' AND json_extract(payload_json, '$.runId') = ?`,
+      )
+      .get(first.runs()[1].id);
+    NodeAssert.equal(attempts, 2);
+    // Its project does not want that.
+    NodeAssert.deepEqual(
+      threads[2].runs().map((run) => run.status),
+      ["cancelled"],
+    );
+  },
+};
+
 let failed = 0;
+const attempt = async (name, check) => {
+  try {
+    await check();
+    console.log("ok     ", name);
+  } catch (error) {
+    failed += 1;
+    console.log("FAILED ", name, error.stack.split("\n").slice(0, 12).join("\n        "));
+  }
+};
 try {
-  const cookie = await signIn();
+  cookie = await signIn();
   client = await connect(port, cookie);
   db = new NodeSqlite.DatabaseSync(NodePath.join(data, "statev2.sqlite"), {
     readOnly: true,
@@ -665,18 +1028,15 @@ try {
   });
   scratch = (await client.call("projects.ensureScratch", {})).projectId;
   const wanted = process.argv.slice(2);
-  const names = wanted.length ? wanted : Object.keys(checks);
-  await Promise.all(
-    names.map(async (name) => {
-      try {
-        await checks[name]();
-        console.log("ok     ", name);
-      } catch (error) {
-        failed += 1;
-        console.log("FAILED ", name, error.stack.split("\n").slice(0, 12).join("\n        "));
-      }
-    }),
-  );
+  const chosen = (from) =>
+    Object.entries(from).filter(([name]) => !wanted.length || wanted.includes(name));
+  await Promise.all(chosen(checks).map(([name, check]) => attempt(name, check)));
+  for (const [name, check] of chosen(alone))
+    await attempt(name, () =>
+      check(async () => {
+        client = await until("the server", () => connect(port, cookie).catch(() => undefined));
+      }),
+    );
   client.close();
 } catch (error) {
   failed += 1;

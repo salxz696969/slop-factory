@@ -13,6 +13,11 @@ if (args.includes("--version")) {
 }
 
 if (args.includes("exec")) {
+  // As the real one with a model that has no Daybreak.
+  if (args.includes("daybreak=true") && args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")) {
+    console.error("This model does not support Daybreak.");
+    process.exit(1);
+  }
   const made = await title(NodeFS.readFileSync(0, "utf8"));
   if (made === undefined) {
     console.error("The stand-in makes no title.");
