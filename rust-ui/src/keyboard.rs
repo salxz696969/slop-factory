@@ -464,6 +464,29 @@ mod tests {
         assert!(!sent(&mut wire));
     }
 
+    #[test]
+    fn enter_goes_from_the_model_to_the_account() {
+        let (mut app, _wire) = window();
+        let provider = |id: &str, driver: &str, slug: &str| {
+            json!({ "instanceId": id, "enabled": true, "driver": driver, "displayName": id,
+                "models": [json!({ "slug": "m", "name": "First" }), json!({ "slug": slug, "name": "Second" })] })
+        };
+        app.config.providers =
+            vec![provider("i", "codex", "t"), provider("j", "codex", "t"), provider("k", "claudeAgent", "u")];
+        draw(&mut app, vec![key(Key::M, CTRL_SHIFT)]);
+        write(&mut app, "second");
+        draw(&mut app, vec![enter()]);
+        let chosen = |app: &App| (app.chosen_model().instance_id, app.chosen_model().model);
+        assert_eq!(chosen(&app), ("i".to_owned(), "t".to_owned()), "the account stays");
+        // The chosen account gets the keyboard, and the other one stands below it.
+        draw(&mut app, Vec::new());
+        draw(&mut app, Vec::new());
+        press(&mut app, Key::ArrowDown);
+        draw(&mut app, vec![enter()]);
+        assert_eq!(chosen(&app), ("j".to_owned(), "t".to_owned()));
+        assert_eq!(app.stored.draft("a"), "");
+    }
+
     fn with_branches() -> (App, fake::Wire) {
         let (mut app, mut wire) = window();
         app.show_draft();

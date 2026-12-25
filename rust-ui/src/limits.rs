@@ -26,6 +26,16 @@ impl Reading {
             _ => &self.label,
         }
     }
+
+    /// The same where there is little room.
+    pub fn short(&self) -> &str {
+        match self.kind.as_str() {
+            "session" => "5h",
+            "weekly" => "Week",
+            "monthly" => "Month",
+            _ => &self.label,
+        }
+    }
 }
 
 /// `6d`, `4h30m` or `12m`.
@@ -175,8 +185,8 @@ impl App {
         self.ask("server.refreshProviders", json!({ "limitsOnly": true, "fresh": fresh }), Topic::Quiet);
     }
 
-    /// Why an account in the order shows no numbers.
-    fn no_limits(&self, id: &str) -> String {
+    /// Why an account shows no numbers.
+    pub fn no_limits(&self, id: &str) -> String {
         match self.config.provider(id) {
             None => "Account not found.".to_owned(),
             Some(provider) if provider["enabled"] != true => "This account is switched off.".to_owned(),
@@ -184,7 +194,7 @@ impl App {
         }
     }
 
-    fn readings_of(&self, id: &str) -> Vec<Reading> {
+    pub fn readings_of(&self, id: &str) -> Vec<Reading> {
         let provider = self.config.provider(id).filter(|provider| provider["enabled"] != false);
         provider.map(|provider| readings(&provider["usageLimits"], self.now)).unwrap_or_default()
     }

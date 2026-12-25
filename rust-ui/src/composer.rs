@@ -13,8 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 const PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands, ! shell";
 /// The box grows with its text up to this height, and scrolls after that.
 const MOST_TEXT: f32 = 230.0;
-/// The part of the list of models with the favorites, beside those of the accounts.
+/// The part of the list of models with the favorites, beside those of the providers.
 const FAVORITES: &str = "favorites";
+/// Where the efforts begin in the list of models, and how wide the models and accounts before them are.
+const EFFORTS: f32 = 400.0;
+const WIDE: f32 = EFFORTS - 69.0;
 /// The least room for the name and the effort of a model.
 const LEAST_MODEL: f32 = 70.0;
 /// How much of the page above the box is for a tip.
@@ -44,6 +47,7 @@ pub struct Composer {
     /// The folder of another thread that a new one works in too, by project.
     pub folders: BTreeMap<String, String>,
     shown_provider: Option<String>,
+    pub picker: crate::picker::Picker,
     pub search: String,
     /// The model that Enter takes. Nothing until the list is there, and then the chosen one.
     marked: Option<usize>,
@@ -93,6 +97,23 @@ pub enum Kind {
     Side(bool),
     /// It goes on with this reply, which was stopped or ended at a limit, and with what waits behind it.
     GoOn(String, bool),
+}
+
+/// The models to choose from as they are drawn.
+struct ModelList {
+    /// The account, the name in the settings, and what is known about each.
+    models: Vec<(String, String, Option<Value>)>,
+    /// Those of all accounts, so each says whose it is.
+    favorites: bool,
+    /// "Show more" is the last line.
+    has_old: bool,
+    marked: usize,
+    /// The mark moved, or is there for the first time.
+    moved: bool,
+    fresh: bool,
+    enter: bool,
+    /// The chosen model. In the list of one provider the account does not matter.
+    chosen: ModelSelection,
 }
 
 impl Composer {
@@ -1293,197 +1314,154 @@ impl App {
     }
 
     fn model_picker(&mut self, ui: &mut Ui, choice: &ModelSelection) {
-        let (area, _) = ui.allocate_exact_size(vec2(552.0, 391.0), Sense::hover());
+        let (area, _) = ui.allocate_exact_size(vec2(EFFORTS + 192.0, 391.0), Sense::hover());
         let painter = ui.painter().clone();
         let line = theme::BORDER;
         let foot = area.bottom() - 45.0;
         painter.vline(area.left() + 44.0, area.top()..=foot, egui::Stroke::new(1.0, line));
-        painter.vline(area.left() + 360.0, area.top()..=foot, egui::Stroke::new(1.0, line));
+        painter.vline(area.left() + EFFORTS, area.top()..=foot, egui::Stroke::new(1.0, line));
         painter.hline(area.x_range(), foot, egui::Stroke::new(1.0, line));
 
-        let enabled: Vec<(String, String)> = self
-            .config
-            .providers
-            .iter()
-            .filter(|provider| provider["enabled"] == true)
-            .map(|provider| (text_of(&provider["instanceId"]), text_of(&provider["displayName"])))
-            .collect();
-        let offered = |app: &App, instance: &str, slug: &str| {
-            enabled.iter().any(|(known, _)| known == instance)
-                && app.is_favorite_model(instance, slug)
-                && !app.is_hidden_model(instance, slug)
-        };
-        let has_favorites = self.config.providers.iter().any(|provider| {
-            let models = provider["models"].as_array().into_iter().flatten();
-            let instance = provider["instanceId"].as_str().unwrap_or_default();
-            models.into_iter().any(|model| offered(self, instance, model["slug"].as_str().unwrap_or_default()))
-        });
-        let first = if has_favorites { FAVORITES.to_owned() } else { choice.instance_id.clone() };
-        let shown = self.composer.shown_provider.clone().unwrap_or(first);
         let search_id = field_id(ui, "models");
         if ui.ctx().read_response(search_id).is_none() {
             self.composer.search.clear();
             self.composer.marked = None;
+            self.composer.picker = crate::picker::Picker::default();
+            self.read_limits(false);
         }
-        let mark = |center: egui::Pos2| {
-            let id = egui::Id::unique("mark of the account");
-            let y = crate::motion::toward(ui.ctx(), id, center.y, crate::motion::MARK);
-            let bar = Rect::from_center_size(pos2(area.left() + 38.5, y), vec2(3.0, 20.0));
-            theme::fill(&painter, bar, 2.0, PRIMARY);
-        };
-        let center = area.min + vec2(22.0, 22.0);
-        let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
-        let response = ui.interact(hit, ui.scope_id().with("favorites"), Sense::click());
-        if response.hovered() {
-            theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
-        }
-        star(&painter, center, 9.0, TEXT);
-        if shown == FAVORITES {
-            mark(center);
-        }
-        if response.on_hover_text("Favorites").clicked() {
-            self.composer.shown_provider = Some(FAVORITES.to_owned());
-        }
-        painter.hline(area.left() + 4.0..=area.left() + 39.0, area.top() + 44.5, egui::Stroke::new(1.0, line));
-        for (place, (instance, name)) in enabled.iter().enumerate() {
-            let center = pos2(area.left() + 22.0, area.top() + 67.0 + place as f32 * 40.0);
-            let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
-            let response = ui.interact(hit, ui.scope_id().with(("provider", instance)), Sense::click());
-            if response.hovered() {
-                theme::fill(&painter, hit, 8.0, tint(TEXT, 0.06));
-            }
-            self.provider_mark(&painter, center, 20.0, instance, false);
-            if *instance == shown {
-                mark(center);
-            }
-            if response.on_hover_text(name).clicked() {
-                self.composer.shown_provider = Some(instance.clone());
-            }
-        }
+        let shown = self.provider_rail(ui, area, choice);
+        let of_provider = shown != FAVORITES;
+        let accounts = if of_provider { self.accounts_of(&shown) } else { Vec::new() };
+        let model = if of_provider { self.picked_model(&shown, &accounts, choice) } else { choice.model.clone() };
 
-        let search = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(291.0, 33.0));
-        icons::SEARCH.at(&painter, search.min + vec2(0.0, 7.0), 16.0, tint(MUTED, 0.8));
-        painter.hline(search.x_range(), search.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
-        let field = search.with_min_x(search.left() + 20.0).shrink2(vec2(0.0, 7.0)).translate(vec2(0.0, -3.0));
+        // The models of a provider open from a button, which is the field to search in too. The favorites stay open.
+        let head = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(WIDE, if of_provider { 36.0 } else { 33.0 }));
+        let mut open = !of_provider || self.composer.picker.open;
+        if of_provider && open && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            open = false;
+            self.composer.search.clear();
+        }
+        if of_provider {
+            theme::fill(&painter, head, 8.0, theme::control(ui.rect_contains_pointer(head)));
+        } else {
+            painter.hline(head.x_range(), head.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
+        }
+        let (left, middle, end) = if of_provider {
+            (head.left() + 34.0, head.top() + 18.0, head.right() - 36.0)
+        } else {
+            (head.left() + 20.0, head.top() + 15.0, head.right())
+        };
+        let field = Rect::from_min_max(pos2(left, middle - 11.0), pos2(end, middle + 8.0));
         let (mut moved, mut enter) = (false, false);
         if let Some(marked) = self.composer.marked.as_mut().filter(|_| ui.memory(|memory| memory.has_focus(search_id)))
         {
             (moved, enter) = list_keys(ui, marked, self.composer.models_shown);
         }
+        // The arrows open the list as they do in other menus.
+        open |= moved;
+        let cursor = ui.visuals().text_cursor.stroke;
+        if !open {
+            ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
+        }
         let edit = egui::TextEdit::singleline(&mut self.composer.search).frame(egui::Frame::NONE);
         let edit = edit.id(search_id).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
         let edit = ui.put(field, edit);
-        if self.composer.search.is_empty() {
-            sm(MUTED).at(&painter, field.min, "Search models...");
-        }
+        ui.visuals_mut().text_cursor.stroke = cursor;
         if ui.memory(|memory| memory.focused().is_none()) && !self.composer.picks_mode {
             edit.request_focus();
         }
         if edit.changed() {
-            (self.composer.marked, moved) = (Some(0), true);
+            (self.composer.marked, moved, open) = (Some(0), true, true);
         }
+        if of_provider {
+            let spot = if open { head.with_min_x(end) } else { head };
+            let response = ui.interact(spot, ui.scope_id().with("models of the provider"), Sense::click());
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                open = !open;
+                self.composer.search.clear();
+                self.composer.marked = None;
+            }
+            self.composer.picker.open = open;
+            let arrow = if open { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
+            arrow.draw(&painter, pos2(head.right() - 17.0, middle), 14.0, MUTED);
+        }
+        if open {
+            let before = if of_provider { 16.0 } else { 12.0 };
+            icons::SEARCH.draw(&painter, pos2(left - before, middle), 16.0, tint(MUTED, 0.8));
+            if self.composer.search.is_empty() {
+                sm(MUTED).at(&painter, field.min, "Search models...");
+            }
+        }
+        if open && of_provider {
+            theme::outline(&painter, head, 8.0, theme::FOCUS);
+        }
+
         let wanted = self.composer.search.to_lowercase();
-        let models: Vec<(String, String, Option<Value>)> = self
-            .config
-            .providers
-            .iter()
-            .filter(|provider| provider["enabled"] == true)
-            .filter(|provider| !wanted.is_empty() || shown == FAVORITES || provider["instanceId"] == shown.as_str())
-            .flat_map(|provider| {
-                let instance = text_of(&provider["instanceId"]);
-                let models = provider["models"].as_array().cloned().unwrap_or_default();
-                models.into_iter().map(move |model| (instance.clone(), text_of(&model["slug"]), Some(model)))
-            })
-            .filter(|(instance, slug, model)| {
-                let favorite = self.is_favorite_model(instance, slug);
-                if shown == FAVORITES && wanted.is_empty() {
-                    return favorite;
-                }
-                let name = model.as_ref().and_then(|model| model["name"].as_str()).unwrap_or_default().to_lowercase();
-                let old = model.as_ref().is_some_and(|model| model["isLegacy"] == true);
-                let shown = self.composer.all_models || !old || favorite || *slug == choice.model;
-                if wanted.is_empty() { shown } else { name.contains(&wanted) || slug.contains(&wanted) }
-            })
-            .collect();
-        // Hidden models are not offered, and favorites come first.
-        let mut models = models;
-        models.retain(|(instance, slug, _)| *slug == choice.model || !self.is_hidden_model(instance, slug));
-        models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
-        let has_old = wanted.is_empty() && shown != FAVORITES;
-        let is_chosen =
-            |instance: &str, slug: &str| instance == choice.instance_id.as_str() && slug == choice.model.as_str();
+        let models = self.models_to_choose(&shown, &wanted, &model, choice);
+        let has_old = wanted.is_empty() && of_provider;
+        let chosen = ModelSelection { model: model.clone(), ..choice.clone() };
+        let is_chosen = |(instance, slug, _): &(String, String, Option<Value>)| {
+            *slug == chosen.model && (of_provider || *instance == chosen.instance_id)
+        };
+        if !open {
+            let known = models.iter().find(|one| is_chosen(one)).and_then(|(.., known)| known.as_ref());
+            let name = known.and_then(|known| known["name"].as_str());
+            let name = name.unwrap_or(if model.is_empty() { "No model found" } else { &model });
+            let (icon, color) = brand(&shown).unwrap_or((icons::BOT, MUTED));
+            let color = if color == TEXT { ICON } else { color };
+            icon.brand_or_icon(&painter, pos2(left - 16.0, middle), 16.0, color);
+            sm(TEXT).weight(500.0).within(&painter, pos2(left, middle - 10.0), name, field.width());
+        }
         let count = models.len() + usize::from(has_old);
-        let marked = self
-            .composer
-            .marked
-            .unwrap_or_else(|| models.iter().position(|(instance, slug, _)| is_chosen(instance, slug)).unwrap_or(0));
+        let marked = self.composer.marked.unwrap_or_else(|| models.iter().position(is_chosen).unwrap_or(0));
         let fresh = self.composer.marked.is_none();
         (self.composer.marked, self.composer.models_shown) = (Some(marked), count);
-        // Enter goes on with how much the model thinks.
+
+        // Enter goes from the model to the account, and from there to how much the model thinks.
         let mut to_effort = false;
         let below = self.newer_models(ui, &shown, &wanted, Rect::from_x_y_ranges(area.x_range(), area.top()..=foot));
-        let list = Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + 352.0, below));
-        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
-            ui.add_space(3.0);
-            if models.is_empty() && shown == FAVORITES && wanted.is_empty() {
-                let (row, _) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::hover());
-                let words = sm(MUTED).lay(ui.painter(), "No favorites yet", 200.0);
-                ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
+        if of_provider {
+            let part = Rect::from_min_max(pos2(head.left(), head.bottom() + 14.0), pos2(head.right(), below));
+            if let Some((id, by_key)) = self.account_list(ui, part, &shown, &model, &choice.instance_id) {
+                self.take_model(choice, id, &model);
+                to_effort |= by_key;
             }
-            for (place, (instance, slug, model)) in models.into_iter().enumerate() {
-                let (row, response) = ui.allocate_exact_size(vec2(291.0, 34.0), Sense::click());
-                let row = row.with_max_y(row.bottom() - 2.0);
-                let hovered = response.hovered() || ui.rect_contains_pointer(row);
-                if hovered && ui.input(|input| input.pointer.is_moving()) {
-                    self.composer.marked = Some(place);
+            if enter && !open {
+                self.composer.picker.to_accounts = true;
+                ui.ctx().request_repaint();
+            }
+        }
+        if open {
+            let place = if of_provider {
+                let top = head.bottom() + 6.0;
+                let tall = (count.max(1) as f32 * 34.0 + 11.0).min(below - 8.0 - top);
+                let panel = Rect::from_min_size(pos2(head.left(), top), vec2(head.width(), tall));
+                theme::float(&painter, panel, 8.0);
+                // What lies below takes no clicks here.
+                ui.interact(panel, ui.scope_id().with("list of models"), Sense::click());
+                panel.shrink2(vec2(6.0, 3.0))
+            } else {
+                Rect::from_min_max(area.min + vec2(57.0, 50.0), pos2(area.left() + EFFORTS - 8.0, below))
+            };
+            let list = ModelList { models, favorites: !of_provider, has_old, marked, moved, fresh, enter, chosen };
+            if let Some((instance, slug, by_key)) = self.model_list(ui, place, list) {
+                // With several accounts to choose from, the model waits until one of them is chosen.
+                if !of_provider || instance == choice.instance_id || accounts.len() == 1 {
+                    self.take_model(choice, instance, &slug);
+                } else {
+                    self.composer.picker.picked = Some((shown, slug));
                 }
-                if place == marked {
-                    theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
-                    if moved || fresh {
-                        response.scroll_to_me(None);
-                    }
-                }
-                let favorite = self.is_favorite_model(&instance, &slug);
-                if hovered || (favorite && shown != FAVORITES) {
-                    let spot = square(row.right() - 28.0, row.top() + 4.0, 24.0);
-                    let name = if favorite { "Remove from favorites" } else { "Add to favorites" };
-                    let look = if favorite { Color32::TRANSPARENT } else { MUTED };
-                    if icon_button(ui, spot, &format!("{name} {slug}"), icons::STAR, 12.0, look).clicked() {
-                        self.set_favorite_model(&instance, &slug, !favorite);
-                    }
-                    if favorite {
-                        star(ui.painter(), spot.center(), 6.5, theme::WARNING);
-                    }
-                }
-                self.quiet_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance);
-                let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
-                let end = sm(TEXT).within(ui.painter(), row.min + vec2(32.0, 6.0), &name, 230.0);
-                if is_chosen(&instance, &slug) {
-                    icons::CHECK.at(ui.painter(), row.min + vec2(40.0 + end, 9.0), 14.0, MUTED);
-                }
-                let takes = place == marked && enter;
-                to_effort |= takes;
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
-                    // The same amount of thinking stays chosen where the new model knows it.
-                    let options = self.options_for(choice, &instance, &slug);
-                    self.choose(ModelSelection { instance_id: instance, model: slug, options });
+                if of_provider {
+                    self.composer.search.clear();
+                    self.composer.marked = None;
+                    self.composer.picker.open = false;
+                    self.composer.picker.to_accounts = by_key;
+                    ui.ctx().request_repaint();
+                } else {
+                    to_effort |= by_key;
                 }
             }
-            if has_old {
-                let (row, response) = ui.allocate_exact_size(vec2(291.0, 32.0), Sense::click());
-                let words = if self.composer.all_models { "Show less" } else { "Show more" };
-                let on = marked + 1 == count;
-                if on && moved {
-                    response.scroll_to_me(None);
-                }
-                let color = if response.hovered() || on { TEXT } else { MUTED };
-                sm(color).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (on && enter) {
-                    self.composer.all_models = !self.composer.all_models;
-                }
-            }
-        });
+        }
 
         let now = self.chosen_model();
         let choice = &now;
@@ -1492,7 +1470,7 @@ impl App {
         let at_end = egui::TextEdit::load_state(ui.ctx(), search_id).and_then(|state| state.cursor.char_range());
         let at_end = at_end.is_none_or(|range| range.primary.index.0 >= self.composer.search.chars().count());
         to_effort |= edit.has_focus() && at_end && ui.input(|input| input.key_pressed(Key::ArrowRight));
-        let left = area.left() + 373.0;
+        let left = area.left() + EFFORTS + 13.0;
         let mut top = area.top() + 9.0;
         for option in self.choices(choice).into_iter().cloned().collect::<Vec<_>>() {
             sm(MUTED).at(&painter, pos2(left, top + 3.0), option["label"].as_str().unwrap_or_default());
@@ -1539,22 +1517,195 @@ impl App {
         self.mode_in_picker(ui, area, foot);
     }
 
+    /// The favorites and the providers at the left edge. Gives which of them is shown.
+    fn provider_rail(&mut self, ui: &Ui, area: Rect, choice: &ModelSelection) -> String {
+        let painter = ui.painter();
+        let drivers = self.drivers_in_use();
+        let first = self.driver_of(&choice.instance_id).filter(|driver| drivers.contains(driver));
+        let first = first.or_else(|| drivers.first().cloned()).unwrap_or_else(|| FAVORITES.to_owned());
+        let shown = self.composer.shown_provider.clone().unwrap_or(first);
+        let mut clicked = None;
+        for (place, driver) in std::iter::once(FAVORITES).chain(drivers.iter().map(String::as_str)).enumerate() {
+            let down = if place == 0 { 22.0 } else { 27.0 + place as f32 * 40.0 };
+            let center = area.min + vec2(22.0, down);
+            let hit = Rect::from_center_size(center, vec2(36.0, 36.0));
+            let response = ui.interact(hit, ui.scope_id().with(("provider", driver)), Sense::click());
+            if response.hovered() {
+                theme::fill(painter, hit, 8.0, tint(TEXT, 0.06));
+            }
+            let name = if place == 0 {
+                star(painter, center, 9.0, TEXT);
+                "Favorites"
+            } else {
+                let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
+                icon.brand_or_icon(painter, center, 20.0, color);
+                crate::order::name_of(driver)
+            };
+            if *driver == shown {
+                let id = egui::Id::unique("mark of the provider");
+                let y = crate::motion::toward(ui.ctx(), id, center.y, crate::motion::MARK);
+                let bar = Rect::from_center_size(pos2(area.left() + 38.5, y), vec2(3.0, 20.0));
+                theme::fill(painter, bar, 2.0, PRIMARY);
+            }
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+                clicked = Some(driver.to_owned());
+            }
+        }
+        let line = egui::Stroke::new(1.0, theme::BORDER);
+        painter.hline(area.left() + 4.0..=area.left() + 39.0, area.top() + 44.5, line);
+        let Some(clicked) = clicked.filter(|clicked| *clicked != shown) else { return shown };
+        self.composer.shown_provider = Some(clicked.clone());
+        self.composer.search.clear();
+        self.composer.marked = None;
+        self.composer.picker.open = false;
+        clicked
+    }
+
+    /// The favorites, or the models of a provider, of which each stands there once although several accounts have it.
+    /// Words are looked for in all models. `now` is there also when it is old or hidden.
+    fn models_to_choose(
+        &self,
+        shown: &str,
+        wanted: &str,
+        now: &str,
+        choice: &ModelSelection,
+    ) -> Vec<(String, String, Option<Value>)> {
+        let favorites = shown == FAVORITES;
+        let on = |provider: &&Value| provider["enabled"] == true && (favorites || provider["driver"] == shown);
+        let mut models: Vec<(String, String, Option<Value>)> = self
+            .config
+            .providers
+            .iter()
+            .filter(on)
+            .flat_map(|provider| {
+                let instance = text_of(&provider["instanceId"]);
+                let models = provider["models"].as_array().cloned().unwrap_or_default();
+                models.into_iter().map(move |model| (instance.clone(), text_of(&model["slug"]), Some(model)))
+            })
+            .filter(|(instance, slug, model)| {
+                let favorite = self.is_favorite_model(instance, slug);
+                if favorites && wanted.is_empty() {
+                    return favorite;
+                }
+                let name = model.as_ref().and_then(|model| model["name"].as_str()).unwrap_or_default().to_lowercase();
+                let old = model.as_ref().is_some_and(|model| model["isLegacy"] == true);
+                let shown = self.composer.all_models || !old || favorite || slug == now;
+                if wanted.is_empty() { shown } else { name.contains(wanted) || slug.contains(wanted) }
+            })
+            .collect();
+        models.retain(|(instance, slug, _)| slug == now || !self.is_hidden_model(instance, slug));
+        if !favorites {
+            // The one of the chosen account stays.
+            models.sort_by_key(|(instance, ..)| *instance != choice.instance_id);
+            let mut known = BTreeSet::new();
+            models.retain(|(_, slug, _)| known.insert(slug.clone()));
+        }
+        models.sort_by_key(|(instance, slug, _)| !self.is_favorite_model(instance, slug));
+        models
+    }
+
+    /// The same amount of thinking stays chosen where the new model knows it.
+    fn take_model(&mut self, before: &ModelSelection, instance: String, slug: &str) {
+        self.composer.picker.picked = None;
+        let options = self.options_for(before, &instance, slug);
+        self.choose(ModelSelection { instance_id: instance, model: slug.to_owned(), options });
+    }
+
+    /// The lines with the models. Gives the account and the model that were chosen, and whether Enter did it.
+    fn model_list(&mut self, ui: &mut Ui, place: Rect, list: ModelList) -> Option<(String, String, bool)> {
+        let ModelList { models, favorites, has_old, marked, moved, fresh, enter, chosen } = list;
+        let count = models.len() + usize::from(has_old);
+        let wide = place.width() - 4.0;
+        let mut out = None;
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        egui::ScrollArea::vertical().id_salt("models").auto_shrink(false).show(&mut inside, |ui| {
+            ui.add_space(3.0);
+            if models.is_empty() && !has_old {
+                let (row, _) = ui.allocate_exact_size(vec2(wide, 34.0), Sense::hover());
+                let words = if self.composer.search.is_empty() { "No favorites yet" } else { "No model found" };
+                let words = sm(MUTED).lay(ui.painter(), words, 200.0);
+                ui.painter().galley(row.center_top() + vec2(-words.size().x / 2.0, 7.0), words, MUTED);
+            }
+            for (place, (instance, slug, model)) in models.into_iter().enumerate() {
+                let (row, response) = ui.allocate_exact_size(vec2(wide, 34.0), Sense::click());
+                let row = row.with_max_y(row.bottom() - 2.0);
+                let hovered = response.hovered() || ui.rect_contains_pointer(row);
+                if hovered && ui.input(|input| input.pointer.is_moving()) {
+                    self.composer.marked = Some(place);
+                }
+                if place == marked {
+                    theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
+                    if moved || fresh {
+                        response.scroll_to_me(None);
+                    }
+                }
+                let favorite = self.is_favorite_model(&instance, &slug);
+                if hovered || (favorite && !favorites) {
+                    let spot = square(row.right() - 28.0, row.top() + 4.0, 24.0);
+                    let name = if favorite { "Remove from favorites" } else { "Add to favorites" };
+                    let look = if favorite { Color32::TRANSPARENT } else { MUTED };
+                    if icon_button(ui, spot, &format!("{name} {slug}"), icons::STAR, 12.0, look).clicked() {
+                        self.set_favorite_model(&instance, &slug, !favorite);
+                    }
+                    if favorite {
+                        star(ui.painter(), spot.center(), 6.5, theme::WARNING);
+                    }
+                }
+                let mut left = row.left() + 8.0;
+                if favorites {
+                    self.quiet_mark(ui.painter(), row.min + vec2(16.0, 16.0), 16.0, &instance);
+                    left += 24.0;
+                }
+                let name = model.and_then(|model| model["name"].as_str().map(str::to_owned)).unwrap_or(slug.clone());
+                left += sm(TEXT).within(ui.painter(), pos2(left, row.top() + 6.0), &name, 230.0) + 8.0;
+                if slug == chosen.model && (!favorites || instance == chosen.instance_id) {
+                    icons::CHECK.at(ui.painter(), pos2(left, row.top() + 9.0), 14.0, MUTED);
+                    left += 22.0;
+                }
+                let room = row.right() - 32.0 - left;
+                if let Some(email) = self.email_of(&instance).filter(|_| favorites && room > 24.0) {
+                    xs(MUTED).within(ui.painter(), pos2(left, row.top() + 8.0), &email, room);
+                }
+                let takes = place == marked && enter;
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
+                    out = Some((instance, slug, takes));
+                }
+            }
+            if has_old {
+                let (row, response) = ui.allocate_exact_size(vec2(wide, 32.0), Sense::click());
+                let words = if self.composer.all_models { "Show less" } else { "Show more" };
+                let on = marked + 1 == count;
+                if on && moved {
+                    response.scroll_to_me(None);
+                }
+                let color = if response.hovered() || on { TEXT } else { MUTED };
+                sm(color).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (on && enter) {
+                    self.composer.all_models = !self.composer.all_models;
+                }
+            }
+        });
+        out
+    }
+
     /// Which models need a newer program of their agent, below the list. Gives where the list ends.
     fn newer_models(&mut self, ui: &mut Ui, shown: &str, wanted: &str, area: Rect) -> f32 {
         let enabled = self.config.providers.iter().filter(|provider| provider["enabled"] == true);
-        let here = enabled.filter(|provider| !wanted.is_empty() || provider["instanceId"] == shown);
+        let looks = shown == FAVORITES && !wanted.is_empty();
+        let here = enabled.filter(|provider| looks || provider["driver"] == shown);
         let mut top = area.bottom();
-        let notices: Vec<String> = here.filter_map(|provider| newer_notice(provider, wanted)).collect();
+        // Accounts with the same program say the same.
+        let notices: BTreeSet<String> = here.filter_map(|provider| newer_notice(provider, wanted)).collect();
         for notice in notices {
             let left = area.left() + 57.0;
             let mut job = egui::text::LayoutJob::default();
-            job.wrap.max_width = 291.0;
+            job.wrap.max_width = WIDE;
             job.append(&format!("{notice} "), 0.0, xs(MUTED).size(12.0, 17.0).format());
             job.append("Provider settings", 0.0, xs(TEXT).size(12.0, 17.0).weight(500.0).format());
             let words = ui.painter().layout_job(job);
             top -= words.size().y + 15.0;
             let line = egui::Stroke::new(1.0, theme::BORDER);
-            ui.painter().hline(area.left() + 44.0..=area.left() + 360.0, top, line);
+            ui.painter().hline(area.left() + 44.0..=area.left() + EFFORTS, top, line);
             let at = pos2(left, top + 8.0);
             let spot = Rect::from_min_size(at, words.size());
             let response = ui.interact(spot, ui.scope_id().with(("newer", &notice)), Sense::click());

@@ -170,7 +170,7 @@ fn moved(
 }
 
 /// Where something belongs whose top is here now, among others with these heights.
-fn slot_at(heights: &[f32], top: f32) -> usize {
+pub fn slot_at(heights: &[f32], top: f32) -> usize {
     let (mut best, mut least, mut edge) = (0, top.abs(), 0.0);
     for (place, height) in heights.iter().enumerate() {
         edge += height;
@@ -348,13 +348,13 @@ fn mark_of_grip(ui: &Ui, center: egui::Pos2, response: &Response) {
 }
 
 /// The name of a provider.
-fn name_of(driver: &str) -> &str {
+pub fn name_of(driver: &str) -> &str {
     crate::new_account::AGENTS.iter().find(|(known, _)| *known == driver).map_or(driver, |(_, name)| name)
 }
 
 impl App {
     /// The model that an account takes over with when nobody chose one.
-    fn usual_model(&self, id: &str) -> Option<ModelSelection> {
+    pub fn usual_model(&self, id: &str) -> Option<ModelSelection> {
         let models = self.config.provider(id)?["models"].as_array()?;
         let slug = |model: &Value| model["slug"].as_str().map(str::to_owned);
         let shown = || models.iter().filter(|it| !self.is_hidden_model(id, it["slug"].as_str().unwrap_or_default()));

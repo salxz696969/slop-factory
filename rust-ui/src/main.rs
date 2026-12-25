@@ -57,6 +57,7 @@ mod pages;
 mod palette;
 mod panes;
 mod pdf;
+mod picker;
 mod pictures;
 mod priority;
 mod project_icons;

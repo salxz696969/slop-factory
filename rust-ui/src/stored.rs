@@ -115,6 +115,8 @@ pub struct Stored {
     pub chat_width: Option<f32>,
     /// The color of the bar for projects whose picture has none, by project.
     pub bar_colors: BTreeMap<String, String>,
+    /// The accounts as the person sorted them in the list of models.
+    pub account_order: Vec<String>,
     /// The part of the usage page and its number of days.
     pub usage_tab: u8,
     pub usage_days: u16,
@@ -203,6 +205,7 @@ impl Stored {
             tree_hidden: self.tree_hidden,
             tree_width: self.tree_width,
             bar_colors: self.bar_colors.clone(),
+            account_order: self.account_order.clone(),
             hidden_warnings: self.hidden_warnings.clone(),
             browser: self.browser.for_another(),
             folder: self.folder.clone(),
