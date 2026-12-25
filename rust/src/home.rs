@@ -20,7 +20,7 @@ pub const REMOVALS: &str = "removals";
 /// The database of an import that is not finished.
 const HALF_COPY: &str = "statev2.sqlite.importing";
 /// Files next to the database that belong to a running server, not to the data.
-const NOT_COPIED: [&str; 8] = [
+const NOT_COPIED: [&str; 12] = [
     "statev2.sqlite",
     "statev2.sqlite-wal",
     "statev2.sqlite-shm",
@@ -29,6 +29,11 @@ const NOT_COPIED: [&str; 8] = [
     "server-runtime.json",
     "logs",
     REMOVALS,
+    // A web app that is open holds these, and Windows then refuses to copy them.
+    "server-browser",
+    "server-owner.sqlite-journal",
+    "dev-runner.sqlite",
+    "dev-runner.sqlite-journal",
 ];
 
 /// The folder as the system writes it, also when its last parts do not exist yet.
@@ -321,7 +326,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
             copy(&entry.path(), &to.join(entry.file_name()))?;
         }
     } else if kind.is_file() {
-        std::fs::copy(from, to)?;
+        std::fs::copy(from, to).map_err(|error| format!("{}: {error}", from.display()))?;
     }
     // Links are left out: the copy would still point into the original.
     Ok(())
@@ -398,6 +403,8 @@ mod tests {
         for (file, text) in [
             ("logs/server.log", "l"),
             ("logs/terminals/terminal_dA.log", "$ "),
+            ("server-browser/Cookies", "c"),
+            ("server-owner.sqlite-journal", "j"),
         ] {
             std::fs::create_dir_all(from.join(file).parent().unwrap()).unwrap();
             std::fs::write(from.join(file), text).unwrap();
@@ -412,6 +419,7 @@ mod tests {
         let terminal = to.join("logs/terminals/terminal_dA.log");
         assert_eq!(std::fs::read_to_string(terminal).unwrap(), "$ ");
         assert!(!to.join("logs/server.log").exists() && !to.join(HALF_COPY).exists());
+        assert!(!to.join("server-browser").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
