@@ -17,6 +17,8 @@ const ELSEWHERE_MS = 1_000;
 /** Unknown until the lock answers, which takes a moment even when no other window has the tab. */
 type TabHost = "here" | "elsewhere" | undefined;
 const useTabHosts = create<Record<string, TabHost>>(() => ({}));
+const forgetTabHost = (tabId: string) =>
+  useTabHosts.setState(({ [tabId]: _, ...tabs }) => tabs, true);
 const steppingBack = new Map<string, () => void>();
 const channel = isElectron && navigator.locks ? new BroadcastChannel(CHANNEL) : null;
 if (channel) {
@@ -83,7 +85,10 @@ export function hostBrowserTab(tabId: string): () => void {
   steppingBack.set(tabId, stepBack);
   wait();
   return () => {
-    if (steppingBack.get(tabId) === stepBack) steppingBack.delete(tabId);
     letGo();
+    // Another mount of the same tab can already have taken over.
+    if (steppingBack.get(tabId) !== stepBack) return;
+    steppingBack.delete(tabId);
+    forgetTabHost(tabId);
   };
 }

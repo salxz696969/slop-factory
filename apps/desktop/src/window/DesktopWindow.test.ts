@@ -935,6 +935,8 @@ describe("DesktopWindow", () => {
           "jetbrains://gateway/ssh/environment?h=remote.example",
           "grokbot://app/v1/prompt?text=hi",
           "https://example.com/docs",
+          // Any frame can ask for this one. Another app window needs the app's own page.
+          "t3code-dev://app/",
         ]) {
           assert.deepEqual(
             openHandler({ url } as Electron.HandlerDetails),
@@ -971,15 +973,24 @@ describe("DesktopWindow", () => {
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+        const page = "http://127.0.0.1:3773/api/assets/token/page.html";
+        const answers = (
+          [
+            ["openExternal", "t3code-dev://app/"],
+            ["media", "t3code-dev://app/"],
+            ["media", page],
+            ["geolocation", page],
+            ["clipboard-sanitized-write", page],
+          ] as const
+        ).map(([permission, requestingUrl]) => {
           const callback = vi.fn();
           answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
-            requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
+            isMainFrame: requestingUrl !== page,
+            requestingUrl,
           });
           return callback.mock.lastCall?.[0];
         });
-        assert.deepEqual(answers, [false, true]);
+        assert.deepEqual(answers, [false, true, false, false, true]);
       }).pipe(Effect.provide(layer));
     }),
   );

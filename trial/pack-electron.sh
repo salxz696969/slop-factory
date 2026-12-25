@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build=${1:?output folder of the build}/win-unpacked
-commit=$(git rev-parse HEAD)
+commit=$(cat "$1/COMMIT.txt")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

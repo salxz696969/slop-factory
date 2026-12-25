@@ -594,12 +594,12 @@ describe("PreviewManager", () => {
             const preview = makeFaviconWebContents();
             const send = vi.fn();
             Object.assign(preview.webContents, {
-              hostWebContents: { isDestroyed: () => false, send },
+              hostWebContents: { id: 1, isDestroyed: () => false, send },
             });
             fromId.mockReturnValue(preview.webContents);
             yield* manager.createTab("tab_alt_graph");
             yield* manager.registerWebview("tab_alt_graph", 42);
-            yield* manager.setForwardedShortcuts([
+            yield* manager.setForwardedShortcuts(1, [
               { command: "view.reopenClosed", shortcut: parseKeybindingShortcut(chord)! },
             ]);
             const preventDefault = vi.fn();
@@ -809,7 +809,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const send = vi.fn();
         const focus = vi.fn();
-        const host = { isDestroyed: () => false, send, focus };
+        const host = { id: 1, isDestroyed: () => false, send, focus };
         const older = makeFaviconWebContents({ id: 42 });
         const newer = makeFaviconWebContents({ id: 43 });
         for (const tab of [older, newer]) Object.assign(tab.webContents, { hostWebContents: host });
@@ -821,7 +821,9 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_newer");
         yield* manager.registerWebview("tab_newer", 43);
         const shortcut = parseKeybindingShortcut("mod+shift+t")!;
-        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+        yield* manager.setForwardedShortcuts(1, [{ command: "view.reopenClosed", shortcut }]);
+        // Another window with nothing to reopen leaves this one's keys alone.
+        yield* manager.setForwardedShortcuts(2, []);
 
         const beforeInput = older.listeners.get("before-input-event")!;
         const key = { type: "keyDown", meta: true, control: false, alt: false };
@@ -833,7 +835,7 @@ describe("PreviewManager", () => {
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
         // Dvorak types "," on KeyW: Settings stays live and the tab is not closed as mod+w.
-        yield* manager.setForwardedShortcuts([
+        yield* manager.setForwardedShortcuts(1, [
           { command: "view.reopenClosed", shortcut },
           { command: "rightPanel.close", shortcut: parseKeybindingShortcut("mod+w")! },
         ]);
@@ -845,14 +847,14 @@ describe("PreviewManager", () => {
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
         expect(send).not.toHaveBeenCalled();
-        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+        yield* manager.setForwardedShortcuts(1, [{ command: "view.reopenClosed", shortcut }]);
 
         const preventDefault = vi.fn();
         beforeInput({ preventDefault } as never, { ...key, key: "T", shift: true } as never);
         expect(preventDefault).toHaveBeenCalledOnce();
         expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "view.reopenClosed");
 
-        yield* manager.setForwardedShortcuts([
+        yield* manager.setForwardedShortcuts(1, [
           { command: "preview.focusUrl", shortcut: parseKeybindingShortcut("mod+l")! },
         ]);
         beforeInput({ preventDefault } as never, { ...key, key: "l", shift: false } as never);
@@ -867,7 +869,7 @@ describe("PreviewManager", () => {
         expect(send).toHaveBeenCalledTimes(2);
         send.mockClear();
         focus.mockClear();
-        yield* manager.setForwardedShortcuts([
+        yield* manager.setForwardedShortcuts(1, [
           { command: "thread.copyReference", shortcut: parseKeybindingShortcut("mod+shift+c")! },
         ]);
         beforeInput({ preventDefault } as never, { ...key, key: "C", shift: true } as never);
@@ -875,7 +877,7 @@ describe("PreviewManager", () => {
         expect(send).toHaveBeenLastCalledWith("desktop:menu-action", "thread.copyReference");
         expect(focus.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]!);
         send.mockClear();
-        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+        yield* manager.setForwardedShortcuts(1, [{ command: "view.reopenClosed", shortcut }]);
 
         Object.assign(newer.webContents, { focusedFrame: null });
         const agentInput = newer.listeners.get("before-input-event")!;
@@ -907,14 +909,14 @@ describe("PreviewManager", () => {
             const send = vi.fn();
             const mainFrame = { processId: 1, routingId: 1 };
             Object.assign(preview.webContents, {
-              hostWebContents: { isDestroyed: () => false, send },
+              hostWebContents: { id: 1, isDestroyed: () => false, send },
               mainFrame,
               focusedFrame: mainFrame,
             });
             fromId.mockReturnValue(preview.webContents);
             yield* manager.createTab("tab_page_find");
             yield* manager.registerWebview("tab_page_find", 42);
-            yield* manager.setForwardedShortcuts([
+            yield* manager.setForwardedShortcuts(1, [
               { command: "preview.find", shortcut: parseKeybindingShortcut("mod+f")! },
               { command: "preview.zoomIn", shortcut: parseKeybindingShortcut("mod+=")! },
             ]);
@@ -977,7 +979,7 @@ describe("PreviewManager", () => {
             expect(send).toHaveBeenCalledOnce();
 
             Object.assign(preview.webContents, { focusedFrame: mainFrame });
-            yield* manager.setForwardedShortcuts([
+            yield* manager.setForwardedShortcuts(1, [
               { command: "preview.find", shortcut: parseKeybindingShortcut("ctrl+alt+8")! },
             ]);
             pageUnhandledShortcut(

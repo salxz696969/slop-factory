@@ -1054,6 +1054,52 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect(
+    "on Windows, a stop ends the telemetry pipe and waits before the server is killed",
+    () =>
+      Effect.gen(function* () {
+        const spawned = yield* Deferred.make<void>();
+        const events: string[] = [];
+        const exited = yield* Deferred.make<void>();
+        const instance = yield* makeTestInstance({
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                const pipe = ChildProcess.isStandardCommand(command)
+                  ? command.options.additionalFds?.fd4
+                  : undefined;
+                assert(typeof pipe === "object" && pipe.type === "input" && pipe.stream);
+                yield* Effect.addFinalizer(() => Effect.sync(() => events.push("killed")));
+                // Like the server, which stops by itself once its end of the pipe has ended.
+                yield* Stream.runDrain(pipe.stream).pipe(
+                  Effect.andThen(Effect.sync(() => events.push("pipe ended"))),
+                  Effect.andThen(Effect.sleep("2 seconds")),
+                  Effect.andThen(Effect.sync(() => events.push("exited"))),
+                  Effect.andThen(Deferred.succeed(exited, undefined)),
+                  Effect.forkScoped,
+                );
+                yield* Deferred.succeed(spawned, undefined);
+                return makeProcess({
+                  exitCode: Deferred.await(exited).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                });
+              }),
+            ),
+          ),
+          httpClientLayer: layerHttpClient(() => Effect.never),
+        });
+        yield* instance.start;
+        yield* Deferred.await(spawned);
+        const stop = yield* instance.stop().pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        yield* Fiber.join(stop);
+        assert.deepEqual(events, ["pipe ended", "exited", "killed"]);
+      }).pipe(
+        Effect.provide(TestClock.layer()),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      ),
+  );
+
   it.effect("the quit stop keeps waiting for a backend that outlasts its deadline", () =>
     Effect.gen(function* () {
       const spawned = yield* Deferred.make<void>();

@@ -87,6 +87,7 @@ async function claim(): Promise<void> {
   await holdWindowLock(claimed.id);
   windowId = claimed.id;
   window.sessionStorage.setItem(WINDOW_ID_KEY, claimed.id);
+  void window.slopFactoryWindows?.place(claimed.id).catch(() => undefined);
   writeWindows(() => claimed.windows);
   if (isElectron && ownId === null && liveIds.size === 0) {
     // Nothing but the app itself can open the other windows that were open last time.
@@ -205,6 +206,10 @@ export function openAppWindow(projectKeys: readonly string[] = []): void {
 }
 
 function openWindow(): void {
+  if (window.slopFactoryWindows) {
+    void window.slopFactoryWindows.open().catch(() => undefined);
+    return;
+  }
   const { outerWidth, outerHeight, screenX, screenY } = window;
   // Without `noopener` the new page would copy this window's session, and so its identity.
   window.open(

@@ -213,6 +213,18 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   );
 });
 
+const refusePort = Effect.fn("desktop.startup.refusePort")(function* (
+  error: DesktopBackendPortUnavailableError,
+) {
+  yield* logBootstrapWarning("no backend port is free", { reason: error.message });
+  yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
+    m(msg("Slop Factory cannot start")),
+    error.message,
+  );
+  yield* (yield* ElectronApp.ElectronApp).quit;
+  return false;
+});
+
 const startLocalBackend = Effect.gen(function* () {
   const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -271,15 +283,7 @@ const startLocalBackend = Effect.gen(function* () {
   const selected = yield* resolveDesktopBackendPort(environment.configuredBackendPort).pipe(
     Effect.result,
   );
-  if (Result.isFailure(selected)) {
-    yield* logBootstrapWarning("no backend port is free", { reason: selected.failure.message });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("Slop Factory cannot start")),
-      selected.failure.message,
-    );
-    yield* (yield* ElectronApp.ElectronApp).quit;
-    return false;
-  }
+  if (Result.isFailure(selected)) return yield* refusePort(selected.failure);
   const backendPortSelection = selected.success;
   const backendPort = backendPortSelection.port;
   yield* logBootstrapInfo(
@@ -299,6 +303,17 @@ const startLocalBackend = Effect.gen(function* () {
   }
   const serverExposureState = yield* serverExposure.configureFromSettings({ port: backendPort });
   const backendConfig = yield* serverExposure.backendConfig;
+  // With network access on, the server listens on every address, not only the one checked above.
+  const { canListenOnHost } = yield* NetService.NetService;
+  if (!(yield* canListenOnHost(backendPort, backendConfig.bindHost))) {
+    return yield* refusePort(
+      new DesktopBackendPortUnavailableError({
+        startPort: backendPort,
+        maxPort: backendPort,
+        hosts: [backendConfig.bindHost],
+      }),
+    );
+  }
   yield* logBootstrapInfo("bootstrap resolved backend endpoint", {
     baseUrl: backendConfig.httpBaseUrl.href,
   });

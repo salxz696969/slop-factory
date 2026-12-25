@@ -163,6 +163,10 @@ export class DesktopWindow extends Context.Service<
     ) => Effect.Effect<void, DesktopWindowError>;
     // Electron zoom roles target focused guests; zoomMain must always target the app.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
+    /** Opens another app window beside the one that asks. */
+    readonly openAppWindow: (webContentsId: number) => Effect.Effect<void>;
+    /** Puts a window back where the saved window with this id was, and saves its place under it. */
+    readonly placeAppWindow: (webContentsId: number, id: string) => Effect.Effect<void>;
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
@@ -528,7 +532,14 @@ export const make = Effect.gen(function* () {
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
-  let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
+  const openWindows = new Map<
+    number,
+    {
+      readonly window: Electron.BrowserWindow;
+      readonly flushBounds: Effect.Effect<void>;
+      readonly place: (id: string) => Effect.Effect<void>;
+    }
+  >();
   const appWebContentsIds = new Set<number>();
   let detachRemoteRequestHeaders = () => {};
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
@@ -646,6 +657,9 @@ export const make = Effect.gen(function* () {
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
     }
+    let placementId: string | undefined;
+    let maximizeOnReveal = source === undefined && persistedSettings.mainWindowMaximized;
+    let firstRevealComplete = false;
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
@@ -668,7 +682,7 @@ export const make = Effect.gen(function* () {
         return pendingBoundsPersistFiber;
       }
       pendingBoundsPersistFiber = runFork(
-        desktopSettings.setMainWindowBounds(state.bounds, state.isMaximized).pipe(
+        desktopSettings.setMainWindowBounds(state.bounds, state.isMaximized, placementId).pipe(
           Effect.asVoid,
           Effect.catch((error) =>
             logWindowWarning("failed to persist main window bounds", {
@@ -723,7 +737,25 @@ export const make = Effect.gen(function* () {
         fiber === undefined ? Effect.void : Fiber.join(fiber).pipe(Effect.asVoid),
       ),
     );
-    flushMainWindowBounds = flushBoundsPersist;
+    const webContentsId = window.webContents.id;
+    const place = Effect.fn("desktop.window.place")(function* (id: string) {
+      // A page that loads again is still the same window, where the user has it now.
+      if (placementId === id || window.isDestroyed()) return;
+      placementId = id;
+      const saved = (yield* desktopSettings.get).windowPlacements[id];
+      if (
+        saved === undefined ||
+        resolveInitialMainWindowBounds(saved.bounds, readDisplayBoundsOrEmpty()) !== saved.bounds
+      ) {
+        void persistCurrentBounds();
+        return;
+      }
+      if (window.isMaximized()) window.unmaximize();
+      window.setBounds(saved.bounds);
+      if (firstRevealComplete && saved.isMaximized) window.maximize();
+      maximizeOnReveal = saved.isMaximized;
+    });
+    openWindows.set(webContentsId, { window, flushBounds: flushBoundsPersist, place });
 
     yield* previewManager.setMainWindow(window);
     if (yield* Ref.get(desktopState.quitting)) {
@@ -899,16 +931,6 @@ export const make = Effect.gen(function* () {
       return { action: "deny" } as const;
     };
     window.webContents.setWindowOpenHandler((details) => {
-      if (details.url === applicationUrl) {
-        runFork(
-          createWindow(window).pipe(
-            Effect.catch((error) =>
-              logWindowWarning("could not open another window", { message: error.message }),
-            ),
-          ),
-        );
-        return { action: "deny" };
-      }
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
         return openWebLink(details);
       }
@@ -929,9 +951,20 @@ export const make = Effect.gen(function* () {
       };
     });
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+    // when nothing answers. External links are opened through ElectronShell only. Files and MCP
+    // apps in a frame get only what their `allow` attribute limits already, as Chrome would ask.
+    window.webContents.session.setPermissionRequestHandler(
+      (_contents, permission, callback, details) =>
+        callback(
+          permission === "fullscreen" ||
+            permission === "clipboard-sanitized-write" ||
+            (permission !== "openExternal" &&
+              details.isMainFrame &&
+              isSameOriginRendererNavigation({
+                applicationUrl,
+                navigationUrl: details.requestingUrl,
+              })),
+        ),
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
@@ -1280,7 +1313,6 @@ export const make = Effect.gen(function* () {
       revealSubscribers.push((fire) => window.webContents.once("did-finish-load", fire));
     }
     let rendererReady = false;
-    let firstRevealComplete = false;
     const revealWhenReady = Effect.gen(function* () {
       if (
         !rendererReady ||
@@ -1292,7 +1324,7 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (source === undefined && persistedSettings.mainWindowMaximized) window.maximize();
+      if (maximizeOnReveal) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
@@ -1312,7 +1344,6 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.andThen(previewManager.setMainWindow(window)), Effect.ignore),
       );
     });
-    const webContentsId = window.webContents.id;
     appWebContentsIds.add(webContentsId);
     detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
@@ -1337,6 +1368,7 @@ export const make = Effect.gen(function* () {
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
       appWebContentsIds.delete(webContentsId);
+      openWindows.delete(webContentsId);
       if (appWebContentsIds.size === 0) detachRemoteRequestHeaders();
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
@@ -1528,9 +1560,23 @@ export const make = Effect.gen(function* () {
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
-    flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
-      Effect.withSpan("desktop.window.flushMainWindowBounds"),
-    ),
+    openAppWindow: Effect.fn("desktop.window.openAppWindow")(function* (webContentsId) {
+      const source = openWindows.get(webContentsId)?.window;
+      if (source === undefined || source.isDestroyed()) return;
+      yield* createWindow(source).pipe(
+        Effect.catch((error) =>
+          logWindowWarning("could not open another window", { message: error.message }),
+        ),
+      );
+    }),
+    placeAppWindow: Effect.fn("desktop.window.placeAppWindow")(function* (webContentsId, id) {
+      yield* openWindows.get(webContentsId)?.place(id) ?? Effect.void;
+    }),
+    flushMainWindowBounds: Effect.suspend(() =>
+      Effect.forEach([...openWindows.values()], ({ flushBounds }) => flushBounds, {
+        discard: true,
+      }),
+    ).pipe(Effect.withSpan("desktop.window.flushMainWindowBounds")),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);

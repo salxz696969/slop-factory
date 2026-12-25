@@ -65,6 +65,8 @@ import {
   probeRemoteEditors,
   revealWindow,
   allowThreadPopout,
+  openAppWindow,
+  placeAppWindow,
   revealThreadPopout,
   pickFolder,
   toLocalBackendPath,
@@ -190,6 +192,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(revealWindow);
+  yield* ipc.handle(openAppWindow);
+  yield* ipc.handle(placeAppWindow);
   yield* ipc.handle(allowThreadPopout);
   yield* ipc.handle(revealThreadPopout);
   yield* ipc.handle(syncHtmlFullscreen);

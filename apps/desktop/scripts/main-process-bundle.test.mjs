@@ -141,6 +141,8 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
     const outputDirectory = NodePath.join(directory, "dist-electron");
     const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
     await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);
+    // It needs Electron itself, and this test runs the files with Node.
+    await NodeFSP.writeFile(NodePath.join(outputDirectory, "launchOptions.cjs"), "");
     await NodeFSP.writeFile(
       NodePath.join(outputDirectory, "backend.mjs"),
       `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,

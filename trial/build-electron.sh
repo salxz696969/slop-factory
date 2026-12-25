@@ -5,6 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:?output folder}
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Commit first, so that the build can be traced back to a commit." >&2
+  exit 1
+fi
+commit=$(git rev-parse HEAD)
 
 export WINEDEBUG=-all
 # The builder expects the MSVC target. The GNU one needs no Microsoft files and runs the same.
@@ -20,3 +25,4 @@ vp run build:desktop:bundle
 T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=1 node scripts/build-desktop-artifact.ts \
   --platform win --arch x64 --target dir --skip-build --output-dir "$out"
 trial/make-compile-cache.sh "$out/win-unpacked"
+echo "$commit" > "$out/COMMIT.txt"

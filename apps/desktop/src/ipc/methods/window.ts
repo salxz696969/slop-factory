@@ -648,6 +648,24 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const openAppWindow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_APP_WINDOW_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.openAppWindow")(function* (_input, event) {
+    if (event) yield* (yield* DesktopWindow.DesktopWindow).openAppWindow(event.sender.id);
+  }),
+});
+
+export const placeAppWindow = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PLACE_APP_WINDOW_CHANNEL,
+  payload: Schema.NonEmptyString.check(Schema.isMaxLength(100)),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.placeAppWindow")(function* (id, event) {
+    if (event) yield* (yield* DesktopWindow.DesktopWindow).placeAppWindow(event.sender.id, id);
+  }),
+});
+
 export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,

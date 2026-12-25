@@ -116,6 +116,12 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
+// Apart from the original's bridge, whose type is shared with the phone app in packages/contracts.
+contextBridge.exposeInMainWorld("slopFactoryWindows", {
+  open: () => ipcRenderer.invoke(IpcChannels.OPEN_APP_WINDOW_CHANNEL),
+  place: (id: string) => ipcRenderer.invoke(IpcChannels.PLACE_APP_WINDOW_CHANNEL, id),
+});
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,

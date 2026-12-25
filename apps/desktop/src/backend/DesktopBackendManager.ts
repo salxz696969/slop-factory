@@ -34,6 +34,7 @@ import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe } from "@t3tools/tailscale";
@@ -530,6 +531,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ),
   );
   const onOutput = options.onOutput ?? (() => Effect.void);
+  const stopRequested = yield* Deferred.make<void>();
   const bootstrapStream = Stream.encodeText(Stream.make(`${bootstrapJson}\n`));
   const additionalFds: Record<`fd${number}`, ChildProcess.AdditionalFdConfig> = {};
   if (options.bootstrapDelivery === "fd3") {
@@ -540,7 +542,9 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     if (options.bootstrap.desktopTelemetryFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopTelemetryFd}`] = {
         type: "input",
-        stream: options.desktopTelemetryStream,
+        stream: options.desktopTelemetryStream.pipe(
+          Stream.interruptWhen(Deferred.await(stopRequested)),
+        ),
       };
     }
     if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
@@ -767,6 +771,23 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         );
   if (hostServeScope !== undefined) {
     yield* Effect.addFinalizer(() => stopHostServe);
+  }
+
+  // Windows has no SIGTERM: the spawner kills at once. The end of the telemetry pipe asks the
+  // server to stop by itself first (see the server's launcherWatch.ts).
+  if (
+    (yield* HostProcess.Platform) === "win32" &&
+    options.bootstrapDelivery === "fd3" &&
+    options.bootstrap.desktopTelemetryFd !== undefined
+  ) {
+    yield* Effect.addFinalizer(() =>
+      Deferred.succeed(stopRequested, undefined).pipe(
+        Effect.andThen(Effect.exit(handle.exitCode)),
+        Effect.timeoutOption(DEFAULT_BACKEND_TERMINATE_GRACE),
+        Effect.interruptible,
+        Effect.ignore,
+      ),
+    );
   }
 
   const exit = yield* handle.exitCode.pipe(

@@ -9,6 +9,10 @@ const DEFAULT_SHUTDOWN_GRACE = Duration.seconds(5);
 // Capture before config and bootstrap reads to detect launcher loss during startup.
 const startupParentPid = process.ppid;
 
+const launcherPipe = Promise.withResolvers<void>();
+/** The desktop holds the other end of the telemetry pipe, so it ends when the desktop stops or dies. */
+export const reportLauncherPipeEnd = (): void => launcherPipe.resolve();
+
 interface LauncherWatchOptions {
   readonly launcherPid?: number;
   readonly getParentPid?: () => number;
@@ -18,7 +22,8 @@ interface LauncherWatchOptions {
 /**
  * Any parent change signals launcher loss, including adoption by a Linux subreaper;
  * otherwise an orphan backend keeps its ownership lock and blocks replacement launches.
- * Skip init-launched backends and Windows, which retains the exited parent's id.
+ * Skip init-launched backends. Windows retains the exited parent's id and has no SIGTERM, so
+ * there the end of the desktop's pipe is both the crash signal and the request to stop.
  */
 const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(function* (
   options?: LauncherWatchOptions,
@@ -27,7 +32,11 @@ const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(function*
   const launcherPid = options?.launcherPid ?? startupParentPid;
   const getParentPid = options?.getParentPid ?? (() => process.ppid);
   const interval = options?.interval ?? DEFAULT_POLL_INTERVAL;
-  if (platform === "win32" || launcherPid <= 1) return yield* Effect.never;
+  if (platform === "win32") {
+    yield* Effect.promise(() => launcherPipe.promise);
+    return yield* Effect.logInfo("the desktop closed its pipe; shutting down the backend");
+  }
+  if (launcherPid <= 1) return yield* Effect.never;
   const poll: Effect.Effect<void> = Effect.suspend(() => {
     const parentPid = getParentPid();
     return parentPid === launcherPid

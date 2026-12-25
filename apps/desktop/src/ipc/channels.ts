@@ -15,6 +15,9 @@ export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
 export const MENU_ACTION_CHANNEL = "desktop:menu-action";
 /** A key pressed inside a web page that belongs to the app. */
 export const APP_KEY_CHANNEL = "desktop:app-key";
+export const OPEN_APP_WINDOW_CHANNEL = "desktop:open-app-window";
+/** The page tells which saved window it is, so that the window can go back to its own place. */
+export const PLACE_APP_WINDOW_CHANNEL = "desktop:place-app-window";
 export const PASTE_AS_TEXT_CHANNEL = "desktop:paste-as-text";
 export const REVEAL_WINDOW_CHANNEL = "desktop:reveal-window";
 export const ALLOW_THREAD_POPOUT_CHANNEL = "desktop:allow-thread-popout";

@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 const DEFAULT_DATA_FOLDER = ".slop-factory-electron";
 /** Away from the ports of the everyday copy (13773) and the Dev copy (13873). */
 const DEFAULT_PORT = "13973";
+/** What the server and the window write to, below the data folder. Each can be a link of its own. */
+const WRITTEN_PATHS = [[], ["userdata"], ["userdata", "statev2.sqlite"], ["window"]];
 
 interface LaunchOptionsInput {
   readonly args: readonly string[];
@@ -50,9 +52,12 @@ export function resolveLaunchOptions(input: LaunchOptionsInput): LaunchOptions {
     requestedFolder || path.join(homeDirectory, DEFAULT_DATA_FOLDER),
   );
   const everyday = path.join(homeDirectory, ".t3");
+  const realEveryday = input.realPath(everyday);
   if (
     isInside(input, everyday, dataDirectory) ||
-    isInside(input, input.realPath(everyday), input.realPath(dataDirectory))
+    WRITTEN_PATHS.some((parts) =>
+      isInside(input, realEveryday, input.realPath(path.join(dataDirectory, ...parts))),
+    )
   ) {
     return {
       refused: `${dataDirectory} belongs to the everyday Slop Factory. Choose another folder with --data-dir.`,

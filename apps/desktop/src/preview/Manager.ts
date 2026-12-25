@@ -607,7 +607,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }),
     );
 
-  let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+  /** By the web contents of the app window: each window offers its own keys. */
+  const forwardedShortcuts = new Map<number, ReadonlyArray<PreviewForwardedShortcut>>();
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
@@ -1653,15 +1654,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         keys.altKey &&
         /^(?:[^a-zA-Z0-9]|Dead)$/u.test(keys.key)
       ) &&
-      forwardedShortcuts.find(({ shortcut }) =>
-        matchesKeybindingShortcut(
-          keys,
-          shortcut,
-          hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
-          undefined,
-          allowDottedIFallback,
-        ),
-      );
+      forwardedShortcuts
+        .get(wc.hostWebContents?.id ?? -1)
+        ?.find(({ shortcut }) =>
+          matchesKeybindingShortcut(
+            keys,
+            shortcut,
+            hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+            undefined,
+            allowDottedIFallback,
+          ),
+        );
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
@@ -1860,8 +1863,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         frameCaptureWindowOpen = true;
         if (hostWindows.has(window)) return [undefined, sessions] as const;
         hostWindows.add(window);
+        const hostId = window.webContents.id;
         window.once("closed", () => {
           hostWindows.delete(window);
+          forwardedShortcuts.delete(hostId);
           const remaining = [...hostWindows].at(-1);
           if (remaining) {
             if (currentMainWindow !== window) return;
@@ -3976,9 +3981,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
-    setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
+    setForwardedShortcuts: (hostId: number, shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
       Effect.sync(() => {
-        forwardedShortcuts = shortcuts;
+        forwardedShortcuts.set(hostId, shortcuts);
       }),
     startRecording,
     closePictureInPicture,
@@ -4159,6 +4164,7 @@ export class PreviewManager extends Context.Service<
   {
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
     readonly setForwardedShortcuts: (
+      hostId: number,
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
     ) => Effect.Effect<void>;
     readonly getBrowserSession: (

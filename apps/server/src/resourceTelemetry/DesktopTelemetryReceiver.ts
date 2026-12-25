@@ -36,6 +36,7 @@ import * as Ndjson from "effect/encoding/Ndjson";
 
 import { eventVersion as messageVersion } from "./NativeTelemetryClient.ts";
 import * as ServerConfig from "../config.ts";
+import { reportLauncherPipeEnd } from "../launcherWatch.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeBeforeSnapshotWithoutMutex } from "../utils/subscribeBeforeSnapshot.ts";
 
@@ -569,7 +570,10 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     // The parent waits before closing; use cancellable socket reads so filesystem reads cannot block exit.
     const readable = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => new NodeNet.Socket({ fd, readable: true, writable: false }),
+        try: () =>
+          new NodeNet.Socket({ fd, readable: true, writable: false })
+            .once("end", reportLauncherPipeEnd)
+            .once("error", reportLauncherPipeEnd),
         catch: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
       }),
       (stream) =>

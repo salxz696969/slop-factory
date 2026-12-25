@@ -236,6 +236,15 @@ describe("DesktopSettings", () => {
         }).pipe(Effect.provide(DesktopAppSettings.layer));
         assert.deepEqual(restored.mainWindowBounds, persisted.mainWindowBounds);
         assert.isTrue(restored.mainWindowMaximized);
+
+        // Each window keeps its own place, and the 21st pushes out the one used longest ago.
+        for (let x = 0; x <= 20; x += 1) {
+          yield* settings.setMainWindowBounds({ x, y: 0, width: 800, height: 600 }, false, `w${x}`);
+        }
+        const { windowPlacements } = yield* settings.get;
+        assert.lengthOf(Object.keys(windowPlacements), 20);
+        assert.notProperty(windowPlacements, "w0");
+        assert.strictEqual(windowPlacements.w1?.bounds.x, 1);
       }),
     ),
   );
@@ -255,6 +264,7 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          windowPlacements: {},
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
@@ -285,6 +295,7 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          windowPlacements: {},
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,

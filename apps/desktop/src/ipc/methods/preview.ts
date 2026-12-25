@@ -81,9 +81,10 @@ const setForwardedShortcuts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL,
   payload: Schema.Array(PreviewForwardedShortcut).check(Schema.isMaxLength(MAX_KEYBINDINGS_COUNT)),
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts) {
+  handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts, event) {
+    if (event === undefined) return;
     const manager = yield* PreviewManager.PreviewManager;
-    yield* manager.setForwardedShortcuts(shortcuts);
+    yield* manager.setForwardedShortcuts(event.sender.id, shortcuts);
   }),
 });
 
