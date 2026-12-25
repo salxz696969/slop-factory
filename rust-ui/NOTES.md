@@ -49,7 +49,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `actions.rs`       | Thread menu, rename, questions, all keys                                      |
 | `palette.rs`       | Ctrl+K and the idea box                                                       |
 | `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                           |
-| `dialogs.rs`       | Find in a thread, add a project                                               |
+| `dialogs.rs`       | Add a project                                                                 |
 | `pages.rs`         | The pages over the window; ideas                                              |
 | `accounts.rs`      | The settings                                                                  |
 | `activity.rs`      | The activity page                                                             |
@@ -65,8 +65,13 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them           |
 | `emoji.rs`         | Emoji from the font of the computer that has them in color                    |
 | `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table              |
+| `file_picker.rs`   | The box that opens a file by its name (Ctrl+P)                                |
+| `file_tree.rs`     | The tree of files, also beside an open file, and the line above that file     |
+| `find.rs`          | Finding words in the open thread, and the marks behind them                   |
+| `folds.rs`         | What stays of a finished turn when its work is folded                         |
 | `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads            |
 | `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                        |
+| `switcher.rs`      | The list of threads while Ctrl+Tab is held                                    |
 | `replies.rs`       | Answering one reply, going back to an earlier message                         |
 | `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed  |
 | `chips.rs`         | Files and threads in the message box as chips                                 |
@@ -75,7 +80,8 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                               |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`               |
 | `stored.rs`        | What the window remembers: tabs, drafts, sign-in                              |
-| `keyboard.rs`      | Which text field has the keyboard, and what happens when it loses it          |
+| `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them  |
+| `launcher.rs`      | What the panel beside the chat shows while nothing is open in it              |
 | `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong   |
 | `browser_view.rs`  | What is around a page: address field, menu, start page, finding words         |
 | `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages        |

@@ -22,6 +22,7 @@ fn line(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> bool {
 fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
+    crate::keyboard::named(ui, &response, text);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
@@ -37,6 +38,7 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
 pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
+    crate::keyboard::named(ui, &response, text);
     if response.hovered() || chosen {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }

@@ -184,17 +184,20 @@ impl App {
         xs(tint(TEXT, 0.7)).weight(weight).at(&painter, panel.min + vec2(45.0 + name, 11.0), &count);
         let arrow = if closed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
         let arrow = icon_button(ui, square(panel.left() + 206.0, panel.top() + 7.0, 24.0), &key, arrow, 14.0, MUTED);
-        if arrow.clicked() || response.double_clicked() {
-            if noted {
-                self.stored.collapsed.remove(&key);
+        let mut turns = arrow.clicked() != response.double_clicked();
+        if response.clicked() {
+            if group == Group::Archive {
+                // Looking in Archive must not leave the open thread.
+                turns = !turns;
             } else {
-                self.stored.collapsed.insert(key);
+                turns |= closed;
+                if !selected && let Some(first) = threads.first() {
+                    self.show_thread(&first.id);
+                }
             }
-        } else if response.clicked()
-            && !selected
-            && let Some(first) = threads.first()
-        {
-            self.show_thread(&first.id);
+        }
+        if turns && !self.stored.collapsed.remove(&key) {
+            self.stored.collapsed.insert(key);
         }
 
         for (place, thread) in shown.iter().enumerate() {
@@ -404,5 +407,53 @@ impl App {
             }
         };
         xs(color).weight(500.0).at(painter, at + vec2(18.0, 0.0), &text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn a_click_on_archive_opens_the_group_and_keeps_the_thread() {
+        let (mut app, _wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        app.shell.threads.values_mut().for_each(|thread| thread.latest_run_id = Some("r".into()));
+        app.shell.threads.get_mut("b").unwrap().settled_at = Some(1);
+        app.shell.loaded = true;
+        let ctx = app.ctx.clone();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events: Vec<Event>| {
+            time += 1.0;
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+            let input = RawInput { screen_rect, events, time: Some(time), ..RawInput::default() };
+            ctx.run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let mut click = |app: &mut App, pos: egui::Pos2| {
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(app, vec![Event::PointerMoved(pos)]);
+            draw(app, vec![press(true), press(false)]);
+            draw(app, Vec::new());
+        };
+        // Below the groups with one thread, none and none.
+        let archive = pos2(100.0, 46.0 + 42.0 + 6.0 + (HEAD + ROW + 12.0) + 2.0 * (HEAD + 12.0) + 18.0);
+        let closed = |app: &App| !app.stored.collapsed.contains("Archive");
+        assert!(closed(&app));
+        click(&mut app, archive);
+        assert_eq!((app.open.as_deref(), closed(&app)), (Some("a"), false));
+        click(&mut app, archive);
+        assert_eq!((app.open.as_deref(), closed(&app)), (Some("a"), true));
+        // Another group opens its first thread, and itself when it was closed.
+        app.show_thread("c");
+        app.stored.collapsed.insert("Done".into());
+        app.stored.active = Some("p".into());
+        click(&mut app, pos2(100.0, 46.0 + 42.0 + 6.0 + 18.0));
+        assert_eq!((app.open.as_deref(), app.stored.collapsed.contains("Done")), (Some("a"), false));
     }
 }

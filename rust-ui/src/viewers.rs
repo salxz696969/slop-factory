@@ -290,6 +290,7 @@ impl App {
                     self.log(json!({ "type": "file", "path": path }));
                 }
                 self.load_file(&path);
+                self.reveal_in_tree(&path);
             }
             View::Browser | View::Page(_) | View::Side(_) => {}
         }

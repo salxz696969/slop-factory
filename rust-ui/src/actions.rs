@@ -49,6 +49,7 @@ fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
 fn choice_of(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
+    crate::keyboard::named(ui, &response, text);
     if response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }

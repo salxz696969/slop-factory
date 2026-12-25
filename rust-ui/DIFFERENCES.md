@@ -120,6 +120,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** a list of the threads of the group, the last visited first. Each Tab goes one further, and letting go of Ctrl opens the marked one. So one Ctrl+Tab goes to the thread that was open before.
 - **Rust:** it opens the next row below in the list at once, whatever was open before. Each Tab opens another thread, which also counts it as read.
 - **Where:** `shortcuts.rs`, `thread.next` and `neighbour`. The original is `components/recentThreads/`.
+- **State:** repaired, by tests and in the window. Ctrl+Tab shows the threads of the group, the last visited first, each Tab goes one further
+  and letting go of Ctrl opens the marked one (`switcher.rs`). Escape, a click beside it or another window leave all as it was.
 
 ### S11. A click on Archive leaves the open thread
 
@@ -127,6 +129,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** the click opens the group so that one can look into it, and the open thread stays (`Sidebar.tsx`: "Looking in Archive must not leave the open thread").
 - **Rust:** its first thread opens instead, and the group stays closed around it. Only the arrow and a double click open the group.
 - **Where:** `sidebar.rs`, `group`: the click on the head.
+- **State:** repaired, by a test. A click opens and closes Archive and the open thread stays. A click on another closed group opens it too, as in
+  today's app.
 
 ### S12. Menus do not take the keys, and Enter sends the message behind them
 
@@ -134,11 +138,11 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** "New worktree" is chosen.
 - **Rust:** the menu does not move, and Enter sends the message, so the thread starts in the wrong folder. With an empty box nothing happens and the menu stays open. The other menus opened by a key look the same in the source.
 - **Where:** `composer.rs` (`take_enter` while a menu is open) and the lines of the menus in `branches.rs` and `bar.rs`.
-- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at the end
-  (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line. The same
-  mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there presses Cancel
-  now, as in today's app, and Tab goes to the other button. Escape at an open menu
-  stopped the reply behind it. Typing the first letter of a line does not go there yet, as it does in today's app.
+- **State:** repaired, by tests. Whatever lies over the window takes the keyboard from the message box and gives it back at
+  the end (`cover_keyboard`). The arrows and Enter work in all menus, and a menu that a key opened begins at the chosen line.
+  The same mistake was in the questions: Enter at "Delete this thread?" also sent what stood in the message box. Enter there
+  presses Cancel now, as in today's app, and Tab goes to the other button. Escape at an open menu stopped the reply behind it.
+  Typing a letter goes to the next line that begins with it.
 
 ## Medium
 

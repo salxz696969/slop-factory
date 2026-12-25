@@ -100,6 +100,56 @@ pub fn light(ui: &Ui, mut response: Response) -> Response {
     response
 }
 
+/// The line that a typed letter goes to: the next one after the marked line that begins with it, or the first.
+#[derive(Clone, Default)]
+struct Letter {
+    typed: String,
+    first: Option<Id>,
+    /// The marked line was drawn, so the next one with the letter is the one.
+    passed: bool,
+}
+
+/// Before the lines of a menu listen to the keys. A letter goes to a line that begins with it.
+pub fn letter_keys(ui: &Ui) {
+    let id = Id::unique("letter for a menu");
+    // Nothing came after the marked line, so the first one in the menu is it.
+    if let Some(first) = ui.data_mut(|data| data.remove_temp::<Letter>(id)).and_then(|letter| letter.first) {
+        ui.memory_mut(|memory| memory.request_focus(first));
+    }
+    let writes = ui.memory(|memory| memory.focused()).is_some_and(|id| TextEdit::load_state(ui.ctx(), id).is_some());
+    if writes || !Popup::is_any_open(ui.ctx()) {
+        return;
+    }
+    let typed = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            Event::Text(text) if !text.trim().is_empty() => Some(text.to_lowercase()),
+            _ => None,
+        })
+    });
+    if let Some(typed) = typed {
+        let passed = ui.memory(|memory| memory.focused().is_none());
+        ui.data_mut(|data| data.insert_temp(id, Letter { typed, first: None, passed }));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Tells a line of a menu what is written in it, so that a typed letter finds it.
+pub fn named(ui: &Ui, line: &Response, words: &str) {
+    let id = Id::unique("letter for a menu");
+    let Some(mut letter) = ui.data(|data| data.get_temp::<Letter>(id)) else { return };
+    let fits = words.to_lowercase().starts_with(&letter.typed);
+    if line.has_focus() {
+        letter.passed = true;
+    } else if fits && letter.passed {
+        line.request_focus();
+        return ui.data_mut(|data| data.remove_temp::<Letter>(id)).map_or((), drop);
+    }
+    if fits {
+        letter.first.get_or_insert(line.id);
+    }
+    ui.data_mut(|data| data.insert_temp(id, letter));
+}
+
 /// The button that Enter presses when a question opens, which is the one that changes nothing. Tab goes to the others.
 pub fn begin_at(ui: &Ui, button: &Response) {
     let arrows = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight];
@@ -142,6 +192,7 @@ impl App {
             || self.enlarged.is_some()
             || self.palette.open
             || self.file_picker.open
+            || self.switcher.is_some()
             || self.idea.open
             || Popup::is_any_open(ctx)
     }
@@ -440,6 +491,22 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_goes_to_the_next_line_that_begins_with_it() {
+        let (mut app, _wire) = with_branches();
+        draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
+        // From "Full access" to "Auto-accept edits", which is above it, and then to "Auto".
+        for (letter, mode) in [("a", "auto-accept-edits"), ("a", "auto"), ("s", "approval-required")] {
+            draw(&mut app, vec![Event::Text(letter.into())]);
+            draw(&mut app, Vec::new());
+            draw(&mut app, vec![enter()]);
+            draw(&mut app, Vec::new());
+            assert_eq!(app.chosen_mode(), mode);
+            draw(&mut app, vec![key(Key::A, CTRL_SHIFT)]);
+        }
+        assert_eq!(app.stored.draft("new:p"), "words");
+    }
+
+    #[test]
     fn the_list_of_branches_takes_words_arrows_and_enter() {
         let (mut app, mut wire) = with_branches();
         app.composer.worktrees.insert("new:p".into(), "main".into());
@@ -579,5 +646,60 @@ mod tests {
         }
         assert_eq!(copied.into_inner().as_deref(), Some("a"));
         assert!(!Popup::is_any_open(&app.ctx));
+    }
+
+    /// A click on something in the window, by its place in a window of 1400 x 900.
+    fn click(app: &mut App, x: f32, y: f32, button: PointerButton) {
+        let pos = pos2(x, y);
+        let press = |pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        draw(app, vec![Event::PointerMoved(pos)]);
+        draw(app, vec![press(true)]);
+        draw(app, vec![press(false)]);
+        draw(app, Vec::new());
+    }
+
+    #[test]
+    fn nothing_that_is_open_lets_words_or_enter_through_to_the_agent() {
+        type Open = fn(&mut App);
+        let popups: [(&str, Open); 5] = [
+            ("title", |app| click(app, 400.0, 71.0, PointerButton::Primary)),
+            ("tab", |app| click(app, 224.0, 22.0, PointerButton::Primary)),
+            ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
+            ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
+            ("thread", |app| click(app, 100.0, 150.0, PointerButton::Secondary)),
+        ];
+        let others: [(&str, Open); 14] = [
+            ("question", |app| app.question = Some(crate::actions::Question::DeleteLog)),
+            ("project", |app| app.open_add_project()),
+            ("icon", |app| app.open_icon_picker("p")),
+            ("settings", |app| app.open_sheet(crate::pages::Sheet::Settings)),
+            ("usage", |app| app.open_sheet(crate::pages::Sheet::Usage)),
+            ("activity", |app| app.open_sheet(crate::pages::Sheet::Activity)),
+            ("commands", |app| app.open_palette()),
+            ("contents", |app| app.open_contents(false)),
+            ("files", |app| app.open_file_picker()),
+            ("idea", |app| app.open_idea_box()),
+            ("picture", |app| app.enlarged = Some(("x".into(), false))),
+            ("find", |app| app.open_find()),
+            ("search", |app| app.open_search()),
+            ("name", |app| app.rename_open()),
+        ];
+        for (name, open) in popups.into_iter().chain(others) {
+            let (mut app, mut wire) = window();
+            for thread in app.shell.threads.values_mut() {
+                (thread.latest_run_id, thread.title) = (Some("r".into()), "A thread with a long title".into());
+            }
+            draw(&mut app, Vec::new());
+            write(&mut app, "words");
+            open(&mut app);
+            draw(&mut app, Vec::new());
+            let popup = popups.iter().any(|(known, _)| *known == name);
+            assert_eq!(Popup::is_any_open(&app.ctx), popup, "{name}");
+            // Words that nothing has, so that Enter chooses nothing either.
+            write(&mut app, "qzx");
+            press(&mut app, Key::Enter);
+            assert_eq!(app.stored.draft("a"), "words", "{name}");
+            assert!(!sent(&mut wire), "{name}");
+        }
     }
 }

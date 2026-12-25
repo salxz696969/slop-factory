@@ -325,10 +325,7 @@ impl App {
             "composer.mode" => self.composer.opens = Some("mode"),
             "composer.workspace" if self.open.is_none() => self.composer.opens = Some("workspace"),
             "composer.branch" if self.open.is_none() => self.composer.opens = Some("branch"),
-            "thread.next" | "thread.previous" => match self.neighbour(if command == "thread.next" { 1 } else { -1 }) {
-                Some(next) => self.show_thread(&next),
-                None => return false,
-            },
+            "thread.next" | "thread.previous" => return self.switch_threads(ui, command == "thread.previous"),
             "thread.settle" => self.settle_open(),
             "thread.undo" => return self.undo_last(),
             "thread.pin" => self.toggle_pin(),

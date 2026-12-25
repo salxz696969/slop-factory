@@ -407,6 +407,9 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub palette: Palette,
+    pub switcher: Option<crate::switcher::Switcher>,
+    /// The threads as they were visited, the last one first.
+    pub recent: Vec<String>,
     pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
     pub find: Option<Find>,
@@ -526,6 +529,8 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             palette: Palette::default(),
+            switcher: None,
+            recent: Vec::new(),
             file_picker: Default::default(),
             idea: IdeaBox::default(),
             find: None,
@@ -993,6 +998,7 @@ impl App {
             return;
         }
         self.visited.add(id);
+        self.note_thread(id);
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
         // A side chat is not opened at the start.
@@ -1370,6 +1376,7 @@ impl App {
                 (self.sheet, self.find, self.enlarged, self.icon_picker) = (None, None, None, None);
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
                 self.palette = Palette::default();
+                self.switcher = None;
                 self.file_picker = Default::default();
             }
             3 => {
@@ -1418,7 +1425,9 @@ impl App {
             self.remember(ui);
             return;
         }
+        self.switcher_keys(ui);
         self.cover_keyboard(ui);
+        crate::keyboard::letter_keys(ui);
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
@@ -1495,6 +1504,7 @@ impl App {
         self.sheet_window(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);
+        self.switcher_window(ui);
         self.add_project_window(ui);
         self.icon_window(ui);
         self.idea_window(ui);

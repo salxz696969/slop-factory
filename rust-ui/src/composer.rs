@@ -1410,6 +1410,7 @@ impl App {
                 let row = Rect::from_min_size(pos2(left - 4.0, top), vec2(175.0, 32.0));
                 let response = ui.interact(row, ui.scope_id().with(("effort", &id)), Sense::click());
                 let response = menu_line(ui, response);
+                crate::keyboard::named(ui, &response, value["label"].as_str().unwrap_or(&id));
                 if to_effort && chosen.as_ref() == Some(&id) {
                     to_effort = false;
                     response.request_focus();
@@ -1590,6 +1591,7 @@ impl App {
         for (id, name, about, icon) in MODES {
             let (row, response) = ui.allocate_exact_size(vec2(330.0, 48.0), Sense::click());
             let response = menu_line(ui, response);
+            crate::keyboard::named(ui, &response, name);
             self.mark_chosen(&response, id == mode);
             if response.hovered() {
                 theme::fill(ui.painter(), row, 6.0, theme::HOVER);

@@ -64,6 +64,7 @@ fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool) -> bool {
 fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::line(ui, response);
+    crate::keyboard::named(ui, &response, text);
     if on && response.hovered() {
         theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
     }
