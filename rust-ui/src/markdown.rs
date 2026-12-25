@@ -242,12 +242,14 @@ impl Document {
         })
     }
 
-    /// Says which pictures are here, for the next `update`.
-    pub fn know_pictures(&mut self, sizes: HashMap<String, Vec2>) {
-        if self.sizes != sizes {
+    /// Says which pictures are here, for the next `update`. Gives whether others were here before.
+    pub fn know_pictures(&mut self, sizes: HashMap<String, Vec2>) -> bool {
+        let changed = self.sizes != sizes;
+        if changed {
             self.blocks.clear();
             self.sizes = sizes;
         }
+        changed
     }
 
     /// The addresses of the pictures in this text.

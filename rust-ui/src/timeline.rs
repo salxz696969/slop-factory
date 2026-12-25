@@ -34,6 +34,23 @@ pub fn picture_key(file: &Value) -> String {
     format!("{ATTACHED}{}", file["id"].as_str().unwrap_or_default())
 }
 
+/// The name of a picture that a reply shows. Each reply has its own, because an agent often writes the same file again.
+fn shown_key(reply: &str, path: &str) -> String {
+    format!("{ATTACHED}{reply}/{path}")
+}
+
+/// The pictures in a reply that are files on this computer, each by its address with its path. One from the web
+/// would tell its server that this was read.
+fn pictures_of(text: &str, home: &str) -> Vec<(String, String)> {
+    let files = Document::pictures_in(text).into_iter().filter_map(|address| {
+        let (path, _) = crate::links::file_of(&address)?;
+        let at_home = path.strip_prefix("~/").map(|rest| format!("{}/{rest}", home.replace('\\', "/")));
+        let path = at_home.unwrap_or(path);
+        (crate::viewers::is_picture(&path) && !path.starts_with("//")).then_some((address, path))
+    });
+    files.collect()
+}
+
 /// A message of the person that is longer than this starts shortened.
 const LONG: f32 = 206.0;
 /// But only when opening it shows at least twice as much.
@@ -97,6 +114,8 @@ pub struct Timeline {
     pub opened: HashSet<String>,
     /// The texts near the screen, each with its version and its width.
     documents: HashMap<String, (u64, f32, Document)>,
+    /// The pictures in replies as `pictures_of` found them, by the reply, each with the version of its text.
+    shown: HashMap<String, (u64, Vec<(String, String)>)>,
     /// How high the messages and outputs were, or are thought to be until they come near the screen.
     heights: HashMap<String, f32>,
     /// Output of tools, by entry, once the server sent it.
@@ -1092,9 +1111,14 @@ impl App {
         if self.pictures.count() <= MOST_PICTURES {
             return;
         }
-        let near = rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies());
-        let mut kept: HashSet<String> =
-            near.flat_map(|item| self.files_of(item)).flatten().map(|file| picture_key(&file)).collect();
+        let mut kept: HashSet<String> = HashSet::new();
+        for item in rows.iter().zip(near).filter(|(_, near)| **near).filter_map(|(row, _)| row.varies()) {
+            kept.extend(self.files_of(item).iter().flatten().map(picture_key));
+            let id = &self.conversation.items[item].id;
+            if let Some((_, files)) = self.timeline.shown.get(id) {
+                kept.extend(files.iter().map(|(_, path)| shown_key(id, path)));
+            }
+        }
         kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
         self.pictures.keep(|key| !key.starts_with(ATTACHED) || kept.contains(key));
     }
@@ -1164,13 +1188,60 @@ impl App {
         self.open != self.composer.ready
     }
 
+    /// Loads the pictures that a reply shows, and gives how large those are that were here once, by their address. The
+    /// others are links.
+    fn reply_pictures(&mut self, item: usize) -> HashMap<String, Vec2> {
+        let entry = &self.conversation.items[item];
+        if entry.kind != "assistant_message" || !entry.text.contains("![") {
+            return HashMap::new();
+        }
+        let (id, version) = (entry.id.clone(), entry.version);
+        let known = self.timeline.shown.get(&id).filter(|(known, _)| *known == version);
+        let files = match known {
+            Some((_, files)) => files.clone(),
+            None => {
+                let text = entry.text.as_str();
+                let files = pictures_of(if entry.streaming { settled(text) } else { text }, &self.config.home);
+                self.timeline.shown.insert(id.clone(), (version, files.clone()));
+                files
+            }
+        };
+        let mut sizes = HashMap::new();
+        for (address, path) in files {
+            let key = shown_key(&id, &path);
+            let resource = json!({ "_tag": "media-file", "threadId": self.open, "path": path });
+            self.load_picture(key.clone(), resource);
+            if let Some(size) = self.pictures.size(&key) {
+                sizes.insert(address, size);
+            }
+        }
+        sizes
+    }
+
+    /// Draws the pictures of a reply where its text left room for them. A click makes one large.
+    fn show_reply_pictures(&mut self, ui: &Ui, id: &str, places: Vec<(Rect, String)>) {
+        for (number, (place, address)) in places.into_iter().enumerate() {
+            let files = self.timeline.shown.get(id).map(|(_, files)| files.as_slice()).unwrap_or_default();
+            let Some((_, path)) = files.iter().find(|(known, _)| *known == address) else { continue };
+            let key = shown_key(id, path);
+            crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&key));
+            theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
+            let response = ui.interact(place, ui.scope_id().with(("picture", id, number)), Sense::click());
+            if response.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                self.enlarged = Some((key, false));
+            }
+        }
+    }
+
     /// Lays a text out if it changed since the last time, and gives its height.
     fn document(&mut self, ui: &Ui, item: usize, width: f32) -> f32 {
+        let pictures = self.reply_pictures(item);
         let entry = &self.conversation.items[item];
         let now = ui.input(|input| input.time);
         let is_reply = entry.kind == "assistant_message";
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
-        if *version != entry.version || *wide != width || document.wraps != markdown::wrap_changes(ui.ctx()) {
+        let others = document.know_pictures(pictures);
+        if others || *version != entry.version || *wide != width || document.wraps != markdown::wrap_changes(ui.ctx()) {
             #[cfg(test)]
             assert!(!entry.text.contains(tests::FAILS));
             let text = if entry.kind == "user_message" { split_reference(&entry.text).1 } else { &entry.text };
@@ -1572,10 +1643,15 @@ impl App {
                 markdown::text(ui, place.min + vec2(12.0, 9.0), &galley, &[], id);
             }
             Row::Text(item) => {
-                let entry = &self.conversation.items[*item];
-                if let Some((.., document)) = self.timeline.documents.get(&entry.id) {
-                    document.show(ui, rect.min + vec2(4.0, 0.0), ui.scope_id().with(&entry.id));
-                }
+                let id = self.conversation.items[*item].id.clone();
+                let Some((.., document)) = self.timeline.documents.get(&id) else { return };
+                let at = rect.min + vec2(4.0, 0.0);
+                document.show(ui, at, ui.scope_id().with(&id));
+                // While a reply is written out, a picture comes when the words before it are there.
+                let end = at.y + document.height_now() + 1.0;
+                let places = document.pictures(at).into_iter().filter(|(place, _)| place.bottom() <= end);
+                let places = places.map(|(place, address)| (place, address.to_owned())).collect();
+                self.show_reply_pictures(ui, &id, places);
             }
             Row::Approval => {
                 self.approval_card(ui, rect.min, rect.width(), true);
@@ -2291,6 +2367,45 @@ mod tests {
         app.stored.set_draft("a", "one\ntwo\nthree\nfour\nfive\nsix".into());
         run(&mut app, "the box grows", 60);
         run(&mut app, "at rest", 30);
+    }
+
+    #[test]
+    fn only_files_here_are_pictures_of_a_reply() {
+        let text = "![a](C:/My%20files/a.png)\n\n![b](~/b.JPG) ![c](out/c.webp)\n\n![d](https://x.example/d.png) \
+                    ![e](//x.example/e.png) ![f](f.txt) [g](g.png)";
+        let paths: Vec<_> = pictures_of(text, "C:\\Users\\me").into_iter().map(|(_, path)| path).collect();
+        assert_eq!(paths, ["C:/My files/a.png", "C:/Users/me/b.JPG", "out/c.webp"]);
+    }
+
+    #[test]
+    fn a_reply_shows_its_pictures() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        let text = "Look:\n\n![Design](C:/out/one.png)\n\nDone.";
+        let item = json!({ "id": "reply", "ordinal": 0, "type": "assistant_message", "status": "completed", "text": text });
+        let thread = json!({ "id": "a", "projectId": "p", "lineage": {} });
+        let projection = json!({ "thread": thread, "turnItems": [item] });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        draw_at(&mut app, 0.0, vec![]);
+        let (_, asked) = wire.asked("assets.createUrl");
+        let wanted = json!({ "_tag": "media-file", "threadId": "a", "path": "C:/out/one.png" });
+        assert_eq!(asked["resource"], wanted);
+        let before = app.timeline.documents["reply"].2.height;
+        assert!(app.timeline.documents["reply"].2.pictures(Pos2::ZERO).is_empty(), "a link until it is here");
+
+        let picture = || Ok(egui::ColorImage::filled([960, 400], Color32::RED));
+        app.pictures.load_with(&app.ctx, shown_key("reply", "C:/out/one.png"), picture);
+        for _ in 0..500 {
+            app.pictures.take_loaded(&app.ctx);
+            if app.pictures.loading() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        draw_at(&mut app, 1.0, vec![]);
+        let document = &app.timeline.documents["reply"].2;
+        assert_eq!(document.pictures(Pos2::ZERO)[0].0.size(), vec2(480.0, 200.0));
+        assert!(document.height > before + 150.0);
     }
 
     #[test]
