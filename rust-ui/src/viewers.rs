@@ -7,7 +7,7 @@ use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
 use crate::highlight;
 use crate::log::Area;
-use crate::markdown::Document;
+use crate::markdown::{Document, Known};
 use crate::pdf::Pdf;
 use crate::pictures::Picture;
 use crate::review::{self, Written};
@@ -832,7 +832,7 @@ impl App {
         let width = (body.width() - 48.0).min(848.0);
         let left = ((body.width() - 48.0 - width) / 2.0).max(0.0) + 24.0;
         let mut document = self.viewers.documents.remove(path).unwrap_or_default();
-        document.know_pictures(sizes);
+        document.know_pictures(Known { sizes, ..Known::default() });
         document.update(ui.painter(), &text, width);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         egui::ScrollArea::vertical().id_salt(("page", path)).auto_shrink(false).show(&mut inside, |ui| {

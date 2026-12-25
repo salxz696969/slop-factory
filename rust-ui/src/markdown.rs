@@ -213,6 +213,15 @@ pub fn wrap_changes(ctx: &egui::Context) -> u64 {
     ctx.data(|data| data.get_temp::<Unwrapped>(unwrapped())).map_or(0, |it| it.changes)
 }
 
+/// The pictures of a text by their address.
+#[derive(Clone, Default, PartialEq)]
+pub struct Known {
+    /// How large those are that are here.
+    pub sizes: HashMap<String, Vec2>,
+    /// Those that are gone or cannot be read.
+    pub gone: HashSet<String>,
+}
+
 /// A text that is laid out for one width.
 #[derive(Default)]
 pub struct Document {
@@ -224,8 +233,10 @@ pub struct Document {
     pub keep_tags: bool,
     /// Commands for a shell have a button that runs them.
     pub runs: bool,
-    /// How large the pictures are that are here, by their address. The others are shown as links.
-    sizes: HashMap<String, Vec2>,
+    /// What is known about its pictures. Those that are not here are shown as links.
+    known: Known,
+    /// Pictures among words are shown too, below their line. Otherwise they stay links.
+    pub all_pictures: bool,
     /// See `wrap_changes`.
     pub wraps: u64,
     /// How much of it shows while it is written out.
@@ -243,24 +254,18 @@ impl Document {
     }
 
     /// Says which pictures are here, for the next `update`. Gives whether others were here before.
-    pub fn know_pictures(&mut self, sizes: HashMap<String, Vec2>) -> bool {
-        let changed = self.sizes != sizes;
+    pub fn know_pictures(&mut self, known: Known) -> bool {
+        let changed = self.known != known;
         if changed {
             self.blocks.clear();
-            self.sizes = sizes;
+            self.known = known;
         }
         changed
     }
 
     /// The addresses of the pictures in this text.
     pub fn pictures_in(text: &str) -> Vec<String> {
-        let named = |source: &str| {
-            let events = Parser::new_ext(source, options()).filter_map(|event| match event {
-                Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
-                _ => None,
-            });
-            events.collect::<Vec<_>>()
-        };
+        let named = |source: &str| parsed(source).iter().filter_map(picture_of).map(str::to_owned).collect::<Vec<_>>();
         blocks(text).into_iter().filter(|source| source.contains("![")).flat_map(named).collect()
     }
 
@@ -286,6 +291,8 @@ impl Document {
     /// only its last block.
     pub fn update(&mut self, painter: &Painter, text: &str, width: f32) {
         let mut old = std::mem::take(&mut self.blocks);
+        let builder =
+            || Builder { all_pictures: self.all_pictures, ..Builder::new(painter, width, self.keep_tags, &self.known) };
         if std::mem::replace(&mut self.wraps, wrap_changes(painter.ctx())) != self.wraps {
             old.clear();
         }
@@ -298,8 +305,7 @@ impl Document {
             let kept = old.get_mut(place).filter(|block| block.source == source);
             let block = match kept {
                 Some(block) => std::mem::replace(block, Block::new("", false, 0.0, Vec::new())),
-                None => safe::tried(|| Builder::new(painter, width, self.keep_tags, &self.sizes).block(source))
-                    .unwrap_or_else(|| Builder::new(painter, width, self.keep_tags, &self.sizes).plain(source)),
+                None => safe::tried(|| builder().block(source)).unwrap_or_else(|| builder().plain(source)),
             };
             if place > 0 {
                 self.height += block.gap();
@@ -690,6 +696,52 @@ fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
+fn parsed(source: &str) -> Vec<Event<'_>> {
+    let events = Parser::new_ext(source, options()).into_offset_iter().map(|(mut event, range)| {
+        if let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) = &mut event
+            && let Some(path) = windows_path(&source[range], dest_url)
+        {
+            *dest_url = path.into();
+        }
+        event
+    });
+    TextMergeStream::new(events).collect()
+}
+
+/// The path of Windows in this link as it was written, when Markdown took signs out of it: it reads the `\.` in
+/// `C:\Users\me\.t3` as a dot.
+fn windows_path(link: &str, address: &str) -> Option<String> {
+    let has_drive =
+        |path: &str| path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path[1..].starts_with(":\\");
+    if !has_drive(address) {
+        return None;
+    }
+    let starts = link.rmatch_indices("](").map(|(at, _)| link[at + 2..].trim_start().trim_start_matches('<'));
+    let mut written = starts.into_iter().find(|rest| has_drive(rest))?.chars();
+    let mut path = String::new();
+    for sign in address.chars() {
+        loop {
+            let next = written.next()?;
+            path.push(next);
+            if next == sign {
+                break;
+            }
+            if next != '\\' {
+                return None;
+            }
+        }
+    }
+    // Somebody who knows Markdown writes each of them twice.
+    Some(path.replace("\\\\", "\\"))
+}
+
+fn picture_of<'e>(event: &'e Event) -> Option<&'e str> {
+    match event {
+        Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url),
+        _ => None,
+    }
+}
+
 /// The source of each block at the top level.
 fn blocks(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
@@ -736,7 +788,8 @@ struct Builder<'a> {
     painter: &'a Painter,
     width: f32,
     keep_tags: bool,
-    sizes: &'a HashMap<String, Vec2>,
+    all_pictures: bool,
+    known: &'a Known,
     parts: Vec<Part>,
     top: f32,
     /// How many quotes and lists are around what is laid out now.
@@ -753,13 +806,15 @@ struct Words {
     base: Type,
     letters: usize,
     links: Vec<(std::ops::Range<usize>, String)>,
+    /// The pictures to show below.
+    pictures: Vec<String>,
 }
 
 impl Words {
     fn new(base: Type, width: f32) -> Self {
         let mut job = LayoutJob::default();
         job.wrap.max_width = width;
-        Words { job, base, letters: 0, links: Vec::new() }
+        Words { job, base, letters: 0, links: Vec::new(), pictures: Vec::new() }
     }
 
     fn add(&mut self, text: &str, format: TextFormat) {
@@ -834,8 +889,8 @@ impl Words {
 }
 
 impl<'a> Builder<'a> {
-    fn new(painter: &'a Painter, width: f32, keep_tags: bool, sizes: &'a HashMap<String, Vec2>) -> Self {
-        Builder { painter, width, keep_tags, sizes, parts: Vec::new(), top: 0.0, depth: 0 }
+    fn new(painter: &'a Painter, width: f32, keep_tags: bool, known: &'a Known) -> Self {
+        Builder { painter, width, keep_tags, all_pictures: false, known, parts: Vec::new(), top: 0.0, depth: 0 }
     }
 
     /// The source as it is, for a text that cannot be laid out.
@@ -849,7 +904,7 @@ impl<'a> Builder<'a> {
     fn block(mut self, source: &str) -> Block {
         #[cfg(test)]
         assert!(!source.contains(tests::FAILS));
-        let events: Vec<_> = TextMergeStream::new(Parser::new_ext(source, options())).collect();
+        let events = parsed(source);
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
         self.flow(&mut events, 0.0, true);
@@ -863,6 +918,46 @@ impl<'a> Builder<'a> {
         let height = galley.rows.len().max(1) as f32 * line;
         self.parts.push(Part::Text { at: vec2(left, self.top), galley, links: words.links, by: By::Words });
         self.top += height;
+        if !words.pictures.is_empty() {
+            self.top += 6.0;
+            self.pictures(&words.pictures, left);
+        }
+    }
+
+    /// Words with the pictures among them. Those on lines of their own stand between the words.
+    fn paragraph(&mut self, events: Vec<Event>, left: f32) {
+        if self.only_pictures(&events) {
+            let pictures: Vec<_> = events.iter().filter_map(picture_of).map(str::to_owned).collect();
+            return self.pictures(&pictures, left);
+        }
+        let mut lines: Vec<Vec<Event>> = vec![Vec::new()];
+        for event in events {
+            if self.all_pictures && matches!(event, Event::SoftBreak | Event::HardBreak) {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(event);
+            }
+        }
+        let mut lines = lines.into_iter().peekable();
+        let top = self.top;
+        while let Some(mut part) = lines.next() {
+            let shows = self.only_pictures(&part);
+            while let Some(line) = lines.next_if(|line| self.only_pictures(line) == shows) {
+                part.extend(line);
+            }
+            if shows {
+                let pictures: Vec<_> = part.iter().filter_map(picture_of).map(str::to_owned).collect();
+                self.top += if self.top > top { 6.0 } else { 0.0 };
+                self.pictures(&pictures, left);
+                continue;
+            }
+            if matches!(part.first(), Some(Event::SoftBreak | Event::HardBreak)) {
+                part.remove(0);
+            }
+            let words = self.words(&mut part.into_iter().peekable(), body(TEXT), self.room(left));
+            self.place(words, left);
+        }
     }
 
     /// Blocks below each other until the end of what holds them.
@@ -921,11 +1016,10 @@ impl<'a> Builder<'a> {
                     events.next();
                     self.place(words, left);
                 }
-                Some(Event::Start(Tag::Paragraph)) if self.pictures_next(events) => self.pictures(events, left),
                 Some(Event::Start(Tag::Paragraph)) => {
-                    let words = self.words(events, body(TEXT), self.room(left));
-                    events.next();
-                    self.place(words, left);
+                    let inside = events.by_ref().take_while(|event| !matches!(event, Event::End(TagEnd::Paragraph)));
+                    let inside = inside.collect();
+                    self.paragraph(inside, left);
                 }
                 Some(Event::Start(Tag::BlockQuote(_))) => {
                     let start = self.top;
@@ -984,22 +1078,19 @@ impl<'a> Builder<'a> {
                     while let Some(next) = events.next_if(|next| !starts_block(next) && !ends_block(next)) {
                         rest.push(next);
                     }
-                    let mut rest = rest.into_iter().peekable();
-                    let words = self.words(&mut rest, body(TEXT), self.room(left));
-                    self.place(words, left);
+                    self.paragraph(rest, left);
                 }
                 None => return,
             }
         }
     }
 
-    /// Whether a paragraph has nothing but pictures, and all of them are here.
-    fn pictures_next(&self, events: &std::iter::Peekable<std::vec::IntoIter<Event>>) -> bool {
+    /// Whether there is nothing but pictures, and all of them are here.
+    fn only_pictures(&self, events: &[Event]) -> bool {
         let (mut any, mut inside) = (false, false);
-        for event in events.clone() {
+        for event in events {
             match event {
-                Event::End(TagEnd::Paragraph) => return any,
-                Event::Start(Tag::Image { dest_url, .. }) if self.sizes.contains_key(&*dest_url) => {
+                Event::Start(Tag::Image { dest_url, .. }) if self.known.sizes.contains_key(&**dest_url) => {
                     (any, inside) = (true, true);
                 }
                 Event::End(TagEnd::Image) => inside = false,
@@ -1009,30 +1100,24 @@ impl<'a> Builder<'a> {
                 _ => return false,
             }
         }
-        false
+        any
     }
 
-    /// Pictures beside each other as far as there is room, up to the end of their paragraph.
-    fn pictures(&mut self, events: Events, left: f32) {
+    /// Pictures beside each other as far as there is room.
+    fn pictures(&mut self, addresses: &[String], left: f32) {
         let end = left + self.room(left);
         let (mut x, mut below) = (left, self.top);
-        for event in events.by_ref() {
-            match event {
-                Event::End(TagEnd::Paragraph) => break,
-                Event::Start(Tag::Image { dest_url, .. }) => {
-                    let size = self.sizes.get(&*dest_url).copied().unwrap_or(Vec2::ZERO);
-                    let most = 480f32.min(self.room(left));
-                    let size = size * (most / size.x.max(1.0)).min(480.0 / size.y.max(1.0)).min(1.0);
-                    if x > left && x + size.x > end {
-                        (x, self.top) = (left, below + 4.0);
-                    }
-                    let rect = Rect::from_min_size(pos2(x, self.top), size);
-                    self.parts.push(Part::Picture { rect, address: dest_url.to_string() });
-                    x = rect.right() + 4.0;
-                    below = below.max(rect.bottom());
-                }
-                _ => {}
+        for address in addresses {
+            let size = self.known.sizes.get(address).copied().unwrap_or(Vec2::ZERO);
+            let most = 480f32.min(self.room(left));
+            let size = size * (most / size.x.max(1.0)).min(480.0 / size.y.max(1.0)).min(1.0);
+            if x > left && x + size.x > end {
+                (x, self.top) = (left, below + 4.0);
             }
+            let rect = Rect::from_min_size(pos2(x, self.top), size);
+            self.parts.push(Part::Picture { rect, address: address.clone() });
+            x = rect.right() + 4.0;
+            below = below.max(rect.bottom());
         }
         self.top = below + 6.0;
     }
@@ -1098,7 +1183,16 @@ impl<'a> Builder<'a> {
                         && let Some((start, address)) = open.pop()
                         && start != usize::MAX
                     {
+                        let is_picture = tag == TagEnd::Image;
+                        let gone = is_picture && self.known.gone.contains(&address);
+                        if is_picture && self.all_pictures && self.known.sizes.contains_key(&address) {
+                            words.pictures.push(address.clone());
+                        }
                         words.links.push((start..words.letters, address));
+                        if gone {
+                            let quiet = Type { color: MUTED, ..words.base }.format();
+                            words.add(" (picture not available)", quiet);
+                        }
                     }
                 }
                 _ => {}
@@ -1244,6 +1338,7 @@ impl<'a> Builder<'a> {
             cells.join("\t")
         });
         let copied: Vec<String> = copied.collect();
+        let pictures: Vec<String> = rows.iter().flatten().flat_map(|words| words.pictures.clone()).collect();
         for (number, row) in rows.into_iter().enumerate() {
             let (above, below) = if number == 0 { (8.4, 9.7) } else { (7.2, 8.2) };
             let mut height = 22.75f32;
@@ -1270,6 +1365,9 @@ impl<'a> Builder<'a> {
         }
         self.parts.push(Part::Copy { at: vec2(self.width - 20.0, self.top + 2.5), text: copied.join("\n") });
         self.top += 26.5;
+        if !pictures.is_empty() {
+            self.pictures(&pictures, left);
+        }
     }
 }
 
@@ -1395,7 +1493,7 @@ pub mod tests {
             assert!(document.pictures(Pos2::ZERO).is_empty());
             let before = document.height;
             let sizes = [("a.png".to_owned(), vec2(960.0, 100.0)), ("b.png".to_owned(), vec2(64.0, 64.0))];
-            document.know_pictures(sizes.into());
+            document.know_pictures(Known { sizes: sizes.into(), ..Known::default() });
             document.update(ui.painter(), text, 500.0);
             let all = document.pictures(Pos2::ZERO);
             let sizes: Vec<_> = all.iter().map(|(rect, _)| rect.size()).collect();
@@ -1404,6 +1502,56 @@ pub mod tests {
             assert!(all[1].0.top() > all[0].0.bottom() && document.height > before + 60.0);
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn pictures_among_words_are_shown_below_their_line_in_a_reply() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (text, count) in [
+                ("Here it is:\n![a](a.png)\nAnd after it:\n![b](a.png)", 2),
+                ("Here it is: ![a](a.png) and more", 1),
+                ("- One ![a](a.png)\n- Two\n  ![a](a.png)", 2),
+                ("**![a](a.png)**", 1),
+                ("| Before | After |\n|---|---|\n| ![a](a.png) | ![a](a.png) |", 2),
+                ("Gone: ![b](b.png)", 0),
+            ] {
+                let mut document = Document { all_pictures: true, ..Document::default() };
+                let sizes = [("a.png".to_owned(), vec2(100.0, 50.0))].into();
+                document.know_pictures(Known { sizes, gone: ["b.png".to_owned()].into() });
+                document.update(ui.painter(), text, 500.0);
+                let all = document.pictures(Pos2::ZERO);
+                assert_eq!(all.len(), count, "{text}");
+                for block in &document.blocks {
+                    let rows = block.parts.iter().filter_map(|part| match part {
+                        Part::Text { at, galley, .. } => Some(Rect::from_min_size(at.to_pos2(), galley.size())),
+                        _ => None,
+                    });
+                    for row in rows {
+                        assert!(
+                            all.iter().all(|(place, _)| !place.shrink(1.0).intersects(row)),
+                            "{text}: {row:?} {all:?}"
+                        );
+                    }
+                }
+                assert!(all.iter().all(|(place, _)| place.bottom() <= document.height), "{text}");
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn paths_of_windows_keep_their_backslashes() {
+        for (text, path) in [
+            (r"![a](C:\out\one.png)", r"C:\out\one.png"),
+            (r"![a](C:\Users\me\.t3\_new\a%20b.png)", r"C:\Users\me\.t3\_new\a%20b.png"),
+            (r#"![a](<C:\My files\-x\a (1).png> "A title")"#, r"C:\My files\-x\a (1).png"),
+            (r"![a](C:\\out\\one.png)", r"C:\out\one.png"),
+            (r"![a](C:/out/one.png)", "C:/out/one.png"),
+        ] {
+            assert_eq!(Document::pictures_in(text), [path], "{text}");
+        }
     }
 
     #[test]
@@ -1545,7 +1693,7 @@ pub mod tests {
                     let laid = safe::tried(|| {
                         let mut document = Document { keep_tags, ..Document::default() };
                         for source in blocks(text) {
-                            let block = Builder::new(ui.painter(), 400.0, keep_tags, &HashMap::new()).block(source);
+                            let block = Builder::new(ui.painter(), 400.0, keep_tags, &Known::default()).block(source);
                             assert!(block.height.is_finite());
                             document.blocks.push(block);
                         }

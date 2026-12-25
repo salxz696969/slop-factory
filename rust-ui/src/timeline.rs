@@ -9,6 +9,7 @@ use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::motion;
+use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
@@ -1190,10 +1191,10 @@ impl App {
 
     /// Loads the pictures that a reply shows, and gives how large those are that were here once, by their address. The
     /// others are links.
-    fn reply_pictures(&mut self, item: usize) -> HashMap<String, Vec2> {
+    fn reply_pictures(&mut self, item: usize) -> markdown::Known {
         let entry = &self.conversation.items[item];
         if entry.kind != "assistant_message" || !entry.text.contains("![") {
-            return HashMap::new();
+            return markdown::Known::default();
         }
         let (id, version) = (entry.id.clone(), entry.version);
         let known = self.timeline.shown.get(&id).filter(|(known, _)| *known == version);
@@ -1206,16 +1207,18 @@ impl App {
                 files
             }
         };
-        let mut sizes = HashMap::new();
+        let mut known = markdown::Known::default();
         for (address, path) in files {
             let key = shown_key(&id, &path);
             let resource = json!({ "_tag": "media-file", "threadId": self.open, "path": path });
             self.load_picture(key.clone(), resource);
             if let Some(size) = self.pictures.size(&key) {
-                sizes.insert(address, size);
+                known.sizes.insert(address, size);
+            } else if let Some(Picture::Broken(_)) = self.pictures.get(&key) {
+                known.gone.insert(address);
             }
         }
-        sizes
+        known
     }
 
     /// Draws the pictures of a reply where its text left room for them. A click makes one large.
@@ -1240,6 +1243,8 @@ impl App {
         let now = ui.input(|input| input.time);
         let is_reply = entry.kind == "assistant_message";
         let (version, wide, document) = self.timeline.documents.entry(entry.id.clone()).or_default();
+        let letters = document.letters();
+        document.all_pictures = is_reply;
         let others = document.know_pictures(pictures);
         if others || *version != entry.version || *wide != width || document.wraps != markdown::wrap_changes(ui.ctx()) {
             #[cfg(test)]
@@ -1249,7 +1254,7 @@ impl App {
             let known = *wide > 0.0;
             // Only what comes while it is seen is written out.
             let writes = is_reply && self.timeline.writes && *version != entry.version && (known || entry.is_new);
-            let before = if writes && known { document.letters() } else { 0 };
+            let before = if writes && known { letters } else { 0 };
             document.keep_tags = entry.kind == "user_message";
             document.update(ui.painter(), text, width);
             if writes && document.letters() != before {
@@ -2382,7 +2387,8 @@ mod tests {
         let (mut app, mut wire) = crate::app::fake::window();
         crate::theme::install(&app.ctx);
         let text = "Look:\n\n![Design](C:/out/one.png)\n\nDone.";
-        let item = json!({ "id": "reply", "ordinal": 0, "type": "assistant_message", "status": "completed", "text": text });
+        let item =
+            json!({ "id": "reply", "ordinal": 0, "type": "assistant_message", "status": "completed", "text": text });
         let thread = json!({ "id": "a", "projectId": "p", "lineage": {} });
         let projection = json!({ "thread": thread, "turnItems": [item] });
         let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
