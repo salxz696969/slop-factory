@@ -141,6 +141,8 @@ export interface ThreadRightPanelState {
   maximized?: true;
   /** The chat beside the open viewer is hidden. Dropped when the viewer closes. */
   chatHidden?: true;
+  /** The chat floats over an open viewer instead of standing beside it. Kept when the viewer closes. */
+  chatFloating?: true;
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
@@ -276,6 +278,7 @@ interface RightPanelStoreState {
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
   setChatHidden: (ref: ScopedThreadRef, hidden: boolean) => void;
+  setChatFloating: (ref: ScopedThreadRef, floating: boolean) => void;
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
@@ -957,6 +960,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                   ...(isOpen && validThreadState?.chatHidden === true
                     ? { chatHidden: true as const }
+                    : {}),
+                  ...(validThreadState?.chatFloating === true
+                    ? { chatFloating: true as const }
                     : {}),
                 },
               ];
@@ -1663,6 +1669,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if ((current.chatHidden ?? false) === hidden) return current;
             const { chatHidden: _chatHidden, ...rest } = current;
             return hidden ? { ...rest, chatHidden: true } : rest;
+          }),
+        ),
+      setChatFloating: (ref, floating) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            if ((current.chatFloating ?? false) === floating) return current;
+            const { chatFloating: _chatFloating, ...rest } = current;
+            return floating ? { ...rest, chatFloating: true } : rest;
           }),
         ),
       toggleVisibility: (ref, inPopout) =>

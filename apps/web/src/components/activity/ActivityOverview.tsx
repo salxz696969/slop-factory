@@ -32,6 +32,8 @@ const PLACE_LABELS: Record<string, string> = {
 
 const COMMAND_LABELS: Record<string, string> = {
   "layout.chat": msg("Show or hide the chat"),
+  "layout.floatChat": msg("Float or dock the chat"),
+  "layout.hideChat": msg("Hide or bring back the chat"),
   "layout.browser": msg("Browser"),
   "layout.files": msg("Files"),
   "layout.diff": msg("Changes"),
