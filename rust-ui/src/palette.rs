@@ -58,7 +58,8 @@ pub struct IdeaBox {
     pub text: String,
     fresh: bool,
     problem: bool,
-    pub saving: bool,
+    /// What is on its way to the server: whether it is from the page of the ideas, and its text.
+    pub saving: Option<(bool, String)>,
 }
 
 /// How well the words fit, or nothing when one of them is missing. Lower is better.
@@ -337,9 +338,8 @@ impl App {
                 close = true;
             }
         });
-        if enter && !self.idea.text.trim().is_empty() && !self.idea.saving {
-            let (text, place) = (self.idea.text.trim().to_owned(), self.idea_place());
-            self.save_idea(&text, &place);
+        if enter && !self.idea.text.trim().is_empty() && self.idea.saving.is_none() {
+            self.save_idea(false);
         }
         if close || shown.backdrop_response.clicked() {
             self.idea.open = false;
@@ -348,28 +348,39 @@ impl App {
     }
 
     /// The words stay in their field until the server has them.
-    pub fn save_idea(&mut self, text: &str, place: &str) {
+    pub fn save_idea(&mut self, from_page: bool) {
+        let (text, place) = match from_page {
+            true => (self.pages.new_idea.trim().to_owned(), "activity".to_owned()),
+            false => (self.idea.text.trim().to_owned(), self.idea_place()),
+        };
         let body = json!({ "op": "idea.add", "text": text, "where": place });
-        self.idea.saving = self.post_activity(body, |outcome| Some(Answer::Saved(outcome))).is_some();
-        self.idea.problem = !self.idea.saving;
+        let sent = self.post_activity(body, |outcome| Some(Answer::Saved(outcome))).is_some();
+        self.idea.saving = Some((from_page, text));
+        if !sent {
+            self.idea_saved(false);
+        }
     }
 
     pub fn idea_saved(&mut self, worked: bool) {
-        self.idea.saving = false;
-        self.idea.problem = !worked;
-        if !worked && !self.idea.open {
-            self.say("The idea could not be saved. Your text is still there, so try again.");
+        let Some((from_page, text)) = self.idea.saving.take() else { return };
+        if !from_page {
+            self.idea.problem = !worked;
         }
-        if worked {
-            if self.idea.open {
-                self.idea.text.clear();
-            } else {
-                self.pages.new_idea.clear();
+        if !worked {
+            if from_page || !self.idea.open {
+                self.say("The idea could not be saved. Your text is still there, so try again.");
             }
-            self.idea.open = false;
-            self.composer.focus = true;
-            self.say("Idea saved");
+            return;
         }
+        // The other field, and words that were typed after Enter, are another idea.
+        let field = if from_page { &mut self.pages.new_idea } else { &mut self.idea.text };
+        if field.trim() == text {
+            field.clear();
+            if !from_page && std::mem::take(&mut self.idea.open) {
+                self.composer.focus = true;
+            }
+        }
+        self.say("Idea saved");
     }
 }
 
@@ -431,6 +442,30 @@ pub const SCRIM: Color32 = Color32::from_rgba_premultiplied(6, 6, 8, 163);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_idea_leaves_only_its_own_field() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.stored.sessions.insert(String::new(), "t3_session=x".into());
+        app.pages.new_idea = "first ".into();
+        app.save_idea(true);
+        app.open_idea_box();
+        app.idea.text = "second".into();
+        app.idea_saved(true);
+        assert_eq!((app.pages.new_idea.as_str(), app.idea.text.as_str(), app.idea.open), ("", "second", true));
+        // Words that were added after Enter stay, and a closed box is not opened by a failure.
+        app.save_idea(false);
+        app.idea.text.push_str(" and more");
+        app.idea_saved(true);
+        assert_eq!((app.idea.text.as_str(), app.idea.open), ("second and more", true));
+        app.save_idea(false);
+        app.idea.open = false;
+        app.idea_saved(false);
+        assert_eq!(app.idea.text, "second and more");
+        app.save_idea(false);
+        app.idea_saved(true);
+        assert_eq!(app.idea.text, "");
+    }
 
     #[test]
     fn every_word_must_fit_and_starts_count_more() {

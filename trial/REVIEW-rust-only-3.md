@@ -77,6 +77,7 @@ Findings 1, 4, 5, 6 and 9 were compared with the source once more and hold. Chec
 - Submit an idea from the Ideas page, open Alt+N and type another idea before the response arrives. The first request's successful response clears the second idea because it identifies the destination using the dialog's current visibility.
 - **Confidence:** High.
 - **Fix:** Associate each save response with its originating field and submitted text.
+- **State:** Fixed. An idea on its way knows the field it came from and its words. Only that field is emptied, and only when it still holds the same words.
 
 **10. Medium — Temporarily unavailable state files can be overwritten.**
 
