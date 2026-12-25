@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 2 with colors for links
+
+SHA-256: 71b242e94909351b94d53f3168bb1eb76e4c88be51e4da8424d1c842cf87be3f
+Commit:  7bd2cbd6eb3f5f9e2247f559c56a74027a568053 of cloud/link-colors
+
+New: each link in a chat has a color and a sign for where a click leads: blue with a globe for the web, green with a laptop for a page of this computer, amber with a sheet for a file, pink for a picture, violet with an envelope for mail, teal for a thread, gray for a link that opens nothing. Names of files in code are amber, and the card at a link has its color. It also has all of version 2.
