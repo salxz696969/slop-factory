@@ -8,7 +8,7 @@
 4. After a stop, waiting messages cannot be started with Enter or a button Play, and Escape in the message box ends the typing until the box is clicked again.
 5. Find in a long thread counts the match and then shows another place.
 
-Found by doing the same steps in both, side by side, with the same window size (1440 x 900), on two copies of the same made-up data and with the same stand-in agents: today's app with the TypeScript server in a browser, and the Rust window with its server inside. Rust: commit `9f2f3dca` of `cloud/rust-full`, compared on 25 December, on Linux with a virtual screen. `trial/compare/rust-window.mjs` keeps both open and runs small scripts in them.
+Found by doing the same steps in both, side by side, with the same window size (1440 x 900), on two copies of the same made-up data and with the same stand-in agents: today's app with the TypeScript server in a browser, and the Rust window with its server inside. Rust: commit `9f2f3dca` of `cloud/rust-full`, compared on 25 December, on Linux with a virtual screen. S0 to S8 and S10 were tried again with `d18f9ccb`, and all are still there. The line numbers are those of `9f2f3dca`. `trial/compare/rust-window.mjs` keeps both open and runs small scripts in them.
 
 **Serious**: something used every day does not work or does something else than asked. **Medium**: missing or visibly different. **Small**: a word, a place or a color. "Where" is the likely place in `rust-ui/src`, found by reading and not by fixing.
 
@@ -21,7 +21,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Steps:** send `- **bold** and text`, or get such an answer. The stand-in repeats it.
 - **Today:** a list with a bold beginning.
 - **Rust:** the window closes at once, with the server inside and so with every agent that is working. The same with `1. **bold**`, `- *slanted*` and a link at the beginning. `- one **bold** end` works.
-- **It then does not start any more:** open that thread again, and the program ends again. The thread was noted as the open one, so each start ends within a second, until `window/window.json` is moved away by hand. The words that were just sent are also back in the message box after the first time, although they were sent.
+- **Sometimes it does not start any more:** when the thread was already noted as the open one in `window/window.json`, the next start ends at once too, until that file is moved away. Seen once, in `9f2f3dca`. In `d18f9ccb` the program ended 6 of 6 times when the thread was opened, and started again each time. The words that were just sent can be back in the message box then, although they were sent.
 - **Where:** `markdown.rs:427`: in a list without empty lines, `Some(Event::Start(_)) => self.flow(…)` also takes the beginning of bold, slanted and linked words, which are no blocks. `words` then gets their end without their beginning, and `looks[looks.len() - 1]` in line 451 fails: "index out of bounds: the len is 0". Besides the repair, no text of an agent should be able to end the program.
 
 ### S1. The model picker does not take the keys, and Enter sends them to the agent
@@ -78,7 +78,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Steps:** open "A long talk" (45 turns), Ctrl+F, type `Step 9`.
 - **Today:** it says 1/1, goes to "Step 9" and marks the words.
 - **Rust:** it says 1/1 but stands at the first message, "Step 1". "Step 9" is below the window, and the words are not marked. It is still so after 2.5 seconds; pressing Enter goes there.
-- **Where:** `timeline.rs:589`: the scrolling is asked for once, while older messages are still being loaded above.
+- **Where:** `timeline.rs:589`: the scrolling is asked for once, probably while older messages are still being loaded above.
 
 ### S9. The tree goes away when a file is open
 
