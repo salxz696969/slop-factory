@@ -533,6 +533,7 @@ async fn serve(
     tokio::spawn(shortcuts::follow(app.clone()));
     tokio::spawn(secrets::sweep(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
+    tokio::spawn(core::judge_endings(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));
     tokio::spawn(core::follow_limited_threads(app.clone()));
     let looking = app.clone();

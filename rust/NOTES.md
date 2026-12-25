@@ -101,6 +101,10 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
+- `ending.rs` asks the same small model whether a reply that ended normally did what was asked: an agent ends its turn
+  in the same way when it asks something. It costs one short question for each reply. The answer is in `ending` of the
+  thread with the run it is about, so it counts for no other run, and a phone that does not know the field leaves it out.
+  Without an answer it says `unknown`, never `done`.
 - `fork.rs` makes forks and side chats and brings a side chat back. `handoff.rs` writes what an agent has
   to read of a thread it does not know, and the line in the thread that says so; `prompt.rs` decides when.
   Codex takes it into its own record (`thread/inject_items`), Claude reads it in front of the message.

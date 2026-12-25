@@ -149,7 +149,7 @@ const FROM_THREAD: [(&str, &str); 32] = [
     ("lastTitleRegeneration", "null"),
     ("deletedAt", "null"),
 ];
-const ONLY_WHEN_SET: [&str; 4] = ["activeOrderKey", "group", "tags", "handoff"];
+const ONLY_WHEN_SET: [&str; 5] = ["activeOrderKey", "group", "tags", "handoff", "ending"];
 
 struct ShellThread {
     id: String,

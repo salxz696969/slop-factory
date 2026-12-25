@@ -53,7 +53,7 @@ export function markdown(letters) {
     "Some **bold words**, a [link](https://example.com/page), `code` and *slanted words* stand in this sentence, which goes on for more than one line of the conversation.",
     "## A heading",
     "- one thing with **bold** words\n- another thing, which is so long that it needs a second line in the conversation, as things in lists often do\n- the last thing",
-    "```rust\nfn main() {\n    let words = 12;\n    println!(\"{words}\");\n}\n```",
+    '```rust\nfn main() {\n    let words = 12;\n    println!("{words}");\n}\n```',
     "| Name | What it does |\n| --- | --- |\n| first | The first row |\n| second | The second row with more words |",
     "> A quote with some words in it.",
   ];
@@ -92,5 +92,12 @@ export async function title(prompt) {
     return { branch: `Work on ${said.split(/\s+/).slice(0, 4).join(" ")}!` };
   if (prompt.startsWith("You help one person to use their desktop app"))
     return { tips: [{ command: "terminal.toggle", reason: "You open it many times a day." }] };
+  // How a reply ended. The stand-in agents ask with a question mark and are done otherwise.
+  if (prompt.startsWith("A coding agent ended its turn.")) {
+    const reply = /<reply>\n([^]*)\n<\/reply>/.exec(prompt)?.[1] ?? "";
+    return reply.trimEnd().endsWith("?")
+      ? { kind: "asks", why: "go on?" }
+      : { kind: "done", why: "" };
+  }
   return { title: `About ${said.split(/\s+/).slice(0, 4).join(" ")}`, needsRefinement: false };
 }

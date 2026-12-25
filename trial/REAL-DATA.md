@@ -77,20 +77,21 @@ you sign in to it again.
 
 Read from the source on 25 December. This is why the copy is changed.
 
-| On a folder that was in use                                                                                                                                   | In the prepared copy                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Tells the agent of each reply that was cut off to continue. **Uses your plan**                                                                                | Nothing to continue                            |
-| Sends the first message of a new thread, if it was not sent yet and is under 5 minutes old                                                                    | Taken out                                      |
-| Asks a model for titles that were wanted                                                                                                                      | Cancelled                                      |
-| Takes snapshots that were missing: writes into the Git folder of the project                                                                                  | Cancelled                                      |
-| Finishes "Edit from here": can put back files in the real folder                                                                                              | Cancelled                                      |
-| Finishes removing worktrees: **deletes real folders**                                                                                                         | The list of them is not copied                 |
-| Holds other waiting messages until you send them                                                                                                              | Taken out of the queue                         |
-| Makes the links in the folder of a Codex account with only its own sign-in                                                                                    | The same: your normal app makes the same links |
-| Starts Codex and Claude shortly to ask for version, models and limits, and again every 5 minutes for some. No message is sent and nothing of the plan is used | The same                                       |
-| Moves threads to the Archive after a quiet week                                                                                                               | The same, in the copy                          |
-| Deletes pasted keys after a day and uploads that were never sent                                                                                              | The same, in the copy                          |
-| Reads the review of T3 Code updates and their queue from GitHub, and sends choices that wait                                                                  | Reads the same. The folder `upstream` is not copied, so nothing waits|
+| On a folder that was in use                                                                                                                                   | In the prepared copy                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Tells the agent of each reply that was cut off to continue. **Uses your plan**                                                                                | Nothing to continue                                                   |
+| Sends the first message of a new thread, if it was not sent yet and is under 5 minutes old                                                                    | Taken out                                                             |
+| Asks a model for titles that were wanted                                                                                                                      | Cancelled                                                             |
+| Asks a model how the last reply of each unread thread ended, one short question for each. **Uses your plan**                                                  | Written down as "Not checked"                                         |
+| Takes snapshots that were missing: writes into the Git folder of the project                                                                                  | Cancelled                                                             |
+| Finishes "Edit from here": can put back files in the real folder                                                                                              | Cancelled                                                             |
+| Finishes removing worktrees: **deletes real folders**                                                                                                         | The list of them is not copied                                        |
+| Holds other waiting messages until you send them                                                                                                              | Taken out of the queue                                                |
+| Makes the links in the folder of a Codex account with only its own sign-in                                                                                    | The same: your normal app makes the same links                        |
+| Starts Codex and Claude shortly to ask for version, models and limits, and again every 5 minutes for some. No message is sent and nothing of the plan is used | The same                                                              |
+| Moves threads to the Archive after a quiet week                                                                                                               | The same, in the copy                                                 |
+| Deletes pasted keys after a day and uploads that were never sent                                                                                              | The same, in the copy                                                 |
+| Reads the review of T3 Code updates and their queue from GitHub, and sends choices that wait                                                                  | Reads the same. The folder `upstream` is not copied, so nothing waits |
 
 The Rust server has no scheduled tasks, no going on after a limit, no clean-up of worktrees by age, no automatic pull and no
 workflows. They are turned off in the copy as well, in case the TypeScript server ever opens it.

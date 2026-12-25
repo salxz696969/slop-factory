@@ -315,6 +315,19 @@ function quiet(db) {
       `UPDATE ${V2}threads SET payload_json = json_set(payload_json, '$.${name}', null)
        WHERE json_extract(payload_json, '$.${name}') IS NOT NULL`,
     );
+  // The server asks a model how each last reply ended, unless it is written down already.
+  note(
+    "last replies that a model would read, left as not checked",
+    run(
+      `UPDATE ${V2}threads AS t SET payload_json = json_set(t.payload_json, '$.ending', json_object(
+         'runId', r.run_id, 'why', '', 'kind',
+         iif(coalesce(json_extract(t.payload_json, '$.lastVisitedAt'), '') >= r.completed_at, 'done', 'unknown')))
+       FROM ${V2}runs AS r
+       WHERE r.run_id = (SELECT run_id FROM ${V2}runs WHERE thread_id = t.thread_id ORDER BY ordinal DESC LIMIT 1)
+         AND r.status = 'completed' AND t.deleted_at IS NULL
+         AND coalesce(json_extract(t.payload_json, '$.ending.runId'), '') <> r.run_id`,
+    ),
+  );
   thread("titleRegeneration");
   thread("rollbackRequestId");
   note("threads that would go on after a limit, stopped", thread("limitRecovery"));
