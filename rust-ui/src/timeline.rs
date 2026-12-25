@@ -183,7 +183,7 @@ impl Timeline {
     }
 
     /// Paints what stood there before, until this conversation is there. Gives whether it still shows.
-    fn paint_old(&mut self, ui: &Ui, area: Rect, loaded: bool) -> bool {
+    pub fn paint_old(&mut self, ui: &Ui, area: Rect, loaded: bool) -> bool {
         /// So long the old one stays while the new one is loaded.
         const WAITS: f64 = 0.25;
         if self.old.is_empty() {
@@ -840,8 +840,11 @@ impl App {
                     self.draw_safely(ui, row, rect);
                     ui.set_clip_rect(clip);
                     ui.set_opacity(opacity);
-                    let key = key_of(row, &self.conversation.items);
-                    self.timeline.flow.keep(key, motion::painted(ui, since));
+                    // The messages that wait go one by one, and by themselves.
+                    if !matches!(row, Row::Queue) {
+                        let key = key_of(row, &self.conversation.items);
+                        self.timeline.flow.keep(key, motion::painted(ui, since));
+                    }
                     if said.is_some() {
                         self.end_marks(ui, rect.top());
                     }
@@ -864,9 +867,11 @@ impl App {
             self.keep_place(&rows, &sizes, area.height());
         }
         self.timeline.seen = (self.timeline.offset, self.timeline.offset + area.height());
-        if total + self.timeline.end - self.timeline.seen.1 > 40.0 {
-            self.scroll_to_end(&mut inside, area);
-        }
+        let far = total + self.timeline.end - self.timeline.seen.1 > 40.0;
+        let button = ui.scope_id().with(("to the end of", &id));
+        motion::passing(&mut inside, button, (far, false), (motion::COLORS, 4.0), |ui, down| {
+            self.scroll_to_end(ui, area.translate(vec2(0.0, down)));
+        });
         // It may be further up, in a part that is still to be loaded.
         let may_come =
             !self.conversation.loaded || (self.conversation.history.is_some() && self.timeline.older_failed.is_none());
@@ -1106,13 +1111,18 @@ impl App {
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
         ui.painter().add(theme::SHADOW.as_shape(place, 12));
-        theme::fill(ui.painter(), place, 12.0, theme::control(response.hovered()));
+        theme::fill(ui.painter(), place, 12.0, motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER));
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.timeline.to_end = true;
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The open thread has just come to the screen, so what belongs to it is there at once.
+    pub fn settles(&self) -> bool {
+        self.open != self.composer.ready
     }
 
     /// Lays a text out if it changed since the last time, and gives its height.

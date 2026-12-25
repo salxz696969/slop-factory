@@ -1146,6 +1146,7 @@ impl App {
             let views = std::mem::take(&mut self.viewers);
             self.other_viewers.insert(thread.to_owned(), views);
         }
+        self.composer.moves = self.open.is_none();
         self.show_thread(thread);
     }
 
@@ -1218,7 +1219,7 @@ impl App {
             let model = self.set_model().is_none().then_some(model);
             self.composer.start_over(&self.draft_key(), model);
         }
-        self.timeline = Timeline::default();
+        self.timeline.replace(Timeline::default());
         self.find = None;
         self.composer.focus = true;
         self.area = Area::Chat;
@@ -1547,7 +1548,9 @@ impl App {
         } else if chat.width() > 0.0 {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
-            if self.open.is_some() {
+            if self.open.is_none() {
+                self.timeline.paint_old(ui, content, true);
+            } else {
                 self.timeline(ui, content.with_max_y(box_top), self.room);
                 self.run_clicked();
             }

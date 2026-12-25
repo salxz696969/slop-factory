@@ -28,10 +28,11 @@ fn icon_button_with(
 ) -> Response {
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("icon", name)), Sense::click());
-    if response.hovered() {
-        theme::fill(ui.painter(), rect, 8.0, theme::HOVER);
+    let near = crate::motion::lit(ui, &response, response.hovered());
+    if near > 0.0 {
+        theme::fill(ui.painter(), rect, 8.0, theme::HOVER.gamma_multiply(near));
     }
-    draw(ui.painter(), rect.center(), if response.hovered() { TEXT } else { color });
+    draw(ui.painter(), rect.center(), crate::motion::blend(color, TEXT, near));
     crate::motion::press(ui, &response, since);
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));

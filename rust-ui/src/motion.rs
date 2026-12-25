@@ -78,6 +78,8 @@ pub const FOLD: Motion = motion(150, EASE_OUT);
 pub const TRAVEL: Motion = motion(180, USUAL);
 /// Another thread or another place far away, which only fades.
 pub const PAGE: Motion = motion(100, USUAL);
+/// The message box while it gets higher. The first picture has more than half of it already.
+pub const ROOM: Motion = motion(130, POPUP);
 /// Words that say something for some seconds.
 pub const NOTE: Motion = motion(200, TAILWIND_OUT);
 /// The thumb of a switch.
@@ -143,7 +145,7 @@ enum Kind {
 }
 
 /// Layers that are painted on without being windows of egui.
-fn loose() -> [(LayerId, Kind); 5] {
+fn loose() -> [(LayerId, Kind); 6] {
     let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
     [
         (layer(Order::Foreground, "notice"), Kind::Toast),
@@ -151,6 +153,7 @@ fn loose() -> [(LayerId, Kind); 5] {
         (layer(Order::Tooltip, "thread card"), Kind::Popup),
         (layer(Order::Tooltip, "turn preview"), Kind::Popup),
         (layer(Order::Middle, "find"), Kind::Appears),
+        (layer(Order::Middle, "broken"), Kind::Appears),
     ]
 }
 
@@ -170,6 +173,7 @@ struct Layer {
 struct Moving {
     values: HashMap<Id, (Glide, f64)>,
     layers: HashMap<LayerId, Layer>,
+    passing: HashMap<Id, Passing>,
     /// Where the mouse was pressed last, and when.
     pressed: Option<(Pos2, f64)>,
 }
@@ -219,6 +223,11 @@ pub fn toward(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
     value(ctx, id, goal, goal, motion)
 }
 
+/// A value that starts at nothing.
+pub fn grows(ctx: &Context, id: Id, goal: f32, motion: Motion) -> f32 {
+    value(ctx, id, 0.0, goal, motion)
+}
+
 /// How much something shows, from 0 to 1, that begins hidden.
 pub fn shows(ctx: &Context, id: Id, on: bool, motion: Motion) -> f32 {
     value(ctx, id, 0.0, f32::from(u8::from(on)), motion)
@@ -242,6 +251,134 @@ pub fn soon(ctx: &Context) -> f64 {
 /// How far a color is that changes under the mouse.
 pub fn lit(ui: &Ui, response: &Response, on: bool) -> f32 {
     shows(ui.ctx(), response.id.with("lit"), on, COLORS)
+}
+
+/// The color of something that is another one under the mouse.
+pub fn near(ui: &Ui, response: &Response, from: egui::Color32, to: egui::Color32) -> egui::Color32 {
+    blend(from, to, lit(ui, response, response.hovered()))
+}
+
+/// Something of the chat that comes and goes, by its last picture.
+struct Passing {
+    shown: Glide,
+    layer: LayerId,
+    shapes: Vec<ClippedShape>,
+    /// How much showed when that was painted.
+    at: f32,
+    /// How far it comes up while it appears.
+    travel: f32,
+    seen: f64,
+}
+
+impl Passing {
+    /// Its last picture as it looks now that it goes.
+    fn leaving(&self, now: f64) -> impl Iterator<Item = (Rect, Shape)> + '_ {
+        let shown = self.shown.value(now);
+        let down = vec2(0.0, self.travel * (self.at - shown));
+        self.shapes.iter().map(move |it| {
+            let mut shape = it.shape.clone();
+            shape.translate(down);
+            fade(&mut shape, (shown / self.at.max(0.01)).min(1.0));
+            (it.clip_rect, shape)
+        })
+    }
+}
+
+/// Draws something that fades in and comes up by `travel`, and gives how much of it shows. `there` says whether it is
+/// there. `at_once` is for what was there already, as in a thread that just opened. What is not there any more, or is
+/// not drawn at all, fades out by itself and takes no clicks. What says that it is not there chooses where that is
+/// painted.
+pub fn passing<R>(
+    ui: &mut Ui,
+    id: Id,
+    (there, at_once): (bool, bool),
+    (motion, travel): (Motion, f32),
+    draw: impl FnOnce(&mut Ui, f32) -> R,
+) -> (f32, Option<R>) {
+    let ctx = ui.ctx().clone();
+    let (now, seen) = (ctx.input(|input| input.time), soon(&ctx));
+    let (shared, layer) = (moving(&ctx), ui.layer_id());
+    let still = still(&ctx);
+    let mut moving = shared.lock();
+    if !there && (still || at_once || !moving.passing.contains_key(&id)) {
+        moving.passing.remove(&id);
+        return (0.0, None);
+    }
+    let new = || Passing { shown: Glide::at(0.0), layer, shapes: Vec::new(), at: 0.0, travel, seen: now };
+    let it = moving.passing.entry(id).or_insert_with(new);
+    (it.seen, it.travel) = (now, travel);
+    it.shown.go(f32::from(u8::from(there)), motion, now);
+    if there && (still || at_once) {
+        it.shown = Glide::at(1.0);
+    }
+    let shown = it.shown.value(seen);
+    if it.shown.moves(now) {
+        ctx.request_repaint();
+    }
+    if there {
+        drop(moving);
+        let (since, opacity) = (mark(ui), ui.opacity());
+        ui.multiply_opacity(shown);
+        let drawn = draw(ui, travel * (1.0 - shown));
+        ui.set_opacity(opacity);
+        let shapes = painted(ui, since);
+        if let Some(it) = shared.lock().passing.get_mut(&id) {
+            (it.shapes, it.at) = (shapes, shown);
+        }
+        return (shown, Some(drawn));
+    }
+    let shapes: Vec<_> = it.leaving(seen).collect();
+    if !it.shown.moves(now) {
+        moving.passing.remove(&id);
+    }
+    drop(moving);
+    for (clip, shape) in shapes {
+        ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())).add(shape);
+    }
+    (shown, None)
+}
+
+/// Fades out what was not drawn in this picture any more.
+fn passed(ctx: &Context, moving: &mut Moving, now: f64) -> bool {
+    let (still, seen) = (still(ctx), soon(ctx));
+    moving.passing.retain(|_, it| {
+        if it.seen >= now {
+            return true;
+        }
+        if still {
+            return false;
+        }
+        it.shown.go(0.0, COLORS, now);
+        ctx.graphics_mut(|graphics| {
+            let list = graphics.entry(it.layer);
+            for (clip, shape) in it.leaving(seen) {
+                list.add(clip, shape);
+            }
+        });
+        it.shown.moves(now)
+    });
+    moving.passing.values().any(|it| it.shown.moves(now))
+}
+
+/// A value on its way that is a step ahead, for what must not be late, such as room for a new line of text.
+pub fn ahead(ctx: &Context, id: Id, goal: f32, motion: Motion, at_once: bool) -> f32 {
+    let now = ctx.input(|input| input.time);
+    let still = at_once || still(ctx);
+    let shared = moving(ctx);
+    let mut moving = shared.lock();
+    let (glide, seen) = moving.values.entry(id).or_insert((Glide::at(goal), now));
+    *seen = now;
+    if still {
+        *glide = Glide::at(goal)
+    } else {
+        glide.go(goal, motion, now)
+    }
+    let (value, moves) = (glide.value(soon(ctx)), glide.moves(now));
+    drop(moving);
+    if moves {
+        ctx.request_repaint();
+    }
+    value
 }
 
 /// The colors between two, as a transition in CSS shows them.
@@ -424,7 +561,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     let mut kinds: HashMap<LayerId, Kind> = known.collect();
     kinds.extend(loose());
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
-    let mut again = false;
+    let mut again = passed(ctx, &mut moving, now);
     let ctx_window = ctx.viewport_id();
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
@@ -478,7 +615,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 if !known.closing {
                     known.go(false, now);
                 }
-                if known.kind == Kind::Appears || !known.moves(now) || still || over(&known.shapes) {
+                if !known.moves(now) || still || over(&known.shapes) {
                     moving.layers.remove(&layer);
                     continue;
                 }
@@ -504,14 +641,16 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     }
 }
 
-/// An arrow that turns by a quarter when its part opens. `open` is 1 when it points down.
+/// An arrow that turns by a quarter when its part opens. `open` is 1 when it points down, and 3 when it points up.
 pub fn chevron(painter: &egui::Painter, center: Pos2, size: f32, color: egui::Color32, open: f32) {
     let font = egui::FontId::new(size, egui::FontFamily::Name("icons".into()));
     let galley = painter.layout_no_wrap(crate::theme::icons::CHEVRON_RIGHT.0.to_string(), font, color);
     let at: Pos2 = center - galley.size() / 2.0;
     if open <= 0.0 {
         painter.galley(at, galley, color);
-    } else if open >= 1.0 {
+    } else if open >= 3.0 {
+        crate::theme::icons::CHEVRON_UP.draw(painter, center, size, color);
+    } else if open == 1.0 {
         crate::theme::icons::CHEVRON_DOWN.draw(painter, center, size, color);
     } else {
         let angle = open * std::f32::consts::FRAC_PI_2;

@@ -4,6 +4,7 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::client;
+use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
@@ -278,7 +279,7 @@ pub fn cover(picture: egui::Vec2, place: egui::Vec2) -> Rect {
 fn round_cross(ui: &Ui, place: Rect, name: &str) -> egui::Response {
     let spot = ui.painter().add(egui::Shape::Noop);
     let response = icon_button(ui, place, name, icons::X, 12.0, TEXT);
-    let color = if response.hovered() { theme::CROSS_HOVER } else { theme::CROSS };
+    let color = crate::motion::near(ui, &response, theme::CROSS, theme::CROSS_HOVER);
     ui.painter().set(spot, egui::Shape::circle_filled(place.center(), 10.0, color));
     response
 }
@@ -627,7 +628,7 @@ impl App {
     }
 
     /// The files of the open draft, above its text.
-    pub fn attached_files(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
+    pub fn attached_files(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32, at_once: bool) {
         let draft = self.draft_key();
         let coming = self.stored.restoring.get(&draft).cloned().unwrap_or_default();
         let files = self.attachments.all.get(&draft).map_or(&[][..], Vec::as_slice);
@@ -640,52 +641,66 @@ impl App {
             if x > at.x && x + TILE > at.x + width {
                 (x, y) = (at.x, y + TILE + GAP);
             }
-            let tile = square(x, y, TILE);
-            thumbnail(ui, tile, 8.0, self.attachments.previews.get(&file.key));
-            let response = ui.interact(tile, ui.scope_id().with(("file", &file.key)), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                shown = Some(file.key.clone());
-            }
-            match &file.state {
-                State::Sending => {
-                    theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.45));
-                    let words = xs(TEXT).lay(&painter, "Sending", TILE);
-                    painter.galley(tile.center() - words.size() / 2.0, words, TEXT);
+            let id = ui.scope_id().with(("tile", &draft, &file.key));
+            // The others move up when one is taken out.
+            let left = at.x + motion::ahead(ui.ctx(), id.with("x"), x - at.x, motion::FOLD, at_once);
+            let top = at.y + motion::ahead(ui.ctx(), id.with("y"), y - at.y, motion::FOLD, at_once);
+            motion::passing(ui, id, (true, at_once), (motion::COLORS, 4.0), |ui, down| {
+                let (x, y) = (left, top + down);
+                let painter = ui.painter().clone();
+                let tile = square(x, y, TILE);
+                thumbnail(ui, tile, 8.0, self.attachments.previews.get(&file.key));
+                let response = ui.interact(tile, ui.scope_id().with(("file", &file.key)), Sense::click());
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    shown = Some(file.key.clone());
                 }
-                State::Broken(why) => {
-                    theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
-                    let retry = square(x + 20.0, y + 20.0, 24.0);
-                    let retry = icon_button(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::WARNING);
-                    if retry.on_hover_text(why).clicked() {
-                        again = Some(file.key.clone());
+                match &file.state {
+                    State::Sending => {
+                        theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.45));
+                        let words = xs(TEXT).lay(&painter, "Sending", TILE);
+                        painter.galley(tile.center() - words.size() / 2.0, words, TEXT);
                     }
+                    State::Broken(why) => {
+                        theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
+                        let retry = square(x + 20.0, y + 20.0, 24.0);
+                        let retry = icon_button(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::WARNING);
+                        if retry.on_hover_text(why).clicked() {
+                            again = Some(file.key.clone());
+                        }
+                    }
+                    State::Ready(_) => {}
                 }
-                State::Ready(_) => {}
-            }
-            let cross = square(x + TILE - 24.0, y + 4.0, 20.0);
-            if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
-                gone = Some(file.key.clone());
-            }
+                let cross = square(x + TILE - 24.0, y + 4.0, 20.0);
+                if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
+                    gone = Some(file.key.clone());
+                }
+            });
             x += TILE + GAP;
         }
         if files.iter().any(|file| file.picture) {
             y += TILE + 12.0;
         }
         for file in files.iter().filter(|file| !file.picture) {
-            crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &file.name);
-            let (about, color) = match &file.state {
-                State::Sending => ("Sending…".to_owned(), MUTED),
-                State::Ready(_) => (size_name(file.size), MUTED),
-                State::Broken(why) => (format!("Not sent: {why}"), theme::ERROR_TEXT),
-            };
-            let about = xs(color).lay(&painter, &about, width / 2.0);
-            let left = at.x + width - 28.0 - about.size().x;
-            sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
-            painter.galley(pos2(left, y + 6.0), about, color);
-            let cross = square(at.x + width - 22.0, y + 3.0, 22.0);
-            if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
-                gone = Some(file.key.clone());
-            }
+            let id = ui.scope_id().with(("line", &draft, &file.key));
+            let top = at.y + motion::ahead(ui.ctx(), id.with("y"), y - at.y, motion::FOLD, at_once);
+            motion::passing(ui, id, (true, at_once), (motion::COLORS, 4.0), |ui, down| {
+                let y = top + down;
+                let painter = ui.painter().clone();
+                crate::file_icons::draw(&painter, pos2(at.x, y + 6.0), 16.0, &file.name);
+                let (about, color) = match &file.state {
+                    State::Sending => ("Sending…".to_owned(), MUTED),
+                    State::Ready(_) => (size_name(file.size), MUTED),
+                    State::Broken(why) => (format!("Not sent: {why}"), theme::ERROR_TEXT),
+                };
+                let about = xs(color).lay(&painter, &about, width / 2.0);
+                let left = at.x + width - 28.0 - about.size().x;
+                sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
+                painter.galley(pos2(left, y + 6.0), about, color);
+                let cross = square(at.x + width - 22.0, y + 3.0, 22.0);
+                if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
+                    gone = Some(file.key.clone());
+                }
+            });
             y += LINE + 4.0;
         }
         let (mut wanted_again, mut left_out) = (None, None);

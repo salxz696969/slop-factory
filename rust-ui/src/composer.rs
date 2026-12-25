@@ -62,6 +62,12 @@ pub struct Composer {
     /// Which draft that was. What can be undone belongs to it.
     shown: String,
     pub height: f32,
+    /// The thread whose message box and conversation were in the last picture. What changes there from now on moves.
+    pub ready: Option<String>,
+    /// How high the question above the box was in the last picture.
+    question: f32,
+    /// The page for a new thread becomes that thread, so the box goes to its place.
+    pub moves: bool,
 }
 
 /// A message as it was when the person sent it, which waits until the access of its thread is changed.
@@ -232,29 +238,66 @@ impl App {
         }
         let request = self.conversation.open_request().cloned();
         let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
-        let edit_height = self.composer.height.clamp(46.0, MOST_TEXT);
-        let files = self.files_room(width - 34.0);
-        let height = 17.0 + files + edit_height + 53.0;
-        let top = match self.open {
-            Some(_) => area.bottom() - 20.0 - height,
-            None => (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
+        let settles = self.settles();
+        let id = ui.scope_id().with("room of the box");
+        let ahead = |name: &str, goal: f32, motion, at_once| {
+            crate::motion::ahead(ui.ctx(), id.with(name), goal, motion, at_once)
         };
+        let edit_height = ahead("text", self.composer.height.clamp(46.0, MOST_TEXT), crate::motion::ROOM, settles);
+        let files = ahead("files", self.files_room(width - 34.0), crate::motion::ROOM, settles);
+        let height = 17.0 + files + edit_height + 53.0;
+        // Where the box stands, from the lower edge.
+        let low = match self.open {
+            Some(_) => 20.0,
+            None => area.bottom() - height - (area.center().y - 79.0).min(area.bottom() - 60.0 - height),
+        };
+        let stays = self.open.is_none() || (settles && !self.composer.moves);
+        let low = ahead("place", low, crate::motion::TRAVEL, stays);
+        let top = area.bottom() - low - height;
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
         // Anywhere in the box is a click on its text. What lies over it takes its own clicks.
         if ui.interact(frame, ui.scope_id().with("box"), Sense::click_and_drag()).clicked() {
             self.composer.focus = true;
         }
         let mut taken = area.bottom() - frame.top();
-        if let Some(question) = &question {
-            taken += self.question_panel(ui, frame, question);
+        // What stands on the box comes out from behind it and goes back there.
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.with_max_y(clip.bottom().min(frame.bottom() - 8.0)));
+        let panel = id.with(("question", &key));
+        let travel = if question.is_some() { 0.0 } else { self.composer.question };
+        let (shown, high) =
+            crate::motion::passing(ui, panel, (question.is_some(), settles), (crate::motion::FOLD, travel), |ui, _| {
+                question.as_ref().map_or(0.0, |question| self.question_panel(ui, frame, question, settles))
+            });
+        self.composer.question = high.unwrap_or(self.composer.question);
+        taken += if high.is_some() { self.composer.question } else { self.composer.question * shown };
+        if question.is_some() {
             text = self.stored.draft(&holds).to_owned();
-        } else if self.stored.editing.contains_key(&key) {
-            taken += self.edit_strip(ui, frame, &key);
+        }
+        let edits = question.is_none() && self.stored.editing.contains_key(&key);
+        let answers = question.is_none() && !edits;
+        let strip = crate::replies::STRIP;
+        let mut stands =
+            |app: &mut App, name: &str, there: bool, high: f32, draw: &mut dyn FnMut(&mut App, &mut Ui, Rect)| {
+                let place = frame.translate(vec2(0.0, area.bottom() - taken - frame.top()));
+                let shown = crate::motion::passing(
+                    ui,
+                    id.with((name, &key)),
+                    (there, settles),
+                    (crate::motion::FOLD, high),
+                    |ui, down| draw(app, ui, place.translate(vec2(0.0, down))),
+                );
+                taken += high * shown.0;
+            };
+        stands(self, "edit", edits, strip, &mut |app, ui, place| app.edit_strip(ui, place, &key));
+        let replies = answers && self.stored.replies.contains_key(&key);
+        stands(self, "reply", replies, strip, &mut |app, ui, place| app.reply_strip(ui, place));
+        let limited = answers && self.conversation.limit().is_some();
+        stands(self, "limit", limited, crate::limited::BAR, &mut |app, ui, place| app.limit_bar(ui, place));
+        ui.set_clip_rect(clip);
+        if edits {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();
-        } else {
-            let reply = self.reply_strip(ui, frame);
-            taken += reply + self.limit_bar(ui, frame.with_min_y(frame.top() - reply));
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -267,7 +310,7 @@ impl App {
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
             _ => PLACEHOLDER,
         };
-        self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
+        self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0, settles);
         if let Some(cursor) = self.menu_keys(ui, &mut text) {
             self.set_cursor(ui, cursor);
         }
@@ -297,10 +340,14 @@ impl App {
             }
             let ready = !empty || picked;
             let submit = Rect::from_min_size(pos2(right - 113.86, bottom - 37.0), vec2(70.86, 28.0));
-            theme::fill(&painter, submit, 14.0, tint(PRIMARY, if ready { 1.0 } else { 0.64 }));
-            let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).weight(500.0).lay(&painter, "Submit", 80.0);
-            painter.galley(submit.center() - words.size() / 2.0, words, TEXT);
             let response = ui.interact(submit, ui.scope_id().with("submit"), Sense::click());
+            crate::motion::passing(ui, id.with("submit"), (true, settles), (crate::motion::COLORS, 0.0), |ui, _| {
+                let goal = if ready { 1.0 } else { 0.64 };
+                let shown = crate::motion::toward(ui.ctx(), response.id.with("on"), goal, crate::motion::COLORS);
+                theme::fill(ui.painter(), submit, 14.0, tint(PRIMARY, shown));
+                let words = sm(tint(TEXT, shown)).weight(500.0).lay(ui.painter(), "Submit", 80.0);
+                ui.painter().galley(submit.center() - words.size() / 2.0, words, TEXT);
+            });
             if ready && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.send(false);
                 return taken;
@@ -308,27 +355,24 @@ impl App {
             right -= 119.86;
         } else {
             let round = square(right - 45.0, bottom - 45.0, 36.0);
-            if busy && empty {
-                if stop_button(ui, round) {
-                    self.stop();
-                }
+            let what = if busy && empty {
+                Round::Stop
             } else if empty && !self.stored.editing.contains_key(&key) && self.conversation.can_go_on() {
-                goes_on = play_button(ui, round) || sends.is_some_and(|held| !held.command);
+                Round::GoOn
             } else {
-                let on = !empty && self.connected;
-                let response = ui.interact(round, ui.scope_id().with("send"), Sense::click());
-                let near = crate::motion::lit(ui, &response, on && response.hovered());
-                let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
-                let goal = if on { 1.0 } else { 0.5 };
-                let shown = crate::motion::toward(ui.ctx(), response.id.with("on"), goal, crate::motion::COLORS);
-                painter.circle_filled(round.center(), 18.0, tint(fill, shown));
-                // The arrow is as see-through as the circle, so the box shows through it and not the blue.
-                let arrow = theme::mix(TEXT, shown, theme::COMPOSER);
-                icons::ARROW_UP.draw(&painter, round.center(), 20.0, arrow);
-                if on && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                Round::Send
+            };
+            let on = what != Round::Send || (!empty && self.connected);
+            let clicked = round_button(ui, round, what, on, settles);
+            match what {
+                Round::Stop if clicked => self.stop(),
+                Round::GoOn => goes_on = clicked || sends.is_some_and(|held| !held.command),
+                Round::Send if clicked => {
                     self.send(false);
+                    self.composer.ready.clone_from(&self.open);
                     return taken;
                 }
+                _ => {}
             }
             right -= 53.0;
         }
@@ -360,6 +404,10 @@ impl App {
         }
         // A button that is not there now must not open its menu later.
         self.composer.opens = None;
+        if self.conversation.loaded || self.open.is_none() {
+            self.composer.ready.clone_from(&self.open);
+            self.composer.moves = false;
+        }
         taken
     }
 
@@ -585,14 +633,13 @@ impl App {
     }
 
     /// Says that the box holds a message that waits, with a cross to leave it as it was.
-    fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) -> f32 {
+    fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) {
         let (strip, cross) = crate::replies::strip(ui, frame, icons::PENCIL, "Cancel editing queued message");
         xs(TEXT).weight(500.0).at(ui.painter(), strip.min + vec2(32.0, 8.0), "Editing a queued message");
         if cross {
             self.end_edit(key);
             self.composer.focus = true;
         }
-        strip.height()
     }
 
     /// Sends the text. While a reply runs it waits in the queue or joins the reply, as the setting
@@ -877,7 +924,7 @@ impl App {
     }
 
     /// The question above the box, with its options. Gives its height.
-    fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request) -> f32 {
+    fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request, settles: bool) -> f32 {
         let questions = self.questions(request);
         let key = answer_key(&self.draft_key(), &request.id);
         let state = self.stored.answers.entry(key.clone()).or_default();
@@ -893,7 +940,10 @@ impl App {
         let height = if is_small { SMALL_QUESTION } else { 41.5 + lines + 12.0 + options.len() as f32 * 50.0 + 2.0 };
         // It opens and closes out of the box, which lies over its lower part.
         let id = ui.scope_id().with(("question panel", &request.id));
-        let height = crate::motion::toward(ui.ctx(), id, height, crate::motion::FOLD);
+        let height = match settles {
+            true => crate::motion::ahead(ui.ctx(), id, height, crate::motion::FOLD, true),
+            false => crate::motion::grows(ui.ctx(), id, height, crate::motion::FOLD),
+        };
         let panel = Rect::from_min_size(pos2(frame.left() + 23.0, frame.top() - height), vec2(width, height + 20.0));
         theme::fill(&painter, panel, 16.0, rgb(0x232323));
         theme::outline(&painter, panel, 16.0, tint(TEXT, 0.06));
@@ -912,9 +962,10 @@ impl App {
             }
             right -= 24.0;
         }
-        let arrow = if is_small { icons::CHEVRON_UP } else { icons::CHEVRON_DOWN };
-        let color = if line.hovered() { TEXT } else { MUTED };
-        arrow.draw(&painter, pos2(right - 12.0, panel.top() + 21.0), 14.0, color);
+        let color = crate::motion::near(ui, &line, MUTED, TEXT);
+        let turned = if is_small { 3.0 } else { 1.0 };
+        let turned = crate::motion::toward(ui.ctx(), line.id.with("arrow"), turned, crate::motion::FOLD);
+        crate::motion::chevron(&painter, pos2(right - 12.0, panel.top() + 21.0), 14.0, color, turned);
         right -= 24.0;
         if questions.len() > 1 {
             let count = xs(MUTED).lay(&painter, &format!("{}/{}", place + 1, questions.len()), 60.0);
@@ -1128,9 +1179,8 @@ impl App {
         if !open {
             self.composer.shown_provider = None;
         }
-        if response.hovered() || open {
-            theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
-        }
+        let near = crate::motion::lit(ui, &response, response.hovered() || open);
+        theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
         self.quiet_mark(&painter, pos2(rect.left() + 17.0, line + 14.0), 16.0, &choice.instance_id);
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
@@ -1600,9 +1650,8 @@ impl App {
         let width = if named { self.mode_width(ui, look, icon_size) } else { icon_size + 16.0 };
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("mode"), Sense::click());
-        if response.hovered() {
-            theme::fill(&painter, rect, 8.0, theme::COMPOSER_HOVER);
-        }
+        let near = crate::motion::lit(ui, &response, response.hovered());
+        theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
         icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
         let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
         painter.galley(at, words, look.color);
@@ -1730,62 +1779,72 @@ impl App {
         if !draw || queued.is_empty() {
             return height;
         }
-        let painter = ui.painter().clone();
+        let settles = self.settles();
         let ids: Vec<String> = queued.iter().map(|(run, _)| run.clone()).collect();
         for (place, (run, message)) in queued.iter().enumerate() {
             let text = message.as_ref().and_then(|id| self.conversation.messages.get(id)).cloned().unwrap_or_default();
-            let top = corner.y + place as f32 * 78.0;
-            let right = corner.x + width;
-            let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
-            let size = vec2(words.size().x + 26.0, 38.0);
-            let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
-            theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
-            painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
-            let line = top + 42.0;
-            let thread = self.open.clone();
-            if icon_button(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
-                .clicked()
-            {
-                let command = json!({ "type": "queued-run.cancel", "threadId": thread, "runId": run });
-                self.command("The message was not removed", command);
-            }
-            if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
-                .clicked()
-            {
-                self.edit_waiting(run);
-            }
-            let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
-            let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
-            let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
-            if response.hovered() {
-                theme::fill(&painter, send, 8.0, theme::HOVER);
-            }
-            icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
-            xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
-            if place == 0 {
-                let end = crate::palette::key_cap(ui, send.min + vec2(86.0, 2.0), "Ctrl", MUTED);
-                crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
-            }
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.send_waiting(run);
-            }
-            // Alone it has no place to go to, and else the arrows come with the mouse.
-            let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + 70.0));
-            if queued.len() < 2 || !ui.rect_contains_pointer(row) {
-                continue;
-            }
-            for (up, icon, x) in
-                [(false, icons::CHEVRON_DOWN, send.left() - 26.0), (true, icons::CHEVRON_UP, send.left() - 50.0)]
-            {
-                let last = if up { place == 0 } else { place + 1 == queued.len() };
-                let name = format!("{} {run}", if up { "Move up" } else { "Move down" });
-                let color = if last { tint(MUTED, 0.4) } else { MUTED };
-                if icon_button(ui, square(x, line, 24.0), &name, icon, 14.0, color).clicked() && !last {
-                    let before = if up { ids.get(place - 1) } else { ids.get(place + 2) };
-                    let command = json!({ "type": "queued-run.reorder", "threadId": thread, "runId": run, "beforeRunId": before });
-                    self.command("The order was not changed", command);
+            // The others move up when one is sent or taken out.
+            let id = ui.scope_id().with(("waiting", run));
+            let goal = place as f32 * 78.0;
+            let top = corner.y + crate::motion::ahead(ui.ctx(), id, goal, crate::motion::FOLD, settles);
+            crate::motion::passing(ui, id, (true, settles), (crate::motion::COLORS, 4.0), |ui, down| {
+                let painter = ui.painter().clone();
+                let top = top + down;
+                let right = corner.x + width;
+                let words = sm(MUTED).lay(&painter, &text, width * 0.8 - 26.0);
+                let size = vec2(words.size().x + 26.0, 38.0);
+                let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
+                theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
+                painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
+                let line = top + 42.0;
+                let thread = self.open.clone();
+                if icon_button(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
+                    .clicked()
+                {
+                    let command = json!({ "type": "queued-run.cancel", "threadId": thread, "runId": run });
+                    self.command("The message was not removed", command);
                 }
-            }
+                if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
+                    .clicked()
+                {
+                    self.edit_waiting(run);
+                }
+                let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
+                let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
+                let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
+                theme::fill(
+                    &painter,
+                    send,
+                    8.0,
+                    crate::motion::near(ui, &response, Color32::TRANSPARENT, theme::HOVER),
+                );
+                icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
+                xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
+                if place == 0 {
+                    let end = crate::palette::key_cap(ui, send.min + vec2(86.0, 2.0), "Ctrl", MUTED);
+                    crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.send_waiting(run);
+                }
+                // Alone it has no place to go to, and else the arrows come with the mouse.
+                let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + 70.0));
+                if queued.len() < 2 || !ui.rect_contains_pointer(row) {
+                    return;
+                }
+                for (up, icon, x) in
+                    [(false, icons::CHEVRON_DOWN, send.left() - 26.0), (true, icons::CHEVRON_UP, send.left() - 50.0)]
+                {
+                    let last = if up { place == 0 } else { place + 1 == queued.len() };
+                    let name = format!("{} {run}", if up { "Move up" } else { "Move down" });
+                    let color = if last { tint(MUTED, 0.4) } else { MUTED };
+                    if icon_button(ui, square(x, line, 24.0), &name, icon, 14.0, color).clicked() && !last {
+                        let before = if up { ids.get(place - 1) } else { ids.get(place + 2) };
+                        let command = json!({ "type": "queued-run.reorder", "threadId": thread, "runId": run, "beforeRunId": before });
+                        self.command("The order was not changed", command);
+                    }
+                }
+            });
         }
         height
     }
@@ -1875,16 +1934,50 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
     Some(format!("Update {agent} to v{needed} or newer to use {names}."))
 }
 
-/// Goes on with what ended too early.
-fn play_button(ui: &Ui, rect: Rect) -> bool {
-    let response = ui.interact(rect, ui.scope_id().with("go on"), Sense::click());
-    let near = crate::motion::lit(ui, &response, response.hovered());
-    let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
-    ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
-    let at = rect.center();
-    let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
-    ui.painter().add(egui::Shape::convex_polygon(points, TEXT, egui::Stroke::new(1.5, TEXT)));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Resume").clicked()
+/// What the round button at the end of the box does.
+#[derive(Clone, Copy, PartialEq)]
+enum Round {
+    Send,
+    Stop,
+    /// Goes on with what ended too early.
+    GoOn,
+}
+
+/// The circle stays while its sign goes over into another one. Gives whether it was clicked.
+fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool) -> bool {
+    use crate::motion;
+    let (name, about) = match what {
+        Round::Send => ("send", None),
+        Round::Stop => ("stop", Some("Stop")),
+        Round::GoOn => ("go on", Some("Resume")),
+    };
+    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    let id = ui.scope_id().with("round button");
+    let near = motion::shows(ui.ctx(), id.with("lit"), on && response.hovered(), motion::COLORS);
+    let shown = motion::ahead(ui.ctx(), id.with("on"), if on { 1.0 } else { 0.5 }, motion::COLORS, settles);
+    let fill = motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
+    let (painter, at) = (ui.painter(), rect.center());
+    painter.circle_filled(at, rect.width() / 2.0, tint(fill, shown));
+    for (sign, name) in [(Round::Send, "arrow"), (Round::Stop, "square"), (Round::GoOn, "triangle")] {
+        let goal = f32::from(u8::from(what == sign));
+        let part = motion::ahead(ui.ctx(), id.with(name), goal, motion::COLORS, settles);
+        // The sign is as see-through as the circle, so the box shows through it and not the blue.
+        let color = tint(theme::mix(TEXT, shown, theme::COMPOSER), part);
+        match sign {
+            _ if part == 0.0 => {}
+            Round::Send => icons::ARROW_UP.draw(painter, at, 20.0, color),
+            Round::Stop => theme::fill(painter, Rect::from_center_size(at, vec2(11.0, 11.0)), 2.0, color),
+            Round::GoOn => {
+                let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
+                painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::new(1.5, color)));
+            }
+        }
+    }
+    if !on {
+        return false;
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    about.map_or(response.clone(), |about| response.on_hover_text(about)).clicked()
 }
 
 fn stop_button(ui: &Ui, rect: Rect) -> bool {
@@ -1901,11 +1994,8 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
     let painter = ui.painter();
-    let fill = match (main, response.hovered()) {
-        (true, false) => PRIMARY,
-        (true, true) => theme::PRIMARY_HOVER,
-        (false, hovered) => theme::control(hovered),
-    };
+    let (fill, over) = if main { (PRIMARY, theme::PRIMARY_HOVER) } else { (theme::CONTROL, theme::CONTROL_HOVER) };
+    let fill = crate::motion::near(ui, &response, fill, over);
     theme::fill(painter, rect, 8.0, fill);
     let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());
     painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
