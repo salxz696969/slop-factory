@@ -3,7 +3,7 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::composer::{button, take_shortcut};
-use crate::keyboard::field_id;
+use crate::keyboard::{field_id, pressed_in};
 use crate::palette::sheet_frame;
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -123,7 +123,8 @@ impl App {
             step = if ui.input(|input| input.modifiers.shift) { -1 } else { 1 };
             edit.request_focus();
         }
-        if std::mem::take(&mut find.fresh) {
+        // A click beside the field, but still in the bar, does not end the writing.
+        if std::mem::take(&mut find.fresh) || pressed_in(&ui, bar) {
             edit.request_focus();
         }
         let count = match (find.text.trim().is_empty(), matches.is_empty()) {

@@ -2,7 +2,7 @@
 //! that nobody takes go to the message box, where the next Enter would send them to the agent.
 
 use crate::app::App;
-use eframe::egui::{Event, Id, Key, TextEdit, Ui};
+use eframe::egui::{Event, Id, Key, Rect, TextEdit, Ui};
 
 /// Words that come so soon after a field was open may have been meant for it.
 const MOMENT: i64 = 3_000;
@@ -36,6 +36,14 @@ pub struct Keyboard {
 /// number changes loses the keyboard.
 pub fn field_id(ui: &Ui, name: &str) -> Id {
     ui.scope_id().with(("field", name))
+}
+
+/// Whether the mouse was pressed or let go in this place just now.
+pub fn pressed_in(ui: &Ui, place: Rect) -> bool {
+    ui.input(|input| {
+        let hits = |event: &Event| matches!(event, Event::PointerButton { pos, .. } if place.contains(*pos));
+        input.events.iter().any(hits)
+    })
 }
 
 /// The person leaves a field with this: a click, a shortcut, or a key that ends the writing.
@@ -133,7 +141,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake;
-    use eframe::egui::{Modifiers, RawInput, Rect, pos2};
+    use eframe::egui::{Modifiers, RawInput, pos2};
 
     fn draw(app: &mut App, events: Vec<Event>) {
         let ctx = app.ctx.clone();

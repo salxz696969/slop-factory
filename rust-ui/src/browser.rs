@@ -1130,6 +1130,14 @@ mod tests {
         assert_eq!(page(id).unwrap().asked.last(), Some(&Action::FindNext { back: false }));
         write(&mut app, id, "x");
         assert_eq!(words(&app).as_deref(), Some("Carsx"));
+        // A click on the number or an arrow in the bar leaves the keyboard in the field too.
+        let bar = page(id).unwrap().place.holes[0].area;
+        for from_right in [106, 57] {
+            click(&mut app, pos2((bar.right() - from_right) as f32, (bar.y + 18) as f32));
+            draw(&mut app);
+            write(&mut app, id, "y");
+        }
+        assert_eq!((words(&app).as_deref(), app.stored.draft("a")), (Some("Carsxyy"), ""));
         // After Escape the page has it again, although the search just ended.
         draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE)]);
         draw(&mut app);

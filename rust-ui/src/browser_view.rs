@@ -7,7 +7,7 @@ use crate::bar::{icon_button, square};
 use crate::browser::{DEFAULT, INCOGNITO, Tab};
 use crate::composer::{button, take_shortcut};
 use crate::covers;
-use crate::keyboard::field_id;
+use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
 use crate::theme::{
     self, BORDER, CANVAS, CONTROL, ERROR_TEXT, INPUT, Icon, MUTED, PRIMARY, TEXT, icons, rgb, sm, tint, xs,
@@ -479,6 +479,8 @@ impl App {
         if edit.changed() && words.is_empty() {
             find.found = None;
         }
+        // A click beside the field, but still in the bar, does not end the writing.
+        find.fresh |= pressed_in(&ui, bar);
         if edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             action = Some(Action::FindNext { back: ui.input(|input| input.modifiers.shift) });
             edit.request_focus();
