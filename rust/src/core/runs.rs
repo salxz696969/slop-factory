@@ -148,6 +148,11 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
     let Some(plan) = app.db.read(move |tx| plan(tx, &thread_id, &run_id)).await? else {
         return Ok(());
     };
+    // It can be turned off while a message waits.
+    let (project, instance) = (text(&plan.thread, "projectId"), &*plan.turn.instance);
+    if !super::accounts::is_on(&super::accounts::known(app), project, instance) {
+        return Err(super::accounts::off(project, instance).into());
+    }
     if !Path::new(&plan.turn.cwd).is_dir() {
         return Err(format!("The folder {} does not exist.", plan.turn.cwd).into());
     }

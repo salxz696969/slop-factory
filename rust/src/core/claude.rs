@@ -18,7 +18,7 @@ use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -143,7 +143,8 @@ fn launch(app: &App, plan: &Plan) -> Result<Launch, Failure> {
         ("default", "full-access") => "bypassPermissions",
         _ => return Err(super::UNKNOWN_MODE.into()),
     };
-    let mut settings = json!({ "showThinkingSummaries": true });
+    let mut settings = account.claude_settings(Path::new(&plan.turn.cwd))?;
+    settings["showThinkingSummaries"] = json!(true);
     let choice = models::choice(&plan.run["modelSelection"]);
     merge(&mut settings, &choice.settings);
     if let Some(window) = of("autoCompactWindow").and_then(|window| window.parse::<i64>().ok()) {
@@ -202,7 +203,7 @@ fn start(
     if launch.mode == "bypassPermissions" {
         command.arg("--allow-dangerously-skip-permissions");
     }
-    command.args(&launch.account.arguments);
+    command.args(launch.account.claude_arguments());
     Program::start(command)
 }
 

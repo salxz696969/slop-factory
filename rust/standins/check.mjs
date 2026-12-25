@@ -39,14 +39,18 @@ const accounts = {
 };
 NodeFS.writeFileSync(settings, JSON.stringify({ providerInstances: accounts }));
 
-const server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
-  env: { ...process.env, STANDIN_LOG: log },
-  stdio: ["ignore", "pipe", "pipe"],
-});
 let said = "";
-for (const stream of [server.stdout, server.stderr])
-  stream.on("data", (chunk) => (said += String(chunk)));
-const ended = new Promise((resolve) => server.once("exit", resolve));
+let server, ended;
+function begin() {
+  server = NodeChildProcess.spawn(program, ["--data-dir", data, "--port", String(port)], {
+    env: { ...process.env, STANDIN_LOG: log },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [server.stdout, server.stderr])
+    stream.on("data", (chunk) => (said += String(chunk)));
+  ended = new Promise((resolve) => server.once("exit", resolve));
+}
+begin();
 
 async function until(what, test, limit = 20_000) {
   for (const end = Date.now() + limit; Date.now() < end; await sleep(40)) {
@@ -404,6 +408,26 @@ const checks = {
     await used.finished(1);
     used.model = { instanceId: "off", model: MODELS.codex };
     await refused(used.say("again"), /is disabled for project/);
+    // Turned off while a message waits for it.
+    const account = (operation, enabled) =>
+      client.call("server.updateSettings", {
+        patch: {},
+        providerInstanceMutation: {
+          operation,
+          instanceId: "late",
+          instance: { driver: "codex", enabled, config: accounts.codex.config },
+        },
+      });
+    await account("create", true);
+    const late = new Thread("late");
+    late.model.model = MODELS.codex;
+    await late.launch("stream 40 60");
+    await late.queue("tools");
+    await account("update", false);
+    const [first, second] = await late.finished(2);
+    NodeAssert.equal(first.status, "completed");
+    NodeAssert.equal(second.status, "failed");
+    NodeAssert.match(late.items("error")[0].failure.message, /is disabled for project/);
   },
   async waitingMessagesKeepAThreadOpen() {
     const thread = new Thread("codex");
@@ -622,6 +646,37 @@ const checks = {
     await refused(run("create_pr"), /cannot make pull requests yet/);
     await refused(run("push", { expectedBranch: "main" }), /no longer checked out/);
   },
+  async forkOfAForkKeepsItsHistory() {
+    const first = new Thread("codex");
+    await first.launch("the number is 41");
+    await first.finished(1);
+    const fork = async (from) => {
+      const next = new Thread("codex");
+      await client.call("orchestration.dispatchCommand", {
+        type: "thread.fork",
+        commandId: uuid(),
+        sourceThreadId: from.id,
+        targetThreadId: next.id,
+        sourcePoint: { type: "run", runId: from.runs()[0].id },
+        title: "a fork",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: next.model,
+      });
+      return next;
+    };
+    const second = await fork(first);
+    await second.say("hello");
+    await second.finished(1);
+    const third = await fork(second);
+    await second.command({ type: "thread.delete" });
+    await first.command({ type: "thread.delete" });
+    NodeAssert.equal(first.runs().length, 1);
+    NodeAssert.equal(first.answers().length, 1);
+    await third.command({ type: "thread.delete" });
+    await until("the end of what nobody shows", () => first.runs().length === 0);
+    NodeAssert.equal(second.runs().length, 0);
+  },
   async deletedThreadLeavesNoTerminal() {
     const thread = new Thread("codex");
     await thread.launch("hello");
@@ -655,7 +710,61 @@ const checks = {
   },
 };
 
+/** These end the server in the middle of its work, so they run by themselves, after the others. */
+const alone = {
+  async goesOnAfterTwoCrashes(connectAgain) {
+    const { projectId } = await project("stays-stopped");
+    await client.call("server.updateSettings", {
+      patch: {
+        projectSettingsOverrides: { [projectId]: { continueThreadsAfterServerUpdate: false } },
+      },
+    });
+    const threads = [
+      new Thread("codex"),
+      new Thread("claudeAgent"),
+      new Thread("codex", "full-access", projectId),
+    ];
+    await Promise.all(threads.map((thread) => thread.launch("be slow")));
+    await Promise.all(threads.map((thread) => thread.busy()));
+    const crash = async () => {
+      client.close();
+      server.kill("SIGKILL");
+      await ended;
+      begin();
+    };
+    await crash();
+    // The second one comes after the message that lets a thread go on is stored, and before the
+    // agent has it.
+    const [first] = threads;
+    for (const end = Date.now() + 20_000; first.runs().length < 2; await sleep(1))
+      NodeAssert.ok(Date.now() < end, "it did not go on");
+    NodeAssert.equal(first.runs()[1].status, "starting", "the crash came too late");
+    await crash();
+    await connectAgain();
+    for (const thread of threads.slice(0, 2)) {
+      const runs = await thread.finished(2);
+      NodeAssert.equal(runs.length, 2);
+      NodeAssert.equal(runs[1].status, "completed");
+      NodeAssert.equal(runs[1].restartContinuationOfRunId, runs[0].id);
+    }
+    // Its project does not want that.
+    NodeAssert.deepEqual(
+      threads[2].runs().map((run) => run.status),
+      ["cancelled"],
+    );
+  },
+};
+
 let failed = 0;
+const attempt = async (name, check) => {
+  try {
+    await check();
+    console.log("ok     ", name);
+  } catch (error) {
+    failed += 1;
+    console.log("FAILED ", name, error.stack.split("\n").slice(0, 12).join("\n        "));
+  }
+};
 try {
   const cookie = await signIn();
   client = await connect(port, cookie);
@@ -665,18 +774,15 @@ try {
   });
   scratch = (await client.call("projects.ensureScratch", {})).projectId;
   const wanted = process.argv.slice(2);
-  const names = wanted.length ? wanted : Object.keys(checks);
-  await Promise.all(
-    names.map(async (name) => {
-      try {
-        await checks[name]();
-        console.log("ok     ", name);
-      } catch (error) {
-        failed += 1;
-        console.log("FAILED ", name, error.stack.split("\n").slice(0, 12).join("\n        "));
-      }
-    }),
-  );
+  const chosen = (from) =>
+    Object.entries(from).filter(([name]) => !wanted.length || wanted.includes(name));
+  await Promise.all(chosen(checks).map(([name, check]) => attempt(name, check)));
+  for (const [name, check] of chosen(alone))
+    await attempt(name, () =>
+      check(async () => {
+        client = await until("the server", () => connect(port, cookie).catch(() => undefined));
+      }),
+    );
   client.close();
 } catch (error) {
   failed += 1;

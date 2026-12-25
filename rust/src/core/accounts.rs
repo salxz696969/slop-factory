@@ -3,7 +3,7 @@
 use super::program;
 use crate::App;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +181,83 @@ impl Account {
         })
     }
 
+    /// The `--settings` among the arguments of a Claude account. This server gives settings of its
+    /// own as well, and Claude takes only one of them.
+    pub fn claude_settings(&self, cwd: &Path) -> Result<Value, String> {
+        let mut found = None;
+        for (index, word) in self.arguments.iter().enumerate() {
+            if word == "--settings" {
+                found = Some(self.arguments.get(index + 1).map_or("", String::as_str));
+            } else if let Some(value) = word.strip_prefix("--settings=") {
+                found = Some(value);
+            }
+        }
+        let Some(value) = found.map(str::trim) else {
+            return Ok(Value::Object(Default::default()));
+        };
+        // The text can hold a sign-in, so no message repeats it.
+        let read = if value.starts_with('{') {
+            serde_json::from_str(value).ok()
+        } else {
+            std::fs::read_to_string(cwd.join(expand(value)))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+        };
+        read.filter(Value::is_object).ok_or_else(|| {
+            "The --settings in the launch arguments of this Claude account cannot be read."
+                .to_owned()
+        })
+    }
+
+    /// The arguments of a Claude account without its `--settings`.
+    pub fn claude_arguments(&self) -> Vec<String> {
+        let mut kept = Vec::new();
+        let mut words = self.arguments.iter();
+        while let Some(word) = words.next() {
+            if word == "--settings" {
+                words.next();
+            } else if !word.starts_with("--settings=") {
+                kept.push(word.clone());
+            }
+        }
+        kept
+    }
+
+    /// The arguments of a Codex account that also fit a single question, or the list of servers.
+    /// As `codexExecLaunchArgs` and `codexMcpListLaunchArgs`: they say where the text goes.
+    pub fn codex_arguments(&self, only_list: bool) -> Vec<String> {
+        const VALUES: [&str; 6] = ["--config", "-c", "--enable", "--disable", "--profile", "-p"];
+        let off = |feature: &str| {
+            matches!(feature, "apps" | "connectors" | "plugins")
+                || (!only_list && matches!(feature, "hooks" | "codex_hooks"))
+        };
+        let mut kept = Vec::new();
+        let mut words = self.arguments.iter().peekable();
+        while let Some(word) = words.next() {
+            let word = match word.as_bytes() {
+                [b'-', b'c' | b'p', next, ..] if *next != b'=' => {
+                    format!("{}={}", &word[..2], &word[2..])
+                }
+                _ => word.clone(),
+            };
+            let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+            let takes_value = VALUES.contains(&name) || (!only_list && name == "--local-provider");
+            if !only_list && matches!(word.as_str(), "--strict-config" | "--oss") {
+                kept.push(word);
+            } else if takes_value && word.len() > name.len() {
+                if !(name == "--enable" && off(&word[name.len() + 1..])) {
+                    kept.push(word);
+                }
+            } else if takes_value
+                && let Some(value) = words.next_if(|value| !value.starts_with('-'))
+                && !(name == "--enable" && off(value))
+            {
+                kept.extend([word, value.clone()]);
+            }
+        }
+        kept
+    }
+
     /// Gives the program the environment of this account: this server's own, without what does not
     /// belong there.
     pub fn prepare(&self, command: &mut Command) {
@@ -213,6 +290,51 @@ impl Account {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_single_question_goes_where_the_account_says() {
+        let account = |words: &str| {
+            let config = json!({ "config": { "launchArgs": words } });
+            read("a", CODEX, &config)
+        };
+        let codex = account(
+            "-cmodel_provider=mine --profile work --yolo --enable hooks --enable=apps --enable fast --oss --config",
+        );
+        assert_eq!(
+            codex.codex_arguments(false),
+            [
+                "-c=model_provider=mine",
+                "--profile",
+                "work",
+                "--enable",
+                "fast",
+                "--oss"
+            ]
+        );
+        assert_eq!(
+            codex.codex_arguments(true),
+            [
+                "-c=model_provider=mine",
+                "--profile",
+                "work",
+                "--enable",
+                "hooks",
+                "--enable",
+                "fast"
+            ]
+        );
+        let claude = account(r#"--settings '{"env":{"ANTHROPIC_BASE_URL":"x"}}' --chrome"#);
+        assert_eq!(claude.claude_arguments(), ["--chrome"]);
+        let folder = Path::new("/");
+        let settings = claude.claude_settings(folder).unwrap();
+        assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "x");
+        assert_eq!(
+            account("--chrome").claude_settings(folder).unwrap(),
+            json!({})
+        );
+        let error = account("--settings='{\"key\":\"s3cret'").claude_settings(folder);
+        assert!(!error.unwrap_err().contains("s3cret"));
+    }
 
     #[test]
     fn reads_accounts_and_their_environment() {
