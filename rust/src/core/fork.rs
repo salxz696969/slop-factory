@@ -2,7 +2,7 @@
 //! And the way back: what was said in a side chat, told to the thread it came from.
 //!
 //! The original lets the agent copy its own conversation where it can. Here the new agent always
-//! reads what was said, as after a change of agent (`prompt::earlier`).
+//! reads what was said and done, as after a change of agent (`handoff`).
 
 use super::commands::Then;
 use super::events::{self, Event, Table, get, list};
@@ -41,7 +41,7 @@ fn source_run(tx: &Connection, thread: &str, point: &Value) -> Result<Option<Val
 }
 
 /// Where in the agent's own record the copied part ends.
-fn point_of(tx: &Connection, thread: &str, run: Option<&Value>) -> Result<Value, Failure> {
+pub fn point_of(tx: &Connection, thread: &str, run: Option<&Value>) -> Result<Value, Failure> {
     let mut point = json!({ "threadId": thread });
     let Some(run) = run else {
         return Ok(point);

@@ -316,19 +316,19 @@ impl Session {
         if option(plan, "effort").is_some_and(|effort| effort == "ultrathink") {
             message.text = format!("Ultrathink:\n{}", message.text);
         }
-        {
-            let (whole, native) = (plan.clone(), self.native.clone());
-            let earlier = app
-                .db
-                .read(move |tx| prompt::earlier(tx, &whole, &native))
-                .await?;
-            message.text = earlier + &message.text;
-        }
+        let (whole, native) = (plan.clone(), self.native.clone());
+        let before = app
+            .db
+            .read(move |tx| prompt::earlier(tx, &whole, &native))
+            .await?;
+        message.text = before.note + &before.earlier.before(&message.text);
         let content = message.for_claude().await;
         let mut state = self.state.lock().await;
         let title = json!({ "nativeMetadata": { "title": plan.thread["title"] } });
         let mut events = runs::running(plan, &self.native, record, &title);
         events.push(plan.turn.record(&json!({})));
+        let meta = plan.turn.run_meta();
+        events.extend(before.earlier.delivered(&self.native, "inline", &meta));
         runs::store_running(app, plan, &self.native, events).await?;
         state.turn = Some(Active::new(
             plan.turn.clone(),
@@ -467,7 +467,12 @@ impl Session {
         let Some(run) = run.filter(runs::is_active) else {
             return Ok(());
         };
-        let mut plan = Plan { run, turn, ..plan };
+        let mut plan = Plan {
+            run,
+            turn,
+            lost: true,
+            ..plan
+        };
         plan.provider_thread["nativeThreadRef"] = Value::Null;
         match Box::pin(open(app, &plan, self.launch.clone(), None)).await {
             Ok(session) => {

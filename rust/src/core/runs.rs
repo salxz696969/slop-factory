@@ -40,6 +40,8 @@ pub struct Plan {
     pub message: Value,
     /// Whether this conversation had a turn before.
     pub earlier_turns: bool,
+    /// The agent does not have it any more, as it said itself.
+    pub lost: bool,
 }
 
 impl Plan {
@@ -107,6 +109,7 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
         provider_thread,
         message,
         earlier_turns: turns > 0,
+        lost: false,
     }))
 }
 
@@ -418,6 +421,21 @@ pub async fn finish(
     end: End,
     mut events: Vec<Event>,
 ) -> Result<(), Failure> {
+    if let Some(failure) = end.failure.clone() {
+        // The line that says what went wrong comes a moment before the end, as in the original. When
+        // the app draws both at once, it stops a little above the end of the thread.
+        let turn = turn.clone();
+        app.db
+            .write(move |tx| {
+                let run = get(tx, Table::Runs, &turn.run)?;
+                if run.as_ref().is_some_and(is_active) {
+                    events::append(tx, &turn.thread, None, vec![turn.failure(&failure)])?;
+                }
+                Ok(())
+            })
+            .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
     let stored = turn.clone();
     let ended = app
         .db
@@ -440,9 +458,6 @@ pub async fn finish(
                 let mut fields = json!({ "status": end.status, "completedAt": now });
                 merge(&mut fields, &end.turn);
                 events.push(turn.record(&fields));
-            }
-            if let Some(failure) = &end.failure {
-                events.push(turn.failure(failure));
             }
             let fields = json!({ "status": end.status, "completedAt": now });
             let (attempt, node) = follow(tx, turn, &json!({}), &fields)?;
@@ -763,17 +778,20 @@ fn take_next(
         }
         conversation = Some(chosen);
     }
+    let told = super::handoff::announce(tx, &mut run, &now)?;
     if let Some(mut conversation) = conversation {
         merge(
             &mut conversation,
             &json!({ "status": "not_loaded", "lastRunOrdinal": run["ordinal"], "updatedAt": now }),
         );
+        super::handoff::note(&mut conversation, &run);
         events.push(Event::new(
             "provider-thread.updated",
             conversation,
             json!({ "providerInstanceId": instance }),
         ));
     }
+    events.extend(told);
     if let Some(message) = message {
         events.push(Event::new(
             "turn-item.updated",

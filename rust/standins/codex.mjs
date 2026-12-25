@@ -12,9 +12,18 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 
+if (args.includes("--help")) {
+  // The original asks this at each start, and waits five seconds when there is no end.
+  console.log("Run the app server");
+  process.exit(0);
+}
+
 if (args.includes("exec")) {
   // As the real one with a model that has no Daybreak.
-  if (args.includes("daybreak=true") && args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")) {
+  if (
+    args.includes("daybreak=true") &&
+    args.lastIndexOf("daybreak=false") < args.indexOf("daybreak=true")
+  ) {
     console.error("This model does not support Daybreak.");
     process.exit(1);
   }
