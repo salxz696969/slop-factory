@@ -166,7 +166,7 @@ fn start(
     app: &App,
     launch: &Launch,
     thread: &str,
-    identity: &str,
+    identity: &[String],
 ) -> Result<(Program, Output), Failure> {
     let mut command = program::command(&launch.program);
     launch.account.prepare(&mut command);
@@ -184,7 +184,7 @@ fn start(
         .args(["--thinking=adaptive", "--thinking-display=summarized"])
         .arg(format!("--model={}", launch.model))
         .arg("--permission-prompt-tool=stdio")
-        .arg(identity)
+        .args(identity)
         .arg(format!("--allowedTools=mcp__{TOOLS_SERVER}__*"))
         .args([
             "--tools=default",
@@ -255,11 +255,20 @@ async fn open(
 ) -> Result<Arc<Session>, Failure> {
     let thread = plan.turn.thread.clone();
     let native = resume.clone().unwrap_or_else(time::uuid);
-    let identity = if resume.is_some() {
-        format!("--resume={native}")
+    let mut identity = Vec::new();
+    if resume.is_some() {
+        identity.push(format!("--resume={native}"));
     } else {
-        format!("--session-id={native}")
-    };
+        identity.push(format!("--session-id={native}"));
+        if let Some(copy) = &plan.copy {
+            identity.extend([
+                format!("--resume={}", copy.native),
+                "--fork-session".to_owned(),
+            ]);
+            let until = copy.until.as_ref();
+            identity.extend(until.map(|until| format!("--resume-session-at={until}")));
+        }
+    }
     let (program, output) = start(app, &launch, &thread, &identity)?;
     let browser = crate::previews::is_allowed(app, text(&plan.thread, "projectId"));
     let issued = app
@@ -295,7 +304,7 @@ async fn open(
         launch,
         credential: issued.session_id,
         state: Mutex::new(State {
-            reopening: resume.is_some().then(|| Box::new(plan.clone())),
+            reopening: (resume.is_some() || plan.copy.is_some()).then(|| Box::new(plan.clone())),
             session: record.clone(),
             ..State::default()
         }),
@@ -317,19 +326,19 @@ impl Session {
         if option(plan, "effort").is_some_and(|effort| effort == "ultrathink") {
             message.text = format!("Ultrathink:\n{}", message.text);
         }
-        {
-            let (whole, native) = (plan.clone(), self.native.clone());
-            let earlier = app
-                .db
-                .read(move |tx| prompt::earlier(tx, &whole, &native))
-                .await?;
-            message.text = earlier + &message.text;
-        }
+        let (whole, native) = (plan.clone(), self.native.clone());
+        let before = app
+            .db
+            .read(move |tx| prompt::earlier(tx, &whole, &native))
+            .await?;
+        message.text = before.note + &before.earlier.before(&message.text);
         let content = message.for_claude().await;
         let mut state = self.state.lock().await;
         let title = json!({ "nativeMetadata": { "title": plan.thread["title"] } });
         let mut events = runs::running(plan, &self.native, record, &title);
         events.push(plan.turn.record(&json!({})));
+        let meta = plan.turn.run_meta();
+        events.extend(before.earlier.delivered(&self.native, "inline", &meta));
         runs::store_running(app, plan, &self.native, events).await?;
         state.turn = Some(Active::new(
             plan.turn.clone(),
@@ -468,7 +477,21 @@ impl Session {
         let Some(run) = run.filter(runs::is_active) else {
             return Ok(());
         };
-        let mut plan = Plan { run, turn, ..plan };
+        let mut plan = Plan {
+            run,
+            turn,
+            lost: plan.copy.is_none(),
+            ..plan
+        };
+        if plan.copy.is_some() {
+            let complaint = self.program.complaint();
+            let last = complaint.lines().rev().find(|line| !line.trim().is_empty());
+            eprintln!(
+                "Claude could not copy a conversation: {}",
+                last.unwrap_or("no reason given").trim()
+            );
+            plan.without_copy();
+        }
         plan.provider_thread["nativeThreadRef"] = Value::Null;
         match Box::pin(open(app, &plan, self.launch.clone(), None)).await {
             Ok(session) => {
@@ -573,7 +596,11 @@ impl Session {
         if message["type"] == "result"
             && state.reopening.is_some()
             && !state.heard
-            && message.to_string().contains("No conversation found")
+            && (state
+                .reopening
+                .as_ref()
+                .is_some_and(|plan| plan.copy.is_some())
+                || message.to_string().contains("No conversation found"))
         {
             return Ok(());
         }
@@ -594,6 +621,10 @@ impl Session {
         // What a helper agent does belongs to the call that started it.
         if !message["parent_tool_use_id"].is_null() {
             return Ok(());
+        }
+        if message["type"] == "rate_limit_event" {
+            let account = &self.launch.account.id;
+            super::providers::claude_limits(app, account, &message["rate_limit_info"]);
         }
         let speaks = message["type"] == "assistant"
             || (message["type"] == "stream_event" && message["event"]["type"] == "message_start");

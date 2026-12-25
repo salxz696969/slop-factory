@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 /// where it began, before what a person said meanwhile.
 pub const PLACE: &str = "place";
 
+#[derive(Clone)]
 pub struct Event {
     pub kind: &'static str,
     pub payload: Value,
@@ -218,7 +219,17 @@ fn position(tx: &Transaction, thread: &str, item: &Value) -> Result<i64, Failure
              WHERE thread_id = ?1 AND ordinal BETWEEN ?2 AND ?2 + 999999",
         )?
         .query_row(params![thread, base], |row| row.get(0))?;
-    let next = last.unwrap_or(base) + 1;
+    // An agent that lost its conversation is only noticed after its message is stored.
+    let front = item["type"] == "handoff"
+        && matches!(
+            item["title"].as_str(),
+            Some("Recovered context" | "Fork context")
+        );
+    let next = if front {
+        base
+    } else {
+        last.unwrap_or(base) + 1
+    };
     tx.prepare_cached(
         "INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal)
          VALUES (?1, ?2, ?3)
@@ -324,6 +335,21 @@ fn project(tx: &Transaction, thread: &str, event: &Event, json: String) -> Resul
                 ("target_thread_id", of("targetThreadId")),
                 ("target_run_id", of("targetRunId")),
                 ("type", of("type")),
+                ("status", of("status")),
+                ("updated_at", of("updatedAt")),
+                ("payload_json", json.into()),
+            ],
+        ),
+        "context-handoff.updated" => upsert(
+            tx,
+            "context_handoffs",
+            "context_handoff_id",
+            &[
+                ("context_handoff_id", of("id")),
+                ("thread_id", text(thread)),
+                ("target_run_id", of("targetRunId")),
+                ("to_provider_thread_id", of("toProviderThreadId")),
+                ("strategy", of("strategy")),
                 ("status", of("status")),
                 ("updated_at", of("updatedAt")),
                 ("payload_json", json.into()),

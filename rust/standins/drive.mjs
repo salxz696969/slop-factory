@@ -86,6 +86,24 @@ class Conversation {
       this.rows("runs").some((run) => run.status === "running"),
     );
   }
+  /** Goes on in a copy of the thread, from one of its runs or the newest one. */
+  async fork(run, more) {
+    const source = this.threadId;
+    const target = NodeCrypto.randomUUID();
+    await this.command({
+      type: "thread.fork",
+      createdBy: "user",
+      creationSource: "web",
+      sourceThreadId: source,
+      targetThreadId: target,
+      sourcePoint: run
+        ? { type: "run", threadId: source, runId: run.id }
+        : { type: "latest_stable" },
+      ...more,
+    });
+    this.threadId = target;
+    this.source = source;
+  }
   async answer(more) {
     const request = await this.until("a question", () =>
       this.rows("runtime_requests").find((row) => row.status === "pending"),
@@ -99,7 +117,68 @@ class Conversation {
   }
 }
 
+async function twoTurns(c) {
+  await c.launch("the first word is apple");
+  await c.idle(1);
+  await sleep(300);
+  await c.say("the second word is pear");
+  await c.idle(2);
+  await sleep(300);
+}
+async function recall(c) {
+  await c.say("recall");
+  await c.idle(1);
+  await sleep(300);
+  await c.say("recall");
+  await c.idle(2);
+}
+
 const scenarios = {
+  fork: [
+    "full-access",
+    async (c) => {
+      await twoTurns(c);
+      await c.fork();
+      await recall(c);
+    },
+  ],
+  forkEarlier: [
+    "full-access",
+    async (c) => {
+      await twoTurns(c);
+      await c.fork(c.rows("runs")[0]);
+      await recall(c);
+    },
+  ],
+  forkBusy: [
+    "full-access",
+    async (c) => {
+      await twoTurns(c);
+      const run = c.rows("runs")[1];
+      await c.say("be slow");
+      await c.running();
+      await c.fork(run);
+      await recall(c);
+    },
+  ],
+  forkLost: [
+    "full-access",
+    async (c) => {
+      await c.launch("forget it");
+      await c.idle(1);
+      await sleep(300);
+      await c.fork();
+      await recall(c);
+    },
+  ],
+  sideChat: [
+    "full-access",
+    async (c) => {
+      await twoTurns(c);
+      await c.fork(undefined, { sideChat: true });
+      await recall(c);
+    },
+  ],
   echo: [
     "full-access",
     async (c) => {
@@ -270,6 +349,7 @@ function normalize(c, events) {
     let out = value
       .replaceAll(c.threadId, "THREAD")
       .replaceAll(encodeURIComponent(c.threadId), "THREAD")
+      .replaceAll(c.source ?? "no source", "SOURCE")
       .replaceAll(c.projectId, "PROJECT");
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(out)) return "TIME";
     out = out.replace(

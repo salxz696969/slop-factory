@@ -2,7 +2,7 @@
 
 use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, square};
-use crate::drafts::{Editing, Unsent};
+use crate::drafts::{Editing, Unsent, answer_key};
 use crate::model::{ModelSelection, Request, Thread};
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
@@ -20,17 +20,6 @@ const MODES: [(&str, &str, &str, Icon); 4] = [
     ("full-access", "Full access", "Allow commands and edits without prompts.", icons::SHIELD_OFF),
 ];
 
-/// What was picked for the questions of one request.
-#[derive(Default)]
-struct Answers {
-    /// The options, by question.
-    picked: BTreeMap<String, BTreeSet<String>>,
-    /// The question on the screen.
-    question: usize,
-    /// They are on their way.
-    sent: bool,
-}
-
 /// What the person chose and typed besides the text, which is kept with the drafts.
 #[derive(Default)]
 pub struct Composer {
@@ -42,8 +31,6 @@ pub struct Composer {
     changing: BTreeMap<String, (u32, Option<bool>)>,
     /// The branch a new thread starts a worktree from, by project.
     pub worktrees: BTreeMap<String, String>,
-    /// By thread and request.
-    answers: BTreeMap<(String, String), Answers>,
     shown_provider: Option<String>,
     search: String,
     all_models: bool,
@@ -58,6 +45,8 @@ pub struct Composer {
     pub focus: bool,
     /// The text of the box in the last picture. Another one was put there, so the cursor goes to its end.
     pub last: String,
+    /// Which draft that was. What can be undone belongs to it.
+    shown: String,
     pub height: f32,
 }
 
@@ -70,14 +59,6 @@ impl Composer {
         if let Some(worktree) = worktree {
             self.worktrees.entry(key.to_owned()).or_insert(worktree);
         }
-    }
-
-    fn answers(&mut self, thread: &str, request: &str) -> &mut Answers {
-        self.answers.entry((thread.to_owned(), request.to_owned())).or_default()
-    }
-
-    fn has_picked(&self, thread: &str, request: &str) -> bool {
-        self.answers.get(&(thread.to_owned(), request.to_owned())).is_some_and(|it| !it.picked.is_empty())
     }
 }
 
@@ -105,6 +86,15 @@ impl App {
         match &self.open {
             Some(thread) => thread.clone(),
             None => format!("new:{}", self.project_id().unwrap_or_default()),
+        }
+    }
+
+    /// The key of what the box holds: the draft, or the answer to the question that is open.
+    pub fn box_key(&self) -> String {
+        let key = self.draft_key();
+        match self.conversation.open_request().filter(|request| request.kind == "user_input") {
+            Some(request) => answer_key(&key, &request.id),
+            None => key,
         }
     }
 
@@ -152,7 +142,7 @@ impl App {
     }
 
     pub fn has_text(&self) -> bool {
-        self.stored.drafts.get(&self.draft_key()).is_some_and(|text| !text.trim().is_empty())
+        !self.stored.draft(&self.box_key()).trim().is_empty()
     }
 
     pub fn ui_busy(&self) -> bool {
@@ -163,10 +153,16 @@ impl App {
     /// Gives how much room it takes.
     pub fn composer(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let (left, width) = crate::timeline::column(area);
-        let key = self.draft_key();
-        let mut text = self.stored.drafts.get(&key).cloned().unwrap_or_default();
-        if text != self.composer.last {
+        let (key, holds) = (self.draft_key(), self.box_key());
+        if self.conversation.loaded {
+            self.stored.end_answers(&key, Some(&holds));
+        }
+        let mut text = self.stored.draft(&holds).to_owned();
+        if text != self.composer.last || holds != self.composer.shown {
             self.set_cursor(ui, text.chars().count());
+            // Ctrl+Z must not bring the words of another thread.
+            self.forget_undo(ui);
+            self.composer.shown.clone_from(&holds);
         }
         let request = self.conversation.open_request().cloned();
         let question = request.as_ref().filter(|request| request.kind == "user_input").cloned();
@@ -185,6 +181,7 @@ impl App {
         let mut taken = area.bottom() - frame.top();
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
+            text = self.stored.draft(&holds).to_owned();
         } else if self.stored.editing.contains_key(&key) {
             taken += self.edit_strip(ui, frame, &key);
             // Without an edit the box holds something else now.
@@ -200,8 +197,8 @@ impl App {
             Some(request) if request.kind == "user_input" => {
                 "Type your own answer, or leave this blank to use the selected option"
             }
-            Some(_) => "Send feedback to decline this request",
-            None => PLACEHOLDER,
+            Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
+            _ => PLACEHOLDER,
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0);
         if let Some(cursor) = self.menu_keys(ui, &mut text) {
@@ -210,7 +207,7 @@ impl App {
         let sends = self.edit(ui, frame.with_min_y(top + files), &mut text, hint, edit_height);
         if let Some(cursor) = self.menu_list(ui, frame, &mut text) {
             self.set_cursor(ui, cursor);
-            self.stored.drafts.insert(key.clone(), text.clone());
+            self.stored.set_draft(&holds, text.clone());
             self.composer.focus = true;
         }
         let bottom = frame.bottom();
@@ -222,7 +219,8 @@ impl App {
         let busy = self.ui_busy();
         let mut right = frame.right();
         let empty = text.trim().is_empty() && (!self.has_files() || request.is_some());
-        let picked = question.as_ref().is_some_and(|question| self.composer.has_picked(&key, &question.id));
+        let picked =
+            question.is_some() && self.stored.answers.get(&holds).is_some_and(|answers| !answers.picked.is_empty());
         if question.is_some() {
             if !busy {
                 right += 37.0;
@@ -294,6 +292,14 @@ impl App {
         state.store(ui.ctx(), id);
     }
 
+    fn forget_undo(&self, ui: &Ui) {
+        let id = self.message_box();
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+            state.clear_undoer();
+            state.store(ui.ctx(), id);
+        }
+    }
+
     /// The text itself. Gives the keys that were held with Enter, if it was pressed to send.
     fn edit(&mut self, ui: &mut Ui, frame: Rect, text: &mut String, hint: &str, height: f32) -> Option<Modifiers> {
         let area = Rect::from_min_size(frame.min + vec2(17.0, 16.0), vec2(frame.width() - 34.0, height + 1.0));
@@ -337,12 +343,12 @@ impl App {
             output.inner.response.response.request_focus();
         }
         if output.inner.response.response.changed() || !text.is_empty() {
-            let key = self.draft_key();
+            let key = self.box_key();
             if self.stored.drafts.get(&key) != Some(text) {
                 self.stored.drafts.insert(key, text.clone());
             }
         } else {
-            self.stored.drafts.remove(&self.draft_key());
+            self.stored.drafts.remove(&self.box_key());
         }
         sends
     }
@@ -397,23 +403,44 @@ impl App {
 
     /// Brings the last message that waits back into the box.
     pub fn edit_last_waiting(&mut self) -> bool {
-        let last = self.conversation.queued().last().map(|run| (run.id.clone(), run.user_message_id.clone()));
-        let Some((run, message)) = last else { return false };
-        let text = message.and_then(|id| self.conversation.messages.get(&id).cloned()).unwrap_or_default();
-        self.edit_waiting(run, text);
-        true
+        let last = self.conversation.queued().last().map(|run| run.id.clone());
+        last.inspect(|run| self.edit_waiting(run)).is_some()
+    }
+
+    /// A message that waits, and what it names by its links.
+    fn waiting(&self, run: &str) -> Option<(String, Vec<Value>)> {
+        let queued = self.conversation.queued();
+        let message = queued.iter().find(|queued| queued.id == run)?.user_message_id.as_ref()?;
+        let records = self.conversation.records.get(message).cloned().unwrap_or_default();
+        Some((self.conversation.messages.get(message)?.clone(), records))
     }
 
     /// What is in the box now waits until the change is done.
-    fn edit_waiting(&mut self, run: String, text: String) {
+    pub fn edit_waiting(&mut self, run: &str) {
+        self.composer.focus = true;
         let key = self.draft_key();
+        let Some((text, records)) = self.waiting(run) else { return };
+        if let Some(editing) = self.stored.editing.get(&key) {
+            let changed = self.waiting(&editing.run).is_none_or(|(before, _)| before != self.stored.draft(&key));
+            if editing.run == run {
+                return;
+            }
+            if changed {
+                return self.say("Save the queued message you are changing first, or leave it with the cross.");
+            }
+        }
+        for record in records {
+            if let Some(id) = record["contextId"].as_str().map(str::to_owned) {
+                self.stored.records.entry(id).or_insert(record);
+            }
+        }
+        let run = run.to_owned();
         let before = match self.stored.editing.remove(&key) {
             Some(editing) => editing.before,
             None => self.stored.draft(&key).to_owned(),
         };
         self.stored.editing.insert(key.clone(), Editing { run, before });
         self.stored.set_draft(&key, text);
-        self.composer.focus = true;
     }
 
     /// Puts what was in the box before a change of a waiting message back.
@@ -464,32 +491,47 @@ impl App {
     /// says; `other` does the opposite, as Ctrl+Enter does.
     pub fn send(&mut self, other: bool) {
         let key = self.draft_key();
-        let text = self.stored.drafts.get(&key).cloned().unwrap_or_default();
+        let text = self.stored.draft(&self.box_key()).to_owned();
         if !self.connected {
             self.say("Not connected to the server, so nothing was sent. Your text is still here.");
             return;
         }
-        if let Some(request) = self.conversation.open_request().cloned() {
-            if request.kind == "user_input" {
-                self.answer(&key, &request, text.trim());
-                return;
-            }
-            if !text.trim().is_empty() {
-                self.stored.drafts.remove(&key);
-                let mut command = respond(&key, &request.id);
-                command["decision"] = "decline".into();
-                command["feedback"] = text.trim().into();
-                self.ask("orchestration.dispatchCommand", command, Topic::Declined { thread: key, text });
-            }
+        let request = self.conversation.open_request().cloned();
+        if let Some(request) = request.as_ref().filter(|request| request.kind == "user_input") {
+            self.answer(&key, request, text.trim());
             return;
         }
+        // With the strip of a waiting message on the box, Enter is for that one, also when an agent asks.
         if let Some(Editing { run, .. }) = self.stored.editing.get(&key).cloned() {
             let saves = |asked: &Asked| matches!(&asked.topic, Topic::Edited { thread, .. } if *thread == key);
             if !text.trim().is_empty() && !self.topics.values().any(saves) {
-                let command = json!({
+                let mut command = json!({
                     "type": "queued-run.edit", "commandId": new_id(), "threadId": key, "runId": run, "text": text,
                 });
+                let named = Unsent { records: self.stored.named_in(&text), ..Unsent::default() };
+                if let Some(context) = named.context() {
+                    command["context"] = context;
+                }
                 self.ask("orchestration.dispatchCommand", command, Topic::Edited { thread: key, run, text });
+            }
+            return;
+        }
+        if let Some(request) = request {
+            if !text.trim().is_empty() {
+                self.stored.drafts.remove(&key);
+                let records = self.stored.named_in(&text);
+                // An answer takes no records, so what a comment says goes along in words.
+                let mut feedback = text.trim().to_owned();
+                for (_, record) in &records {
+                    if let (Some(label), Some(words)) = (record["label"].as_str(), record["text"].as_str()) {
+                        feedback.push_str(&format!("\n\n{label}: {words}"));
+                    }
+                }
+                let mut command = respond(&key, &request.id);
+                command["decision"] = "decline".into();
+                command["feedback"] = feedback.into();
+                let unsent = Unsent { text, records, ..Unsent::default() };
+                self.ask("orchestration.dispatchCommand", command, Topic::Declined { thread: key, unsent });
             }
             return;
         }
@@ -661,12 +703,13 @@ impl App {
     /// Answers the question on screen, and sends all answers after the last one.
     fn answer(&mut self, thread: &str, request: &Request, text: &str) {
         let questions = self.questions(request);
-        let state = self.composer.answers(thread, &request.id);
+        let key = answer_key(thread, &request.id);
+        let state = self.stored.answers.entry(key.clone()).or_default();
         let Some(question) = questions.get(state.question).filter(|_| !state.sent) else { return };
         let id = text_of(&question["id"]);
         if !text.is_empty() {
             state.picked.insert(id.clone(), BTreeSet::from([text.to_owned()]));
-            self.stored.drafts.remove(thread);
+            self.stored.drafts.remove(&key);
         }
         if state.picked.get(&id).is_none_or(BTreeSet::is_empty) {
             return;
@@ -695,22 +738,22 @@ impl App {
 
     /// What was picked stays until the agent has it.
     pub fn hear_answered(&mut self, thread: String, request: String, outcome: Result<Value, String>) {
-        let key = (thread, request);
+        let key = answer_key(&thread, &request);
         if let Err(problem) = outcome {
-            if let Some(state) = self.composer.answers.get_mut(&key) {
+            if let Some(state) = self.stored.answers.get_mut(&key) {
                 state.sent = false;
             }
             self.say(format!("The answer did not reach the agent. {problem}"));
         } else {
-            self.composer.answers.remove(&key);
+            self.stored.answers.remove(&key);
         }
     }
 
     /// The question above the box, with its options. Gives its height.
     fn question_panel(&mut self, ui: &mut Ui, frame: Rect, request: &Request) -> f32 {
         let questions = self.questions(request);
-        let thread = self.draft_key();
-        let state = self.composer.answers(&thread, &request.id);
+        let key = answer_key(&self.draft_key(), &request.id);
+        let state = self.stored.answers.entry(key.clone()).or_default();
         let place = state.question.min(questions.len().saturating_sub(1));
         state.question = place;
         let Some(question) = questions.get(place).cloned() else { return 0.0 };
@@ -747,8 +790,10 @@ impl App {
             if response.hovered() {
                 theme::fill(&painter, row, 8.0, tint(TEXT, 0.05));
             }
-            let answers = self.composer.answers(&thread, &request.id);
-            let chosen = answers.picked.get(&id).is_some_and(|picked| picked.contains(&label));
+            let answers = self.stored.answers.get(&key);
+            let chosen = answers.and_then(|it| it.picked.get(&id)).is_some_and(|picked| picked.contains(&label));
+            // Own words count instead of an option.
+            let chosen = chosen && self.stored.draft(&key).trim().is_empty();
             let dot = pos2(left + 8.0, top + 10.0);
             painter.circle(dot, 7.5, tint(rgb(0x2c2c3b), 0.32), egui::Stroke::new(1.0, tint(TEXT, 0.55)));
             if chosen {
@@ -773,7 +818,8 @@ impl App {
             let by_key =
                 number.get(place).is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
-                let picked = self.composer.answers(&thread, &request.id).picked.entry(id.clone()).or_default();
+                let answers = self.stored.answers.entry(key.clone()).or_default();
+                let picked = answers.picked.entry(id.clone()).or_default();
                 if !many {
                     picked.clear();
                 }
@@ -781,6 +827,10 @@ impl App {
                     picked.insert(label);
                 }
                 self.composer.focus = true;
+                // An option counts instead of own words, which may be meant for later.
+                if let Some(words) = self.stored.drafts.remove(&key) {
+                    self.stored.put_text(&self.draft_key(), &words);
+                }
             }
         }
         height
@@ -1264,7 +1314,7 @@ impl App {
             if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
                 .clicked()
             {
-                self.edit_waiting(run.clone(), text.clone());
+                self.edit_waiting(run);
             }
             let send = Rect::from_min_size(pos2(right - 56.0 - 88.86, line), vec2(88.86, 24.0));
             let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
