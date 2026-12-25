@@ -106,6 +106,18 @@ pub enum Topic {
     Clients,
     /// The copies of repositories that are being made.
     Clones,
+    /// The sign-in of an account, as it goes on.
+    SignIn(String),
+    /// A button of a sign-in, and whether it carried what was typed.
+    SignInAsked {
+        id: String,
+        took: bool,
+    },
+    /// An account that is being added, and whether its sign-in comes next.
+    AccountAdded {
+        id: String,
+        sign_in: bool,
+    },
     /// What happens to the tabs of the browser elsewhere.
     PageEvents,
     /// What agents want from the pages of this window.
@@ -211,6 +223,7 @@ impl Topic {
                 | Topic::Terminal(..)
                 | Topic::Clients
                 | Topic::Clones
+                | Topic::SignIn(_)
                 | Topic::PageEvents
                 | Topic::PageQuestions
         )
@@ -265,6 +278,8 @@ pub struct Config {
     pub machine: String,
     /// The id of the server, which links to its threads carry.
     pub environment: String,
+    /// What the computer has too much of, as the server saw it last.
+    pub pressure: Option<Value>,
 }
 
 impl Config {
@@ -420,6 +435,8 @@ pub struct App {
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
     pub machine: crate::machine::Machine,
+    pub sign_ins: crate::signin::SignIns,
+    pub new_account: Option<crate::new_account::NewAccount>,
     /// The copies of repositories that are being made, as the server tells them.
     pub clones: Vec<Value>,
     /// The ones whose card the person closed: the project and when it began.
@@ -428,6 +445,8 @@ pub struct App {
     pub area: Area,
     pub renaming: Option<Renaming>,
     pub undo: Undo,
+    /// Notes about agents that the person closed.
+    pub seen_notes: HashSet<String>,
     /// Errors of threads whose bar the person closed.
     pub seen_errors: HashSet<String>,
     pub question: Option<Question>,
@@ -542,6 +561,9 @@ impl App {
             find: None,
             new_project: None,
             machine: Default::default(),
+            sign_ins: Default::default(),
+            new_account: None,
+            seen_notes: HashSet::new(),
             clones: Vec::new(),
             clones_seen: HashSet::new(),
             log: Log::default(),
@@ -728,12 +750,13 @@ impl App {
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
         self.stop_topics(Topic::is_stream);
         self.machine.start_over();
+        self.sign_ins.start_over();
         self.viewers.folder.clear();
         self.timeline.older_failed = None;
         self.favicons.clear();
         self.stream = None;
         self.ask("orchestration.subscribeShell", json!({}), Topic::Shell);
-        self.ask("subscribeServerConfig", json!({}), Topic::Config);
+        self.ask("subscribeServerConfig", json!({ "hostPressure": true }), Topic::Config);
         self.ask("projects.ensureScratch", json!({}), Topic::Laptop);
         self.ask("subscribeTerminalMetadata", json!({}), Topic::TerminalList);
         self.host_asked = 0;
@@ -810,6 +833,10 @@ impl App {
             Some(Topic::Config) => values.into_iter().for_each(|value| self.configure(value)),
             Some(Topic::Clients) => values.iter().for_each(|value| self.machine.hear(value)),
             Some(Topic::Clones) => values.iter().for_each(|value| self.hear_clones(value)),
+            Some(Topic::SignIn(id)) => {
+                let id = id.clone();
+                self.hear_sign_in(&id, values);
+            }
             Some(Topic::PageEvents) => values.iter().for_each(|value| self.hear_page_event(value)),
             Some(Topic::PageQuestions) => values.iter().for_each(|value| self.hear_page_question(value)),
             Some(Topic::Thread(thread)) if Some(thread) == self.open.as_ref() => {
@@ -842,6 +869,7 @@ impl App {
                 }
             }
             Some("settingsUpdated") => self.config.settings = value["payload"]["settings"].take(),
+            Some("hostPressureUpdated") => self.config.pressure = Some(value["payload"].take()),
             Some("keybindingsUpdated") => self.shortcuts.learn(&value["payload"]["keybindings"]),
             Some("providerStatuses" | "providersUpdated") => {
                 if let Value::Array(providers) = value["payload"]["providers"].take() {
@@ -917,6 +945,9 @@ impl App {
                 }
             },
             (Some(Topic::Clients), _) => self.access_ended(),
+            (Some(Topic::SignIn(id)), outcome) => self.sign_in_ended(id, outcome),
+            (Some(Topic::SignInAsked { id, took }), outcome) => self.hear_sign_in_asked(&id, took, outcome),
+            (Some(Topic::AccountAdded { id, sign_in }), outcome) => self.hear_new_account(id, sign_in, outcome),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
@@ -1508,6 +1539,9 @@ impl App {
         }
         if self.terminals.shown {
             self.terminal_strip(ui, strip);
+        }
+        if chat.width() > 0.0 && !self.choosing {
+            self.agent_note(ui, content);
         }
         self.clone_cards(ui, content);
         self.show_notice(ui, content);

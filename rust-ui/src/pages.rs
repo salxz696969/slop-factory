@@ -148,12 +148,15 @@ impl App {
 
     pub fn sheet_window(&mut self, ui: &mut Ui) {
         self.follow_access();
+        self.follow_sign_in();
         self.link_window(ui);
+        self.new_account_window(ui);
         let Some(sheet) = self.sheet else { return };
         // Escape closes only the menu that is open over the page.
         let menu = egui::Popup::is_any_open(ui.ctx());
         let busy = menu
             || self.machine.makes_link()
+            || self.new_account.is_some()
             || self.idea.open
             || self.palette.open
             || self.file_picker.open

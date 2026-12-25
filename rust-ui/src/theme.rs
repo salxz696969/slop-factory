@@ -250,6 +250,12 @@ pub mod icons {
     use super::Icon;
     icons! {
         CIRCLE_STOP '\u{e083}'
+        TRIANGLE_ALERT '\u{e193}'
+        CIRCLE_CHECK '\u{e226}'
+        CALENDAR_CLOCK '\u{e304}'
+        INFO '\u{e0f9}'
+        ARROW_DOWN '\u{e042}'
+        UNDO_2 '\u{e2a1}'
         MESSAGE_SQUARE '\u{e117}'
         MAXIMIZE_2 '\u{e113}'
         CHEVRONS_UP_DOWN '\u{e211}'

@@ -154,6 +154,9 @@ pub struct Stored {
     pub terminals: BTreeMap<String, Vec<crate::panes::Group>>,
     /// The size of the window, and whether it filled the screen.
     pub window: Option<([f32; 2], bool)>,
+    /// Warnings about the computer that stay away for now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_warnings: Vec<crate::warnings::Hidden>,
     /// The other windows that were open, to open them again. They have no sessions of their own here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Stored>,
@@ -187,6 +190,7 @@ impl Stored {
             tree_hidden: self.tree_hidden,
             tree_width: self.tree_width,
             bar_colors: self.bar_colors.clone(),
+            hidden_warnings: self.hidden_warnings.clone(),
             browser: self.browser.for_another(),
             folder: self.folder.clone(),
             ..Stored::default()

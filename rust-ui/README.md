@@ -31,6 +31,7 @@ its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
   a changed file, then another thread; two windows with different drafts, then close one.
 - After an update the window should still be signed in, and `window.json` must show `windows:` instead of the session.
 - The real Claude and Codex. In the cloud only stand-ins answered.
+- Signing in and out in the settings. It changes the real sign-in of that account, also for today's app and the terminal.
 - A terminal (Ctrl+J). Wine has no PowerShell, so on Windows only the opening of the panel was seen.
 - Memory and speed next to the web version, with the same threads: Task Manager, column "Memory (private working set)".
 - Text on the real screen, at its scaling, next to the web version.
@@ -59,8 +60,8 @@ All of it was tried on Linux. The program from `20f8dc9e` was only started, type
 
 ## What is missing
 
-See "Known differences" in [NOTES.md](NOTES.md). The most important: speech, signing in and
-out. The Rust server has its own list of missing parts in [its README](../rust/README.md).
+See "Known differences" in [NOTES.md](NOTES.md). The most important: speech, and chats that go on with
+another account when one has nothing left. The Rust server has its own list of missing parts in [its README](../rust/README.md).
 
 ## Numbers
 

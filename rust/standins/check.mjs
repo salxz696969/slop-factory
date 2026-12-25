@@ -889,7 +889,10 @@ const checks = {
     NodeAssert.equal(result.commit.subject, "Add what is new");
     // A model without Daybreak wrote it, although the account asks for that.
     const asked = heard(({ kind, value }) => kind === "start" && value.args.includes("exec"));
-    const own = asked.filter(({ value }) => value.args.includes("daybreak=true"));
+    // The same account names the branches of the other checks, which run at the same time.
+    const own = asked.filter(
+      ({ value }) => value.args.includes("daybreak=true") && !value.args.includes("branch_name"),
+    );
     NodeAssert.ok(own.length === 1 && !own[0].value.args.includes("not=used"));
     NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
     NodeAssert.equal(

@@ -99,7 +99,7 @@ node trial/bench.mjs --data <folder made by rust/bench/make-data.mjs> --runs 5 -
 
 ## What is not as safe as the original
 
-- **It is new.** The original has thousands of tests and many users. This has about 150 tests, 36 checks on a running server, and a few days.
+- **It is new.** The original has thousands of tests and many users. This has about 170 tests, 40 checks on a running server, and a few days.
 - **Never tried with the real Claude and Codex.** A detail of their language that the stand-ins do not know can go wrong. Start with a project that you can lose, or with Git.
 - **Updates of the database.** It knows one version of the database (179) and refuses any other. It cannot bring an older or newer one to that version, so after an update of Slop Factory you need a new program and a new copy.
 - **A server that an agent started,** such as `npm run dev`, ends when that agent has been idle for two minutes, unless the agent told that it is still running. The original looks for open ports first.
@@ -122,7 +122,7 @@ Missing parts make a program look lighter than it is, so this list is complete a
 - Tools of this app for the agents: starting other threads, and with the browser uploading, answering dialogs, resizing and recording. The two that read projects work, and the browser itself while a window of `rust-ui` is open. The MCP servers in the settings of this app are not given to the agents either; those in the agents' own settings work as always.
 - Helper agents shown apart, and stopping one of them.
 - Suggested next messages, summarizing a long conversation by itself, "Account priority", and waiting for a limit to end. The resets that a Claude plan has saved up are not shown, and a saved reset cannot be used.
-- Signing in and out of an account, installing or updating an agent, `/feedback`.
+- Installing or updating an agent, and adding a Codex account through ChatGPT.
 - Speech, also reading aloud.
 - Scheduled tasks and workflows.
 - Publishing a repository, "Open in editor".

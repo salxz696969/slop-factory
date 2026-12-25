@@ -7,15 +7,16 @@ use crate::composer::{brand, button};
 use crate::machine::{color_field, color_of, name_of};
 use crate::pages::switch;
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
+use crate::warnings::{advice_sign, state_color};
 use eframe::egui::{self, Color32, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// A setting with its words and what counts while it is empty.
-struct Field {
-    name: &'static str,
-    title: &'static str,
-    about: &'static str,
-    usual: &'static str,
+pub struct Field {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+    pub usual: &'static str,
 }
 
 const fn field(name: &'static str, title: &'static str, about: &'static str, usual: &'static str) -> Field {
@@ -24,8 +25,13 @@ const fn field(name: &'static str, title: &'static str, about: &'static str, usu
 
 const CLAUDE: &[Field] = &[
     field("binaryPath", "Binary path", "Path to the Claude binary used by this instance.", "claude"),
-    field("homePath", "Claude HOME path", "Folder with the sign-in and settings of this account.", "~"),
-    field("launchArgs", "Launch arguments", "Additional CLI arguments passed on session start.", ""),
+    field(
+        "homePath",
+        "CLAUDE_CONFIG_DIR path",
+        "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
+        "~/.claude",
+    ),
+    field("launchArgs", "Launch arguments", "Additional CLI arguments passed on session start.", "e.g. --chrome"),
 ];
 const CODEX: &[Field] = &[
     field("binaryPath", "Binary path", "Path to the Codex binary used by this instance.", "codex"),
@@ -43,6 +49,16 @@ const CODEX: &[Field] = &[
         "",
     ),
 ];
+
+/// The settings of an agent. The Rust server has no shadow home, so with it that field would do nothing.
+pub fn fields_of(driver: &str, rust: bool) -> impl Iterator<Item = &'static Field> {
+    let all = match driver {
+        "claudeAgent" => CLAUDE,
+        "codex" => CODEX,
+        _ => &[],
+    };
+    all.iter().filter(move |field| field.name != "shadowHomePath" || !rust)
+}
 
 fn line_color() -> Color32 {
     tint(rgb(0x1c1e2a), 0.5)
@@ -69,7 +85,7 @@ impl App {
         self.change_settings(json!({ "setModelFavorites": [one] }));
     }
 
-    fn change_settings(&mut self, patch: Value) {
+    pub fn change_settings(&mut self, patch: Value) {
         self.ask("server.updateSettings", json!({ "patch": patch }), Topic::Action("The setting was not saved"));
     }
 
@@ -80,7 +96,9 @@ impl App {
             let area = Rect::from_min_size(corner, area.size());
             let bottom = self.accounts(ui, area);
             let width = (area.width() - 40.0).min(848.0);
-            let bottom = self.machine_page(ui, area.center().x - width / 2.0, width, bottom + 32.0);
+            let left = area.center().x - width / 2.0;
+            let bottom = self.priority_card(ui, left, width, bottom + 32.0);
+            let bottom = self.machine_page(ui, left, width, bottom + 32.0);
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
     }
@@ -90,7 +108,11 @@ impl App {
         let width = (area.width() - 40.0).min(848.0);
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 15.0, area.top() + 22.0), "Providers");
+        let title = pos2(left + 15.0, area.top() + 22.0);
+        let end = title.x + sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, title, "Providers");
+        let plus = square(end + 4.0, title.y, 24.0);
+        let mut adds =
+            icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, MUTED).on_hover_text("Add provider").clicked();
         let checked = self.config.providers.iter().filter_map(|it| clock::parse(it["checkedAt"].as_str()?)).max();
         let words = match checked.map(|at| clock::ago(at, self.now)).as_deref() {
             None => "Check again".to_owned(),
@@ -109,14 +131,14 @@ impl App {
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Check again").clicked() {
             self.ask("server.refreshProviders", json!({}), Topic::Action("The accounts were not checked"));
         }
-        let shown = |provider: &&Value| provider["enabled"] == true || provider["installed"] == true;
-        let providers: Vec<Value> = self.config.providers.iter().filter(shown).cloned().collect();
+        let providers = shown_accounts(&self.config.providers, &self.config.settings);
         let chosen = self.pages.account.clone().filter(|id| providers.iter().any(|it| it["instanceId"] == id.as_str()));
         let chosen = chosen.or_else(|| providers.first().and_then(|it| it["instanceId"].as_str()).map(str::to_owned));
+        self.pages.account.clone_from(&chosen);
 
         let top = area.top() + 62.0;
         let card = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
-        let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 2.0).max(top + 240.0);
+        let end = (area.bottom() - 6.0).max(top + 83.0 * providers.len() as f32 + 48.0).max(top + 240.0);
         // The frame lies below the rest, and its height is known at the end.
         let frame = [painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop), painter.add(egui::Shape::Noop)];
         let mut y = top + 1.0;
@@ -135,11 +157,26 @@ impl App {
             }
             let name = self.config.account_name(&id);
             let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, 110.0);
-            xs(MUTED).mono().within(&painter, row.min + vec2(56.0 + end, 14.0), &version_of(provider), 80.0);
-            let state = xs(tint(MUTED, 0.8)).size(12.0, 18.0).wrap(&painter, &state_of(provider), 165.0);
-            painter.galley(row.min + vec2(48.0, 34.0), state, MUTED);
+            let at = row.min + vec2(56.0 + end, 14.0);
+            let wide = xs(MUTED).mono().within(&painter, at, &version_of(provider), 80.0);
+            let dot = if needs_attention(provider) { 12.0 } else { 0.0 };
+            if dot > 0.0 {
+                painter.circle_filled(row.min + vec2(51.0, 43.0), 3.0, state_color(provider));
+            }
+            let (state, more) = summary(provider);
+            // What is wrong stands in the settings of the account too, and more than that only there.
+            let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let mut job = egui::text::LayoutJob::single_section(words, xs(tint(MUTED, 0.8)).size(12.0, 18.0).format());
+            job.wrap = egui::text::TextWrapping {
+                max_width: 165.0 - dot,
+                max_rows: 2,
+                break_anywhere: false,
+                overflow_character: Some('…'),
+            };
+            painter.galley(row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
             let on = provider["enabled"] == true;
+            advice_sign(ui, at + vec2(wide + 18.0, 8.0), &id, provider);
             if switch(ui, pos2(row.left() + 225.0, y + 32.0), &id, on).clicked() {
                 self.change_account(&id, |instance| instance["enabled"] = (!on).into());
             } else if response.clicked() {
@@ -147,6 +184,15 @@ impl App {
                 self.pages.variable = None;
             }
             y += 83.0;
+        }
+        let row = Rect::from_min_size(pos2(card.left() + 1.0, y), vec2(271.0, 44.0));
+        let response = ui.interact(row, ui.scope_id().with("add an account"), Sense::click());
+        let color = if response.hovered() { TEXT } else { MUTED };
+        icons::PLUS.at(&painter, row.min + vec2(16.0, 14.0), 16.0, color);
+        sm(color).at(&painter, row.min + vec2(44.0, 12.0), "Add provider");
+        adds |= response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        if adds {
+            self.open_new_account();
         }
         if let Some(provider) = providers.iter().find(|it| it["instanceId"].as_str() == chosen.as_deref()) {
             // The accounts stay beside it while the settings of one are scrolled.
@@ -180,17 +226,30 @@ impl App {
         let name = self.config.account_name(&id);
         let head = |words: &str, at: egui::Pos2| sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, at, words);
         head(&name, pos2(left + 27.0, area.top() + 19.0));
-        let version = xs(MUTED).mono().lay(&painter, &version_of(provider), 120.0);
-        painter.galley(pos2(right - version.size().x, area.top() + 22.0), version, MUTED);
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, area.top() + 68.0), "Status");
-        let state = xs(MUTED).wrap(&painter, &state_of(provider), area.width() - 40.0);
-        painter.galley(pos2(left, area.top() + 94.0), state, MUTED);
-        let mut y = area.top() + 124.0;
-        if let Some(message) = provider["message"].as_str() {
-            let words = xs(theme::WARNING).wrap(&painter, message, area.width() - 40.0);
-            y += words.size().y + 8.0;
-            painter.galley(pos2(left, area.top() + 120.0), words, theme::WARNING);
+        let mut end = right;
+        let known = self.config.settings["providerInstances"][&id].is_object();
+        let removes = self.removes_account(&id);
+        if removes || known {
+            let place = square(end - 24.0, area.top() + 19.0, 24.0);
+            let (icon, words) = if removes {
+                (icons::TRASH_2, format!("Remove {name}"))
+            } else {
+                (icons::UNDO_2, format!("Reset the settings of {name}"))
+            };
+            if icon_button(ui, place, &words, icon, 14.0, MUTED).on_hover_text(&words).clicked() {
+                self.question =
+                    Some(crate::actions::Question::RemoveAccount { id: id.clone(), title: name.clone(), removes });
+            }
+            end -= 28.0;
         }
+        if crate::warnings::advice(provider).is_some() {
+            advice_sign(ui, pos2(end - 12.0, area.top() + 31.0), &format!("{id} above"), provider);
+            end -= 26.0;
+        }
+        let version = xs(MUTED).mono().lay(&painter, &version_of(provider), 120.0);
+        painter.galley(pos2(end - 2.0 - version.size().x, area.top() + 22.0), version, MUTED);
+        sm(TEXT).weight(500.0).at(&painter, pos2(left, area.top() + 68.0), "Status");
+        let mut y = self.account_state(ui, pos2(left, area.top() + 94.0), area.width() - 40.0, provider) + 14.0;
         let instance = self.instance(&id, &driver);
         theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
         let display = Field { name: "displayName", title: "Display name", about: "", usual: "" };
@@ -216,18 +275,16 @@ impl App {
             }
             y += height;
         }
-        let fields = match driver.as_str() {
-            "claudeAgent" => CLAUDE,
-            "codex" => CODEX,
-            _ => &[],
-        };
+        if provider["setup"]["canAuthenticate"] == true {
+            head("Setup", pos2(left, y + 26.0));
+            let place = Rect::from_min_max(pos2(left, y + 62.0), pos2(right, y + 62.0));
+            y = self.sign_in_section(ui, place, y + 62.0, &id, provider);
+        }
+        let fields: Vec<&Field> = fields_of(&driver, self.inside.is_some()).collect();
         if !fields.is_empty() {
             head("Runtime", pos2(left, y + 24.0));
             y += 58.0;
         }
-        // The Rust server has no shadow home, so with it the field would do nothing.
-        let known = |field: &&Field| field.name != "shadowHomePath" || self.inside.is_none();
-        let fields: Vec<&Field> = fields.iter().filter(known).collect();
         for (place, field) in fields.into_iter().enumerate() {
             if place > 0 {
                 theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
@@ -237,10 +294,53 @@ impl App {
         head("Environment", pos2(left, y + 24.0));
         y = self.variables(ui, area, y + 58.0, &id, &instance);
         head("Models", pos2(left, y + 24.0));
-        y = self.models(ui, area, y + 62.0, &id, provider);
-        let words = "Sign in and out in a terminal.";
-        xs(MUTED).at(&painter, pos2(left, y + 14.0), words);
-        y + 48.0
+        self.models(ui, area, y + 62.0, &id, provider) + 34.0
+    }
+
+    /// Whether the account works, and who is signed in. Gives where it ends.
+    fn account_state(&mut self, ui: &Ui, at: egui::Pos2, width: f32, provider: &Value) -> f32 {
+        let painter = ui.painter();
+        let look = xs(MUTED).size(12.0, 16.0);
+        let mut left = at.x;
+        if needs_attention(provider) {
+            painter.circle_filled(at + vec2(3.0, 9.0), 3.0, state_color(provider));
+            left += 12.0;
+        }
+        let signed_in = provider["enabled"] == true && provider["auth"]["status"] == "authenticated";
+        let mail = provider["auth"]["email"].as_str().map(str::trim).filter(|mail| signed_in && !mail.is_empty());
+        let (state, more) = summary(provider);
+        let more = match provider["compatibilityAdvisory"]["status"].as_str().filter(|_| provider["enabled"] == true) {
+            Some("broken") => Some("Incompatible".into()),
+            Some("unsupported") => Some("Unsupported".into()),
+            Some("graceful") => Some("Limited support".into()),
+            _ => more,
+        };
+        let Some(mail) = mail.map(str::to_owned) else {
+            let words = [Some(state), more].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let words = look.wrap(painter, &words, width - (left - at.x));
+            painter.galley(pos2(left, at.y), words.clone(), MUTED);
+            return at.y + words.size().y;
+        };
+        left += look.at(painter, pos2(left, at.y), "Authenticated as") + 4.0;
+        left += self.mail(ui, pos2(left, at.y - 1.0), "state", &mail, 220.0);
+        let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
+        left += look.within(painter, pos2(left, at.y), &label, at.x + width - left);
+        let Some(more) = more else { return at.y + 16.0 };
+        let words = look.wrap(painter, &format!(" · {more}"), width);
+        let below = words.rows.len() > 1 || left + words.size().x > at.x + width;
+        let words = if below { look.wrap(painter, &more, width) } else { words };
+        let place = if below { pos2(at.x, at.y + 16.0) } else { pos2(left, at.y) };
+        painter.galley(place, words.clone(), MUTED);
+        place.y + words.size().y
+    }
+
+    /// Takes an account out of the settings, or puts back the usual settings of one that is always there.
+    pub fn remove_account(&mut self, id: &str, removes: bool) {
+        let mutation = json!({ "operation": "remove", "instanceId": id });
+        let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
+        let failed = if removes { "The account was not removed" } else { "The settings were not reset" };
+        self.pages.typing.retain(|key, _| !key.starts_with(&format!("{id}/")));
+        self.ask("server.updateSettings", payload, Topic::Action(failed));
     }
 
     /// The color the person gave an account, to tell several of one kind apart.
@@ -248,50 +348,9 @@ impl App {
         color_of(self.config.settings["providerInstances"][id]["accentColor"].as_str()?)
     }
 
-    /// The button for the color of an account, with what it opens.
+    /// The button for the color of an account.
     fn color_choice(&mut self, ui: &mut Ui, at: egui::Pos2, id: &str, instance: &Value) {
-        let now = instance["accentColor"].as_str().and_then(color_of);
-        let place = square(at.x, at.y, 28.0);
-        let response = ui.interact(place, ui.scope_id().with("account color"), Sense::click());
-        if let Some(color) = now {
-            theme::fill(ui.painter(), place.shrink(2.0), 6.0, color);
-        } else {
-            if response.hovered() {
-                theme::fill(ui.painter(), place, 8.0, theme::HOVER);
-            }
-            icons::PLUS.draw(ui.painter(), place.center(), 16.0, MUTED);
-        }
-        let known = egui::Id::unique(("account color", id));
-        let words = if now.is_some() { "Change accent color" } else { "Add accent color" };
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words);
-        if response.clicked() {
-            // It begins with the color that is there, and not with one that was looked at before.
-            ui.data_mut(|data| data.remove::<egui::ecolor::HsvaGamma>(known));
-            ui.data_mut(|data| data.remove::<String>(known.with("typed")));
-        }
-        let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame().inner_margin(0));
-        let menu = menu.gap(6.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let mut chosen = None;
-        menu.show(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(color) = color_field(ui, known, now.unwrap_or(rgb(0x2563eb))) {
-                chosen = Some(Some(name_of(color)));
-                ui.close();
-            }
-            if now.is_some() {
-                let (row, response) = ui.allocate_exact_size(vec2(224.0, 32.0), Sense::click());
-                if response.hovered() {
-                    theme::fill(ui.painter(), row.shrink(4.0), 4.0, theme::HOVER);
-                }
-                icons::X.at(ui.painter(), row.min + vec2(12.0, 9.0), 14.0, MUTED);
-                sm(MUTED).at(ui.painter(), row.min + vec2(34.0, 6.0), "Clear color");
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    chosen = Some(None);
-                    ui.close();
-                }
-            }
-        });
-        if let Some(color) = chosen {
+        if let Some(color) = color_button(ui, at, id, instance["accentColor"].as_str()) {
             self.change_account(id, |instance| match color {
                 Some(color) => instance["accentColor"] = color.into(),
                 None => drop(instance.as_object_mut().map(|instance| instance.remove("accentColor"))),
@@ -517,6 +576,53 @@ impl App {
     }
 }
 
+/// A button for a color, with what it opens. Gives the color that was chosen, or that there is none any more.
+#[allow(clippy::option_option)]
+pub fn color_button(ui: &mut Ui, at: egui::Pos2, id: &str, now: Option<&str>) -> Option<Option<String>> {
+    let now = now.and_then(color_of);
+    let place = square(at.x, at.y, 28.0);
+    let response = ui.interact(place, ui.scope_id().with("account color"), Sense::click());
+    if let Some(color) = now {
+        theme::fill(ui.painter(), place.shrink(2.0), 6.0, color);
+    } else {
+        if response.hovered() {
+            theme::fill(ui.painter(), place, 8.0, theme::HOVER);
+        }
+        icons::PLUS.draw(ui.painter(), place.center(), 16.0, MUTED);
+    }
+    let known = egui::Id::unique(("account color", id));
+    let words = if now.is_some() { "Change accent color" } else { "Add accent color" };
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words);
+    if response.clicked() {
+        // It begins with the color that is there, and not with one that was looked at before.
+        ui.data_mut(|data| data.remove::<egui::ecolor::HsvaGamma>(known));
+        ui.data_mut(|data| data.remove::<String>(known.with("typed")));
+    }
+    let menu = egui::Popup::menu(&response).frame(crate::title_menu::frame().inner_margin(0));
+    let menu = menu.gap(6.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let mut chosen = None;
+    menu.show(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(color) = color_field(ui, known, now.unwrap_or(rgb(0x2563eb))) {
+            chosen = Some(Some(name_of(color)));
+            ui.close();
+        }
+        if now.is_some() {
+            let (row, response) = ui.allocate_exact_size(vec2(224.0, 32.0), Sense::click());
+            if response.hovered() {
+                theme::fill(ui.painter(), row.shrink(4.0), 4.0, theme::HOVER);
+            }
+            icons::X.at(ui.painter(), row.min + vec2(12.0, 9.0), 14.0, MUTED);
+            sm(MUTED).at(ui.painter(), row.min + vec2(34.0, 6.0), "Clear color");
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                chosen = Some(None);
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
 /// The color of an account at the corner of its icon.
 pub fn account_dot(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Color32) {
     let at = center + egui::Vec2::splat(size * 0.42);
@@ -535,20 +641,96 @@ fn version_of(provider: &Value) -> String {
     provider["version"].as_str().map(|version| format!("v{version}")).unwrap_or_default()
 }
 
-fn state_of(provider: &Value) -> String {
-    let label = provider["auth"]["label"].as_str().map(|label| format!(" · {label}")).unwrap_or_default();
-    match (provider["installed"].as_bool(), provider["auth"]["status"].as_str()) {
-        (Some(false), _) => "Not installed".into(),
-        (_, Some("authenticated")) => format!("Authenticated{label}"),
-        (_, Some("unauthenticated")) => "Not signed in".into(),
-        _ if provider["status"] == "ready" => "Available".into(),
-        _ => provider["status"].as_str().unwrap_or("Unknown").to_owned(),
+fn auth_label(provider: &Value) -> Option<&str> {
+    let auth = &provider["auth"];
+    if auth["type"] == "customEndpoint" {
+        return Some("Custom API endpoint");
     }
+    auth["label"].as_str().or_else(|| auth["type"].as_str())
+}
+
+/// How an account stands, in the words of the web app, and more about it when something is wrong.
+fn summary(provider: &Value) -> (String, Option<String>) {
+    let message = provider["message"].as_str().map(str::to_owned);
+    let or = |words: &str| Some(message.clone().unwrap_or_else(|| words.to_owned()));
+    let status = provider["status"].as_str().unwrap_or_default();
+    let auth = provider["auth"]["status"].as_str().unwrap_or("unknown");
+    let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
+    let installed = provider["installed"] == true;
+    let (state, more) = if provider["enabled"] != true || status == "disabled" {
+        ("Disabled", or("This provider is installed but disabled for new sessions in Slop Factory."))
+    } else if status.is_empty() || (!installed && status == "warning" && auth == "unknown") {
+        ("Checking provider status", message)
+    } else if !installed {
+        ("Not found", or("CLI not detected on PATH."))
+    } else if auth == "unauthenticated" {
+        return (format!("Not authenticated{label}"), message);
+    } else if status == "warning" {
+        ("Needs attention", or("The provider is installed, but the server could not fully verify it."))
+    } else if status == "error" {
+        ("Unavailable", or("The provider failed its startup checks."))
+    } else if auth == "authenticated" {
+        return (format!("Authenticated{label}"), message);
+    } else {
+        ("Available", message)
+    };
+    (state.to_owned(), more)
+}
+
+fn needs_attention(provider: &Value) -> bool {
+    provider["enabled"] == true && matches!(provider["status"].as_str(), Some("warning" | "error") | None)
+}
+
+/// The accounts in the order of the web app: those of Codex, of Claude, and of others that are on. The usual one of
+/// an agent stands before the others of it, which keep the order in which they were added.
+fn shown_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
+    let own = settings["providerInstances"].as_object();
+    let known = |id: &str| providers.iter().find(|it| it["instanceId"] == id).cloned();
+    let mut all: Vec<Value> = Vec::new();
+    for (driver, name) in crate::new_account::AGENTS {
+        let others = own.into_iter().flatten().filter(|(id, one)| *id != driver && one["driver"] == driver);
+        for id in std::iter::once(driver).chain(others.map(|(id, _)| id.as_str())) {
+            let one = &settings["providerInstances"][id];
+            let missing = json!({
+                "instanceId": id, "driver": driver, "enabled": one["enabled"] != false,
+                "displayName": one["displayName"].as_str().unwrap_or(if id == driver { name } else { id }),
+            });
+            all.push(known(id).unwrap_or(missing));
+        }
+    }
+    let more = providers.iter().filter(|it| it["enabled"] == true || it["installed"] == true);
+    let more: Vec<Value> =
+        more.filter(|it| all.iter().all(|one| one["instanceId"] != it["instanceId"])).cloned().collect();
+    all.extend(more);
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts_stand_in_the_order_of_the_web_app() {
+        let provider = |id: &str, driver: &str| json!({ "instanceId": id, "driver": driver, "enabled": true });
+        let providers = [provider("claudeAgent", "claudeAgent"), provider("work", "codex"), provider("codex", "codex")];
+        let settings = json!({ "providerInstances": {
+            "work": { "driver": "codex" }, "new": { "driver": "claudeAgent", "displayName": "New" },
+        } });
+        let all = shown_accounts(&providers, &settings);
+        let ids: Vec<_> = all.iter().filter_map(|it| it["instanceId"].as_str()).collect();
+        assert_eq!(ids, ["codex", "work", "claudeAgent", "new"]);
+        assert_eq!(all[3]["displayName"], "New");
+        assert_eq!(summary(&all[3]).0, "Checking provider status");
+    }
+
+    #[test]
+    fn an_account_says_how_it_stands() {
+        let of = |status: &str, auth: &str, installed: bool| json!({ "enabled": true, "installed": installed, "status": status, "auth": { "status": auth, "label": "Pro" } });
+        assert_eq!(summary(&of("ready", "authenticated", true)).0, "Authenticated · Pro");
+        assert_eq!(summary(&of("error", "unauthenticated", true)).0, "Not authenticated · Pro");
+        assert_eq!(summary(&of("error", "unknown", false)).1.as_deref(), Some("CLI not detected on PATH."));
+        assert_eq!(summary(&json!({ "enabled": false })).0, "Disabled");
+    }
 
     #[test]
     fn hidden_models_and_names_of_variables() {

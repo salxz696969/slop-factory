@@ -24,7 +24,7 @@ seen in both apps side by side before and after, unless it says something else.
   and "Copy other", the threads used last, and Ctrl+Shift+F to search in the files. What only this window had is gone.
   "Move to project…" is missing, because the Rust server cannot do it. "Go to file" does what Ctrl+P does.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
-  beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
+  beside the usual effort. The + to add an account is not there; the settings have it. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
 - **M11. A Markdown file opens as a page. State:** done: it opens as text to change, and the eye shows the page, which stays
   chosen for all of them. Pictures of the project that stand in a line of their own are shown, and a click makes one large.
