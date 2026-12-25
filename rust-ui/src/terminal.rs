@@ -601,7 +601,10 @@ impl App {
                 }
             }
             Some(Wish::Close) => self.close_terminal(&owner, &active, panes::beside(&groups, &active)),
-            Some(Wish::Hide) => self.toggle_terminals(),
+            Some(Wish::Hide) => {
+                self.log_command("terminal.toggle", None);
+                self.toggle_terminals();
+            }
             Some(Wish::Step(step)) => {
                 let all: Vec<&String> = groups.iter().flat_map(|group| &group.ids).collect();
                 let place = all.iter().position(|id| **id == active).unwrap_or(0) as isize;

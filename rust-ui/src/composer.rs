@@ -17,6 +17,8 @@ const MOST_TEXT: f32 = 230.0;
 const FAVORITES: &str = "favorites";
 /// The least room for the name and the effort of a model.
 const LEAST_MODEL: f32 = 70.0;
+/// How much of the page above the box is for a tip.
+pub const PLACE_FOR_TIP: f32 = 27.0;
 /// A question that is only one line.
 const SMALL_QUESTION: f32 = 43.5;
 
@@ -247,6 +249,7 @@ impl App {
             self.composer.focus = true;
         }
         let mut taken = area.bottom() - frame.top();
+        let tip = self.tip_room(area);
         if let Some(question) = &question {
             taken += self.question_panel(ui, frame, question);
             text = self.stored.draft(&holds).to_owned();
@@ -256,7 +259,12 @@ impl App {
             text = self.stored.draft(&key).to_owned();
         } else {
             let reply = self.reply_strip(ui, frame);
-            taken += reply + self.limit_bar(ui, frame.with_min_y(frame.top() - reply));
+            let strips = reply + self.limit_bar(ui, frame.with_min_y(frame.top() - reply));
+            taken += strips;
+            if strips == 0.0 && tip > 0.0 {
+                taken += tip;
+                self.tip_line(ui, frame);
+            }
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -295,6 +303,7 @@ impl App {
             if !busy {
                 right += 37.0;
             } else if stop_button(ui, square(right - 37.0, bottom - 37.0, 28.0)) {
+                self.log_command("thread.stop", None);
                 self.stop();
             }
             let ready = !empty || picked;
@@ -312,6 +321,7 @@ impl App {
             let round = square(right - 45.0, bottom - 45.0, 36.0);
             if busy && empty {
                 if stop_button(ui, round) {
+                    self.log_command("thread.stop", None);
                     self.stop();
                 }
             } else if empty && !self.stored.editing.contains_key(&key) && self.conversation.can_go_on() {
@@ -351,7 +361,7 @@ impl App {
         right = self.model_button(ui, right, line, rest - ring);
         self.context_button(ui, right, line, ring);
         if self.open.is_none() {
-            self.draft_page(ui, area, frame);
+            self.draft_page(ui, area, frame.with_min_y(top - tip));
         }
         if let Some(held) = sends.filter(|_| !empty || picked) {
             self.send_and_go(held, busy, &text);
@@ -1119,7 +1129,9 @@ impl App {
             .frame(theme::frame(theme::PANEL, 8))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.log_command("modelPicker.toggle", None);
+        }
         rect.left() - 10.0 + 9.9
     }
 
@@ -1556,6 +1568,9 @@ impl App {
     fn mode_button(&mut self, ui: &mut Ui, right: f32, line: f32, look: Type, icon_size: f32, named: bool) -> f32 {
         let response = self.mode_face(ui, right, line, look, icon_size, named);
         self.open_menu(&response, "mode");
+        if response.clicked() {
+            self.log_command("composer.mode", None);
+        }
         egui::Popup::menu(&response).align(egui::RectAlign::TOP_END).show(|ui| {
             ui.set_width(330.0);
             self.mode_rows(ui);
@@ -1730,6 +1745,9 @@ impl App {
             if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
                 .clicked()
             {
+                if place + 1 == queued.len() {
+                    self.log_command("thread.editQueuedMessage", None);
+                }
                 self.edit_waiting(run);
             }
             let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
@@ -1745,6 +1763,9 @@ impl App {
                 crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if place == 0 {
+                    self.log_command("thread.steerQueuedMessage", None);
+                }
                 self.send_waiting(run);
             }
             // Alone it has no place to go to, and else the arrows come with the mouse.

@@ -34,6 +34,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart |
 | `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page     |
 | `context.rs`       | The ring of the context window and the menu for its size                      |
+| `tips.rs`          | The line with a tip above the message box; `rust/src/tips.rs` counts          |
 | `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with       |
 | `links.rs`         | Links in replies to files of the project                                      |
 | `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                       |

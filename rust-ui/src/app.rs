@@ -427,6 +427,7 @@ pub struct App {
     pub rewind: Option<Rewind>,
     pub search: Search,
     /// Windows to open next to this one, each for a project or for one that is chosen there.
+    pub tips: crate::tips::Tips,
     pub wanted_windows: Vec<Option<String>>,
     /// This window does not know yet which project it is for.
     pub choosing: bool,
@@ -503,6 +504,7 @@ impl App {
         };
         let mut app = App::with(ctx, stored, server);
         app.status = status;
+        app.tips.shared = crate::tips::Shared::read(&options.state_dir);
         if !harmful.is_empty() {
             app.say("The program ended when a thread was opened, so that thread stayed closed this time.");
         }
@@ -566,6 +568,7 @@ impl App {
             enlarged: None,
             rewind: None,
             search: Search::default(),
+            tips: crate::tips::Tips::default(),
             wanted_windows: Vec::new(),
             choosing: false,
             told_waiting: 0,
@@ -1220,7 +1223,7 @@ impl App {
     pub fn show_draft(&mut self) {
         self.choosing = false;
         self.put_views_away(None);
-        let model = self.open.is_some().then(|| self.chosen_model());
+        let model = self.open.is_some().then(|| crate::context::without_own_size(&self.chosen_model()));
         self.open = None;
         // A question that is open there says nothing about what was typed here.
         self.conversation = Conversation::default();
@@ -1499,6 +1502,7 @@ impl App {
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
         self.keep_log(active);
+        self.keep_tips(ui);
         self.keep_title(ui.ctx());
         let area = ui.max_rect();
         theme::fill(ui.painter(), area, 0.0, theme::CANVAS);

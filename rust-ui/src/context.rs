@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::bar::menu_item;
 use crate::keyboard::{field_id, light, named};
 use crate::model::ModelSelection;
-use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, Type, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -16,6 +16,9 @@ const KIND: &str = "contextWindow";
 /// How wide the ring is without words.
 pub const RING: f32 = 28.0;
 const MENU: f32 = 292.0;
+const MAIN: Type = sm(TEXT).weight(500.0);
+/// Quiet like the effort beside the name of the model, and smaller.
+const DETAIL: Type = xs(MUTED).weight(500.0);
 
 /// What the server says about a model, in tokens.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -149,25 +152,27 @@ impl App {
     fn choose_size(&mut self, size: Option<i64>) {
         let choice = self.sized(&self.chosen_model(), size);
         self.choose(choice);
-        self.log_command("composer.context", None);
     }
 
-    /// The words beside the ring, the longest first: how much is used, and of what.
-    fn context_words(&self) -> Option<[String; 2]> {
+    /// The words beside the ring, the longest first. How much is used comes first, and of what is a detail.
+    fn context_words(&self) -> Option<[(String, String); 2]> {
         let size = self.context_size()?;
-        Some(match self.context_used() {
-            Some(used) => {
-                let share = (used as f32 / size.max(1) as f32 * 100.0).ceil().min(100.0);
-                [format!("{share:.0}% of {}", short(size)), format!("{share:.0}%")]
-            }
-            None => [short(size), short(size)],
-        })
+        let Some(used) = self.context_used() else {
+            return Some([(); 2].map(|()| (short(size), String::new())));
+        };
+        let share = (used as f32 / size.max(1) as f32 * 100.0).ceil().min(100.0);
+        let share = format!("{share:.0}%");
+        Some([(share.clone(), format!("of {}", short(size))), (share, String::new())])
     }
 
     /// How wide the ring is with all its words, with fewer and with none.
     pub fn context_widths(&self, ui: &Ui) -> [f32; 3] {
         let Some(words) = self.context_words() else { return [0.0; 3] };
-        let wide = |words: &str| RING + 5.0 + sm(TEXT).weight(500.0).lay(ui.painter(), words, 140.0).size().x;
+        let wide = |look: Type, words: &str| look.lay(ui.painter(), words, 140.0).size().x;
+        let wide = |(main, rest): &(String, String)| {
+            let rest = if rest.is_empty() { 0.0 } else { 4.0 + wide(DETAIL, rest) };
+            RING + 5.0 + wide(MAIN, main) + rest
+        };
         [wide(&words[0]), wide(&words[1]), RING]
     }
 
@@ -176,8 +181,8 @@ impl App {
         let (Some(words), Some(size)) = (self.context_words(), self.context_size()) else { return right };
         let widths = self.context_widths(ui);
         let words = match widths.iter().position(|wide| *wide <= width) {
-            Some(place) if place < 2 => &words[place],
-            _ => "",
+            Some(place) if place < 2 => Some(&words[place]),
+            _ => None,
         };
         let width = widths.into_iter().find(|wide| *wide <= width).unwrap_or(RING);
         let painter = ui.painter().clone();
@@ -190,6 +195,9 @@ impl App {
         };
         named(ui, &response, &name);
         self.open_menu(&response, "context");
+        if response.clicked() {
+            self.log_command("composer.context", None);
+        }
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
         theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
@@ -205,8 +213,9 @@ impl App {
                 .map(|angle| center + egui::Vec2::angled(angle) * 7.0);
             painter.line(arc.collect(), egui::Stroke::new(1.6, theme::SUCCESS));
         }
-        if !words.is_empty() {
-            sm(TEXT).weight(500.0).at(&painter, pos2(rect.left() + RING, line + 4.0), words);
+        if let Some((main, rest)) = words {
+            let end = MAIN.at(&painter, pos2(rect.left() + RING, line + 4.0), main);
+            DETAIL.at(&painter, pos2(rect.left() + RING + end + 4.0, line + 6.5), rest);
         }
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
@@ -466,6 +475,9 @@ mod tests {
         thread.model_selection.options =
             Some(json!([{ "id": "effort", "value": "high" }, { "id": LIMIT, "value": "250000" }]));
         assert_eq!(app.new_model().options, Some(json!([{ "id": "effort", "value": "high" }])));
+        // Also when it begins beside the thread with that size.
+        app.show_draft();
+        assert_eq!(app.context_size(), Some(400_000));
     }
 
     #[test]
@@ -492,7 +504,7 @@ mod tests {
         take(&mut app, "i", "own");
         assert_eq!((app.context_size(), app.context_words()), (None, None));
         app.conversation.usage = Some((50_000, 200_000));
-        assert_eq!(app.context_words().unwrap()[0], "25% of 200k");
+        assert_eq!(app.context_words().unwrap()[0], ("25%".into(), "of 200k".into()));
     }
 
     #[test]

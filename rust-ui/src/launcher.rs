@@ -34,7 +34,15 @@ impl App {
         }
     }
 
+    /// The letters of this page are no shortcuts that work elsewhere, so they count like a click.
     fn open_surface(&mut self, what: Opens) {
+        match what {
+            Opens::Browser => self.log_command("preview.toggle", None),
+            Opens::Files => self.log_command("layout.files", None),
+            Opens::Diff => self.log_command("diff.toggle", None),
+            // It says so itself.
+            Opens::Side => {}
+        }
         match what {
             Opens::Browser => self.open_view(View::Browser),
             Opens::Files => self.open_view(View::Files),

@@ -442,6 +442,7 @@ impl App {
             }
             CHAT => return self.go_to_chat(ui),
             "window.new" => self.open_window(None),
+            "tips.toggle" => self.toggle_tips(),
             "project.existing" => self.open_projects(),
             "project.folder" => self.open_folder(),
             "project.close" => match self.stored.active.clone() {

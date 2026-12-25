@@ -241,6 +241,9 @@ impl App {
         let words = "activity history log time today week ideas";
         add(icons::ACTIVITY, "Open activity and ideas", "", words, Run::Sheet(Sheet::Activity));
         add(icons::LIGHTBULB, "Write down an idea", "", "idea note suggest feature wish", Run::Idea);
+        let name = if self.has_tips() { "Turn tips off" } else { "Turn tips on" };
+        let words = "tip hint suggest shortcut recommend line above message box show hide";
+        add(icons::LIGHTBULB, name, "tips.toggle", words, Run::Keys("tips.toggle"));
         let words = "settings preferences configuration keybindings";
         add(icons::SETTINGS, "Open settings", "", words, Run::Sheet(Sheet::Settings));
         for command in &mut all {
@@ -715,8 +718,12 @@ impl App {
     fn run(&mut self, ui: &Ui, run: Run) {
         let id = self.open.clone().unwrap_or_default();
         match run {
-            Run::NewThread => self.show_draft(),
+            Run::NewThread => {
+                self.log_command("chat.new", None);
+                self.show_draft();
+            }
             Run::NewLaptopThread => {
+                self.log_command("chat.newWithoutProject", None);
                 self.stored.active = None;
                 self.show_draft();
             }
@@ -731,7 +738,9 @@ impl App {
             }
             Run::Inside(_) => {}
             Run::Keys(command) => {
-                self.run_command(ui, command);
+                if self.run_command(ui, command) {
+                    self.log_command(command, None);
+                }
             }
             Run::Restart => self.restart_agent(&id),
             Run::MarkUnread => {
@@ -748,7 +757,10 @@ impl App {
                 self.command("The title was not made again", command);
             }
             Run::Sheet(sheet) => self.open_sheet(sheet),
-            Run::Idea => self.open_idea_box(),
+            Run::Idea => {
+                self.log_command("idea.write", None);
+                self.open_idea_box();
+            }
             Run::Project(id) => self.show_project(Some(id)),
             Run::AddProject => self.open_add_project(),
             Run::NewProject => self.open_new_project(),

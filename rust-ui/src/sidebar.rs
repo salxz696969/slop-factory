@@ -142,6 +142,7 @@ impl App {
         self.search_field(ui, area, &project);
         self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
         if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
+            self.log_command("chat.new", None);
             self.show_draft();
         }
 

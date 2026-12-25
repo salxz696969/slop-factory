@@ -162,6 +162,9 @@ impl App {
         }
         let (name, icon) = if loading { ("Stop", icons::X) } else { ("Refresh", icons::REFRESH_CW) };
         if small_button(ui, at(2.0), name, icon, live) {
+            if !loading {
+                self.log_command("preview.refresh", None);
+            }
             self.act_on_page(id, if loading { Action::Stop } else { Action::Reload });
         }
         let mut left = at(2.0).right() + 4.0;
@@ -260,6 +263,7 @@ impl App {
         let (live, zoom, profile) = (tab.is_live(), tab.zoom, tab.profile.clone());
         let mut done = false;
         if line(ui, "Find on page", &self.shortcuts.label("preview.find"), live) {
+            self.log_command("preview.find", None);
             done = self.page_command("preview.find");
         }
         if line(ui, "Hard reload", "", live) {
@@ -280,6 +284,7 @@ impl App {
                 theme::fill(ui.painter(), place, 8.0, CONTROL);
             }
             if small_button(ui, place, name, icon, live) {
+                self.log_command(command, None);
                 self.page_command(command);
             }
         }

@@ -636,6 +636,10 @@ impl App {
             self.open_view(view);
         }
         if let Some(place) = closes {
+            // The key closes the one in front.
+            if place == self.viewers.active {
+                self.log_command("rightPanel.close", None);
+            }
             self.close_view(place);
             return;
         }
@@ -646,15 +650,16 @@ impl App {
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
             ui.menu_button("Browser in a profile", |ui| self.profile_lines(ui));
-            for (view, icon, name) in [
-                (View::Files, icons::FOLDER, "Files"),
-                (View::Changes, icons::FILE_DIFF, "Diff"),
-                (View::Browser, icons::GLOBE, "Browser"),
+            for (view, icon, name, command) in [
+                (View::Files, icons::FOLDER, "Files", "layout.files"),
+                (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
+                (View::Browser, icons::GLOBE, "Browser", "preview.toggle"),
             ] {
                 if view == View::Changes && !self.has_git() {
                     continue;
                 }
                 if crate::bar::menu_item(ui, Some(icon), name).clicked() {
+                    self.log_command(command, None);
                     self.open_view(view);
                 }
             }
@@ -672,9 +677,11 @@ impl App {
             }
             if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
                 if icon == icons::PANEL_RIGHT {
+                    self.log_command("rightPanel.toggle", None);
                     self.close_views();
                     return;
                 }
+                self.log_command("rightPanel.toggleMaximized", None);
                 self.viewers.full = !full;
             }
         }

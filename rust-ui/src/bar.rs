@@ -106,6 +106,7 @@ impl App {
             (icons::PANEL_LEFT_CLOSE, "Hide the thread list")
         };
         if icon_button(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED).clicked() {
+            self.log_command("sidebar.toggle", None);
             self.stored.sidebar_hidden = !hidden;
         }
         let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(area.right() - 36.0, area.bottom() - 1.0));

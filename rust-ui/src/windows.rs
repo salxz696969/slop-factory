@@ -97,7 +97,8 @@ impl Windows {
             stored.sessions.clone_from(&self.main.stored.sessions);
             stored.started = true;
             stored.folder.clone_from(&self.main.stored.folder);
-            let app = App::with(ctx, stored, self.main.address.clone());
+            let mut app = App::with(ctx, stored, self.main.address.clone());
+            app.tips.shared = self.main.tips.shared.clone();
             self.open(ctx, app, near);
             near = near.map(|near| near.translate(vec2(32.0, 32.0)));
         }
@@ -213,6 +214,7 @@ impl App {
         let mut app = App::with(&self.ctx, stored, self.address.clone());
         app.choosing = project.is_none();
         app.is_guest = true;
+        app.tips.shared = self.tips.shared.clone();
         app
     }
 

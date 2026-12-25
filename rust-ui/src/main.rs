@@ -79,6 +79,7 @@ mod terminal;
 mod text_size;
 mod theme;
 mod timeline;
+mod tips;
 mod title_menu;
 mod viewers;
 mod warnings;

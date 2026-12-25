@@ -160,12 +160,15 @@ impl App {
         let action = |kind: &str| json!({ "type": kind, "threadId": id });
         if thread.pinned_at.is_some() {
             if choice_with_keys(ui, "Unpin", &pin).clicked() {
+                self.log_command("thread.pin", None);
                 self.command("The thread was not unpinned", action("thread.unpin"));
             }
         } else if choice_with_keys(ui, "Pin", &pin).clicked() {
+            self.log_command("thread.pin", None);
             self.command("The thread was not pinned", action("thread.pin"));
         }
         if choice_with_keys(ui, words, &settle).clicked() {
+            self.log_command("thread.settle", None);
             self.set_settled(id, !settled);
         }
         if thread.can_be_unread() && choice(ui, "Mark unread", TEXT).clicked() {
@@ -580,10 +583,17 @@ impl App {
             let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
             let missing = view == View::Changes && !self.has_git() && !self.viewers.tabs.contains(&view);
             if !asks && pressed(alt, key) && !missing {
+                let (name, keys) = match view {
+                    View::Browser => ("preview.toggle", "Alt+2"),
+                    View::Files => ("layout.files", "Alt+3"),
+                    _ => ("diff.toggle", "Alt+4"),
+                };
+                self.log_command(name, Some(keys));
                 self.toggle_view(view);
             }
         }
         if pressed(alt, Key::Num0) && self.viewers.shown() {
+            self.log_command("rightPanel.toggleMaximized", Some("Alt+0"));
             self.viewers.full = !self.viewers.full;
         }
         if pressed(alt, Key::Num1) && self.conversation.open_request().is_none() {

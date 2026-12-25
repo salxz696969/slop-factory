@@ -339,7 +339,14 @@ const checks = {
       type: "command",
       name: "terminal.toggle",
     }));
-    events.push({ at, type: "message", project: "Hidden", threadId: "Hidden" });
+    events.push({
+      at,
+      type: "message",
+      project: "Hidden",
+      threadId: "Hidden",
+      model: "m",
+      account: "a",
+    });
     await ask({ op: "log", events });
     const wanted = { op: "tips", ask: true, keys: { "terminal.toggle": "Ctrl+J" } };
     const asks = () =>
