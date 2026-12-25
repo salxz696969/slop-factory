@@ -1,6 +1,6 @@
 slop-factory.exe for Windows (x86_64), version 2
 
-SHA-256: 2c7211e0b25496e213cd29bd73d144ed05ad2d292fe6e3fd537cc2082e193554
-Commit:  a19c667b94fa9b13d24e131c28bd0cbc17d3dc6d of cloud/rust-features
+SHA-256: 66402cee8c7d66ceeca1a866fe20f33bde014994b3708b841fb0ff2ebfe1c725
+Commit:  71054d957d95662db3e15fa48c7a63d6fbb3d9da of cloud/rust-features
 
-New: pictures in replies are shown, also with Windows paths; a new list of models with the accounts of each provider, their email and their limits, which can be dragged into order; a round arrow and triangle in the message box; the mouse is a hand on links; code stands on the line of the words around it. It also has all of the build before it: zoom, quieter grays, copying by selecting, cards for links and small windows.
+New: the light under the mouse leaves room around it, on the heads of the thread groups and on the two buttons of the bottom bar, which is a little higher for it. It also has all of the build before it: pictures in replies, the new list of models with accounts and limits, a round arrow and triangle in the message box, a hand on links, zoom, quieter grays, copying by selecting, cards for links and small windows.
