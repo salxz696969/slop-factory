@@ -789,7 +789,9 @@ pub fn whole(tx: &Connection, run: &Value, lost: bool) -> Result<Earlier, Failur
         (own, LOST)
     } else if own.is_empty() && known["lineage"]["sideChat"] != true {
         let source = get(tx, Table::Runs, text(&known["forkedFrom"], "runId"))?;
-        (source.into_iter().collect(), FORK)
+        // With the same agent the original copies its conversation, and says nothing of it.
+        let other = |source: &Value| source["providerInstanceId"] != run["providerInstanceId"];
+        (source.into_iter().filter(other).collect(), FORK)
     } else {
         // After going back to an earlier message, and in side chats, the thread says it already.
         (Vec::new(), FORK)

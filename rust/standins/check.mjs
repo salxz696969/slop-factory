@@ -728,10 +728,17 @@ const checks = {
     await second.say("hello");
     await second.finished(1);
     NodeAssert.match(injected(second)[0], /the number is 41/);
-    // The thread says in front of the message that it goes on from another one.
-    const [line] = second.items("handoff");
+    NodeAssert.equal(second.items("handoff").length, 0);
+    // With another agent the thread says in front of the message where it comes from.
+    const other = await fork(first);
+    other.model = new Thread("claudeAgent").model;
+    await other.say("hello");
+    await other.finished(1);
+    NodeAssert.match(other.answers()[0], /the number is 41/);
+    const [line] = other.items("handoff");
     NodeAssert.equal(line.title, "Fork context");
-    NodeAssert.ok(line.ordinal < second.items("user_message")[0].ordinal);
+    NodeAssert.ok(line.ordinal < other.items("user_message")[0].ordinal);
+    await other.command({ type: "thread.delete" });
     const third = await fork(second);
     await second.command({ type: "thread.delete" });
     await first.command({ type: "thread.delete" });

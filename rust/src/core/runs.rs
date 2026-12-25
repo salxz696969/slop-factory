@@ -40,6 +40,8 @@ pub struct Plan {
     pub message: Value,
     /// Whether this conversation had a turn before.
     pub earlier_turns: bool,
+    /// The agent does not have it any more, as it said itself.
+    pub lost: bool,
 }
 
 impl Plan {
@@ -107,6 +109,7 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
         provider_thread,
         message,
         earlier_turns: turns > 0,
+        lost: false,
     }))
 }
 

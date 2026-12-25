@@ -430,7 +430,7 @@ pub fn earlier(tx: &Connection, plan: &Plan, native: &str) -> Result<Before, Fai
     }
     let earlier = match handoff::stored(tx, &plan.run, native, knows)? {
         Some(stored) => stored,
-        None => handoff::whole(tx, &plan.run, plan.native_thread().is_some())?,
+        None => handoff::whole(tx, &plan.run, plan.lost || plan.native_thread().is_some())?,
     };
     if plan.thread["lineage"]["sideChat"] == true && !earlier.is_empty() {
         note = format!("{SIDE_CHAT}\n\n{note}");

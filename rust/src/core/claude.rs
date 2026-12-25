@@ -467,7 +467,12 @@ impl Session {
         let Some(run) = run.filter(runs::is_active) else {
             return Ok(());
         };
-        let mut plan = Plan { run, turn, ..plan };
+        let mut plan = Plan {
+            run,
+            turn,
+            lost: true,
+            ..plan
+        };
         plan.provider_thread["nativeThreadRef"] = Value::Null;
         match Box::pin(open(app, &plan, self.launch.clone(), None)).await {
             Ok(session) => {
