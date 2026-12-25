@@ -140,13 +140,13 @@ pub fn file_dialog(owner: Option<&crate::webview::Owner>) -> rfd::FileDialog {
 #[cfg(windows)]
 fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
     let (send, receive) = std::sync::mpsc::channel();
-    let (wake, start) = (crate::windows::waker(ctx), start.replace('/', "\\"));
-    let owner = crate::webview::owner();
+    let (owner, answered) = (crate::webview::owner(), crate::windows::answered(ctx));
+    let start = start.replace('/', "\\");
     std::thread::spawn(move || {
         let dialog = file_dialog(owner.as_ref()).set_title("Open folder").set_directory(start);
         let chosen = dialog.pick_folder();
         let _ = send.send(chosen);
-        wake();
+        answered();
     });
     receive
 }

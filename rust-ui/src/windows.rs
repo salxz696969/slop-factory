@@ -21,6 +21,13 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     move || ctx.request_repaint_of(window)
 }
 
+/// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
+#[cfg(windows)]
+pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
+    let (ctx, window) = (ctx.clone(), ctx.viewport_id());
+    move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)
+}
+
 /// Windows that were closed in so short a time were closed as one, so they come back together.
 const TOGETHER: i64 = 120_000;
 
