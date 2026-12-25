@@ -327,19 +327,21 @@ impl App {
                 });
             }
             let commits = self.viewers.commits.clone();
-            if !commits.is_empty() {
-                title_menu::more(ui, "Commits", |ui| {
-                    ui.set_width(300.0);
-                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                        for (id, subject) in &commits {
-                            let on = matches!(&compare, Compare::Commit(known, _) if known == id);
-                            if title_menu::option(ui, subject, "", on).clicked() {
-                                chosen = Some(Compare::Commit(id.clone(), subject.clone()));
-                            }
+            title_menu::more(ui, "Commits", |ui| {
+                ui.set_width(300.0);
+                if commits.is_empty() {
+                    let (row, _) = ui.allocate_exact_size(vec2(300.0, 28.0), Sense::hover());
+                    sm(MUTED).at(ui.painter(), row.min + vec2(8.0, 4.0), "No commits on this branch.");
+                }
+                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    for (id, subject) in &commits {
+                        let on = matches!(&compare, Compare::Commit(known, _) if known == id);
+                        if title_menu::option(ui, subject, "", on).clicked() {
+                            chosen = Some(Compare::Commit(id.clone(), subject.clone()));
                         }
-                    });
+                    }
                 });
-            }
+            });
             if chosen.is_some() {
                 ui.close();
             }

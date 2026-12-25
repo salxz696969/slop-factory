@@ -140,6 +140,10 @@ fn load(address: &str) -> Result<ColorImage, String> {
         return Ok(smaller(picture));
     }
     let nothing = "The icon cannot be shown.";
+    // Letters in a drawing are not drawn here. The two letters of the name say more than an empty square.
+    if bytes.windows(5).any(|part| part == b"<text") {
+        return Err(nothing.into());
+    }
     let mut resolvers = resvg::usvg::Resolvers::default();
     resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default(), &resolvers);
