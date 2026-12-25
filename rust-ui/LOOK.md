@@ -5,4 +5,4 @@ what is not and why, the numbers, and what the laptop must check.
 
 ## State
 
-Started on 25 December 2026. Nothing is done yet.
+Started on 25 December 2026. Motion comes first; nothing is done yet.
