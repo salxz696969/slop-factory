@@ -280,6 +280,60 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async feedbackGoesOnlyToCodex() {
+    const thread = new Thread("codex");
+    const send = (of, reason) =>
+      client.call("provider.uploadFeedback", { threadId: of.id, reason });
+    await refused(send(thread), /No provider session has run/);
+    await thread.launch("hello");
+    await thread.finished(1);
+    const [{ nativeThreadRef }] = thread.rows("provider_threads");
+    const { nativeId } = nativeThreadRef;
+    NodeAssert.deepEqual(await send(thread, "It was slow"), { feedbackId: nativeId });
+    const [{ value }] = heard(({ value }) => value.method === "feedback/upload");
+    NodeAssert.deepEqual(value.params, {
+      classification: "bug",
+      includeLogs: true,
+      threadId: nativeId,
+      reason: "It was slow",
+    });
+    await refused(send(thread, "fail"), /the report was not taken/);
+    const other = new Thread("claudeAgent");
+    await other.launch("hello");
+    await other.finished(1);
+    await refused(send(other), /does not support feedback uploads/);
+  },
+  async aNewBranchGetsAName() {
+    const { git, projectId } = await project("names");
+    const start = async (text, branch) => {
+      const thread = new Thread("codex", "full-access", projectId);
+      const strategy = { ...inWorktree.workspaceStrategy, ...(branch && { branch }) };
+      await thread.launch(text, { workspaceStrategy: strategy });
+      await thread.finished(1);
+      const [{ branch: name }] = thread.rows("threads");
+      NodeAssert.match(git("branch", "--list", name).toString(), /\S/);
+      return { name, notices: thread.items("system_notice").map(({ title }) => title) };
+    };
+    const made = [await start("Ein Größe"), await start("Ein Größe"), await start("x", "my/own")];
+    NodeAssert.deepEqual(
+      made.map(({ name }) => name),
+      ["t3/work-on-ein-grosse", "t3/work-on-ein-grosse-1", "my/own"],
+    );
+    const { name, notices } = await start("notitle");
+    NodeAssert.match(name, /^t3\/[0-9a-f]{8}$/);
+    NodeAssert.deepEqual(notices, ["Branch not renamed"]);
+  },
+  async pastedSecretsBecomeFiles() {
+    const store = (value) => client.call("secrets.storePasted", { threadId: uuid(), value });
+    const [one, two] = [await store(" first "), await store("second")];
+    NodeAssert.notEqual(one.file, two.file);
+    NodeAssert.equal(NodePath.dirname(one.file), NodePath.join(data, "secrets", "files"));
+    NodeAssert.match(NodePath.basename(one.file), /^[0-9a-f]{32}$/);
+    NodeAssert.equal(NodeFS.readFileSync(one.file, "utf8"), "first");
+    NodeAssert.equal(NodeFS.statSync(one.file).mode & 0o777, 0o600);
+    await refused(store("  "), /./);
+    await refused(client.call("projects.readFile", { cwd: data, relativePath: "secrets" }), /./);
+  },
   async removalIsHeldBack() {
     const thread = new Thread("claudeAgent");
     await thread.launch("removal");
@@ -653,7 +707,7 @@ const checks = {
       return all.length === 4 && all[3].status === "completed" && all;
     });
     NodeAssert.equal(runs[3].providerInstanceId, "claudeAgent");
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /secret is 99/);
   },
   async nothingOvertakesGoingBack() {
     const { projectId } = await project("overtaken");
@@ -677,7 +731,7 @@ const checks = {
     NodeAssert.equal(thread.rows("threads")[0].rollbackFailure, null);
     NodeAssert.equal(runs[1].status, "rolled_back");
     NodeAssert.match(thread.answers().at(-1), /the number is 41/);
-    NodeAssert.doesNotMatch(thread.answers().at(-1), /99/);
+    NodeAssert.doesNotMatch(thread.answers().at(-1), /secret is 99/);
   },
   async anotherThreadWaitsWhileFilesGoBack() {
     const { folder, git, projectId } = await project("slow-files");
@@ -845,7 +899,10 @@ const checks = {
     NodeAssert.equal(result.commit.subject, "Add what is new");
     // A model without Daybreak wrote it, although the account asks for that.
     const asked = heard(({ kind, value }) => kind === "start" && value.args.includes("exec"));
-    const own = asked.filter(({ value }) => value.args.includes("daybreak=true"));
+    // The same account names the branches of the other checks, which run at the same time.
+    const own = asked.filter(
+      ({ value }) => value.args.includes("daybreak=true") && !value.args.includes("branch_name"),
+    );
     NodeAssert.ok(own.length === 1 && !own[0].value.args.includes("not=used"));
     NodeAssert.equal(result.push.upstreamBranch, "origin/feature/new-things");
     NodeAssert.equal(

@@ -173,6 +173,11 @@ impl Program {
         self.input.send(message.to_string()).is_ok()
     }
 
+    /// A line for a program that does not read JSON.
+    pub fn write(&self, line: &str) -> bool {
+        self.input.send(line.to_owned()).is_ok()
+    }
+
     /// What the program last wrote about its problems. It can name files, so it is only for the
     /// person, and only when the program never got to work.
     pub fn complaint(&self) -> String {

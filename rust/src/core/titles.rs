@@ -19,7 +19,7 @@ pub const WORK: &str = "thread-title.generate";
 /// The row shimmers until then, so a slow model has no longer than this for a first title.
 const FIRST_LIMIT: Duration = Duration::from_secs(45);
 const LIMIT: Duration = Duration::from_secs(180);
-const MOST_TEXT: usize = 8_000;
+pub const MOST_TEXT: usize = 8_000;
 const MOST_OUTPUT: usize = 4 * 1024 * 1024;
 const LONGEST: usize = 120;
 
@@ -128,18 +128,8 @@ fn read(
     let first = kind["type"] == "initial";
     let (said, files) = if first {
         let message = get(tx, Table::Messages, text(&kind, "messageId"))?.unwrap_or_default();
-        let files = message["attachments"].as_array().into_iter().flatten();
-        let files: Vec<_> = files
-            .map(|file| {
-                format!(
-                    "- {} ({}, {} bytes)",
-                    text(file, "name"),
-                    text(file, "mimeType"),
-                    file["sizeBytes"]
-                )
-            })
-            .collect();
-        (shorten(text(&message, "text"), MOST_TEXT), files.join("\n"))
+        let files = files_of(&message);
+        (shorten(text(&message, "text"), MOST_TEXT), files)
     } else {
         (conversation(tx, id)?, String::new())
     };
@@ -166,8 +156,24 @@ fn read(
     }))
 }
 
+/// The files with a message, one on each line.
+pub fn files_of(message: &Value) -> String {
+    let files = message["attachments"].as_array().into_iter().flatten();
+    let files: Vec<_> = files
+        .map(|file| {
+            format!(
+                "- {} ({}, {} bytes)",
+                text(file, "name"),
+                text(file, "mimeType"),
+                file["sizeBytes"]
+            )
+        })
+        .collect();
+    files.join("\n")
+}
+
 /// Keeps the start and the end of a long text.
-fn shorten(text: &str, most: usize) -> String {
+pub fn shorten(text: &str, most: usize) -> String {
     const LEFT_OUT: &str = "\n[…]\n";
     if text.len() <= most {
         return text.to_owned();
@@ -303,12 +309,13 @@ fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
 }
 
 /// Asks a model for a small object with these fields. `chosen` is the model that a setting names
-/// for this; without one it is the model for all small texts.
+/// for this; without one it is the model for all small texts. `what` tells Codex what it is for.
 pub async fn small_text(
     app: &App,
     chosen: &Value,
     prompt: &str,
     schema: &Value,
+    what: &str,
 ) -> Result<Value, String> {
     let (account, choice) = writer(app, chosen)?;
     // One folder, because Claude Code keeps a record of every folder it runs in.
@@ -317,7 +324,7 @@ pub async fn small_text(
     if account.driver == CLAUDE {
         claude(&account, &choice, prompt, schema, &folder).await
     } else {
-        codex(app, &account, &choice, prompt, schema, &folder).await
+        codex(app, &account, &choice, (prompt, what), schema, &folder).await
     }
 }
 
@@ -326,7 +333,7 @@ async fn generate(app: &App, prompt: &str) -> Result<String, String> {
         "type": "object", "additionalProperties": false, "required": ["title", "needsRefinement"],
         "properties": { "title": { "type": "string" }, "needsRefinement": { "type": "boolean" } },
     });
-    let made = small_text(app, &Value::Null, prompt, &schema).await?;
+    let made = small_text(app, &Value::Null, prompt, &schema, "thread_title").await?;
     let title = made["title"].as_str();
     let title = tidy(title.ok_or("The model returned no title.")?);
     if title.eq_ignore_ascii_case("title") {
@@ -432,7 +439,7 @@ async fn codex(
     app: &App,
     account: &Account,
     choice: &Value,
-    prompt: &str,
+    (prompt, what): (&str, &str),
     schema: &Value,
     folder: &Path,
 ) -> Result<Value, String> {
@@ -514,7 +521,7 @@ async fn codex(
     arguments.extend(words(&[
         "--ephemeral",
         "--thread-source",
-        "thread_title",
+        what,
         "--skip-git-repo-check",
         "-s",
         "read-only",

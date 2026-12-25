@@ -81,7 +81,11 @@ impl App {
             }
         }
 
-        self.undo_line(ui, Rect::from_min_max(pos2(114.0, foot + 12.0), pos2(area.right() - 9.0, foot + 36.0)));
+        let mut end = area.right() - 9.0;
+        if self.pressure_warning(ui, end, foot + 10.0) {
+            end -= 32.0;
+        }
+        self.undo_line(ui, Rect::from_min_max(pos2(114.0, foot + 12.0), pos2(end, foot + 36.0)));
 
         let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));

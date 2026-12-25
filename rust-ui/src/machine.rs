@@ -220,7 +220,7 @@ impl App {
     }
 
     /// Whether the server listens only on the computer that this window is on.
-    fn is_own_machine(&self) -> bool {
+    pub fn is_own_machine(&self) -> bool {
         ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|start| self.address.starts_with(start))
     }
 

@@ -24,7 +24,7 @@ seen in both apps side by side before and after, unless it says something else.
   and "Copy other", the threads used last, and Ctrl+Shift+F to search in the files. What only this window had is gone.
   "Move to project…" is missing, because the Rust server cannot do it. "Go to file" does what Ctrl+P does.
 - **M10. The model picker has less. State:** done: favorites, Ultracode, which models need a newer agent, and "Default"
-  beside the usual effort. The + to add an account is not there, because this window cannot sign in. The Rust server does
+  beside the usual effort. The + to add an account is not there; the settings have it. The Rust server does
   not say which models of Codex are old, so "GPT-6 Sol" stands in the first list.
 - **M11. A Markdown file opens as a page. State:** done: it opens as text to change, and the eye shows the page, which stays
   chosen for all of them. Pictures of the project that stand in a line of their own are shown, and a click makes one large.
@@ -51,8 +51,8 @@ seen in both apps side by side before and after, unless it says something else.
   the upper right, with Cancel, Retry, Remove project and Open project. A repository on GitHub was not tried, because the
   cloud has no network for it. Missing: the choice to publish a new project, and trying SSH when HTTPS is refused.
 - **M22. Settings has less. State:** done: "Usage access", a color for an account, which stands at its icon everywhere, the
-  machine with its version, the clients that are signed in, "Revoke" and "Create link". Only the right side moves. "Shadow
-  home path" is there only with another server, because the Rust server does not know it. Missing: the QR code, which
+  machine with its version, the clients that are signed in, "Revoke" and "Create link". Only the right side moves. The
+  Rust server knows the "Shadow home path" now, too. Missing: the QR code, which
   today's app shows only when other machines can connect, and "Open source licenses".
 
 Also seen in the list on the left, and done:

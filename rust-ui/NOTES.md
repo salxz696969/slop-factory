@@ -52,6 +52,10 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `dialogs.rs`       | Add a project                                                                 |
 | `pages.rs`         | The pages over the window; ideas                                              |
 | `accounts.rs`      | The settings: accounts                                                        |
+| `signin.rs`        | The settings: signing in to an account and out of it                          |
+| `new_account.rs`   | The settings: the window that adds an account                                 |
+| `priority.rs`      | The settings: "Account priority", the order of the accounts                   |
+| `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent     |
 | `machine.rs`       | The settings: version, clients, pairing links; the choice of a color          |
 | `activity.rs`      | The activity page                                                             |
 | `light.rs`         | The light over the words of what runs now                                     |
@@ -172,8 +176,15 @@ deleted. The tool above was written after that; it refuses to start when it find
 ## Known differences in what is done
 
 - No microphone. The web app shows one only with a server that can turn speech into text.
-- Settings show the accounts with name, program, folder, arguments, variables and models. No signing in or out, no
-  new accounts, no account priority, no order of models and none of the person's own.
+- Settings: no installing or updating of an agent, no "Connect a ChatGPT account instead", no order of models and none of the
+  person's own, no "Auto-compact after" and "Compact idle threads" of Claude, no licenses. Only Codex and Claude can be added.
+- **"Account priority" is only kept.** The list, its models and their order can be changed as in the web app, but the Rust server
+  does not move a chat to another account when one has nothing left, and new chats do not skip such an account. The settings
+  say so below the list. With `--server` and the TypeScript server it works. Its models come from a plain list instead of
+  the large one of the message box.
+- The triangle for a full disk or a busy computer: on Windows the Rust server sees only the disk, as the TypeScript one does. The
+  heaviest agents stand in it only with the TypeScript server, without "Move", and rows of threads have no triangle.
+- "Dismiss notice" counts for its window and for those that are opened from it later, not for the others that are open.
 - Costs and tokens (`spend.rs`) work with both servers since the Rust server counts them (`d0a93984`). A click on a model
   shows no details, and prices cannot be changed. Seen here only without any use, because the stand-ins write no history.
 - Files over 300 KB, and files with two kinds of line ends, are only shown.
@@ -256,6 +267,25 @@ sleep for seconds (`MsgWaitForMultipleObjectsEx`), and Wine wakes it at once for
 - 25 December: **`--status-port <number>` is there** (`status.rs`), and is in the published program from
   `dbf78fb4` on.
 
+## Signing in, and notes about agents
+
+Compared with the web app side by side on 25 December, with the stand-ins and never with a real sign-in: ChatGPT in the browser, an
+API key that is wrong and one that is right, the code of Claude, cancelling, signing out, an account that is added in three steps
+or with "Sign in to Codex", one that is removed, and one whose Codex is too old.
+
+- The server does it (`rust/src/core/signin.rs`) and the window only shows what `provider.auth.subscribe` tells. It is followed
+  for one account at a time, while the settings are open (`follow_sign_in`).
+- A key or code is only in its field and in the request. The field empties when the server took it, when another question
+  comes, and when the settings close. Never put it into a topic, a notice or `Stored`;
+  `a_key_is_kept_until_it_is_taken_and_never_written_down` watches that.
+- Only http and https pages open, and only after a click.
+- **An added account gets a folder of its own**, as in the web app since `d58d2fda`: `~/.claude-<id>`, or for Codex the
+  `Shadow home path` `~/.codex-<id>`, which holds only the sign-in and links to the rest of `~/.codex`
+  (`rust/src/core/shadow_home.rs`). One that was added before without such a folder still shares the sign-in of the first one:
+  signing in there changes both.
+- On Windows the page of Claude gives a code to paste, as the server cannot catch the page there. Tried here with a stand-in that
+  prints the same address.
+
 ## No console windows
 
 The program has no console, so Windows opens one for each command that is started without `CREATE_NO_WINDOW`, also for a
@@ -274,13 +304,13 @@ program: agents went on after the program was ended by force. Version 10 repaire
 
 Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` on `cloud/rust-compare` uses it.
 
-| Question            | Answer                                                                     |
-| ------------------- | -------------------------------------------------------------------------- |
-| `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                  |
-| `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later              |
-| `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen          |
+| Question            | Answer                                                                                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /list-visible` | `{"visible":true}` once rows of threads are on the screen                                                                                                                           |
+| `POST /open-long`   | Opens the thread `bench-long`, also when the list comes later                                                                                                                       |
+| `GET /long-visible` | `{"visible":true}` once messages of that thread are on the screen                                                                                                                   |
 | `GET /keyboard`     | `{"keyboard":"app"}`, with web pages also `page`, `hidden page`, `page that did not say so` or `elsewhere`; `null` without pages. Ask twice, the first question draws a new picture |
-| `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in |
+| `GET /session?key=` | `{"cookie":"name=value"}` for the server inside, `null` before the sign-in                                                                                                          |
 
 The session is given only with `--status-key <text>` on the command line and the same text after `key=`; another text
 gets 403. Without a key on the command line the answer is always `{"cookie":null}`, and `measure.mjs` then goes on

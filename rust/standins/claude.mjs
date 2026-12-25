@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Speaks the streaming JSON of `claude`, as the recorded transcripts in apps/server/testkit show it.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -20,14 +21,43 @@ if (args.includes("--version")) {
   console.log("2.1.301 (Claude Code)");
   process.exit(0);
 }
-if (args[0] === "auth") {
+// Signed in until a sign-out in a home of its own.
+const home = process.env.CLAUDE_CONFIG_DIR || NodePath.join(NodeOS.homedir(), ".claude");
+const signedOut = NodePath.join(home, "standin-signed-out");
+if (args[0] === "auth" && args[1] === "logout") {
+  if (process.env.CLAUDE_CONFIG_DIR) NodeFS.writeFileSync(signedOut, "");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "login") {
+  // The code "good" signs in. A helper for the browser gets a page that comes back by itself.
+  const page = (to) =>
+    `https://claude.ai/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(to)}&state=x`;
+  console.log("Opening browser to sign in…");
   console.log(
-    JSON.stringify({
-      loggedIn: true,
-      authMethod: "claude.ai",
-      subscriptionType: "max",
-      email: "standin@example.com",
-    }),
+    `If the browser didn't open, visit: ${page("https://platform.claude.com/oauth/code/callback")}`,
+  );
+  if (process.env.BROWSER && process.env.BROWSER !== "true")
+    NodeChildProcess.execFileSync(process.env.BROWSER, [page("http://localhost:54545/callback")]);
+  process.stdin.once("data", (code) => {
+    if (code.toString().trim() !== "good") process.exit(1);
+    NodeFS.rmSync(signedOut, { force: true });
+    process.exit(0);
+  });
+  await new Promise(() => {});
+}
+if (args[0] === "auth") {
+  const loggedIn = !NodeFS.existsSync(signedOut);
+  console.log(
+    JSON.stringify(
+      loggedIn
+        ? {
+            loggedIn,
+            authMethod: "claude.ai",
+            subscriptionType: "max",
+            email: "standin@example.com",
+          }
+        : { loggedIn },
+    ),
   );
   process.exit(0);
 }
@@ -49,7 +79,6 @@ const session =
   NodeCrypto.randomUUID();
 // STANDIN_MEMORY: like the real program it keeps each conversation in a file, copies one on demand,
 // and refuses to go on with one that has no file.
-const home = process.env.CLAUDE_CONFIG_DIR || NodePath.join(NodeOS.homedir(), ".claude");
 const folder = NodePath.join(home, "projects", process.cwd().replaceAll(/[^A-Za-z0-9]/g, "-"));
 const file = (id) => NodePath.join(folder, `${id}.jsonl`);
 let memory = [];
@@ -545,7 +574,9 @@ lines(
             { value: "default", displayName: "Default (recommended)", description: "Sonnet 5.6" },
             { value: "opus", displayName: "Opus", description: "Opus 5.6" },
           ],
-          account: { email: "standin@example.com", subscriptionType: "Claude Max" },
+          account: NodeFS.existsSync(signedOut)
+            ? { tokenSource: "none" }
+            : { email: "standin@example.com", subscriptionType: "Claude Max" },
           pid: process.pid,
         },
         set_permission_mode: { mode },

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs a command where no real agent can start (Linux, as root): no network apart from this
 # computer, no variables of the session around it, the real `claude` covered by the stand-in, and an
-# empty home. For the cloud, where a login shell can put the real program before the stand-in.
+# empty home. npm does not try again, because it would wait long for nothing. For the cloud, where a login shell can put the real program before the stand-in.
 #   trial/compare/sandbox.sh node trial/compare/run.mjs
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export SANDBOX_STANDINS=$here/../../rust/standins
 exec env -i PATH="$PATH" SANDBOX_STANDINS="$SANDBOX_STANDINS" COMPARE_ROOT="${COMPARE_ROOT:-}" \
   COMPARE_WITH="${COMPARE_WITH:-}" COMPARE_WORKERS="${COMPARE_WORKERS:-}" ELECTRON_APP="${ELECTRON_APP:-}" \
-  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" LANG=C.UTF-8 \
+  PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" LANG=C.UTF-8 NPM_CONFIG_FETCH_RETRIES=0 \
   unshare --mount --net bash -c '
     python3 - <<P
 import fcntl, socket, struct

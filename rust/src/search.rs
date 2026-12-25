@@ -6,8 +6,6 @@ use crate::paths;
 use crate::registry::{Call, Outcome, Registry};
 use crate::rpc::failed;
 use globset::{GlobBuilder, GlobMatcher};
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config, Matcher, Utf32Str};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -184,44 +182,130 @@ fn globs(query: &str) -> (String, Vec<GlobMatcher>) {
     (plain.join(" "), globs)
 }
 
+fn name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 fn find<'a>(entries: impl Iterator<Item = &'a Entry>, query: &str) -> Vec<&'a Entry> {
     let query = query
         .trim()
         .trim_start_matches("./")
         .trim_start_matches('@');
     let (query, globs) = globs(query);
-    fn name(path: &str) -> &str {
-        path.rsplit('/').next().unwrap_or(path)
-    }
     let fits = |entry: &&Entry| {
         globs
             .iter()
             .all(|glob| glob.is_match(&entry.path) || glob.is_match(name(&entry.path)))
     };
     let entries = entries.filter(fits);
-    if query.is_empty() {
+    // One letter says too little.
+    if query.len() < 2 {
         return entries.collect();
     }
-    let pattern = Pattern::parse(
-        // These signs have a meaning of their own to the matcher.
-        &query.replace(['\\', '^', '$', '\'', '!'], ""),
-        CaseMatching::Ignore,
-        Normalization::Smart,
-    );
-    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
-    let mut buffer = Vec::new();
-    let mut found: Vec<(u32, &Entry)> = entries
-        .filter_map(|entry| {
-            let whole = pattern.score(Utf32Str::new(&entry.path, &mut buffer), &mut matcher)?;
-            // The name counts more than the folders above it.
-            let own = Utf32Str::new(name(&entry.path), &mut buffer);
-            let own = pattern.score(own, &mut matcher).unwrap_or(0);
-            Some((whole + own, entry))
-        })
-        .collect();
+    let entries: Vec<&Entry> = entries.collect();
+    // As the original, which cannot look for these signs.
+    let mut found = scored(&entries, &query.to_lowercase().replace(['[', '{'], ""));
     found.sort_by_key(|(score, entry)| (std::cmp::Reverse(*score), entry.path.len()));
     found.into_iter().map(|(_, entry)| entry).collect()
 }
+
+/// The entries that look like the query, also with a letter that is wrong, and how much. The same
+/// matcher and rules as `score.rs` of `fff`, which the original uses. That leaves the order of equals
+/// open; here the shortest path comes first.
+fn scored<'a>(entries: &[&'a Entry], query: &str) -> Vec<(u32, &'a Entry)> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let words: Vec<&str> = words.into_iter().filter(|word| word.len() > 1).collect();
+    let Some(first) = words.first() else {
+        return Vec::new();
+    };
+    let typos = (first.len() / 4).clamp(2, 6);
+    let matcher = |word: &str| {
+        let config = neo_frizbee::Config {
+            max_typos: Some(typos.min(word.len()) as u16),
+            sort: neo_frizbee::SortStrategy::Unsorted,
+            scoring: neo_frizbee::Scoring {
+                capitalization_bonus: 0,
+                matching_case_bonus: 0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        neo_frizbee::Matcher::new(word, &config)
+    };
+    let mut left = entries.to_vec();
+    // For each entry that is left, the points and where the first word ends.
+    let mut found: Vec<(u32, usize)> = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let paths: Vec<&str> = left.iter().map(|entry| entry.path.as_str()).collect();
+        let matches = matcher(word).match_list(&paths);
+        let next = matches.iter().map(|one| {
+            let (index, points) = (one.index as usize, u32::from(one.score));
+            if at == 0 {
+                return (points, usize::from(one.end_col));
+            }
+            let (before, end) = found[index];
+            ((before + points) / words.len() as u32, end)
+        });
+        found = next.collect();
+        left = matches.iter().map(|one| left[one.index as usize]).collect();
+    }
+    let is_path = words.iter().any(|word| word.contains('/'));
+    let mut by_name = matcher(first);
+    let all = left.into_iter().zip(found).map(|(entry, (points, end))| {
+        let name = name(&entry.path);
+        let in_name = (end + 1).saturating_sub(first.len()) >= entry.path.len() - name.len();
+        let is_name = in_name && name.eq_ignore_ascii_case(first);
+        // The first word can be in a folder and in the name too.
+        let own = (!in_name && !is_path && !entry.is_folder)
+            .then(|| by_name.match_list(&[name]).pop())
+            .flatten();
+        let more = if is_name || own.is_some_and(|own| own.exact) {
+            points / 5 * 2
+        } else if entry.is_folder {
+            if in_name { points / 6 } else { 0 }
+        } else if in_name {
+            (points / 6).min(30)
+        } else if let Some(own) = own {
+            let most = first.len() as u32 * 16;
+            (points / 6).min(30) * u32::from(own.score).min(most) / most
+        } else if ENTRY_POINTS.contains(&name) {
+            points / 20
+        } else {
+            0
+        };
+        let ends = first.bytes().rev().zip(entry.path.bytes().rev());
+        let same_end = ends.take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count();
+        let covered = (same_end * 100 / first.len()) as u32;
+        let aligned = if is_path && !entry.is_folder && same_end > 10 && covered >= 30 {
+            points * covered / 100
+        } else {
+            0
+        };
+        (points + more + aligned, entry)
+    });
+    all.collect()
+}
+
+/// Files that stand for their folder.
+const ENTRY_POINTS: [&str; 17] = [
+    "mod.rs",
+    "lib.rs",
+    "main.rs",
+    "index.js",
+    "index.jsx",
+    "index.ts",
+    "index.tsx",
+    "index.mjs",
+    "index.cjs",
+    "index.vue",
+    "__init__.py",
+    "__main__.py",
+    "main.go",
+    "main.c",
+    "index.php",
+    "main.rb",
+    "index.rb",
+];
 
 async fn entries(call: Call) -> Outcome {
     let (cwd, query) = (call.text("cwd"), call.text("query"));
@@ -437,11 +521,12 @@ mod tests {
                 .collect()
         };
         assert_eq!(names("readme")[0], "README.md");
-        assert_eq!(names("reame"), ["README.md"]);
+        assert_eq!(names("reame")[0], "README.md");
+        assert_eq!(names("raedme")[0], "README.md");
         assert_eq!(names("*.ts"), ["src/a.ts"]);
         assert_eq!(names("src/*"), ["src/a.ts"]);
-        assert_eq!(names("[id]"), ["app/[id]/x.tsx"]);
-        assert_eq!(names("./src/a"), ["src/a.ts"]);
+        assert_eq!(names("[id]")[0], "app/[id]/x.tsx");
+        assert_eq!(names("./src/a")[0], "src/a.ts");
         assert_eq!(names("").len(), 5);
         assert!(names("zzz").is_empty());
     }

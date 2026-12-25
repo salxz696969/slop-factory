@@ -1,6 +1,7 @@
 //! Starting a thread with its first message, which the app asks for in one request. The original
 //! is `ThreadLaunchService.ts`.
 
+use super::branch_names;
 use super::commands::{NewRun, Then, carry_out, message_row, new_conversation};
 use super::events::{self, Event, Receipt, Table, get, leave_work, list};
 use super::ids;
@@ -99,17 +100,9 @@ async fn worktree(
     app: &App,
     project_root: &str,
     strategy: &Value,
-    thread: &str,
+    branch: String,
 ) -> Result<(PathBuf, String), String> {
     use crate::extra::run_git;
-    let id: String = thread
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(8)
-        .collect();
-    let branch = strategy["branch"]
-        .as_str()
-        .map_or_else(|| format!("t3/{id}"), str::to_owned);
     let root = Path::new(project_root);
     let base_folder = app
         .identity
@@ -232,8 +225,25 @@ async fn launch(call: Call) -> Outcome {
         return Ok(Err(refused(&input, message)));
     }
     let mut branch = strategy["branch"].clone();
+    let chosen = branch.as_str().map(str::to_owned);
+    let own_folder = match text(&strategy, "type") {
+        "worktree" => true,
+        "existing_worktree" => chosen.is_some(),
+        _ => false,
+    };
+    // It takes a while, so it begins before the worktree.
+    let making = own_folder
+        .then(|| branch_names::make(&app, &project, &input["initialMessage"], chosen.as_deref()))
+        .flatten();
     let (folder, preparation) = match text(&strategy, "type") {
-        "worktree" => match worktree(&app, &root, &strategy, &thread).await {
+        "worktree" => match worktree(
+            &app,
+            &root,
+            &strategy,
+            chosen.unwrap_or_else(|| branch_names::first_name(&app, &project, &thread)),
+        )
+        .await
+        {
             Ok((folder, name)) => {
                 branch = json!(name);
                 (
@@ -292,11 +302,23 @@ async fn launch(call: Call) -> Outcome {
         preparation,
         driver,
     };
+    let naming = making.zip(
+        place
+            .worktree
+            .clone()
+            .zip(place.branch.as_str().map(str::to_owned)),
+    );
     let asked = input.clone();
     let stored = app.db.write(move |tx| store(tx, &asked, &place)).await?;
     match stored {
         Ok((run, sequence)) => {
-            let mut then = vec![Then::Start(run)];
+            let mut then = Vec::new();
+            match naming {
+                Some((making, (folder, old))) => {
+                    branch_names::rename_and_start(&app, &thread, &run, folder.into(), old, making);
+                }
+                None => then.push(Then::Start(run)),
+            }
             if makes_title(&input) {
                 then.push(Then::Title(text(&input, "commandId").to_owned()));
             }

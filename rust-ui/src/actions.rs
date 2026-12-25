@@ -26,9 +26,26 @@ pub struct Renaming {
 
 /// Something that cannot be undone and waits for a yes.
 pub enum Question {
-    DeleteThread { id: String, title: String },
-    RemoveProject { id: String, title: String },
+    DeleteThread {
+        id: String,
+        title: String,
+    },
+    RemoveProject {
+        id: String,
+        title: String,
+    },
     DeleteLog,
+    /// The account and its name on its computer.
+    SignOut {
+        id: String,
+        title: String,
+    },
+    /// An account that goes, or one that only gets its usual settings back.
+    RemoveAccount {
+        id: String,
+        title: String,
+        removes: bool,
+    },
 }
 
 /// A line of a context menu that also has keys.
@@ -258,7 +275,23 @@ impl App {
                 "This removes every month, not only what is shown here. Your ideas stay.",
                 "Delete",
             ),
+            Question::SignOut { title, .. } => (
+                format!("Sign out of {title}?"),
+                "This stops running threads that share this sign-in. Thread history is kept.",
+                "Confirm",
+            ),
+            Question::RemoveAccount { title, removes, .. } => (
+                if *removes {
+                    format!("Remove the {title} provider instance?")
+                } else {
+                    format!("Reset the {title} provider to its defaults?")
+                },
+                "Its saved settings, including any custom binary path, will be removed.",
+                "Confirm",
+            ),
         };
+        // Nothing is lost by a sign-out.
+        let color = if matches!(question, Question::SignOut { .. }) { theme::PRIMARY } else { theme::ERROR };
         let mut answer = None;
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
@@ -284,7 +317,7 @@ impl App {
                 answer = Some(false);
             }
             let response = ui.interact(delete, ui.scope_id().with("yes"), Sense::click());
-            let fill = if response.hovered() { theme::mix(theme::ERROR, 0.85, Color32::WHITE) } else { theme::ERROR };
+            let fill = if response.hovered() { theme::mix(color, 0.85, Color32::WHITE) } else { color };
             theme::fill(&painter, delete, 8.0, fill);
             crate::keyboard::ring(&painter, &response, 8.0);
             let words = sm(TEXT).weight(500.0).lay(&painter, yes, 70.0);
@@ -298,6 +331,8 @@ impl App {
                 Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
                 Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
                 Some(Question::DeleteLog) => self.delete_log(),
+                Some(Question::SignOut { id, .. }) => self.sign_out(&id),
+                Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
                 None => {}
             },
             Some(false) => self.question = None,

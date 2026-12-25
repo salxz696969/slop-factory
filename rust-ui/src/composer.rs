@@ -187,12 +187,12 @@ impl App {
     }
 
     /// The options of a model where one of several values is chosen, such as how much it thinks.
-    fn choices<'a>(&'a self, choice: &ModelSelection) -> Vec<&'a Value> {
+    pub fn choices<'a>(&'a self, choice: &ModelSelection) -> Vec<&'a Value> {
         let options = self.model_entry(choice).and_then(|model| model["capabilities"]["optionDescriptors"].as_array());
         options.into_iter().flatten().filter(|option| option["type"] == "select").collect()
     }
 
-    fn chosen_option(choice: &ModelSelection, option: &Value) -> Option<String> {
+    pub fn chosen_option(choice: &ModelSelection, option: &Value) -> Option<String> {
         let set = choice.options.as_ref().and_then(Value::as_array).into_iter().flatten();
         let set = set.clone().find(|one| one["id"] == option["id"]).and_then(|one| one["value"].as_str());
         let values = option["options"].as_array()?;
@@ -200,7 +200,7 @@ impl App {
         Some(set.or_else(usual)?.to_owned())
     }
 
-    fn effort_name(&self, choice: &ModelSelection) -> Option<String> {
+    pub fn effort_name(&self, choice: &ModelSelection) -> Option<String> {
         let option = *self.choices(choice).first()?;
         let chosen = Self::chosen_option(choice, option)?;
         let value = option["options"].as_array()?.iter().find(|value| value["id"] == chosen.as_str())?;

@@ -28,67 +28,26 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 - **Where:** `rust/src/core/rewind.rs`. For a fork this is fixed: `core/fork.rs`.
 - **Check:** `19-edit`.
 
-#### 6. Signing in and out is missing in Settings
+#### 7. `/goal` is missing
 
-- **Steps:** Settings, an account.
-- **Today:** "Signed in as", "Sign-in method", "Change account" and "Sign out".
-- **Rust:** this part is missing.
-- **Where:** `core/providers.rs` (`canAuthenticate`), and the methods `provider.auth.*`.
-- **Check:** `12-settings`.
-
-#### 7. Less in the "/" menu
-
-- **Steps:** type `/` in the message box.
-- **Today:** also `/secret`, `/goal`, `/feedback` and `/usage-limits`.
-- **Rust:** these four are missing.
-- **Where:** the `secrets.*` methods, what an account says it can do, and number 5.
+- **Steps:** type `/goal` in the message box of a thread with Codex.
+- **Today:** "Set a goal Codex keeps working toward until it is done". Codex goes on by itself, turn after turn, and a bar above the message box shows the goal, with buttons to pause and to clear it.
+- **Rust:** the command is not in the menu.
+- **Where:** `runGoalCommand` in `CodexAdapter.ts`, and what an account says it can do.
 - **Check:** `15-composer`.
 
-#### 8. No microphone, no secrets
+#### 8. No microphone
 
 - **Steps:** look at the message box.
-- **Today:** a microphone, and "Attach files or a secret" behind the paper clip.
-- **Rust:** no microphone, and only "Attach files".
-- **Where:** capabilities `voiceTranscription` and `cloudVoiceTranscription`, and the `secrets.*` methods.
-
-#### 9. The branch of a new worktree gets no name
-
-- **Steps:** choose "New worktree" under the message box and send a message.
-- **Today:** a model makes a name for the branch, as it does for the title. When that fails, the thread says "Could not rename the worktree branch, so it stays t3/…".
-- **Rust:** the branch stays `t3/…` without a word.
-- **Where:** `generateBranchName` in the original; nothing like it in `core/launch.rs`.
-- **Not seen:** the stand-ins only make titles, so a made branch name was not compared.
-- **Check:** `16-worktree`.
-
-#### 10. Finding files is stricter
-
-- **Steps:** type `@cart` in the message box, or press Ctrl+P and type `cart`.
-- **Today:** `cart.ts` first, then names that only look a little like it (`new-name.ts`, `standin.txt`, `checkout.ts`, …).
-- **Rust:** only names that match, so a name with a typing mistake may find nothing.
-- **Where:** `rust/src/search.rs`; the original also allows typing mistakes (`WorkspaceSearchIndex.ts`).
-- **Check:** `11-files`, `15-composer`.
-
-#### 12. No warning when the computer has too much to do
-
-- **Steps:** keep every core of the processor busy for a while, for example with a large build.
-- **Today:** an orange triangle at the bottom of the thread list, "… is overloaded". It also warns about memory, a slow disk and a full disk, and lists the threads that use the most.
-- **Rust:** nothing.
-- **Where:** the capability `hostPressure`, the message `hostPressureUpdated` in `subscribeServerConfig`, and `HostResources.ts`. `server.getHostResources` also leaves out the free space of the disks.
-- **Check:** any run of all steps in the cloud, because it keeps the processor busy.
+- **Today:** a microphone.
+- **Rust:** none.
+- **Where:** capabilities `voiceTranscription` and `cloudVoiceTranscription`.
 
 #### 14. Two entries are missing from menus
 
 - **"Move to project…"** in the thread menu (capability `threadWorkspaceMoves`, method `threads.moveWorkspace`).
 - **"New project"**, "Start a new Git repository from a name", in the command palette and behind the + next to the project tabs (`projects.createNew`).
 - **Check:** `02-lists`.
-
-#### 15. Advice to update Codex is missing
-
-- **Steps:** open the model picker with a Codex that is too old for the newest model.
-- **Today:** "Update the Codex CLI to v0.177.3 or newer to use GPT-6.3 Astra.", with a button "Provider settings". GPT-6 Sol is behind "Show more".
-- **Rust:** no advice, and GPT-6 Sol is in the first list.
-- **Where:** `core/providers.rs` works out `updateRequiredModels` for Claude, but gives an empty list for Codex.
-- **Check:** `20-modes`, `23-accounts`.
 
 ### Small
 
@@ -106,7 +65,7 @@ A difference counts as a bug in the Rust server. **Serious**: something the owne
 
 ### Fixed since the first list
 
-On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since.
+On `cloud/rust-more`: the page Usage with its question for each account (`usage.mjs`: the same answers for 28 questions about the same transcripts, also after they were deleted), and the limits of a plan in the bar at the bottom and on that page (`accounts.mjs`). Not there: the resets that a Claude plan has saved up. A fork and a side chat ask the agent to copy its own conversation (`thread/fork` of Codex, `--fork-session` of Claude), also from an earlier reply and while the source is busy; only when that fails the thread says so and the messages are handed over. The copy gets a title from a model, and the circle with the used context is there at once (`conversations.mjs`). A side chat is not told yet what the main thread did since. Signing in and out in Settings, with every way that Claude and Codex offer, a wrong key, a refused code, and stopping halfway (`signin.mjs`, with stand-ins). One thing is quicker in Rust: another account with the same sign-in shows at once that it is signed out too. `/usage-limits`, `/feedback` (Codex sends a report to OpenAI) and `/secret`, with "Attach files or a secret" behind the paper clip; a key from a password manager is not offered. The advice to update Codex or Claude, and the old models of Codex behind "Show more" (`accounts.mjs`). A model makes the name for the branch of a new worktree, with all three ways of naming in the settings, and the thread says so when it fails; only the reason in that message has other words (`branches.mjs`). Finding files by name also finds names that only look a little like it, with the matcher and the points of the original; files with equal points come in another order, the shortest path first (`files.mjs`). The orange triangle when the computer is overloaded or its disk is nearly full (`pressure.mjs`). On Windows both servers only watch the disk; on Linux Rust does not look at limits of a container, and it does not name threads.
 
 Seen again in the web app and now the same: an agent that takes over knows the commands, their output and the changed files, the thread says "Context handoff 6 Luna → Sonnet 5.6", the first agent only gets what it missed, and the same after Claude lost its conversation; a thread that ended with an error stays at its end; threads that went to the Archive before the newest 25 there are only counted when the app opens, and come when somebody opens the Archive or searches; saving and showing settings, the activity log and the idea box, going back to an earlier message with and without the files, find in a thread, forks and side chats that open, the paper clip and the id of an attached file, titles made by a model, removing a worktree together with its thread, commit, push and pull, finding words in messages (parts, accents, typing mistakes, several words, quotes), the branch of a thread, the folder name of a worktree, the plan and the version in Settings.
 
@@ -122,7 +81,7 @@ These looked different at first. They came from the way of testing, so nobody ne
 
 ### Not compared yet
 
-A page in the in-app browser (today's app downloads a browser for it first, and the sandbox has no network), pull requests (they need GitHub), a real sign-in, the phone app, helper agents, a made branch name, a plan that has limits, Windows, and the real Claude and Codex. No button for commit or push is on the screens of either server.
+A page in the in-app browser (today's app downloads a browser for it first, and the sandbox has no network), pull requests (they need GitHub), a sign-in at the real Claude or OpenAI, the phone app, helper agents, Windows, and the real Claude and Codex. No button for commit or push is on the screens of either server.
 
 ### The same on both
 
