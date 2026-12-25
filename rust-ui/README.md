@@ -16,7 +16,7 @@ of `../rust` runs in the same program. It is made to compare with the web versio
    It refuses every folder named `.t3`, and a folder that another program has open.
 5. **It uses the real Claude and Codex** of the laptop, with their accounts. Start with a project under Git.
 
-`--status-port <number>` tells a measuring program on the same computer what the window shows; see NOTES.md.
+`--status-port <number>`, with `--status-key <text>` for the session, tells a measuring program on the same computer what the window shows; see NOTES.md.
 
 `--server http://127.0.0.1:13773` shows the threads of a server that runs already; the window then asks for
 its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
@@ -26,6 +26,9 @@ its pairing link. `--state-dir` and `--size <width>x<height>` are for tests.
 - The text size of 120 percent next to the web app, also after changing it while the window is open.
 - Emoji in color, the logo in the taskbar and in Explorer, and Khmer text.
 - Several windows: closing the first one while another is open, and on two screens with different scaling.
+- That nothing typed gets lost: a draft with a pasted picture, then end the program in the Task Manager and start it again;
+  a changed file, then another thread; two windows with different drafts, then close one.
+- After an update the window should still be signed in, and `window.json` must show `windows:` instead of the session.
 - The real Claude and Codex. In the cloud only stand-ins answered.
 - A terminal (Ctrl+J). Wine has no PowerShell, so on Windows only the opening of the panel was seen.
 - Memory and speed next to the web version, with the same threads: Task Manager, column "Memory (private working set)".
