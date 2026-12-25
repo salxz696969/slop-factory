@@ -1976,6 +1976,36 @@ enum Round {
     GoOn,
 }
 
+/// "arrow-up" of Lucide at 20, with lines of 2.4 as in the web app. The font has thinner ones, and hinting
+/// makes their round ends sharp.
+fn soft_arrow(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    const HALF: f32 = 1.0;
+    let part = 20.0 / 24.0;
+    let [left, tip, right, foot] =
+        [(-7.0, 0.0), (0.0, -7.0), (7.0, 0.0), (0.0, 7.0)].map(|(x, y)| center + vec2(x, y) * part);
+    for end in [left, right, foot] {
+        painter.line_segment([tip, end], egui::Stroke::new(HALF * 2.0, color));
+    }
+    for end in [left, tip, right, foot] {
+        painter.circle_filled(end, HALF, color);
+    }
+}
+
+/// "play" of Lucide at 16, filled and with its line of 2 around it: each corner is a part of a circle.
+fn soft_triangle(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    const STEPS: usize = 8;
+    let part = 16.0 / 24.0;
+    let corners = [(-5.0, -7.0, 180.0_f32), (7.0, 0.0, 300.0), (-5.0, 7.0, 60.0)];
+    let points = corners.iter().flat_map(|&(x, y, from)| {
+        let middle = center + vec2(x, y) * part;
+        (0..=STEPS).map(move |step| {
+            let angle = (from + 120.0 * step as f32 / STEPS as f32).to_radians();
+            middle + egui::Vec2::angled(angle) * 3.0 * part
+        })
+    });
+    painter.add(egui::Shape::convex_polygon(points.collect(), color, egui::Stroke::NONE));
+}
+
 /// The circle stays while its sign goes over into another one. Gives whether it was clicked.
 fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool) -> bool {
     use crate::motion;
@@ -1998,12 +2028,9 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool) -> bo
         let color = tint(theme::mix(TEXT, shown, theme::COMPOSER), part);
         match sign {
             _ if part == 0.0 => {}
-            Round::Send => icons::ARROW_UP.draw(painter, at, 20.0, color),
+            Round::Send => soft_arrow(painter, at, color),
             Round::Stop => theme::fill(painter, Rect::from_center_size(at, vec2(11.0, 11.0)), 2.0, color),
-            Round::GoOn => {
-                let points = vec![at + vec2(-4.5, -6.5), at + vec2(6.5, 0.0), at + vec2(-4.5, 6.5)];
-                painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::new(1.5, color)));
-            }
+            Round::GoOn => soft_triangle(painter, at, color),
         }
     }
     if !on {
