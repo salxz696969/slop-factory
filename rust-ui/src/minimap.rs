@@ -142,7 +142,8 @@ impl App {
         let to = self.timeline.turns.get(turn + 1).map_or(items.len(), |next| next.item);
         let asked = plain(&crate::replies::without_reference(&items[from].text), PREVIEW);
         let asked = if asked.is_empty() { "User message".to_owned() } else { asked };
-        let answer = items[from + 1..to].iter().rev().find(|item| item.kind == "assistant_message");
+        let answer =
+            items.get(from + 1..to).unwrap_or_default().iter().rev().find(|item| item.kind == "assistant_message");
         let answer = answer.map(|item| plain(&item.text, PREVIEW)).filter(|text| !text.is_empty());
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("turn preview"));
         let painter = ui.ctx().layer_painter(layer);

@@ -370,7 +370,7 @@ impl App {
         let first = (self.menu.place + 1).saturating_sub(MOST_ROWS);
         let mut chosen = None;
         for (line, place) in (first..first + shown).enumerate() {
-            let choice = &self.menu.choices[place];
+            let Some(choice) = self.menu.choices.get(place) else { break };
             let row = Rect::from_min_size(
                 pos2(panel.left() + 6.0, panel.top() + 6.0 + line as f32 * ROW),
                 vec2(panel.width() - 12.0, ROW),

@@ -107,6 +107,17 @@ impl Terminal {
         }
     }
 
+    /// The same as `apply` for what a program can print: anything. If the reader fails at it, the terminal
+    /// goes on empty.
+    fn take_in(&mut self, message: &Value) -> Vec<String> {
+        crate::safe::tried(|| self.apply(message)).unwrap_or_else(|| {
+            let (label, size, ended) = (std::mem::take(&mut self.label), self.size, self.ended.take());
+            *self = Terminal { label, size, ended, over: self.over, ..Terminal::new(self.id.clone()) };
+            self.parser.set_size(cells(size.1), cells(size.0));
+            Vec::new()
+        })
+    }
+
     /// Takes a message of the server, and gives what the shell must be told.
     fn apply(&mut self, message: &Value) -> Vec<String> {
         match message["type"].as_str() {
@@ -464,7 +475,7 @@ impl App {
             return;
         }
         let Some(terminal) = self.terminals.list.iter_mut().find(|terminal| terminal.id == id) else { return };
-        let answers: Vec<String> = messages.iter().flat_map(|message| terminal.apply(message)).collect();
+        let answers: Vec<String> = messages.iter().flat_map(|message| terminal.take_in(message)).collect();
         for data in answers {
             let write = json!({ "threadId": owner, "terminalId": id, "data": data, "reply": true });
             self.ask("terminal.write", write, Topic::Quiet);
