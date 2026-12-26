@@ -365,11 +365,14 @@ impl App {
             }
             View::Changes => self.load_changes(),
             View::File(path) => {
-                if path.len() <= 400 {
+                let external = crate::links::absolute(&path);
+                if !external && path.len() <= 400 {
                     self.log(json!({ "type": "file", "path": path }));
                 }
                 self.load_file(&path);
-                self.reveal_in_tree(&path);
+                if !external {
+                    self.reveal_in_tree(&path);
+                }
             }
             View::Browser | View::Page(_) | View::Side(_) => {}
         }
@@ -527,7 +530,9 @@ impl App {
             return;
         }
         let whole = outcome.as_ref().ok().filter(|answer| answer["truncated"] != true && answer["readOnly"] != true);
-        let whole = whole.and_then(|answer| answer["contents"].as_str()).filter(|text| !text.contains('\0'));
+        let whole = whole
+            .and_then(|answer| answer["contents"].as_str())
+            .filter(|text| !crate::links::absolute(&path) && !text.contains('\0'));
         self.refresh_edit(&path, whole);
         let content = match outcome {
             Ok(answer) => match answer["contents"].as_str() {
@@ -760,7 +765,7 @@ impl App {
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::File(path)) => {
-                let body = self.tree_beside(ui, body, Some(&path));
+                let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);
             }
             Some(View::Side(thread)) => self.side_view(ui, below, &thread, false),

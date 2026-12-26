@@ -118,6 +118,7 @@ impl App {
     /// Where the file is, and what can be done with it. Gives where the buttons begin.
     pub fn file_head(&mut self, ui: &mut Ui, area: Rect, path: &str, has_text: bool, is_source: bool) -> f32 {
         let mut right = area.right() - 8.0;
+        let external = crate::links::absolute(path);
         let button = |ui: &Ui, name: &str, icon, on: bool, right: &mut f32| {
             *right -= 28.0;
             let place = square(*right, area.top() + 2.0, 24.0);
@@ -128,10 +129,10 @@ impl App {
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
-        if has_tree_room(area) && button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
+        if !external && has_tree_room(area) && button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
             self.stored.tree_hidden = shown;
         }
-        if !has_tree_room(area) && button(ui, "Show the files", icons::FOLDER_TREE, false, &mut right) {
+        if !external && !has_tree_room(area) && button(ui, "Show the files", icons::FOLDER_TREE, false, &mut right) {
             self.open_view(View::Files);
         }
         if has_text && button(ui, "Copy contents", icons::COPY, false, &mut right) {
@@ -150,8 +151,13 @@ impl App {
             }
         }
         let project = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
-        let parts: Vec<&str> = std::iter::once(project.as_str()).chain(path.split('/')).collect();
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(area.with_max_x(right - 32.0)));
+        if external {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            xs(TEXT).weight(500.0).within(&painter, area.min + vec2(16.0, 6.0), name, right - area.left() - 48.0);
+            return right;
+        }
+        let parts: Vec<&str> = std::iter::once(project.as_str()).chain(path.split('/')).collect();
         let mut left = area.left() + 16.0;
         for (place, part) in parts.iter().enumerate() {
             let last = place + 1 == parts.len();
