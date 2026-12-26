@@ -1,4 +1,4 @@
-//! Links in replies to files of the project. A click shows the file beside the chat and starts nothing.
+//! Links in replies to files. A click shows the file beside the chat and starts nothing.
 
 use crate::app::{App, Topic};
 use crate::shortcuts::{decoded, thread_of};
@@ -67,6 +67,10 @@ pub fn is_file(code: &str) -> bool {
     ends && !number && !code.starts_with('$') && !code.contains("...") && (path.contains('/') || line.is_some())
 }
 
+pub fn absolute(path: &str) -> bool {
+    path.starts_with('/') || matches!(path.as_bytes(), [letter, b':', b'/', ..] if letter.is_ascii_alphabetic())
+}
+
 /// The one file of the project that is meant: the path itself, or one that ends with it.
 fn pick(path: &str, entries: &Value) -> Option<String> {
     let files = entries.as_array().into_iter().flatten().filter(|entry| entry["kind"] != "directory");
@@ -84,13 +88,16 @@ fn pick(path: &str, entries: &Value) -> Option<String> {
 /// The path inside this folder, or nothing if it leads out of it.
 pub fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
     let folder = folder.replace('\\', "/");
+    let has_folder = !folder.is_empty();
     let folder = folder.trim_end_matches('/');
     let path = match path.strip_prefix("~/") {
         Some(rest) => format!("{}/{rest}", home.replace('\\', "/")),
         None => path.to_owned(),
     };
-    let absolute = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
-    let relative = if absolute {
+    let relative = if absolute(path) {
+        if !has_folder {
+            return None;
+        }
         let start = path.get(..folder.len())?;
         // Windows takes both kinds of letters for the same folder.
         let same = start == folder || (folder.as_bytes().get(1) == Some(&b':') && start.eq_ignore_ascii_case(folder));
@@ -113,8 +120,18 @@ impl App {
     pub fn open_file_link(&mut self, link: &str) {
         let Some((named, line)) = file_of(link) else { return };
         let folder = self.view_folder();
-        let Some(path) = inside(&folder, &self.config.home, &named) else {
-            return self.say("This file is outside the project, so it is not opened here.");
+        let path = match inside(&folder, &self.config.home, &named) {
+            Some(path) => path,
+            None => {
+                let named = match named.strip_prefix("~/") {
+                    Some(rest) => format!("{}/{rest}", self.config.home.replace('\\', "/")),
+                    None => named,
+                };
+                if absolute(&named) && !named.starts_with("//") {
+                    return self.open_file_at(named, line);
+                }
+                return self.say("The file link could not be resolved.");
+            }
         };
         // Agents often leave out the first folders, so the file is looked for.
         if named.starts_with(['/', '.', '~']) || named.contains(':') {
@@ -208,8 +225,24 @@ mod tests {
         assert_eq!(inside("/p", "/h", "/p/src/a.rs").as_deref(), Some("src/a.rs"));
         assert_eq!(inside("D:\\Work", "", "d:/work/a.rs").as_deref(), Some("a.rs"));
         assert_eq!(inside("/p", "/h", "./src/../a.rs").as_deref(), Some("a.rs"));
-        for path in ["/p2/a.rs", "../a.rs", "~/a.rs", "/p", "/etc/passwd"] {
+        for path in ["/p2/a.rs", "../a.rs", "~/a.rs", "/p"] {
             assert_eq!(inside("/p", "/h", path), None, "{path}");
         }
+        assert_eq!(inside("", "/h", "/output/a.png"), None);
+    }
+
+    #[test]
+    fn absolute_links_open_in_the_file_viewer() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.open_file_link("C:/output/demo%20image.png");
+        let (_, asked) = wire.asked("assets.createUrl");
+        assert_eq!(asked["resource"]["path"], "C:/output/demo image.png");
+        assert!(app.viewers.tabs.contains(&View::File("C:/output/demo image.png".into())));
+        assert!(app.viewers.open_folders.is_empty());
+
+        app.open_file_link("/output/example.rs:12");
+        let (_, asked) = wire.asked("projects.readFile");
+        assert_eq!(asked["relativePath"], "/output/example.rs");
+        assert_eq!(app.viewers.goto, Some(("/output/example.rs".into(), 12)));
     }
 }
