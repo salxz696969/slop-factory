@@ -984,10 +984,13 @@ button.step[aria-expanded="true"] svg:last-child {
   padding: 0 10px calc(6px + var(--bot));
 }
 .chat-usage {
-  margin: 4px 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
   max-width: 100%;
-  height: 36px;
-  background: var(--card);
+  min-height: 32px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .usage-window {
