@@ -58,7 +58,7 @@ impl Contents {
         Contents { fresh: true, from_list, ..Contents::default() }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn text(&self) -> &str {
         &self.wanted.text
     }

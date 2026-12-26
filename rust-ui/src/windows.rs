@@ -140,7 +140,7 @@ impl Windows {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn first(&mut self) -> &mut App {
         &mut self.main
     }

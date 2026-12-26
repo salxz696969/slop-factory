@@ -1028,7 +1028,8 @@ impl App {
     }
 }
 
-#[cfg(test)]
+// The pages of these tests are those of the stand-in, which takes the place of WebView2 elsewhere.
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
     use crate::app::fake;
