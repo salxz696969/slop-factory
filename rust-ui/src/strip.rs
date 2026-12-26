@@ -114,7 +114,7 @@ mod tests {
         let source = eframe::egui::MouseWheelSource::Unknown;
         let wheel = Event::MouseWheel { unit, delta: vec2(0.0, 90.0), phase, modifiers, source };
         draw(100.0, vec![Event::PointerMoved(pos2(20.0, 20.0)), wheel]);
-        (0..30).for_each(|_| drop(draw(100.0, vec![])));
+        (0..30).for_each(|_| _ = draw(100.0, vec![]));
         let scrolled = draw(100.0, vec![]);
         assert!(scrolled > 100.0, "{scrolled}");
         assert_eq!(draw(101.0, vec![]), scrolled + 2.0);
