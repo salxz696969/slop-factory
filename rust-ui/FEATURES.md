@@ -181,11 +181,12 @@ a button that allows it.
 **Point 16, the order of the accounts.** The usage page and "Account priority" on the Settings page show the same order: numbered providers
 with numbered accounts in them. Each provider is a box of its own. An account is dragged inside its box, a whole box by its head, and the one on
 top comes first. The mouse is an open hand over what can be dragged and a closed one while it holds it, and points on the buttons in a row.
-On the usage page the accounts lie darker in their box, so that one can be told from the next.
+On the usage page the accounts lie darker in their box, so that one can be told from the next. Each is called by its email there, with its name
+and plan in gray after it.
 
 - `rust-ui/src/order.rs` has the order and the dragging for both pages; `priority.rs` and `limits.rs` only draw the rows.
 - `accountPriority` stays the flat list with the same fields. A mixed list is shown in groups and is written that way at the first change.
-- `rust-ui/src/hands.rs` draws both hands, because the window library shows a cross of four arrows for them on Windows. It counts for
+- `rust-ui/src/hands.rs` shows both hands, the ones of Chrome on Windows (`assets/hands-LICENSE.txt`), because the window library shows a cross of four arrows for them on Windows. It counts for
   everything that asks egui for `Grab` or `Grabbing`: also the project tabs, the floating chat and the accounts in the list of models.
 - What is dragged is worked out anew in each picture from the present list, so lists that change meanwhile do no harm. It is saved once.
 
