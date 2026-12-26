@@ -105,9 +105,6 @@ pub struct Thread {
     pub archived_at: Option<i64>,
     #[serde(deserialize_with = "time")]
     pub settled_at: Option<i64>,
-    /// When it was taken out of Archive last.
-    #[serde(deserialize_with = "time")]
-    pub unsettled_at: Option<i64>,
     pub ending: Option<Ending>,
     #[serde(deserialize_with = "time")]
     pub pinned_at: Option<i64>,
@@ -267,16 +264,8 @@ impl Thread {
         self.interaction_mode == "plan" && self.has_actionable_proposed_plan
     }
 
-    /// It is done and the person has read it, so it left "Recently done" by itself. It comes back when it is marked as
-    /// unread or taken out, and the next message takes it to "Working".
-    fn was_read(&self) -> bool {
-        let read = self.latest_run_completed_at.is_some() && self.last_visited_at >= self.latest_run_completed_at;
-        let stays = self.pinned_at.is_some() || self.unsettled_at > self.last_visited_at;
-        read && !stays && self.status() == Status::Ready && !self.has_plan()
-    }
-
     pub fn is_archived(&self) -> bool {
-        self.settled_at.is_some() || self.was_read()
+        self.settled_at.is_some()
     }
 
     pub fn is_running(&self) -> bool {
@@ -411,7 +400,7 @@ impl Shell {
         threads.sort_by_key(|thread| {
             let time = match group {
                 Group::Done => thread.finished_at(),
-                Group::Archive => thread.settled_at.or(thread.last_visited_at).unwrap_or(0),
+                Group::Archive => thread.settled_at.unwrap_or(0),
                 _ => thread.created_at.unwrap_or(0),
             };
             (thread.pinned_at.is_none(), -time, thread.id.clone())
@@ -823,18 +812,14 @@ mod tests {
         old["ending"]["runId"] = json!("q");
         assert_eq!(thread(old).status(), Status::Checking);
         // From before there were endings, and a side chat, which nobody judges.
-        assert_eq!(read(thread(json!({}))).group(), Group::Archive);
+        assert_eq!(read(thread(json!({}))).group(), Group::Done);
         assert_eq!(thread(json!({ "lineage": { "sideChat": true } })).status(), Status::Ready);
     }
 
     #[test]
-    fn what_is_done_and_read_is_in_the_archive_until_something_brings_it_back() {
+    fn reading_a_done_thread_leaves_it_in_recently_done() {
         let done = read(thread(ended("done")));
-        assert_eq!(done.group(), Group::Archive);
-        let taken_out = clock::parse("2026-01-01T00:00:30.000Z");
-        assert_eq!(Thread { unsettled_at: taken_out, ..done.clone() }.group(), Group::Done);
-        assert_eq!(Thread { pinned_at: taken_out, ..done.clone() }.group(), Group::Done);
-        assert_eq!(Thread { last_visited_at: None, ..done.clone() }.group(), Group::Done);
+        assert_eq!(done.group(), Group::Done);
         assert_eq!(Thread { status: "running".into(), ..done.clone() }.group(), Group::Working);
         let plan = Thread { interaction_mode: "plan".into(), has_actionable_proposed_plan: true, ..done };
         assert_eq!(plan.group(), Group::Input);

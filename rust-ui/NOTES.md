@@ -90,7 +90,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `shortcuts.rs`     | Which key does what, the person's own ones, what each command does, links to threads      |
 | `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                                    |
 | `switcher.rs`      | Ctrl+Tab: which row of the thread list is lit while Ctrl is held                          |
-| `reading.rs`       | When a reply counts as read, which takes a done thread to Archive                         |
+| `reading.rs`       | When a reply counts as read                                                               |
 | `replies.rs`       | Answering one reply, going back to an earlier message                                     |
 | `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed              |
 | `chips.rs`         | Files and threads in the message box as chips                                             |
@@ -121,13 +121,10 @@ Fonts: Inter (from the package the web app uses) and the font of Lucide icons, b
 
 ## In which group a thread is
 
-- "Recently done" holds only what is done and not read. The server says how a reply ended (`ending`, see `rust/NOTES.md`);
+- "Recently done" holds finished threads, including ones the person has read. The server says how a reply ended (`ending`, see `rust/NOTES.md`);
   until then the thread is at "Working" as "Checking". What stopped, failed, asks, is not finished or could not be
   checked is at "Needs my input" and stays there after it was read, until the person answers or moves it.
-- A done thread is in Archive as soon as it is read. Nothing is stored for that: `Thread::was_read` compares the last
-  visit with the end of the reply. So its agent and its terminals go on, "Mark unread" brings it back, and so does
-  the next message. `settledAt` is only for what was moved by hand or by the server after a week.
-  Ask `is_archived()`, not `settled_at`, whether a thread is in Archive.
+- Archive holds threads moved by hand or by the server after a week of inactivity. Reading a reply clears its unread indicator.
 - Read means 10 seconds on the screen (`reading.rs`), with the window in front and without unsent words in the box. The
   seconds begin when the person opens the thread, or first moves something after the reply came: a reply that came
   while nobody was there stays unread.
