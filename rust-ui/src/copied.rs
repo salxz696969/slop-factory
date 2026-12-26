@@ -297,7 +297,8 @@ fn draw_card(ui: &mut Ui) {
     let line = place.bottom() - 34.0;
     let label_width = if copied { done.size().x } else { copy.size().x };
     let mut part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(label_width + 34.0, 26.0));
-    let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response =
+        ui.interact(part, Id::unique("copy link"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
     let clicked = response.clicked();
     let copied = copied || clicked;
     let label = if copied { done } else { copy };
