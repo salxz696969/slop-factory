@@ -68,6 +68,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `limits.rs` | Rings and the usage page |
 | `memory.rs` | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs` |
 | `log.rs` | What goes into the activity log |
+| `notices.rs` | Notifications of Windows; `webview/src/notices.rs` shows them |
 | `inside.rs` | The server in the same program |
 | `theme.rs` | Colors, fonts, icons, text styles |
 | `safe.rs` | What keeps a text that cannot be drawn from ending the program |
@@ -418,6 +419,16 @@ program: agents went on after the program was ended by force. Version 10 repaire
   or Wine with a screen (`Xvfb`): build with `cargo test --target x86_64-pc-windows-gnu --lib --no-run` in `rust/`, then start the
   test program with `windows_tests` as its argument. The first one opens one console on purpose.
 - Only the laptop can show it with Windows Terminal, which takes the place of the console there, and with the real agents.
+
+## Notifications
+
+`notices.rs` compares the thread list with what it was, once for all windows, in `Windows::logic`, which also runs while the window is minimized.
+Windows shows a notification when a thread is finished, asks something, failed or reached a limit, unless that thread is on the screen in the
+window that has the keyboard. It goes away when the thread is opened, goes on or is archived. A click opens the thread. Helpers, side
+chats, archived threads and replies that the person stopped say nothing.
+
+- There is no switch in the settings: Windows has one for each app, under the name "Slop Factory" that `register` writes into the registry.
+- A click is heard only while the program runs and keeps the notification (`SHOWN`), so they are all taken away when it ends.
 
 ## The status port
 

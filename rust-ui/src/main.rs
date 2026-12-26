@@ -51,6 +51,7 @@ mod model;
 mod motion;
 mod mouse;
 mod new_account;
+mod notices;
 mod order;
 mod page_host;
 mod pages;
@@ -214,10 +215,11 @@ fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
 }
 
-/// The logo, for the window and the taskbar.
+/// The logo, for the window, the taskbar and notifications.
+const LOGO: &[u8] = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
+
 fn icon() -> egui::IconData {
-    let logo = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
-    let logo = image::load_from_memory(logo).expect("the logo is a picture").into_rgba8();
+    let logo = image::load_from_memory(LOGO).expect("the logo is a picture").into_rgba8();
     egui::IconData { width: logo.width(), height: logo.height(), rgba: logo.into_raw() }
 }
 

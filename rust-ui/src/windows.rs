@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::composer::take_shortcut;
+use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
@@ -40,11 +41,13 @@ pub struct Windows {
     /// The windows of the last time are open again.
     restored: bool,
     noted: i64,
+    notices: Notices,
 }
 
 impl Windows {
     pub fn new(main: App) -> Self {
-        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0 }
+        let notices = Notices::default();
+        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0, notices }
     }
 
     fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
@@ -124,6 +127,45 @@ impl Windows {
         self.main.stored.others = open.chain(self.closed.iter().map(|(_, stored)| stored.clone())).collect();
         self.noted = now;
     }
+
+    /// Tells the person about threads that nobody looks at, and opens the one whose notification was clicked.
+    pub fn notify(&mut self, ctx: &egui::Context) {
+        let mut seen: Vec<String> = self.main.thread_in_front(ViewportId::ROOT).into_iter().collect();
+        for extra in &self.extras {
+            seen.extend(extra.app.lock().unwrap_or_else(PoisonError::into_inner).thread_in_front(extra.id));
+        }
+        self.notices.follow(&self.main.shell, &seen, ctx);
+        while let Some(thread) = self.notices.clicked() {
+            self.show_clicked(ctx, &thread);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn first(&mut self) -> &mut App {
+        &mut self.main
+    }
+
+    /// The window that shows the thread comes to the front, or else one with a tab of its project.
+    fn show_clicked(&mut self, ctx: &egui::Context, thread: &str) {
+        let Some(project) = self.main.shell.threads.get(thread).map(|thread| thread.project_id.clone()) else { return };
+        let fits = |app: &App| match app.open.as_deref() == Some(thread) && !app.choosing {
+            true => 2,
+            false => i32::from(app.stored.tabs.contains(&project)),
+        };
+        let mut best = (fits(&self.main), None);
+        for extra in &self.extras {
+            let other = fits(&extra.app.lock().unwrap_or_else(PoisonError::into_inner));
+            if other > best.0 {
+                best = (other, Some(extra));
+            }
+        }
+        match best.1 {
+            Some(extra) => {
+                extra.app.lock().unwrap_or_else(PoisonError::into_inner).come_with(ctx, extra.id, thread);
+            }
+            None => self.main.come_with(ctx, ViewportId::ROOT, thread),
+        }
+    }
 }
 
 impl eframe::App for Windows {
@@ -145,9 +187,12 @@ impl eframe::App for Windows {
                 ctx.request_repaint_of(extra.id);
             }
         }
+        self.notify(ctx);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Nobody would hear a click on them any more.
+        crate::webview::notices::clear();
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
         }
