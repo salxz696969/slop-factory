@@ -16,13 +16,13 @@ mod loader;
 #[cfg(windows)]
 mod owner;
 #[cfg(windows)]
-mod touchpad;
-#[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
 #[cfg(not(windows))]
 #[path = "stand_in.rs"]
 mod system;
+#[cfg(windows)]
+mod touchpad;
 
 use std::path::PathBuf;
 
