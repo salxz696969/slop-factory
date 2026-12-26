@@ -447,6 +447,7 @@ To try on the laptop: a side chat over a real web page, also while it is moved; 
 The program for the next release says in its properties in Explorer that it is version 4 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`.
+The last one is made from `5eebd0cf` of `cloud/popup-look`, SHA-256 `1c98ffa0555a9d5cae15a7683107d2c71a99f166a36f31fa6b2bbadf546daac1`.
+Version 3 was not on GitHub when it was made, so it has all of version 2 and nothing of version 3.
 
-On `cloud/rust-v2-build`, and the ones before it on `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
+On `cloud/popup-look-build`, and version 2 on `cloud/rust-v2-build`, and the ones before it on `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
