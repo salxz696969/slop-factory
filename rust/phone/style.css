@@ -233,7 +233,7 @@ svg.i {
 }
 
 /* The list */
-#thread-list {
+.floating-area {
   flex: 1;
   min-height: 0;
   position: relative;
@@ -245,7 +245,7 @@ svg.i {
   padding: 12px 10px 82px;
   overscroll-behavior-y: none;
 }
-#new-thread {
+.floating-action {
   position: absolute;
   right: 16px;
   bottom: 14px;
@@ -256,7 +256,7 @@ svg.i {
   color: #fff;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
-#new-thread:active {
+.floating-action:active {
   background: color-mix(in srgb, var(--blue) 80%, #000);
 }
 .group {
@@ -446,6 +446,7 @@ svg.i {
   line-height: 1.55;
 }
 #talk {
+  padding-bottom: 82px;
   overscroll-behavior-y: none;
 }
 #pull-refresh {

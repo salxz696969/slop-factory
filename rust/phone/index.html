@@ -20,15 +20,18 @@
     <div id="app">
       <main class="screen" id="home">
         <div class="band" id="head"></div>
-        <div id="thread-list">
+        <div class="floating-area" id="thread-list">
           <div id="list"><div class="group" id="group"></div></div>
-          <button class="sq" id="new-thread" data-do="new" aria-label="New chat"></button>
+          <button class="sq floating-action" id="new-thread" data-do="new" aria-label="New chat"></button>
         </div>
         <div id="tabs" role="tablist"></div>
       </main>
       <section class="screen" id="thread" inert>
         <div class="band" id="thead"></div>
-        <div class="talk" id="talk"></div>
+        <div class="floating-area">
+          <div class="talk" id="talk"></div>
+          <button class="sq floating-action" id="thread-menu" data-do="menu" aria-label="More chat actions"></button>
+        </div>
         <div id="dock"></div>
         <div id="foot">
           <div class="box" id="mainbox"></div>

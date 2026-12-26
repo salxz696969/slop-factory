@@ -1143,7 +1143,7 @@ function thead() {
   band($("thead"), project);
   fill(
     $("thead"),
-    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}<button class="sq" data-do="menu" aria-label="More">${icon("ellipsis", 20)}</button></div>`,
+    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}</div>`,
   );
 }
 
@@ -1936,6 +1936,7 @@ async function begin() {
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
   fill($("new-thread"), icon("square-pen", 22));
+  fill($("thread-menu"), icon("ellipsis", 24));
   home();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })
