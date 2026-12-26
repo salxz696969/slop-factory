@@ -1,33 +1,22 @@
 //! The open and the closed hand of the mouse, for what can be dragged. Windows has neither, and the window library shows
-//! a cross of four arrows for both, so they are pictures. Drawn after `hand` and `grab` of Lucide.
+//! a cross of four arrows for both, so they are pictures: the hands that Chrome brings along for Windows, dot for dot.
 
 use eframe::egui::{Context, CursorIcon, CustomCursorImage, Id};
+use image::imageops::{FilterType, resize};
 
-/// How large a hand is at 100 percent.
-const SIDE: f32 = 24.0;
+/// How large the pictures are, with room around the hand as in all pointers of Windows, and where they point.
+const SIDE: u16 = 32;
+const HOTSPOT: u16 = 13;
 
-/// What is white, and the black lines.
-const OPEN: (&str, &str) = (
-    "M6 15V6a2 2 0 0 1 4 0V4a2 2 0 0 1 4 0V6a2 2 0 0 1 4 0V8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82Z",
-    "M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15",
-);
-const CLOSED: (&str, &str) = (
-    "M6 14V9a2 2 0 0 1 4 0V8a2 2 0 0 1 4 0V9a2 2 0 0 1 4 0V11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8a2 2 0 1 1 4 0Z",
-    "M18 11.5V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4M14 10V8a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2M10 9.9V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v5M6 14a2 2 0 0 0-2-2a2 2 0 0 0-2 2M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0",
-);
+const OPEN: &[u8] = include_bytes!("../assets/hand-open.png");
+const CLOSED: &[u8] = include_bytes!("../assets/hand-closed.png");
 
-fn picture((white, lines): (&str, &str), side: u16) -> Option<CustomCursorImage> {
-    let text = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{white}" fill="#fff"/><path d="{lines}"/></svg>"##
-    );
-    let tree = resvg::usvg::Tree::from_str(&text, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
-        .ok()?;
-    let mut canvas = resvg::tiny_skia::Pixmap::new(side.into(), side.into())?;
-    let scale = f32::from(side) / 24.0;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut canvas.as_mut());
-    let dots = canvas.pixels().iter().map(|dot| dot.demultiply());
-    let rgba: Vec<u8> = dots.flat_map(|dot| [dot.red(), dot.green(), dot.blue(), dot.alpha()]).collect();
-    Some(CustomCursorImage { rgba: rgba.into(), size: [side; 2], hotspot: [side / 2; 2] })
+fn picture(png: &[u8], side: u16) -> Option<CustomCursorImage> {
+    let mut hand = image::load_from_memory(png).ok()?.into_rgba8();
+    if side != SIDE {
+        hand = resize(&hand, side.into(), side.into(), FilterType::Triangle);
+    }
+    Some(CustomCursorImage { rgba: hand.into_raw().into(), size: [side; 2], hotspot: [HOTSPOT * side / SIDE; 2] })
 }
 
 /// Runs at the end of each picture, when it is known what the mouse is over.
@@ -38,7 +27,9 @@ pub fn show(ctx: &Context) {
         _ => return ctx.set_cursor_image(None),
     };
     // As large as the other pointers of Windows, which do not follow the zoom of the app.
-    let side = (SIDE * crate::lens::sight(ctx).usual() / ctx.zoom_factor()).round().clamp(16.0, 128.0) as u16;
+    // Below 150 percent Windows leaves them at 32 dots, which also keeps the hands sharp.
+    let scale = crate::lens::sight(ctx).usual() / ctx.zoom_factor();
+    let side = if scale < 1.5 { SIDE } else { (f32::from(SIDE) * scale).round().min(128.0) as u16 };
     let id = Id::unique(("hand", name, side));
     let known: Option<Option<CustomCursorImage>> = ctx.data(|data| data.get_temp(id));
     // The same picture each time, because it is known by its place in memory.
@@ -71,9 +62,9 @@ mod tests {
         assert!(open != closed && hand(CursorIcon::PointingHand).is_none());
         assert!(std::sync::Arc::ptr_eq(&open.rgba, &hand(CursorIcon::Grab).unwrap().rgba));
         for hand in [open, closed] {
-            let dot = |x: usize, y: usize| &hand.rgba[(y * 24 + x) * 4..][..4];
-            assert_eq!((hand.size, hand.rgba.len()), ([24, 24], 24 * 24 * 4));
-            assert_eq!((dot(0, 0)[3], dot(13, 17)), (0, &[255; 4][..]), "see-through around it, and white inside");
+            let dot = |x: usize, y: usize| &hand.rgba[(y * 32 + x) * 4..][..4];
+            assert_eq!((hand.size, hand.rgba.len()), ([32, 32], 32 * 32 * 4));
+            assert_eq!((dot(0, 0)[3], dot(13, 13)[3]), (0, 255), "see-through around the hand");
         }
     }
 }

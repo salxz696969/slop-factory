@@ -1,11 +1,11 @@
-//! A pill above the message box with a tip, such as the keys of something that is often done with the mouse.
+//! A card above the message box with a tip, such as the keys of something that is often done with the mouse.
 //! The server counts (`rust/src/tips.rs`); here one is chosen, shown, and put away for good.
 
 use crate::app::App;
 use crate::composer::PLACE_FOR_TIP;
 use crate::log::Answer;
-use crate::theme::{self, icons, rgb, tint, xs};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
+use crate::theme::{self, INFO_TEXT, MUTED, TEXT, icons, tint, xs};
+use eframe::egui::{self, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use slop_factory_server::tips::{COMMANDS, LEARNED, find};
@@ -30,19 +30,18 @@ const KNOWN: u64 = 30;
 const READING: i64 = 2 * MINUTE;
 const TYPING: i64 = 10_000;
 
-/// The pill of the tip in Duke AI on dark: its measures and colors, but solid and without a blur behind it.
-const PILL: f32 = 32.0;
-/// The mark at its begin, the keys and the cross are all as high as this.
-const ROUND: f32 = 22.0;
+/// The card has the gray, the line and the corners of the menus (`theme::float`), but no shadow.
+const HIGH: f32 = 34.0;
+const CORNER: f32 = 12.0;
+/// Between the card and the message box, and between the bulb and the words.
 const GAP: f32 = 8.0;
-const GROUND: Color32 = rgb(0x111827);
-const EDGE: Color32 = rgb(0x94a3b8);
-const WORDS: Color32 = rgb(0xf1f5f9);
-const REASON: Color32 = rgb(0xcbd5e1);
-const AMBER: Color32 = rgb(0xf59e0b);
-const AMBER_LIGHT: Color32 = rgb(0xfbbf24);
-const CHIP: Color32 = rgb(0x254058);
-const KEYS: Color32 = rgb(0xceeffd);
+/// Before and behind the keys.
+const AROUND_KEYS: f32 = 10.0;
+/// A key as in the command palette, see `palette::key_cap`, which cannot fade.
+const CAP: f32 = 20.0;
+const BETWEEN_CAPS: f32 = 4.0;
+const BULB: f32 = 14.0;
+const CROSS: f32 = 22.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Tip {
@@ -136,16 +135,6 @@ fn choose(facts: &Value, kept: &Kept, has_keys: impl Fn(&str) -> bool, now: i64)
     }
     let unused = COMMANDS.iter().find(|known| known.useful && open(known.id) && facts["counts"][known.id].is_null())?;
     Some((tip(unused.id, "you have not used this yet".into()), true))
-}
-
-/// The sign ※ of Duke AI: a cross with four dots. It is drawn, because Inter does not have it.
-fn mark(painter: &egui::Painter, center: Pos2, color: Color32) {
-    for down in [4.0, -4.0] {
-        painter.line_segment([center + vec2(-4.0, -down), center + vec2(4.0, down)], egui::Stroke::new(1.2, color));
-    }
-    for dot in [vec2(0.0, -3.6), vec2(3.6, 0.0), vec2(0.0, 3.6), vec2(-3.6, 0.0)] {
-        painter.circle_filled(center + dot, 0.95, color);
-    }
 }
 
 impl App {
@@ -287,49 +276,50 @@ impl App {
         let keys = if tip.command == "side-chat" { "/btw".into() } else { self.keys_for(&tip.command) };
         let painter = ui.painter().clone();
         let color = |color, part: f32| tint(color, shown * part);
-        let (left, top) = (frame.left() + 4.0 + ROUND + GAP, frame.top() - GAP - PILL);
+        // As wide as the box, with the cross at its end.
+        let card = Rect::from_min_size(pos2(frame.left(), frame.top() - GAP - HIGH), vec2(frame.width(), HIGH));
+        let middle = card.center().y;
+        let cross = Rect::from_center_size(pos2(card.right() - 17.0, middle), Vec2::splat(CROSS));
+        let left = card.left() + CORNER + BULB + GAP;
         // Where the words end at the latest, because the cross stands behind them.
-        let most = frame.right() - 4.0 - ROUND - GAP;
-        let keys = xs(color(KEYS, 1.0)).weight(600.0).lay(&painter, &keys, (most - left) / 2.0);
-        let chip = if keys.text().is_empty() { 0.0 } else { GAP + keys.size().x + 12.0 };
+        let most = cross.left() - GAP;
+        let caps = crate::keys::caps(&keys).into_iter();
+        let caps: Vec<_> = caps.map(|key| xs(color(MUTED, 1.0)).weight(500.0).lay(&painter, key, 80.0)).collect();
+        let wide = |cap: &egui::Galley| (cap.size().x + 8.0).max(CAP);
+        let all_caps: f32 = caps.iter().map(|cap| wide(cap) + BETWEEN_CAPS).sum();
+        let chip = if caps.is_empty() { 0.0 } else { AROUND_KEYS + all_caps - BETWEEN_CAPS };
         // The keys say more than the end of a long name.
-        let name = format!("Tip: {}", known.name);
-        let name = xs(color(WORDS, 1.0)).weight(600.0).lay(&painter, &name, (most - left - chip).max(20.0));
+        let name = xs(color(TEXT, 1.0)).weight(500.0).lay(&painter, known.name, (most - left - chip).max(20.0));
         let after = left + name.size().x + chip;
         // Without room for the reason there is none.
-        let reason = xs(color(REASON, 1.0)).lay(&painter, &format!("— {}", tip.reason), 600.0);
-        let reason = Some(reason).filter(|words| !tip.reason.is_empty() && after + GAP + words.size().x <= most);
-        // As wide as the box, with the cross at its end.
-        let pill = Rect::from_min_max(pos2(frame.left(), top), pos2(frame.right(), top + PILL));
-        let middle = pill.center().y;
-        let cross = Rect::from_center_size(pos2(pill.right() - 4.0 - ROUND / 2.0, middle), Vec2::splat(ROUND));
+        let reason = xs(color(MUTED, 1.0)).lay(&painter, &tip.reason, 600.0);
+        let reason =
+            Some(reason).filter(|words| !tip.reason.is_empty() && after + AROUND_KEYS + words.size().x <= most);
         // It never takes the keyboard, not even with Tab.
-        let response = ui.interact(pill, id.with(&tip.command), Sense::CLICK);
+        let response = ui.interact(card, id.with(&tip.command), Sense::CLICK);
         let near = crate::motion::lit(ui, &response, same && response.hovered());
-        let shadow = egui::Shadow { offset: [0, 2], blur: 12, spread: 0, color: color(Color32::BLACK, 0.4) };
-        painter.add(shadow.as_shape(pill, (PILL / 2.0) as u8));
-        theme::fill(&painter, pill, PILL / 2.0, color(GROUND, 1.0));
-        theme::fill(&painter, pill, PILL / 2.0, color(theme::HOVER, near * 0.6));
-        theme::outline(&painter, pill, PILL / 2.0, color(EDGE, 0.22));
+        theme::fill(&painter, card, CORNER, color(theme::POPUP, 1.0));
+        theme::fill(&painter, card, CORNER, color(theme::HOVER, near * 0.6));
+        theme::outline(&painter, card, CORNER, color(theme::POPUP_LINE, 1.0));
 
-        let round = pos2(pill.left() + 4.0 + ROUND / 2.0, middle);
-        painter.circle_filled(round, ROUND / 2.0, color(AMBER, 0.18));
-        mark(&painter, round, color(AMBER_LIGHT, 1.0));
+        let bulb = pos2(card.left() + CORNER + BULB / 2.0, middle);
+        icons::LIGHTBULB.draw(&painter, bulb, BULB, color(INFO_TEXT, 1.0));
         let at = |left: f32, words: &egui::Galley| pos2(left, middle - words.size().y / 2.0);
-        if chip > 0.0 {
-            let place = pos2(after - keys.size().x - 12.0, middle - ROUND / 2.0);
-            let behind = Rect::from_min_size(place, vec2(keys.size().x + 12.0, ROUND));
-            theme::fill(&painter, behind, 6.0, color(CHIP, 1.0));
-            painter.galley(at(place.x + 6.0, &keys), keys, KEYS);
+        let mut cap_left = left + name.size().x + AROUND_KEYS;
+        for cap in caps {
+            let place = Rect::from_min_size(pos2(cap_left, middle - CAP / 2.0), vec2(wide(&cap), CAP));
+            theme::fill(&painter, place, 4.0, color(TEXT, 0.07));
+            painter.galley(place.center() - cap.size() / 2.0, cap, MUTED);
+            cap_left = place.right() + BETWEEN_CAPS;
         }
-        painter.galley(at(left, &name), name, WORDS);
+        painter.galley(at(left, &name), name, TEXT);
         if let Some(reason) = reason {
-            painter.galley(at(after + GAP, &reason), reason, REASON);
+            painter.galley(at(after + AROUND_KEYS, &reason), reason, MUTED);
         }
         let away = ui.interact(cross, id.with(("away", &tip.command)), Sense::CLICK);
         let over = crate::motion::lit(ui, &away, same && away.hovered());
-        theme::fill(&painter, cross, ROUND / 2.0, color(theme::HOVER, over));
-        icons::X.draw(&painter, cross.center(), 12.0, color(REASON, 0.6 + 0.4 * over));
+        theme::fill(&painter, cross, 6.0, color(theme::HOVER, over));
+        icons::X.draw(&painter, cross.center(), 14.0, color(crate::motion::blend(MUTED, TEXT, over), 1.0));
         crate::keyboard::named(ui, &response, &format!("Tip: {}", known.name));
         crate::keyboard::named(ui, &away, "Do not show this tip again");
         if !same {
@@ -442,15 +432,15 @@ mod tests {
             }
             (0..12).for_each(|_| drop(draw_in(&mut app, size, Vec::new())));
             let shapes = draw_in(&mut app, size, Vec::new());
-            let pills = shapes.iter().filter_map(|shape| match shape {
-                Shape::Rect(it) if it.fill == GROUND => Some(it.rect),
+            let cards = shapes.iter().filter_map(|shape| match shape {
+                Shape::Rect(it) if it.fill == theme::POPUP => Some(it.rect),
                 _ => None,
             });
-            let pills: Vec<Rect> = pills.collect();
+            let cards: Vec<Rect> = cards.collect();
             let place = app.composer.place.unwrap();
-            assert_eq!(pills.len(), 1, "{size} {view} {new}");
-            assert_eq!((pills[0].left(), pills[0].right()), (place.left(), place.right()), "{size} {view} {new}");
-            assert_eq!((pills[0].height(), pills[0].bottom()), (PILL, place.top() - GAP));
+            assert_eq!(cards.len(), 1, "{size} {view} {new}");
+            assert_eq!((cards[0].left(), cards[0].right()), (place.left(), place.right()), "{size} {view} {new}");
+            assert_eq!((cards[0].height(), cards[0].bottom()), (HIGH, place.top() - GAP));
         }
     }
 
@@ -458,11 +448,11 @@ mod tests {
     fn what_is_often_done_with_the_mouse_gives_a_tip_with_the_present_keys() {
         let (mut app, _wire) = with_tip();
         let shapes = draw(&mut app);
-        for words in ["Tip: Show or hide the terminal", "Ctrl+J", "— 14 times with the mouse lately"] {
+        for words in ["Show or hide the terminal", "Ctrl", "J", "14 times with the mouse lately"] {
             assert!(place_of(&shapes, words).is_some(), "{words}");
         }
         app.shortcuts.learn(&json!([{ "command": "terminal.toggle", "shortcut": { "key": "y", "ctrlKey": true } }]));
-        assert!(place_of(&draw(&mut app), "Ctrl+Y").is_some());
+        assert!(place_of(&draw(&mut app), "Y").is_some());
     }
 
     #[test]
@@ -495,12 +485,12 @@ mod tests {
         app.stored.folder.clone_from(&folder);
         let shapes = draw(&mut app);
         let reason = shapes.iter().find_map(|shape| match shape {
-            Shape::Text(text) if text.galley.text().starts_with("— 14 times") => Some(text.visual_bounding_rect()),
+            Shape::Text(text) if text.galley.text().starts_with("14 times") => Some(text.visual_bounding_rect()),
             _ => None,
         });
         // The cross stands at the end of the box.
         let end = app.composer.place.unwrap().right();
-        click(&mut app, pos2(end - 4.0 - ROUND / 2.0, reason.unwrap().center().y));
+        click(&mut app, pos2(end - 17.0, reason.unwrap().center().y));
         assert_eq!(shown(&app), None);
         let again = Shared::read(&folder);
         std::fs::remove_dir_all(&folder).unwrap();
@@ -529,12 +519,12 @@ mod tests {
     fn a_click_does_what_is_harmless_and_explains_the_rest() {
         let (mut app, _wire) = with_tip();
         let shapes = draw(&mut app);
-        click(&mut app, place_of(&shapes, "Tip: Show or hide the terminal").unwrap());
+        click(&mut app, place_of(&shapes, "Show or hide the terminal").unwrap());
         assert!(app.terminals.shown);
         let (mut app, mut wire) = window();
         app.tips.facts = Some(facts(json!({ "thread.settle": { "clicks": 14, "keys": 0 } }), json!([])));
         let shapes = draw(&mut app);
-        click(&mut app, place_of(&shapes, "Tip: Move the open thread to Archive").unwrap());
+        click(&mut app, place_of(&shapes, "Move the open thread to Archive").unwrap());
         assert_eq!(app.notice.as_ref().unwrap().0, "Move the open thread to Archive: Ctrl+Shift+S.");
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.settle"));
         // None of the harmless ones sends, stops, deletes or closes.
@@ -559,7 +549,7 @@ mod tests {
         assert_eq!(boxed(&mut app), before);
         assert!(shown(&app).is_some());
         // It never has the keyboard, not even with Tab.
-        let tip = place_of(&draw(&mut app), "Tip: Show or hide the terminal").unwrap();
+        let tip = place_of(&draw(&mut app), "Show or hide the terminal").unwrap();
         let mut stops = BTreeSet::new();
         for _ in 0..40 {
             let modifiers = Modifiers::NONE;
@@ -589,7 +579,7 @@ mod tests {
     #[test]
     fn it_gives_way_to_a_small_window_and_can_be_switched_off() {
         let (mut app, _wire) = with_tip();
-        let words = "Tip: Show or hide the terminal";
+        let words = "Show or hide the terminal";
         let area = |width, height| Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height));
         assert_eq!((app.tip_room(area(900.0, 700.0)), app.tip_room(area(900.0, 400.0))), (PLACE_FOR_TIP, 0.0));
         assert_eq!(app.tip_room(area(300.0, 700.0)), 0.0);

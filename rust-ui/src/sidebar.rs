@@ -172,7 +172,7 @@ impl App {
 
         // The words for taking something back need this place for some seconds.
         if self.undo.list(self.now).is_empty() {
-            self.update_button(ui, 84.0, foot + 7.5);
+            self.update_button(ui, 82.0, foot + 5.5);
         }
 
         let mut end = area.right() - 9.0;

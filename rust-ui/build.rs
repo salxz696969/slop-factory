@@ -1,11 +1,11 @@
-//! Puts the logo, the name and the number of the release (`rust-v3.1`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v4.0`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;
 
-/// The number after `rust-v` in the tag of the next release. Raise it with each release, because the app compares
-/// it with the newest one to know whether there is an update.
-const RELEASE: &str = "3.1";
+/// The number after `rust-v` in the tag of the release. GitHub counts on from the newest release by itself and gives the
+/// number in `SLOP_FACTORY_NUMBER`. Change this one only for a larger step, such as to 5.0.
+const RELEASE: &str = "4.0";
 
 const RESOURCES: &str = r#"
 1 ICON "ICON_PATH"
@@ -34,7 +34,9 @@ END
 fn main() {
     let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/prod/t3-black-windows.ico");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rustc-env=SLOP_FACTORY_RELEASE={RELEASE}");
+    println!("cargo:rerun-if-env-changed=SLOP_FACTORY_NUMBER");
+    let release = std::env::var("SLOP_FACTORY_NUMBER").unwrap_or_else(|_| RELEASE.to_owned());
+    println!("cargo:rustc-env=SLOP_FACTORY_RELEASE={release}");
     println!("cargo:rerun-if-changed={}", icon.display());
     let target = std::env::var("TARGET").unwrap_or_default();
     if !target.ends_with("windows-gnu") {
@@ -42,8 +44,8 @@ fn main() {
     }
     let folder = std::env::var("OUT_DIR").expect("cargo names a folder");
     let (script, object) = (Path::new(&folder).join("app.rc"), Path::new(&folder).join("app.o"));
-    let (whole, part) = RELEASE.split_once('.').unwrap_or((RELEASE, "0"));
-    let text = RESOURCES.replace("PLACES", &format!("{whole},{part},0,0")).replace("NUMBER", RELEASE);
+    let (whole, part) = release.split_once('.').unwrap_or((&release, "0"));
+    let text = RESOURCES.replace("PLACES", &format!("{whole},{part},0,0")).replace("NUMBER", &release);
     let text = text.replace("ICON_PATH", &icon.display().to_string().replace('\\', "/"));
     std::fs::write(&script, text).expect("the folder of the build can be written");
     let tool = Command::new("x86_64-w64-mingw32-windres").arg(&script).args(["-O", "coff", "-o"]).arg(&object).status();

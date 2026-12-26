@@ -141,8 +141,8 @@ pub fn who_has_keyboard(_: Window) -> &'static str {
 }
 
 /// No touchpad here.
-pub fn pinched(_: Window) -> f32 {
-    0.0
+pub fn fingers(_: Window) -> crate::Fingers {
+    crate::Fingers::default()
 }
 
 pub fn window_being_drawn() -> Option<Window> {
@@ -239,6 +239,12 @@ pub fn act(id: PageId, action: Action) {
         _ => return,
     }
     show(id);
+}
+
+/// What the screen shows of this part of the window: all of it, in gray.
+pub fn look(_: Window, area: crate::Area) -> Option<(crate::Area, Vec<u8>)> {
+    let count = usize::try_from(area.width).ok()? * usize::try_from(area.height).ok()?;
+    (count > 0).then(|| (area, [0x90, 0x90, 0x98, 0xff].repeat(count)))
 }
 
 pub(crate) fn area_of(id: PageId) -> Option<crate::Area> {

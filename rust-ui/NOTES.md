@@ -246,7 +246,11 @@ text gets blurred; the conversation and the file editor do.
 
 `lens.rs` is the other zoom: two fingers, or Ctrl with the wheel. It is a plugin of egui between the window and the app, so nothing in the app knows
 of it: the size of the window in points, all places and `hover_pos` stay as they are. What does not go through egui has to ask `lens::sight`, as the
-web pages do. While it moves, the letters of the last size are stretched; when it rests, `pixels_per_point` grows and texts are laid out again.
+web pages do. While it moves, the finished picture of the last size is stretched as a whole
+(`transform_after_tessellation`), or lines and boxes would go to whole pixels each by itself and tremble; when it rests, `pixels_per_point` grows and texts are laid out again.
+**Two fingers on the touchpad scroll as in Chrome** (`webview/src/touchpad.rs`): Windows moves an imagined page with Direct Manipulation, and
+`zoom.rs` gives the same steps in whole pixels to `smooth_scroll_delta`. egui is not told of an event, because it would smooth them again.
+A wheel goes 100 points for three lines, as in Chrome, with the smoothing of egui.
 Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to zero, or the window moves too (`lens::take_rest`).
 
 ## Small windows
@@ -361,11 +365,14 @@ The tests use a bare repo and a small web server. To try the window, map the add
 
 ## Updates of this app
 
-`update.rs` looks at the releases of this repo every five minutes. A newer `rust-v<number>` shows "Update" at the foot of the
-thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
+`update.rs` looks at the releases of this repo every five minutes. The arrow of the update is always at the foot of the thread list, and
+blue once there is a newer `rust-v<number>`. One click looks, downloads and changes to it. It is also on the settings and in the list of commands.
+Nothing is downloaded before the person asks for it.
 
-- **With each release raise `RELEASE` in `build.rs`** (such as 3.1 or 4) and give the tag `rust-v` with the same number. The file must be called
-  `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.
+- **Each push of code to `main` becomes a release** once the workflow "Build" passed. It counts on from the newest tag `rust-v<number>`; raise
+  `RELEASE` in `build.rs` only for a larger step, such as to 5.0. GitHub names the SHA-256 of `slop-factory.exe`, and a file with another one is deleted.
+- **To take a release back,** revert its commits on `main`: the app only goes to higher numbers, so the old code comes as the next release.
+  To stop offering it meanwhile, delete the release but keep its tag, or its number would come again.
 - **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version
   (`rust/src/core/recovery.rs`).
 - **The program changes itself once its windows are gone:** it copies the threads to `before-update` beside the data, gives itself

@@ -935,7 +935,10 @@ impl App {
     /// Who turns the wheel while the page goes somewhere wants to stay where it is now.
     fn stop_travel(&mut self, ui: &Ui, area: Rect) {
         let now = motion::soon(ui.ctx());
-        let turns = ui.input(|input| input.events.iter().any(|it| matches!(it, egui::Event::MouseWheel { .. })));
+        let turns = ui.input(|input| {
+            let turned = |it: &egui::Event| matches!(it, egui::Event::MouseWheel { .. });
+            input.smooth_scroll_delta() != egui::Vec2::ZERO || input.events.iter().any(turned)
+        });
         if turns && self.timeline.travels > now && ui.rect_contains_pointer(area) {
             self.timeline.offset -= self.timeline.flow.stop(now);
             // No row has this name, so the offset counts.
@@ -1384,7 +1387,7 @@ impl App {
             right -= text.size().x;
             let place = Rect::from_min_size(pos2(right, rect.top() - 2.5), text.size());
             let response = ui.interact(place.expand(4.0), ui.scope_id().with("read now"), Sense::click());
-            let color = motion::near(ui, &response, self.accent().0, TEXT);
+            let color = motion::near(ui, &response, theme::INFO_TEXT, TEXT);
             painter.galley_with_override_text_color(place.min, text, color);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             let hint = "Claude reads it now. A running command goes on in the background.";
@@ -1592,19 +1595,10 @@ impl App {
         sm(TEXT).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
     }
 
-    /// The color of the agent of this conversation, and whether it thinks with all it has.
-    fn accent(&self) -> (Color32, bool) {
-        let choice = &self.conversation.thread.model_selection;
-        let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
-        let options = choice.options.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        let most = options.iter().any(|option| match option["id"].as_str() {
-            Some("effort" | "reasoningEffort") => {
-                matches!(option["value"].as_str(), Some("xhigh" | "max" | "ultrathink" | "ultracode"))
-            }
-            Some("ultracode") => option["value"] == true,
-            _ => false,
-        });
-        (crate::spark::accent(&driver), most)
+    /// The color of the agent of this conversation.
+    fn accent(&self) -> Color32 {
+        let driver = self.driver_of(&self.conversation.thread.model_selection.instance_id);
+        crate::spark::accent(&driver.unwrap_or_default())
     }
 
     /// The star, a word for what the agent does, and for how long it has done so.
@@ -1621,10 +1615,10 @@ impl App {
             let end = look(theme::WARNING_TEXT).at(ui.painter(), line, "Waiting for you");
             (end, format!("({took})"))
         } else {
-            let (accent, rainbow) = self.accent();
+            let accent = self.accent();
             crate::spark::moving_star(ui, star, accent);
             let word = format!("{}…", crate::spark::word(run, seconds));
-            let end = crate::spark::moving_word(ui, line, look(accent), &word, accent, rainbow);
+            let end = crate::spark::moving_word(ui, line, look(accent), &word);
             (end, format!("({took}{} · Esc to stop)", if thinks { " · thinking" } else { "" }))
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
@@ -1639,7 +1633,7 @@ impl App {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
                 let near = motion::lit(ui, &response, response.hovered());
                 let color = motion::blend(MUTED, TEXT, near);
-                crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent().0);
+                crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent());
                 let end = body(color).at(&painter, rect.min + vec2(32.0, 4.0), label);
                 let turned = f32::from(u8::from(*open));
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
@@ -1775,9 +1769,9 @@ impl App {
         let open = arrow && self.timeline.opened.contains(key);
         let turned = f32::from(u8::from(open));
         let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::SLOWER);
-        let accent = self.accent().0;
+        let accent = crate::spark::color_of(icon);
         let sign = match end.or(live.then_some(End::Runs)) {
-            Some(end) if ui.is_rect_visible(rect) => end.sign(ui, accent),
+            Some(end) => end.color(accent),
             _ if icon == icons::CIRCLE_ALERT => color,
             _ => tint(color, 0.7),
         };

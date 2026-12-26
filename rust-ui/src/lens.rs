@@ -15,8 +15,9 @@ const LEAST: f32 = 0.2;
 const STEP: f32 = 1.25;
 /// How fast the picture follows, in seconds.
 const SLOW: f32 = 0.035;
-/// When the fingers rest for so long, texts are laid out again for the new size.
-const REST: f64 = 0.12;
+/// When the fingers rest for so long, texts are laid out again for the new size. That takes longer than one picture, so
+/// it must not happen when they only slow down.
+const REST: f64 = 0.25;
 /// Texts are not made for more pixels than this for each point: pages of a PDF would take too much memory.
 const MOST_DOTS: f32 = 4.0;
 
@@ -106,8 +107,11 @@ impl View {
         let stays = self.seen.whole(at);
         let part = (self.goal.part * STEP.powf(-notches)).clamp(LEAST, 1.0);
         let corner = stays.to_vec2() - at.to_vec2() * part;
-        self.goal = Look { part, corner }.kept(self.size);
-        self.changed = self.time;
+        let goal = Look { part, corner }.kept(self.size);
+        // At its end the zoom has nowhere to go, and nothing changes.
+        if goal != self.goal {
+            (self.goal, self.changed) = (goal, self.time);
+        }
     }
 
     /// What was scrolled and found nothing to scroll moves the part that is seen.
@@ -146,7 +150,7 @@ impl View {
             Event::PointerGone => self.pointer = None,
             Event::Zoom(factor) if !self.passes => {
                 if *factor > 0.0 {
-                    self.turn(factor.ln() / STEP.ln());
+                    self.turn(notches(*factor));
                 }
                 return false;
             }
@@ -231,6 +235,12 @@ impl View {
             return;
         }
         let Sight { dots, corner, .. } = self.sight();
+        // How much larger everything is seen than it was laid out.
+        let stretched = dots / output.pixels_per_point;
+        if (stretched - 1.0).abs() > 0.0001 {
+            self.stretch(output, stretched, if self.seen == self.goal { corner } else { self.seen.corner });
+            return self.place_ime(output);
+        }
         output.pixels_per_point = dots;
         let window = Rect::from_min_size(Pos2::ZERO, self.size * self.seen.part);
         for shape in &mut output.shapes {
@@ -242,6 +252,21 @@ impl View {
             }
             shape.clip_rect = shape.clip_rect.intersect(window);
         }
+        self.place_ime(output);
+    }
+
+    /// Makes the finished picture larger as a whole. Drawn anew for each size, every line of text and every box would go
+    /// to a whole pixel by itself, and they would tremble against each other.
+    fn stretch(&self, output: &mut FullOutput, stretched: f32, corner: Vec2) {
+        let change = egui::emath::TSTransform::new(-corner * stretched, stretched);
+        let window = Rect::from_min_size(Pos2::ZERO, self.size * self.seen.part * stretched);
+        for shape in &mut output.shapes {
+            shape.clip_rect = change.mul_rect(shape.clip_rect).intersect(window);
+            shape.transform_after_tessellation = change * shape.transform_after_tessellation;
+        }
+    }
+
+    fn place_ime(&self, output: &mut FullOutput) {
         if let Some(ime) = &mut output.platform_output.ime {
             (ime.rect, ime.cursor_rect) = (self.seen.in_window(ime.rect), self.seen.in_window(ime.cursor_rect));
         }
@@ -294,6 +319,11 @@ impl Sight {
     pub fn usual(&self) -> f32 {
         self.dots / self.grown
     }
+}
+
+/// How many notches of the wheel make everything so many times as large.
+pub fn notches(factor: f32) -> f32 {
+    factor.ln() / STEP.ln()
 }
 
 /// Knows the look into each window, and stands between it and egui.
@@ -359,6 +389,11 @@ pub fn take_rest(ctx: &Context) {
     if rest != Vec2::ZERO {
         with(ctx, |view| view.pull(rest));
     }
+}
+
+/// Whether the size changes, or did a moment ago.
+pub fn moves(ctx: &Context) -> bool {
+    with(ctx, |view| view.seen != view.goal || view.time - view.changed < REST).unwrap_or(false)
 }
 
 /// Whether something else came below the mouse without the mouse moving.
@@ -433,7 +468,9 @@ mod tests {
 
     fn square(output: &FullOutput) -> Rect {
         let find = |it: &egui::epaint::ClippedShape| match &it.shape {
-            Shape::Rect(rect) if rect.fill == Color32::RED => Some(rect.rect * output.pixels_per_point),
+            Shape::Rect(rect) if rect.fill == Color32::RED => {
+                Some(it.transform_after_tessellation.mul_rect(rect.rect) * output.pixels_per_point)
+            }
             _ => None,
         };
         output.shapes.iter().find_map(find).unwrap()
@@ -457,6 +494,22 @@ mod tests {
         let before = square(&window.draw(vec![])).width();
         let after = square(&window.rest()).width();
         assert!((window.dots - last).abs() < 0.01 && (before - after).abs() < 0.01);
+    }
+
+    #[test]
+    fn while_it_moves_the_picture_is_stretched_as_a_whole() {
+        let mut window = Window::new();
+        window.draw(vec![Event::PointerMoved(pos2(500.0, 400.0)), closer(3.0)]);
+        for _ in 0..5 {
+            let output = window.draw(vec![]);
+            let change = output.shapes[0].transform_after_tessellation;
+            assert!(change.scaling > 1.0 && output.pixels_per_point == window.dots, "{change:?}");
+            assert!(output.shapes.iter().all(|it| it.transform_after_tessellation == change));
+        }
+        // At rest everything is laid out for its size, and sharp.
+        let output = window.rest();
+        assert!(output.shapes.iter().all(|it| it.transform_after_tessellation == egui::emath::TSTransform::IDENTITY));
+        assert!(window.dots > 1.9);
     }
 
     #[test]

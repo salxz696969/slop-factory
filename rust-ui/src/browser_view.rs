@@ -127,6 +127,7 @@ impl App {
 
     fn page_place(&mut self, ui: &mut Ui, area: Rect, id: &str) {
         self.browser.shown = Some((id.to_owned(), area));
+        self.browser.draw_still(ui.painter(), id, area);
         let Some(tab) = self.browser.tabs.get(id) else { return };
         if let Some(picture) = &tab.picture {
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

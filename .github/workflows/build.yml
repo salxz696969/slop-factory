@@ -1,22 +1,27 @@
-# Tests the Rust app and builds the Windows program. It publishes nothing: the program is an artifact of the run.
+# Tests the Rust app and builds the Windows program, an artifact of the run. On `main` it becomes a release when everything
+# passed, and the app offers it.
 name: Build
 
 on:
   workflow_dispatch:
   push:
     branches: [main, "cloud/**", "!cloud/**-build"]
-    paths: ["rust/**", "rust-ui/**", ".github/workflows/build.yml"]
+    paths: ["rust/**", "rust-ui/**", ".github/workflows/build.yml", "!**/*.md"]
 
 permissions:
   contents: read
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # On `main` each run counts on from the release of the one before, so they wait for each other.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: never
   TARGET: x86_64-pc-windows-gnu
+  # With 1.101 the program crashes at once: the linker of Ubuntu 24.04 breaks its thread-local storage. Before a newer one,
+  # see that the job "Start" passes and the program opens on the laptop.
+  RUST: 1.100.1
 
 defaults:
   run:
@@ -43,8 +48,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy mingw-w64 pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST"
           rustup target add "$TARGET"
           rustc --version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -84,6 +89,8 @@ jobs:
     name: Program
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      number: ${{ steps.number.outputs.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,8 +99,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy mingw-w64
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
           rustup target add "$TARGET"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -103,10 +110,27 @@ jobs:
             rust-ui/target
           key: program-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}
           restore-keys: program-
+      # The tag of a release that was taken back stays, so that its number never comes again.
+      - name: Number
+        id: number
+        run: |
+          own=$(sed -n 's/.*const RELEASE: &str = "\(.*\)";.*/\1/p' rust-ui/build.rs)
+          last=$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY" \
+            | sed -nE 's|.*refs/tags/rust-v([0-9]+(\.[0-9]+)?)$|\1|p' | sort -V | tail -n 1)
+          test -n "$own" && test -n "$last"
+          part=0
+          if [[ "$last" == *.* ]]; then part=${last#*.}; fi
+          number=$(printf '%s\n' "$own" "${last%%.*}.$((part + 1))" | sort -V | tail -n 1)
+          echo "After $last comes $number."
+          echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Build
         working-directory: rust-ui
+        env:
+          SLOP_FACTORY_NUMBER: ${{ steps.number.outputs.number }}
         run: cargo build --release --locked --target "$TARGET"
       - name: Pack
+        env:
+          VERSION: ${{ steps.number.outputs.number }}
         run: |
           program="rust-ui/target/$TARGET/release/slop-factory.exe"
           # WebView2 must not be needed to start: its loader is inside the program and is no import of it.
@@ -118,15 +142,72 @@ jobs:
           program, loader = (open(name, "rb").read() for name in sys.argv[1:])
           assert loader in program, "The loader of WebView2 is not in the program."
           P
-          version=$(sed -n 's/.*const RELEASE: &str = "\(.*\)";.*/\1/p' rust-ui/build.rs)
-          test -n "$version"
           mkdir pack
           cp "$program" pack/
           printf 'slop-factory.exe for Windows (x86_64), version %s\n\nSHA-256: %s\nCommit:  %s of %s\n' \
-            "$version" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
+            "$VERSION" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slop-factory
           path: pack
           if-no-files-found: error
           retention-days: 30
+
+  # The program is linked on Linux, so only this shows that Windows can start it. Without a graphics card it may end by
+  # itself with a message, but never with a crash.
+  start:
+    name: Start
+    needs: program
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: slop-factory
+          path: pack
+      - name: Start
+        shell: pwsh
+        run: |
+          $program = Start-Process pack/slop-factory.exe -ArgumentList "--data-dir $env:RUNNER_TEMP/slop/userdata --port 14093" -PassThru
+          $null = $program.Handle
+          if ($program.WaitForExit(15000)) {
+            "It ended with {0} (0x{0:X8})." -f $program.ExitCode
+            if ($program.ExitCode -notin 0, 1) { exit 1 }
+          } else {
+            "It runs."
+            $program.Kill()
+          }
+          exit 0
+
+  release:
+    name: Release
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [check, windows, program, start]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ needs.program.outputs.number }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: slop-factory
+          path: pack
+      - name: Publish
+        run: |
+          last=$(gh release view --json tagName --jq .tagName)
+          {
+            gh api "repos/$GH_REPO/compare/$last...$GITHUB_SHA" \
+              --jq '.commits | reverse | .[] | select(.parents | length == 1) | "- " + (.commit.message | split("\n")[0])' \
+              || echo "Commit $GITHUB_SHA"
+            printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt)"
+          } > notes.md
+          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/VERSION.txt \
+            --target "$GITHUB_SHA" --title "Slop Factory $NUMBER" --notes-file notes.md --latest
+          # The app takes only a program of which GitHub names the hash.
+          digest=$(gh release view "rust-v$NUMBER" --json assets \
+            --jq '.assets[] | select(.name == "slop-factory.exe") | .digest')
+          test "$digest" = "sha256:$(sha256sum pack/slop-factory.exe | cut -d' ' -f1)"

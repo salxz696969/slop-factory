@@ -105,6 +105,11 @@ pub fn color_in_popup(used: f32) -> Color32 {
 }
 
 pub fn ring(painter: &Painter, center: Pos2, used: f32) {
+    ring_in(painter, center, used, color(used));
+}
+
+/// A ring of which so many percent have this color.
+pub fn ring_in(painter: &Painter, center: Pos2, used: f32, color: Color32) {
     painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(TEXT, 0.15)));
     if used >= 0.5 {
         let steps = 32;
@@ -112,7 +117,7 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
             .map(|step| step as f32 / steps as f32 * used / 100.0 * std::f32::consts::TAU)
             .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * 7.0)
             .collect();
-        painter.line(arc, egui::Stroke::new(2.0, color(used)));
+        painter.line(arc, egui::Stroke::new(2.0, color));
     }
 }
 
@@ -252,14 +257,24 @@ impl App {
         (if self.readings_of(id).is_empty() { 84.0 } else { 146.0 }) + resets + end
     }
 
+    /// What the usage page calls an account: its email, and then its own name and its plan. Without an email the name comes first.
+    fn title_of(&self, id: &str) -> (String, String) {
+        let plan = self.config.provider(id).and_then(|it| it["auth"]["label"].as_str()).unwrap_or_default();
+        let plan = plan.trim_end_matches(" Subscription").to_owned();
+        let name = self.config.account_name(id);
+        match self.email_of(id) {
+            Some(email) if email == name => (email, plan),
+            Some(email) if plan.is_empty() => (email, name),
+            Some(email) => (email, format!("{name} · {plan}")),
+            None => (name, plan),
+        }
+    }
+
     /// An account on the usage page: its place in the order, how much is used, and its resets.
     pub fn limits_card(&mut self, ui: &mut Ui, card: Rect, one: &One, number: Option<usize>) -> Drawn {
         let mut drawn = Drawn::default();
         let painter = ui.painter().clone();
-        let provider = self.config.provider(&one.id);
-        let plan = provider.and_then(|it| it["auth"]["label"].as_str()).unwrap_or_default();
-        let plan = plan.trim_end_matches(" Subscription").to_owned();
-        let name = self.config.account_name(&one.id);
+        let (title, rest) = self.title_of(&one.id);
         let readings = self.readings_of(&one.id);
         if let Some(number) = number {
             sm(MUTED).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
@@ -271,12 +286,13 @@ impl App {
         let wide = sm(TEXT).weight(500.0).within(
             &painter,
             pos2(left, card.top() + 20.0),
-            &name,
-            ((end - left) * 0.6).max(40.0),
+            &title,
+            // The email is what tells accounts apart, so the rest gives way first.
+            (end - left - 8.0).max(40.0),
         );
-        let plan_at = left + wide + 8.0;
-        if end - plan_at > 30.0 {
-            sm(MUTED).within(&painter, pos2(plan_at, card.top() + 20.0), &plan, end - plan_at - 8.0);
+        let rest_at = left + wide + 8.0;
+        if end - rest_at > 30.0 {
+            sm(MUTED).within(&painter, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
         }
         if readings.is_empty() {
             let at = pos2(left, card.top() + 48.0);
@@ -325,7 +341,7 @@ impl App {
             }
             let silent = limits["unavailable"]["reason"] == "unsupported" && limits["unavailable"]["message"].is_null();
             if !self.has_place_in_order(id) && !silent {
-                notices.push(format!("{}: {}", self.config.account_name(id), notice(limits)));
+                notices.push(format!("{}: {}", self.title_of(id).0, notice(limits)));
             }
         }
         let mut again = false;
@@ -428,6 +444,17 @@ mod tests {
         assert_eq!(bar_words(&mut app), "First (a@example.com)\nWeek: 20% used");
         app.config.providers[0]["usageLimits"] = json!({ "windows": [] });
         assert_eq!(bar_words(&mut app), "First (a@example.com)\nNo limits reported.");
+    }
+
+    #[test]
+    fn the_usage_page_calls_an_account_by_its_email() {
+        let mut app = with_accounts();
+        app.config.providers[0]["auth"] = json!({ "label": "Max Subscription" });
+        assert_eq!(app.title_of("i"), ("First".into(), "Max".into()));
+        app.config.providers[0]["auth"]["email"] = json!("a@example.com");
+        assert_eq!(app.title_of("i"), ("a@example.com".into(), "First · Max".into()));
+        app.config.providers[0]["displayName"] = json!("a@example.com");
+        assert_eq!(app.title_of("i"), ("a@example.com".into(), "Max".into()));
     }
 
     #[test]

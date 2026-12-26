@@ -181,11 +181,12 @@ a button that allows it.
 **Point 16, the order of the accounts.** The usage page and "Account priority" on the Settings page show the same order: numbered providers
 with numbered accounts in them. Each provider is a box of its own. An account is dragged inside its box, a whole box by its head, and the one on
 top comes first. The mouse is an open hand over what can be dragged and a closed one while it holds it, and points on the buttons in a row.
-On the usage page the accounts lie darker in their box, so that one can be told from the next.
+On the usage page the accounts lie darker in their box, so that one can be told from the next. Each is called by its email there, with its name
+and plan in gray after it.
 
 - `rust-ui/src/order.rs` has the order and the dragging for both pages; `priority.rs` and `limits.rs` only draw the rows.
 - `accountPriority` stays the flat list with the same fields. A mixed list is shown in groups and is written that way at the first change.
-- `rust-ui/src/hands.rs` draws both hands, because the window library shows a cross of four arrows for them on Windows. It counts for
+- `rust-ui/src/hands.rs` shows both hands, the ones of Chrome on Windows (`assets/hands-LICENSE.txt`), because the window library shows a cross of four arrows for them on Windows. It counts for
   everything that asks egui for `Grab` or `Grabbing`: also the project tabs, the floating chat and the accounts in the list of models.
 - What is dragged is worked out anew in each picture from the present list, so lists that change meanwhile do no harm. It is saved once.
 
@@ -326,8 +327,8 @@ Claude Code). A number that the model cannot do is refused with the range that i
 
 ### Point 12: tips above the message box
 
-A pill above the message box of the main chat, also on the page for a new thread, as in "Tip: Show or hide the terminal Ctrl+J — 14 times
-with the mouse lately". It looks like the tip of Duke AI on dark, but solid instead of glass. `rust/src/tips.rs` has the list of the
+A card above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal, Ctrl J, 14 times
+with the mouse lately". It looks like the menus, with a blue bulb and the keys as caps (LOOK.md). `rust/src/tips.rs` has the list of the
 commands and counts them, `src/tips.rs` chooses and draws.
 
 - **From counts, without AI.** A command that was done at least 5 times in the last two weeks without its keys, and at most a third as often
@@ -432,8 +433,10 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
   and says so (`command_lifecycle`). Now the label goes when Claude has it. The wait for an answer also ends then; before, it cut off work that took longer than 20 seconds.
 - **"Send now"** above such a message, or Ctrl+Shift+Enter, lets Claude read it at once. A command that runs goes on in the background. Codex cannot do this, so
   it has no button there.
-- **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, the time, and signs
-  that are green, red, or blink while something runs. It stands below the work, where the news is. With the highest efforts the word has all colors of the rainbow.
+- **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, and the time.
+  Each kind of work has a color, on the sign of its line, which stays the same while it runs: commands violet, edits green, reading blue, searches cyan, the web pink,
+  subagents lime, other tools yellow, thoughts and mixed work lavender. What failed is red, and what was stopped amber. The star and its word are always in the orange of Claude, and no tool is.
+  It stands below the work, where the news is.
   Code among the words of a reply is lavender. Nothing moves when Windows has its animations switched off or nobody sees the window.
 
 ## Pinch to zoom
@@ -444,6 +447,9 @@ five times, and what is at the mouse stays there. Nothing gets another place. Be
 - Two fingers or the wheel scroll what is under the mouse, and at its end, or where nothing scrolls, they move the window. Shift with the wheel moves it sideways.
 - Two fingers together, Ctrl with the wheel down, or Ctrl+0 go back. It is never smaller than the window; Ctrl+- still makes everything smaller.
 - The caret comes into view when one types. A PDF and a web page under the mouse zoom by themselves. Each window has its own, and a new start has none.
+- A web page beside the chat is a picture while the size changes, and gets its new size once at the end. Before version 4.0 it was made larger in each step: it lagged
+  behind, left traces, and sites hid their side bars.
+- The whole window is stretched like one picture while the size changes, as in Chrome. Before version 4.0 each line and box was rounded to whole pixels by itself, which trembled.
 
 To try on the laptop: two fingers over the chat, and how fast that is (`STEP` in `lens.rs`); a web page beside the chat while the chat is magnified, which only
 WebView2 can show; a menu and a dialog over that page; a side chat; a window on a screen with another scaling.
@@ -548,7 +554,9 @@ To try on the laptop: a real web page below the bar while the window is made lar
 A program says in its properties in Explorer which version it is (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is version 3.1, the release `rust-v3.1`: the one below with the black bottom bar, the right processor percentage and the button for Archive, made from
+Since version 4.0 GitHub releases each push to `main` by itself, and each release names its commit and SHA-256.
+
+The last one made by hand is version 3.1, the release `rust-v3.1`: the one below with the black bottom bar, the right processor percentage and the button for Archive, made from
 `376499691aaec219850e256b467dce58c35ffc5d` of `main`, SHA-256 `a029b01ab7d0bea3d4b836207235aa7a8860442a49fad2bdcd1b46548b89e6cf`. It is on `cloud/rust-v3.1-build`.
 It was opened on the laptop with a copy of the threads: the processor said what Windows says, and the button stood on the row under the mouse. Version 3 itself was never released.
 

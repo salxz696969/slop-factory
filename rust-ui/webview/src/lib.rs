@@ -5,6 +5,7 @@
 //! of the windows.
 
 mod desktop;
+mod fingers;
 mod keyboard;
 pub mod notices;
 pub mod rules;
@@ -20,10 +21,13 @@ mod system;
 #[cfg(not(windows))]
 #[path = "stand_in.rs"]
 mod system;
+#[cfg(windows)]
+mod touchpad;
 
 use std::path::PathBuf;
 
-pub use desktop::animations;
+pub use desktop::{animations, notch};
+pub use fingers::Fingers;
 #[cfg(windows)]
 pub use owner::{Owner, owner};
 pub use system::*;

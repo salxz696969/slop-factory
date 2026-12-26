@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::clock;
 use crate::composer::{button, take_shortcut};
 use crate::model::Status;
-use crate::theme::{self, MUTED, PRIMARY, TEXT, sm, tint, xs};
+use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportCommand, ViewportId, pos2, vec2};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -48,7 +48,7 @@ const LONGEST_START: Duration = Duration::from_secs(90);
 /// Set when the windows close for an update, and read once they are gone.
 static CHANGES: Mutex<bool> = Mutex::new(false);
 
-/// The number of a release, such as 3 or 3.1. After 3.9 comes 3.10.
+/// The number of a release, such as 4.0. After 4.9 comes 4.10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Number(u32, u32);
 
@@ -61,10 +61,7 @@ impl Number {
 
 impl fmt::Display for Number {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Number(whole, 0) => write!(to, "{whole}"),
-            Number(whole, part) => write!(to, "{whole}.{part}"),
-        }
+        write!(to, "{}.{}", self.0, self.1)
     }
 }
 
@@ -96,6 +93,8 @@ struct State {
     /// Threads that work are stopped for it.
     force: bool,
     closing: bool,
+    /// The person clicked on the button in the thread list, and nothing else has to be asked.
+    quick: bool,
     looking: bool,
     /// When to look again.
     next_look: i64,
@@ -334,6 +333,7 @@ impl App {
         if now >= state.next_look && !state.looking {
             self.look_for_update(false);
         }
+        self.follow_quick();
         if state.closing {
             self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
             return;
@@ -433,27 +433,78 @@ impl App {
         }
     }
 
-    /// The button at the foot of the thread list, once there is a new version.
+    /// One click on the button at the foot of the thread list does everything: looks, downloads and changes.
+    fn update_at_once(&mut self) {
+        {
+            let mut state = lock(&self.update.shared);
+            (state.quick, state.said) = (true, None);
+        }
+        self.follow_quick();
+    }
+
+    /// Goes on with that click once GitHub answered, and says when there is nothing or it did not work.
+    fn follow_quick(&mut self) {
+        let state = self.update.state();
+        if !state.quick || state.looking || state.wanted {
+            return;
+        }
+        if let Some(said) = state.said {
+            lock(&self.update.shared).quick = false;
+            self.say(said);
+        } else if state.offer.is_some() {
+            self.begin_update(false);
+            // Then the person can choose not to wait.
+            self.update.open |= self.working_threads() > 0;
+        } else {
+            self.look_for_update(true);
+        }
+    }
+
+    /// The button at the foot of the thread list: a quiet arrow, on blue once there is a new version. The words are in its tip.
     pub fn update_button(&mut self, ui: &Ui, left: f32, top: f32) {
         let state = self.update.state();
-        let Some(offer) = state.offer.filter(|_| state.able) else { return };
-        let words = match state.stage {
-            _ if !state.wanted => "Update".to_owned(),
-            Stage::Loading(done) => format!("{}%", done * 100 / offer.size.max(1)),
-            _ => "Waiting".to_owned(),
-        };
-        if state.wanted {
+        if !state.able {
+            return;
+        }
+        if state.wanted || state.quick {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
-        let words = xs(TEXT).weight(500.0).lay(ui.painter(), &words, 80.0);
-        let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 16.0, 24.0));
+        let rect = crate::bar::square(left, top, 28.0);
         let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
-        theme::fill(ui.painter(), rect, 8.0, if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY });
-        ui.painter().galley(rect.center() - words.size() / 2.0, words, TEXT);
+        let (fill, color) = match (state.offer.is_some(), response.hovered()) {
+            (true, true) => (theme::PRIMARY_HOVER, TEXT),
+            (true, false) => (PRIMARY, TEXT),
+            (false, true) => (theme::HOVER, TEXT),
+            (false, false) => (Color32::TRANSPARENT, MUTED),
+        };
+        theme::fill(ui.painter(), rect, 8.0, fill);
+        let looks = state.quick && state.looking;
+        let about = match (&state.offer, state.stage) {
+            _ if looks => "Looking for a new version…".to_owned(),
+            (Some(offer), Stage::Loading(done)) if state.wanted => {
+                format!("Downloading Slop Factory {}: {}%", offer.number, done * 100 / offer.size.max(1))
+            }
+            (Some(offer), _) if state.wanted => format!("Slop Factory {} opens once no thread works", offer.number),
+            (Some(offer), _) => format!("Update to Slop Factory {}", offer.number),
+            (None, _) => format!("Look for an update. This is version {RELEASE}"),
+        };
+        match (&state.offer, state.stage) {
+            (Some(offer), Stage::Loading(done)) if state.wanted => {
+                let share = done as f32 / offer.size.max(1) as f32 * 100.0;
+                crate::limits::ring_in(ui.painter(), rect.center(), share, TEXT);
+            }
+            _ if looks => icons::REFRESH_CW.draw(ui.painter(), rect.center(), 16.0, color),
+            _ => icons::DOWNLOAD.draw(ui.painter(), rect.center(), 16.0, color),
+        }
         crate::keyboard::ring(ui.painter(), &response, 8.0);
-        let about = format!("Slop Factory {} is out", offer.number);
+        let (enabled, name) = (ui.is_enabled(), about.clone());
+        response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
-            self.update.open = true;
+            if state.wanted {
+                self.update.open = true;
+            } else {
+                self.update_at_once();
+            }
         }
     }
 
@@ -562,7 +613,10 @@ impl App {
         match pressed {
             Some("Update" | "When they finish") => self.begin_update(false),
             Some("Update now") => self.begin_update(true),
-            Some("Stop") => lock(&self.update.shared).wanted = false,
+            Some("Stop") => {
+                let mut state = lock(&self.update.shared);
+                (state.wanted, state.quick) = (false, false);
+            }
             Some(_) => self.update.open = false,
             None => {}
         }
@@ -667,6 +721,21 @@ mod tests {
         assert!(outcome(&folder).unwrap().ends_with("from before. No room."));
         assert_eq!(outcome(&folder), None);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn one_click_looks_and_says_what_it_found() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let found = |app: &mut App, looking: bool, said: Option<&str>| {
+            let said = said.map(str::to_owned);
+            *lock(&app.update.shared) = State { able: true, quick: true, looking, said, ..State::default() };
+            app.follow_quick();
+            (app.update.state().quick, app.notice.take().map(|(words, _)| words))
+        };
+        assert_eq!(found(&mut app, true, None), (true, None));
+        let newest = "This is the newest version.";
+        assert_eq!(found(&mut app, false, Some(newest)), (false, Some(newest.into())));
+        assert!(!app.update.open);
     }
 
     #[test]
