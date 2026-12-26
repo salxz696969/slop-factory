@@ -410,6 +410,7 @@ async fn history(
         to_start: given("throughStart") == "1",
         detach: given("detach") == "1",
         conversation: view == "conversation",
+        phone: view == "phone",
     };
     let page = app
         .db

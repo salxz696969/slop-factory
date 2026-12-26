@@ -17,6 +17,7 @@ struct Limits {
     turn_items: usize,
     raw_turns: usize,
     bytes: usize,
+    phone: bool,
 }
 
 const OPENING: Limits = Limits {
@@ -25,6 +26,11 @@ const OPENING: Limits = Limits {
     turn_items: 500,
     raw_turns: 150,
     bytes: 1_048_576,
+    phone: false,
+};
+const PHONE_OPENING: Limits = Limits {
+    phone: true,
+    ..OPENING
 };
 const OLDER: Limits = Limits {
     user_turns: 40,
@@ -32,6 +38,11 @@ const OLDER: Limits = Limits {
     turn_items: 1_000,
     raw_turns: 300,
     bytes: 2 * 1_048_576,
+    phone: false,
+};
+const PHONE_OLDER: Limits = Limits {
+    phone: true,
+    ..OLDER
 };
 /// On the way to one entry only the size counts: the app shows nothing until the entry is there.
 const JUMP: Limits = Limits {
@@ -40,6 +51,7 @@ const JUMP: Limits = Limits {
     turn_items: 4_000,
     raw_turns: usize::MAX,
     bytes: 8 * 1_048_576,
+    phone: false,
 };
 /// A page around one entry that is far back.
 const DETACHED: Limits = Limits {
@@ -48,6 +60,7 @@ const DETACHED: Limits = Limits {
     turn_items: 500,
     raw_turns: 150,
     bytes: 1_048_576,
+    phone: false,
 };
 /// An entry closer than this many rows loads with everything before it.
 const DETACH_FROM: i64 = 1_000;
@@ -210,6 +223,7 @@ fn read_window(
     through: Option<&str>,
 ) -> Result<Window, Failure> {
     let segments = segments(connection, thread_id)?;
+    let phone = limits.is_some_and(|limits| limits.phone);
     let has_user_turn: bool = connection
         .prepare_cached(
             "SELECT EXISTS (
@@ -231,6 +245,7 @@ fn read_window(
         "SELECT item.turn_item_id, item.ordinal, item.type, item.payload_json, item.run_id
          FROM orchestration_v2_projection_turn_items item
          WHERE item.thread_id = ?1 AND (item.ordinal, item.turn_item_id) < (?2, ?3) {VISIBLE}
+           AND (NOT ?5 OR item.type <> 'checkpoint')
          ORDER BY item.ordinal DESC, item.turn_item_id DESC"
     ))?;
     let mut rows: Vec<Row> = Vec::new();
@@ -258,7 +273,7 @@ fn read_window(
         };
         reached = true;
         let mut found =
-            statement.query(params![segment.thread_id, ordinal, id, segment.fork_id])?;
+            statement.query(params![segment.thread_id, ordinal, id, segment.fork_id, phone])?;
         while let Some(row) = found.next()? {
             if let Some(limits) = limits
                 && !rows.is_empty()
@@ -785,7 +800,7 @@ pub fn parts(
     thread_id: &str,
     wanted: &[&str],
 ) -> Result<Option<String>, Failure> {
-    let Some((_, item)) = snapshot(connection, thread_id, true)? else {
+    let Some((_, item)) = snapshot(connection, thread_id, true, false)? else {
         return Ok(None);
     };
     let whole: serde_json::Value = serde_json::from_str(&item)?;
@@ -807,10 +822,13 @@ pub fn snapshot(
     connection: &Connection,
     thread_id: &str,
     bounded: bool,
+    phone: bool,
 ) -> Result<Option<(i64, String)>, Failure> {
     let sequence = snapshot_sequence(connection)?;
     let start = format!(r#""kind":"snapshot","snapshotSequence":{sequence}"#);
-    let found = opening(connection, thread_id, bounded, false, sequence, &start)?;
+    let found = opening(
+        connection, thread_id, bounded, phone, phone, sequence, &start,
+    )?;
     Ok(found.map(|snapshot| (sequence, snapshot)))
 }
 
@@ -828,7 +846,7 @@ pub fn bounded(
         )?
         .query_row([thread_id], |row| row.get(0))?;
     let start = format!(r#""snapshotSequence":{sequence}"#);
-    opening(connection, thread_id, true, compact, sequence, &start)
+    opening(connection, thread_id, true, compact, false, sequence, &start)
 }
 
 fn opening(
@@ -836,6 +854,7 @@ fn opening(
     thread_id: &str,
     bounded: bool,
     compact: bool,
+    phone: bool,
     sequence: i64,
     start: &str,
 ) -> Result<Option<String>, Failure> {
@@ -853,7 +872,7 @@ fn opening(
         connection,
         thread_id,
         None,
-        bounded.then_some(OPENING),
+        bounded.then_some(if phone { PHONE_OPENING } else { OPENING }),
         None,
     )?;
     let scope = bounded.then_some(&window);
@@ -865,26 +884,31 @@ fn opening(
         None => None,
     };
     for (name, sql) in RECORDS {
+        if phone && !matches!(name, "runs" | "runtimeRequests") {
+            continue;
+        }
         let _ = write!(out, r#","{name}":"#);
         write_list(&mut out, payloads(connection, sql, thread_id, first_turn)?);
     }
     out.push_str(r#","messages":"#);
     write_list(&mut out, messages(connection, thread_id, scope)?);
-    out.push_str(r#","plans":"#);
-    write_list(
-        &mut out,
-        match scope {
-            Some(window) => plans(connection, thread_id, window)?,
-            None => payloads(
-                connection,
-                "SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY plan_id",
-                thread_id,
-                None,
-            )?,
-        },
-    );
-    out.push_str(r#","contextHandoffs":"#);
-    write_list(&mut out, handoffs(connection, thread_id, scope)?);
+    if !phone {
+        out.push_str(r#","plans":"#);
+        write_list(
+            &mut out,
+            match scope {
+                Some(window) => plans(connection, thread_id, window)?,
+                None => payloads(
+                    connection,
+                    "SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id = ?1 AND ?2 IS ?2 ORDER BY plan_id",
+                    thread_id,
+                    None,
+                )?,
+            },
+        );
+        out.push_str(r#","contextHandoffs":"#);
+        write_list(&mut out, handoffs(connection, thread_id, scope)?);
+    }
     out.push_str(r#","turnItems":"#);
     let is_local = |row: &&Row| row.visibility == "local";
     let omits_local = compact && window.rows.iter().any(|row| is_local(&row));
@@ -930,6 +954,7 @@ pub struct Asked {
     pub detach: bool,
     /// Only what was said, without the work steps.
     pub conversation: bool,
+    pub phone: bool,
 }
 
 pub enum History {
@@ -981,7 +1006,13 @@ pub fn history_page(
             Some(JUMP),
             Some(entry),
         )?,
-        _ => read_window(connection, thread_id, Some(&cursor), Some(OLDER), None)?,
+        _ => read_window(
+            connection,
+            thread_id,
+            Some(&cursor),
+            Some(if asked.phone { PHONE_OLDER } else { OLDER }),
+            None,
+        )?,
     };
     // Made before rows are left out, so that the next page goes on where this one ended.
     let next = window.cursor(sequence);
@@ -1357,7 +1388,7 @@ mod tests {
             serde_json::from_str(&body).unwrap()
         };
         let (whole, compact) = (opened(false), opened(true));
-        let (_, first) = snapshot(&connection, "t", true).unwrap().unwrap();
+        let (_, first) = snapshot(&connection, "t", true, false).unwrap().unwrap();
         let mut first: Value = serde_json::from_str(&first).unwrap();
         first.as_object_mut().unwrap().remove("kind");
         assert_eq!(whole, first);
@@ -1368,6 +1399,30 @@ mod tests {
             .unwrap();
         let shown: Vec<_> = shown.iter().map(|row| row["item"].clone()).collect();
         assert_eq!(whole["projection"]["turnItems"], json!(shown));
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_turn_items
+                 (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+                 VALUES ('checkpoint', 't', 99999, 'checkpoint', 'completed', '', ?1)",
+                [json!({ "id": "checkpoint", "type": "checkpoint", "files": ["x".repeat(1_048_576)] })
+                    .to_string()],
+            )
+            .unwrap();
+        let (_, phone) = snapshot(&connection, "t", true, true).unwrap().unwrap();
+        let phone: Value = serde_json::from_str(&phone).unwrap();
+        let phone = &phone["projection"];
+        assert!(phone.get("checkpoints").is_none());
+        assert_eq!(phone["turnItems"], json!([]));
+        assert_eq!(
+            phone["visibleTurnItems"],
+            compact["projection"]["visibleTurnItems"]
+        );
+        connection
+            .execute(
+                "DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'checkpoint'",
+                [],
+            )
+            .unwrap();
         // It stays the same while another thread goes on.
         thread(&connection, "other", None);
         assert_eq!(opened(false), whole);
@@ -1379,14 +1434,14 @@ mod tests {
         let answer = history_page(&connection, "t", &wrong).unwrap();
         assert!(matches!(answer, History::WrongCursor));
         // The records of a deleted thread stay, but it cannot be opened any more.
-        assert!(snapshot(&connection, "t", true).unwrap().is_some());
+        assert!(snapshot(&connection, "t", true, false).unwrap().is_some());
         connection
             .execute(
                 "UPDATE orchestration_v2_projection_threads SET deleted_at = 'b'",
                 [],
             )
             .unwrap();
-        assert!(snapshot(&connection, "t", true).unwrap().is_none());
+        assert!(snapshot(&connection, "t", true, false).unwrap().is_none());
         assert!(bounded(&connection, "t", true).unwrap().is_none());
         let answer = history_page(&connection, "t", &asked(None)).unwrap();
         assert!(matches!(answer, History::NoThread));

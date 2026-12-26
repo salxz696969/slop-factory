@@ -27,7 +27,7 @@ pub fn register(registry: &mut Registry) {
 
 /// Everything about a thread, in the shape of its opening snapshot.
 fn projection(tx: &Connection, thread: &str) -> Result<Option<Value>, Failure> {
-    let Some((_, snapshot)) = crate::thread::snapshot(tx, thread, false)? else {
+    let Some((_, snapshot)) = crate::thread::snapshot(tx, thread, false, false)? else {
         return Ok(None);
     };
     let mut snapshot: Value = serde_json::from_str(&snapshot)?;

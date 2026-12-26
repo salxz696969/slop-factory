@@ -428,7 +428,8 @@ async fn subscribe_shell(app: &App, payload: &Value, reply: &Reply) -> Outcome {
 async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome {
     let mut live = app.db.events();
     let thread_id: Arc<str> = payload["threadId"].as_str().unwrap_or_default().into();
-    let bounded = payload["acceptBoundedSnapshot"] == true;
+    let phone = payload["phoneSnapshot"] == true;
+    let bounded = phone || payload["acceptBoundedSnapshot"] == true;
     let id = thread_id.clone();
     let after = cursor(app, payload);
     let first = app
@@ -439,7 +440,7 @@ async fn subscribe_thread(app: &App, payload: &Value, reply: &Reply) -> Outcome 
             {
                 return Ok(Some((missed.last, missed.items.join(","))));
             }
-            thread::snapshot(connection, &id, bounded)
+            thread::snapshot(connection, &id, bounded, phone)
         })
         .await?;
     let Some((mut last, first)) = first else {

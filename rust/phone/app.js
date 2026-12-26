@@ -380,10 +380,18 @@ function home() {
 
 /* ---------- A conversation ---------- */
 
+const recentTalks = new Map();
+
 class Talk {
   constructor(id, element, painted) {
     Object.assign(this, { id, element, painted });
     this.open = new model.Conversation();
+    const cached = recentTalks.get(id);
+    if (cached) {
+      this.preview = new model.Conversation();
+      this.preview.apply(cached);
+      this.ready = true;
+    }
     this.opened = new Set();
     /** Messages that were sent and that the server has not shown yet. */
     this.pending = [];
@@ -402,13 +410,19 @@ class Talk {
   follow() {
     this.end?.();
     if (!this.id) return this.changed();
-    const payload = { threadId: this.id, acceptBoundedSnapshot: true, acceptTextDeltas: true };
+    const payload = { threadId: this.id, acceptBoundedSnapshot: true, phoneSnapshot: true, acceptTextDeltas: true };
     this.end = net.follow(
       "orchestration.subscribeThread",
       payload,
       (change) => {
         const wasLoaded = this.open.loaded;
         if (!this.open.apply(change)) return this.follow();
+        if (change.kind === "snapshot") {
+          this.preview = undefined;
+          recentTalks.delete(this.id);
+          recentTalks.set(this.id, change);
+          if (recentTalks.size > 6) recentTalks.delete(recentTalks.keys().next().value);
+        }
         this.changed(!wasLoaded && this.open.loaded);
       },
       (error) => error.message !== LOST && !this.closed && toast(error.message),
@@ -445,7 +459,7 @@ class Talk {
     if (!cursor || this.asking || !net.connected || !this.open.loaded) return;
     this.asking = true;
     try {
-      const address = `/api/orchestration/threads/${encodeURIComponent(this.id)}/history?cursor=${encodeURIComponent(cursor)}`;
+      const address = `/api/orchestration/threads/${encodeURIComponent(this.id)}/history?view=phone&cursor=${encodeURIComponent(cursor)}`;
       const answer = await fetch(address, { headers: { "x-t3-orchestration-protocol": "2" } });
       if (!answer.ok) throw new Error("Older messages could not be read.");
       const page = await answer.json();
@@ -473,7 +487,8 @@ class Talk {
   }
 
   paint() {
-    const { open, element } = this;
+    const { element } = this;
+    const open = this.preview ?? this.open;
     const { items } = open;
     const root = shell.project(open.thread?.projectId)?.workspaceRoot;
     const accent = isClaude(open.thread?.modelSelection?.instanceId) ? "var(--claude)" : "var(--info)";
@@ -779,6 +794,7 @@ async function send(place) {
   const chip = place === "mainbox" && S.chips[S.open];
   if (!words && !chip) return;
   if (!net.connected) return toast("Not connected, so nothing was sent. Your text is still here.");
+  if (talk?.id && !talk.open.loaded) return toast("The chat is still loading. Your text is still here.");
   if (place === "newbox") return launch();
   if (place === "sidebox") return ask();
   const request = talk.open.request();
@@ -1522,7 +1538,10 @@ const net = new Net({
     lostAt ??= Date.now();
     setTimeout(offline, 1500);
   },
-  out: () => door(),
+  out() {
+    recentTalks.clear();
+    door();
+  },
 });
 
 function offline() {
