@@ -101,6 +101,10 @@ must survive a crash is a row in the outbox as well (`leave_work`, `work_done`).
   as the original and go on with turns that were cut off, at most three times for one message.
 - `idle.rs` ends agents after two quiet minutes, `settle.rs` archives quiet threads, `titles.rs` asks
   a model for a title.
+- `ending.rs` asks the same small model whether a reply that ended normally did what was asked: an agent ends its turn
+  in the same way when it asks something. It costs one short question for each reply. The answer is in `ending` of the
+  thread with the run it is about, so it counts for no other run, and a phone that does not know the field leaves it out.
+  Without an answer it says `unknown`, never `done`.
 - `fork.rs` makes forks and side chats and brings a side chat back. `handoff.rs` writes what an agent has
   to read of a thread it does not know, and the line in the thread that says so; `prompt.rs` decides when.
   Codex takes it into its own record (`thread/inject_items`), Claude reads it in front of the message.
@@ -130,6 +134,8 @@ conversations on either server and writes down the events, so `diff` shows what 
 
 With `STANDIN_MEMORY` the stand-in of Claude keeps conversations in files as the real one; `recall` says what
 either agent remembers and `forget` loses it. With `STANDIN_PLAN` in the variables of an account, the stand-ins have a plan with limits.
+With `STANDIN_LIVE` besides, each answer of Claude uses one percent more: `tells` says it as a newer Claude does (`unifiedWindows`),
+`asked` only when it is asked, and `refuses` answers that question with an error while it works.
 `trial/compare/usage.mjs`, `accounts.mjs` and `conversations.mjs` compare both servers without a browser.
 
 **Settings that the app may change** are those with a default in `settings-defaults.json`, except the
@@ -148,6 +154,11 @@ Write files with `activity::replace`, so that a crash leaves the old or the new 
 A module fills in its part of the configuration with
 `config.add(|app, session, config| { config["keybindings"] = …; })`, and tells open windows about a
 change with `app.config.send(&json!({ "version": 1, "type": "settingsUpdated", "payload": … }))`.
+
+**`keybindings.json`** (`shortcuts.rs`): `slopFactory.changeShortcuts` is a method of this app only, with `{ changes: [{ command, rules: [{ key, when? }] }] }`. The rules take the
+place of all entries of a command, and none means its usual keys. The two methods of the contract, `server.upsertKeybinding` and `server.removeKeybinding`, work as well, but the
+contract refuses commands that the web app does not know. The original also writes down the usual keys that a command keeps; this server does not know them. A file that
+is not plain JSON is never written.
 
 ## Terminals and threads
 

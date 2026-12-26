@@ -6,11 +6,14 @@
 
 mod desktop;
 mod keyboard;
+pub mod notices;
 pub mod rules;
 mod wire;
 
 #[cfg(windows)]
 mod loader;
+#[cfg(windows)]
+mod owner;
 #[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
@@ -21,6 +24,8 @@ mod system;
 use std::path::PathBuf;
 
 pub use desktop::animations;
+#[cfg(windows)]
+pub use owner::{Owner, owner};
 pub use system::*;
 pub use wire::*;
 

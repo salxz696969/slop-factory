@@ -300,8 +300,28 @@ impl Browser {
 }
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
-/// others, such as Ctrl+P, and WebView2 itself does what Ctrl+R and the keys for the zoom say.
-const OVER_PAGE: [&str; 21] = [
+/// others, such as Ctrl+P.
+const OVER_PAGE: [&str; 41] = [
+    "idea.write",
+    "layout.chat",
+    "layout.files",
+    "layout.chatWider",
+    "layout.chatNarrower",
+    "layout.terminalTaller",
+    "layout.terminalShorter",
+    "diff.toggle",
+    "side.toggle",
+    "thread.first.done",
+    "thread.first.input",
+    "thread.first.working",
+    "thread.first.archive",
+    "tab.new",
+    "settings.open",
+    "preview.refresh",
+    "preview.hardReload",
+    "preview.zoomIn",
+    "preview.zoomOut",
+    "preview.resetZoom",
     crate::floating::COMMAND,
     crate::to_box::COMMAND,
     "sidebar.toggle",
@@ -325,8 +345,48 @@ const OVER_PAGE: [&str; 21] = [
     "commandPalette.toggle",
 ];
 
+/// What WebView2 would do by itself, whatever the keys of the app are: larger, smaller, as before, and loading again.
+/// Without a command they do nothing.
+const OF_WEBVIEW: [Chord; 7] = {
+    const fn with_ctrl(key: u32, shift: bool) -> Chord {
+        Chord { key, ctrl: true, alt: false, shift }
+    }
+    [
+        with_ctrl(0xbb, false),
+        with_ctrl(0xbb, true),
+        with_ctrl(0x6b, false),
+        with_ctrl(0xbd, false),
+        with_ctrl(0x6d, false),
+        with_ctrl(0x30, false),
+        with_ctrl(0x52, false),
+    ]
+};
+
 /// The keys that egui names, with the numbers Windows has for them.
-const KEYS: [(Key, u32); 16] = [
+const KEYS: [(Key, u32); 39] = [
+    (Key::Space, 0x20),
+    (Key::PageUp, 0x21),
+    (Key::PageDown, 0x22),
+    (Key::End, 0x23),
+    (Key::Home, 0x24),
+    (Key::Insert, 0x2d),
+    (Key::Delete, 0x2e),
+    (Key::Backspace, 0x08),
+    (Key::Semicolon, 0xba),
+    (Key::Slash, 0xbf),
+    (Key::Backtick, 0xc0),
+    (Key::Backslash, 0xdc),
+    (Key::Quote, 0xde),
+    (Key::F1, 0x70),
+    (Key::F2, 0x71),
+    (Key::F3, 0x72),
+    (Key::F5, 0x74),
+    (Key::F6, 0x75),
+    (Key::F7, 0x76),
+    (Key::F8, 0x77),
+    (Key::F9, 0x78),
+    (Key::F11, 0x7a),
+    (Key::F12, 0x7b),
     (Key::ArrowLeft, 0x25),
     (Key::ArrowUp, 0x26),
     (Key::ArrowRight, 0x27),
@@ -371,39 +431,48 @@ fn modifiers_of(chord: Chord) -> Modifiers {
 
 fn chords(key: Key, modifiers: Modifiers) -> impl Iterator<Item = Chord> {
     let Modifiers { ctrl, alt, shift, .. } = modifiers;
-    numbers(key).into_iter().map(move |key| Chord { key, ctrl, alt, shift })
+    // The plus shares its key with the equals sign, and Shift tells them apart.
+    let shift = move |number| shift || (key == Key::Plus && number == 0xbb);
+    numbers(key).into_iter().map(move |key| Chord { key, ctrl, alt, shift: shift(key) })
 }
 
-/// Keys after which the page still has the keyboard: they only change what is around it.
+/// Keys after which the page still has the keyboard: they only change what is around it, or how large it is.
 fn stays_in_page(chord: Chord, command: Option<&str>) -> bool {
-    let arrow = (0x25..=0x28).contains(&chord.key);
-    let resizes = chord.alt && chord.ctrl && arrow;
-    let whole = chord.alt && !chord.ctrl && chord.key == u32::from(b'0');
-    let around = ["sidebar.toggle", "rightPanel.toggleMaximized", "preview.zoomIn", "preview.zoomOut"];
-    let also = ["preview.resetZoom", "preview.refresh", "thread.copyReference"];
-    resizes || whole || command.is_some_and(|command| around.contains(&command) || also.contains(&command))
+    const AROUND: [&str; 11] = [
+        "sidebar.toggle",
+        "rightPanel.toggleMaximized",
+        "layout.chatWider",
+        "layout.chatNarrower",
+        "layout.terminalTaller",
+        "layout.terminalShorter",
+        "preview.zoomIn",
+        "preview.zoomOut",
+        "preview.resetZoom",
+        "preview.refresh",
+        "thread.copyReference",
+    ];
+    command.map_or(OF_WEBVIEW.contains(&chord), |command| AROUND.contains(&command))
 }
 
 impl App {
     /// Tells the pages which keys are those of this window. They change with `keybindings.json`.
     fn share_keys(&self) {
-        let mut keys: HashSet<Chord> = HashSet::new();
+        let mut keys: HashSet<Chord> = OF_WEBVIEW.into_iter().collect();
         for (key, modifiers) in self.shortcuts.keys_of(&OVER_PAGE) {
             keys.extend(chords(key, modifiers));
         }
-        let (alt, both) = (Modifiers::ALT, Modifiers::ALT | Modifiers::CTRL);
-        for key in [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::N] {
-            keys.extend(chords(key, alt));
-        }
-        for key in [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown] {
-            keys.extend(chords(key, both));
-        }
-        keys.extend(chords(Key::T, Modifiers::CTRL));
         let leaves = |chord: &Chord| {
             let command = key_of(*chord).and_then(|key| self.command_in_page(key, modifiers_of(*chord)));
             !stays_in_page(*chord, command.as_deref())
         };
         webview::want_keys(keys.into_iter().map(|chord| (chord, leaves(&chord))));
+    }
+
+    /// The person chose other keys, which the pages that are there must know at once.
+    pub fn share_changed_keys(&self) {
+        if self.browser.has_pages() {
+            self.share_keys();
+        }
     }
 
     fn command_in_page(&self, key: Key, modifiers: Modifiers) -> Option<String> {
@@ -437,6 +506,8 @@ impl App {
     /// Opens a tab for this address, or one with the start page.
     pub fn open_page_tab(&mut self, url: &str, profile: &str) -> String {
         let tab = self.new_page_tab(url, profile);
+        // The views may have been put away.
+        self.viewers.show_again();
         self.show_page_tab(&tab, None);
         tab
     }
@@ -458,7 +529,7 @@ impl App {
         self.browser.to_address = self.browser.tabs.get(tab).is_some_and(|tab| tab.url.is_empty());
     }
 
-    /// Alt+2: goes to the browser, or closes it when the person is in it already.
+    /// The key of the browser: goes to it, or closes it when the person is in it already.
     pub fn toggle_browser(&mut self) {
         if let Some(tab) = self.front_page().map(str::to_owned) {
             if self.is_in_browser() {
@@ -885,7 +956,7 @@ impl App {
             self.make_page(id, window);
         }
         self.make_agent_pages();
-        let scale = ui.ctx().pixels_per_point();
+        let sight = crate::lens::sight(ui.ctx());
         let mut focus = None;
         for (id, tab) in &mut self.browser.tabs {
             let Some(page) = tab.page else { continue };
@@ -897,17 +968,19 @@ impl App {
                 continue;
             };
             on_screen = Some(area);
-            let covers = covers::find(ui.ctx(), area);
+            let mut covers = covers::find(ui.ctx(), area);
             if !covers.dimmed {
                 (tab.picture, tab.picture_asked) = (None, false);
             } else if !std::mem::replace(&mut tab.picture_asked, true) {
                 webview::act(page, Action::Picture);
             }
             let covered = tab.picture.is_some();
-            let holes = if covered { Vec::new() } else { covers::holes(&covers, scale) };
-            let area = covers::in_pixels(area, scale);
+            covers.holes.iter_mut().for_each(|(hole, _)| *hole = hole.translate(-sight.corner));
+            let holes = if covered { Vec::new() } else { covers::holes(&covers, sight.dots) };
+            let area = covers::in_pixels(area.translate(-sight.corner), sight.dots);
+            let grown = (sight.grown * 1000.0).round() as u32;
             tab.place = area;
-            webview::place(page, window, Place { area, shown: true, covered, holes });
+            webview::place(page, window, Place { area, shown: true, covered, holes, grown });
             if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
                 focus = Some(page);
             }
@@ -955,7 +1028,8 @@ impl App {
     }
 }
 
-#[cfg(test)]
+// The pages of these tests are those of the stand-in, which takes the place of WebView2 elsewhere.
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
     use crate::app::fake;
@@ -1075,7 +1149,6 @@ mod tests {
             chord(b'P', true, false, false),
             chord(b'C', true, false, false),
             chord(b'K', true, false, false),
-            chord(b'R', true, false, false),
             chord(b'5', false, true, false),
             chord(b'J', false, false, false),
             chord(0x25, false, true, false),
@@ -1087,6 +1160,13 @@ mod tests {
             chord(b'J', true, false, false),
             chord(b'N', false, true, false),
             chord(b'0', false, true, false),
+            chord(b'1', false, true, false),
+            chord(b'4', false, true, true),
+            chord(0x27, true, true, false),
+            // The app does these itself, because they can be changed, and an equals sign alone does nothing.
+            chord(b'R', true, false, false),
+            chord(0xbb, true, false, true),
+            chord(0xbb, true, false, false),
             chord(b'P', true, false, true),
             chord(b'S', true, false, true),
             chord(b'W', true, false, false),
@@ -1160,7 +1240,7 @@ mod tests {
         draw_with(&mut app, 1.0, Vec::new());
         let holes = page(id).unwrap().place.holes;
         assert_eq!(holes.len(), 1, "in the picture after the click: {holes:?}");
-        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 8, "{holes:?}");
+        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 12, "{holes:?}");
         // A click into the page closes the menu.
         say(id, Event::Focus);
         draw(&mut app);
@@ -1646,7 +1726,13 @@ mod tests {
             let all: Vec<Chord> = chords(key, modifiers).collect();
             assert!(!all.is_empty(), "{key:?} has no number");
             for chord in all {
-                assert_eq!((key_of(chord), modifiers_of(chord)), (Some(key), modifiers), "{chord:?}");
+                // Most keyboards write the plus with Shift.
+                let shift = modifiers.shift || (chord.key == 0xbb && key == Key::Plus);
+                assert_eq!(
+                    (key_of(chord), modifiers_of(chord)),
+                    (Some(key), Modifiers { shift, ..modifiers }),
+                    "{chord:?}"
+                );
             }
         }
         let chord = |key, shift| Chord { key, ctrl: true, alt: false, shift };

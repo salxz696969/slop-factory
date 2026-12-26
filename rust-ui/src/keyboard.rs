@@ -166,7 +166,12 @@ pub fn begin_at(ui: &Ui, button: &Response) {
 /// A line around the button that Enter presses.
 pub fn ring(painter: &Painter, button: &Response, round: f32) {
     if button.has_focus() {
-        theme::outline(painter, button.rect.expand(2.0), round + 2.0, theme::FOCUS);
+        theme::outline(
+            painter,
+            button.rect.expand(2.0),
+            round + 2.0,
+            if theme::pops(painter) { theme::PRIMARY } else { theme::FOCUS },
+        );
     }
 }
 
@@ -195,6 +200,13 @@ impl App {
             || self.switcher.is_some()
             || self.idea.open
             || Popup::is_any_open(ctx)
+    }
+
+    /// Whether a text field has the keyboard that is no message box.
+    pub fn is_in_other_field(&self, ui: &Ui) -> bool {
+        let focused = ui.memory(|memory| memory.focused());
+        let is_box = |id| id == self.message_box() || self.side_has_keyboard(ui.ctx());
+        focused.is_some_and(|id| !is_box(id) && TextEdit::load_state(ui.ctx(), id).is_some())
     }
 
     /// What is below a menu or a dialog has no keyboard meanwhile, so that Enter sends nothing behind it. It gets the

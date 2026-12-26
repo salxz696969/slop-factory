@@ -107,6 +107,9 @@ impl App {
 
     /// The place of the key among what happened, and how it is called.
     fn find_box_key(&self, ui: &Ui) -> Option<(usize, String)> {
+        if self.writes_shortcut() {
+            return None;
+        }
         let pressed: Vec<_> = ui.input(|input| {
             let keys = input.events.iter().enumerate().filter_map(|(place, event)| match event {
                 Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
@@ -256,7 +259,8 @@ impl App {
     }
 }
 
-#[cfg(test)]
+// The pages of these tests are those of the stand-in, which takes the place of WebView2 elsewhere.
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
     use crate::actions::{Question, Renaming};

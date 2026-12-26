@@ -4,51 +4,58 @@ use crate::actions::Question;
 use crate::app::{App, Topic};
 use crate::bar::HOME;
 use crate::clock;
+use crate::commands::{ACTIONS, FIXED, Part, find};
 use crate::composer::{take_enter, take_shortcut};
 use crate::contents::Contents;
 use crate::floating::COMMAND as FLOAT;
 use crate::keyboard::field_id;
+use crate::keys::caps;
 use crate::log::Answer;
 use crate::model::{Status, Thread};
-use crate::pages::Sheet;
 use crate::room;
 use crate::search::Hit;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, rgb, sm, tint, xs};
-use crate::to_box::COMMAND;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
-/// How high the list of entries can get.
+/// How high the list of entries can get, and the first screen, which shows all it has in a window of 1000 points.
 pub const LIST: f32 = 330.0;
+const FIRST_SCREEN: f32 = 632.0;
+/// What stands over and below the entries.
+const AROUND: f32 = 88.0;
 /// So many of the threads used last stand below the actions.
-const RECENT: usize = 12;
+const RECENT: usize = 4;
+/// The room for the line over an entry that stands apart.
+const APART: f32 = 9.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Run {
-    NewThread,
-    NewLaptopThread,
+    /// An action of the table in `commands.rs`.
+    Action(&'static str),
     NewThreadIn(String),
-    /// A new thread in the folder and on the branch of the open one.
-    NewThreadBeside,
     /// The list behind an entry.
     Inside(Inside),
-    /// A command that has keys too.
-    Keys(&'static str),
-    Restart,
-    MarkUnread,
-    Copy(String),
-    Delete,
-    Regenerate,
-    Sheet(Sheet),
-    Idea,
     Project(String),
     Thread(String),
     /// A thread where these words were said in this message.
     Hit(Hit),
-    AddProject,
-    NewProject,
     /// The thread and the project it goes to.
     Move(String, String),
+    /// Keys that only work elsewhere.
+    Nothing,
+}
+
+impl Run {
+    /// The list that opens in the place of this one.
+    fn list(&self) -> Option<Inside> {
+        match self {
+            Run::Inside(inside) => Some(*inside),
+            Run::Action("chat.newIn") => Some(Inside::Projects),
+            Run::Action("project.existing") => Some(Inside::Open),
+            Run::Action("thread.move") => Some(Inside::Move),
+            _ => None,
+        }
+    }
 }
 
 /// A list behind an entry of the first one.
@@ -57,9 +64,14 @@ enum Inside {
     Projects,
     /// All projects, to open one.
     Open,
+    /// What can be done with the open thread.
+    Thread,
     Copy,
     /// Where a thread can go.
     Move,
+    Show,
+    /// Every action with its keys.
+    All,
 }
 
 enum Sign {
@@ -85,16 +97,23 @@ struct Command {
     strong: String,
     detail: String,
     below: Below,
-    keys: String,
+    keys: Vec<String>,
     /// More words that find it.
-    words: &'static str,
+    words: String,
+    /// Why it can do nothing now.
+    why: Option<String>,
+    /// It deletes something, so it is red.
+    danger: bool,
+    /// A line over it sets it apart from the others.
+    apart: bool,
     run: Run,
 }
 
 impl Command {
     fn new(sign: Sign, text: &str, run: Run) -> Self {
-        let (strong, detail, keys) = Default::default();
-        Command { sign, text: text.to_owned(), strong, detail, below: Below::Nothing, keys, words: "", run }
+        let (strong, detail, keys, words) = Default::default();
+        let (text, below) = (text.to_owned(), Below::Nothing);
+        Command { sign, text, strong, detail, below, keys, words, why: None, danger: false, apart: false, run }
     }
 
     fn height(&self) -> f32 {
@@ -105,10 +124,17 @@ impl Command {
         }
     }
 
+    /// The room for the line over it.
+    fn gap(&self) -> f32 {
+        if self.apart { APART } else { 0.0 }
+    }
+
     /// How well the words fit its name, or only what else is known of it.
     fn rank(&self, words: &str) -> Option<usize> {
         let name = format!("{}{}", self.text, self.strong);
-        rank(&name, words).or_else(|| Some(rank(&format!("{name} {}", self.words), words)? + 1000))
+        let rank = rank(&name, words).or_else(|| Some(rank(&format!("{name} {}", self.words), words)? + 1000))?;
+        // What can be done now comes first.
+        Some(rank + if self.why.is_some() { 500 } else { 0 })
     }
 }
 
@@ -121,8 +147,8 @@ pub struct Palette {
     inside: Option<Inside>,
     /// The thread that gets another project, when it is not the open one.
     moves: Option<String>,
-    /// What was typed before the list behind an entry opened.
-    before: String,
+    /// The lists on the way back, with what was typed there.
+    before: Vec<(Option<Inside>, String)>,
     /// The list opened by itself, so there is none behind it.
     alone: bool,
     place: usize,
@@ -160,115 +186,93 @@ impl App {
         self.palette = Palette { open: true, fresh: true, ..Palette::default() };
     }
 
-    fn commands(&self) -> Vec<Command> {
-        let mut all = Vec::new();
-        // `keys` names a command whose keys the person can change, or keys that never change.
-        let mut add = |icon, text: &str, keys: &str, words, run| {
-            let keys = if keys.contains('.') { self.shortcuts.label(keys) } else { keys.to_owned() };
-            all.push(Command { keys, words, ..Command::new(Sign::Icon(icon), text, run) });
+    /// An entry for an action of the table.
+    fn action(&self, id: &'static str) -> Command {
+        let action = find(id).expect("an action of the table");
+        let name = self.action_name(action);
+        let keys = self.shortcuts.labels(id).to_vec();
+        let words = format!("{} {}", action.name, action.words);
+        let (why, danger) = (self.why_not(id), id == "thread.delete");
+        let mut entry = Command { keys, words, why, ..Command::new(Sign::Icon(action.icon), &name, Run::Action(id)) };
+        entry.danger = danger;
+        if id == "chat.new" {
+            entry.text = "New thread in ".into();
+            entry.strong = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
+        }
+        entry
+    }
+
+    fn actions(&self, ids: &[&'static str]) -> Vec<Command> {
+        ids.iter().map(|id| self.action(id)).collect()
+    }
+
+    /// The entries that open a list which is no action of its own.
+    fn list_entry(&self, inside: Inside) -> Command {
+        let (icon, name, words) = match inside {
+            Inside::Thread => (icons::MESSAGE_SQUARE, "This thread...", "open actions menu"),
+            Inside::Show => (icons::COLUMNS_2, "Show...", "views open hide files browser changes terminal chat"),
+            Inside::Copy => (icons::COPY, "Copy other...", "id branch path thread"),
+            _ => (icons::KEYBOARD, "All shortcuts...", "keys keyboard actions commands list everything"),
         };
-        let project = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
-        add(icons::SQUARE_PEN, "New thread in ", "", "new thread chat create draft", Run::NewThread);
-        add(
-            icons::SQUARE_PEN,
-            "New thread in...",
-            "",
-            "new thread project pick choose select",
-            Run::Inside(Inside::Projects),
-        );
-        add(
-            icons::MESSAGE_SQUARE_DASHED,
-            "New thread without a project",
-            "chat.newWithoutProject",
-            "new thread no project none chat",
-            Run::NewLaptopThread,
-        );
-        if let Some(thread) = self.open_thread() {
-            let words = "find search messages plans";
-            add(icons::TEXT_SEARCH, "Find in current thread", "chat.find", words, Run::Keys("chat.find"));
-            let words = "copy thread link reference";
-            add(icons::LINK, "Copy thread", "thread.copyReference", words, Run::Keys("thread.copyReference"));
-            let words = "restart reset reload agent session skills plugins mcp";
-            add(icons::ROTATE_CCW, "Restart agent session", "", words, Run::Restart);
-            if let Some(branch) = self.branch_of(thread) {
-                let name = format!("New thread on {branch}");
-                add(icons::MESSAGE_SQUARE_PLUS, &name, "", "", Run::NewThreadBeside);
-            }
-            let pin = if thread.pinned_at.is_some() { "Unpin thread" } else { "Pin thread" };
-            add(icons::PIN, pin, "thread.pin", "", Run::Keys("thread.pin"));
-            let settle = if thread.settled_at.is_some() { "Take out of Archive" } else { "Move to Archive" };
-            add(icons::ARCHIVE, settle, "thread.settle", "", Run::Keys("thread.settle"));
-            add(icons::REFRESH_CW, "Regenerate title", "", "", Run::Regenerate);
-            if thread.can_be_unread() {
-                add(icons::MAIL_OPEN, "Mark unread", "", "", Run::MarkUnread);
-            }
-            if thread.can_move() {
-                let words = "move thread project folder workspace change";
-                add(icons::FOLDER, "Move to project...", "", words, Run::Inside(Inside::Move));
-            }
-            add(icons::COPY, "Copy other", "", "", Run::Inside(Inside::Copy));
-            add(icons::TRASH_2, "Delete", "", "", Run::Delete);
+        Command { words: words.into(), ..Command::new(Sign::Icon(icon), name, Run::Inside(inside)) }
+    }
+
+    /// What stands there before anything is typed.
+    fn first_screen(&self) -> Groups {
+        let start = ["chat.new", "chat.newIn", "project.existing", "filePicker.toggle", "projectSearch.toggle"];
+        let mut here = vec![self.list_entry(Inside::Show)];
+        if self.open_thread().is_some() {
+            here.insert(0, self.list_entry(Inside::Thread));
         }
-        let words = "write type focus message box composer main chat keyboard cursor";
-        add(icons::MESSAGE_SQUARE, "Write in the main chat", COMMAND, words, Run::Keys(COMMAND));
-        let words = "floating chat float side small panel aside back over window";
-        add(icons::PICTURE_IN_PICTURE_2, self.float_words(), FLOAT, words, Run::Keys(FLOAT));
-        let words = "go to file open file file picker find file quick open";
-        add(icons::FILE_SEARCH, "Go to file", "filePicker.toggle", words, Run::Keys("filePicker.toggle"));
-        let words = "search project find in files grep content search text search";
-        add(
-            icons::TEXT_SEARCH,
-            "Search project contents",
-            "projectSearch.toggle",
-            words,
-            Run::Keys("projectSearch.toggle"),
-        );
-        let words = "open existing project recent switch tab";
-        let name = "Open existing project";
-        add(icons::FOLDER_OPEN, name, "project.existing", words, Run::Keys("project.existing"));
-        let words = "open folder project directory disk";
-        add(icons::FOLDER_PLUS, "Open folder", "project.folder", words, Run::Keys("project.folder"));
-        if self.stored.active.is_some() {
-            add(icons::X, "Close project tab", "project.close", "close tab project", Run::Keys("project.close"));
+        let mut app = self.actions(&["idea.write", "usage.open", "settings.open"]);
+        app.push(self.list_entry(Inside::All));
+        vec![("Start", self.actions(&start)), ("Here", here), ("App", app)]
+    }
+
+    fn thread_actions(&self) -> Vec<Command> {
+        let mut all = self.actions(&["chat.find", "thread.copyReference"]);
+        all.push(self.list_entry(Inside::Copy));
+        all.extend(self.actions(&[
+            "thread.newBeside",
+            "thread.pin",
+            "thread.settle",
+            "thread.toggleRead",
+            "thread.rename",
+            "thread.regenerateTitle",
+            "thread.move",
+            "thread.restart",
+            "thread.delete",
+        ]));
+        if let Some(last) = all.last_mut() {
+            last.apart = true;
         }
-        add(icons::APP_WINDOW, "New window", "window.new", "new window open", Run::Keys("window.new"));
-        if !self.config.new_projects.is_empty() {
-            let words = "new project create project empty repository repo git init";
-            add(icons::FOLDER_GIT_2, "New project", "", words, Run::NewProject);
+        all
+    }
+
+    fn views_to_show(&self) -> Vec<Command> {
+        let mut all = self.actions(&["layout.files", "preview.toggle", "diff.toggle", "terminal.toggle", FLOAT]);
+        all[3].text = "Terminal".into();
+        all[4].text = "Floating chat".into();
+        all.push(self.action("side.toggle"));
+        all
+    }
+
+    /// Every action of the app in its group, then the keys that never change, and the way to change the others.
+    fn all_shortcuts(&self) -> Groups {
+        let of = |part: Part| ACTIONS.iter().filter(|it| it.part == part).map(|it| self.action(it.id)).collect();
+        let mut all: Groups = Part::ALL.into_iter().map(|part| (part.name(), of(part))).collect();
+        // The name of the project stands where only one of the two ways is.
+        for entry in all.iter_mut().flat_map(|(_, all)| all).filter(|it| it.run == Run::Action("chat.new")) {
+            (entry.text, entry.strong) = ("New thread".into(), String::new());
         }
-        let words = "add project folder directory browse clone remote repository repo git url environment";
-        add(icons::FOLDER_PLUS, "Add project", "", words, Run::AddProject);
-        let words = "context window size tokens memory summarize compact limit";
-        let run = Run::Keys("composer.context");
-        add(icons::GAUGE, "Change the context window", "composer.context", words, run);
-        let words = "usage use tokens cost spend limits stats analytics";
-        add(icons::CHART_NO_AXES_COLUMN, "Open usage", "usage.open", words, Run::Keys("usage.open"));
-        let words = "activity history log time today week ideas";
-        add(icons::ACTIVITY, "Open activity and ideas", "", words, Run::Sheet(Sheet::Activity));
-        let words = "upstream release review rewrite rust queue news";
-        add(icons::DOWNLOAD, "Open T3 Code updates", "", words, Run::Sheet(Sheet::Upstream));
-        add(icons::LIGHTBULB, "Write down an idea", "", "idea note suggest feature wish", Run::Idea);
-        let name = if self.has_tips() { "Turn tips off" } else { "Turn tips on" };
-        let words = "tip hint suggest shortcut recommend line above message box show hide";
-        add(icons::LIGHTBULB, name, "tips.toggle", words, Run::Keys("tips.toggle"));
-        let words = "zoom larger smaller size scale text percent";
-        for (name, command) in
-            [("Zoom in", crate::zoom::IN), ("Zoom out", crate::zoom::OUT), ("Reset the zoom", crate::zoom::RESET)]
-        {
-            add(icons::SEARCH, name, command, words, Run::Keys(command));
-        }
-        let words = "settings preferences configuration keybindings";
-        add(icons::SETTINGS, "Open settings", "", words, Run::Sheet(Sheet::Settings));
-        for command in &mut all {
-            match command.run {
-                Run::NewThread => command.strong.clone_from(&project),
-                Run::Keys("thread.copyReference") => {
-                    command.detail = self.open_thread().map(|thread| thread.title.clone()).unwrap_or_default();
-                }
-                Run::Idea => command.detail = "Alt+N".into(),
-                _ => {}
-            }
-        }
+        let fixed = |(name, keys, about): &(&str, &str, &str)| Command {
+            keys: vec![(*keys).to_owned()],
+            why: Some((*about).to_owned()),
+            ..Command::new(Sign::Icon(icons::KEYBOARD), name, Run::Nothing)
+        };
+        all.push(("These stay as they are", FIXED.iter().map(fixed).collect()));
+        let change = Command { text: "Change the shortcuts in the settings".into(), ..self.action("shortcuts.open") };
+        all.push(("Settings", vec![change]));
         all
     }
 
@@ -279,18 +283,13 @@ impl App {
     }
 
     /// What of the open thread can be copied besides its link.
-    fn copies(&self) -> Vec<Command> {
-        let Some(thread) = self.open_thread() else { return Vec::new() };
-        let folder = thread.worktree_path.clone().or_else(|| self.root_of(&thread.project_id));
-        let copies = [
-            (icons::HASH, "Thread ID", Some(thread.id.clone())),
-            (icons::GIT_BRANCH, "Branch", self.branch_of(thread)),
-            (icons::FOLDER, "Path", folder),
-        ];
-        let command = |(icon, name, text): (Icon, &str, Option<String>)| {
-            Some(Command::new(Sign::Icon(icon), name, Run::Copy(text?)))
-        };
-        copies.into_iter().filter_map(command).collect()
+    pub fn text_to_copy(&self, command: &str) -> Option<String> {
+        let thread = self.open_thread()?;
+        match command {
+            "thread.copyId" => Some(thread.id.clone()),
+            "thread.copyBranch" => self.branch_of(thread),
+            _ => thread.worktree_path.clone().or_else(|| self.root_of(&thread.project_id)),
+        }
     }
 
     fn project_command(&self, id: &str, run: Run) -> Option<Command> {
@@ -312,10 +311,9 @@ impl App {
         ids.sort_by_key(|id| (self.project_id().as_deref() != Some(id), -used(id)));
         let mut all: Vec<_> =
             ids.into_iter().filter_map(|id| self.project_command(id, Run::NewThreadIn(id.to_owned()))).collect();
-        let keys = self.shortcuts.label("chat.newWithoutProject");
-        let words = "home my laptop computer no project without project";
-        let laptop = Command::new(Sign::Icon(icons::LAPTOP), HOME, Run::NewLaptopThread);
-        all.insert(all.len().min(1), Command { keys, words, ..laptop });
+        let laptop =
+            Command { text: HOME.into(), sign: Sign::Icon(icons::LAPTOP), ..self.action("chat.newWithoutProject") };
+        all.insert(all.len().min(1), laptop);
         all
     }
 
@@ -323,6 +321,13 @@ impl App {
     pub fn open_projects(&mut self) {
         self.open_palette();
         self.step_inside(Inside::Open);
+        self.palette.alone = true;
+    }
+
+    /// The list of the projects for a new thread, by its key.
+    pub fn choose_project_for_new(&mut self) {
+        self.open_palette();
+        self.step_inside(Inside::Projects);
         self.palette.alone = true;
     }
 
@@ -345,6 +350,7 @@ impl App {
         self.open_palette();
         self.palette.moves = Some(thread.to_owned());
         self.step_inside(Inside::Move);
+        self.palette.alone = true;
     }
 
     /// Where a thread can go: not where it is, but out of a worktree into the folder of its project.
@@ -359,7 +365,7 @@ impl App {
         });
         let mut all: Vec<_> = ids.into_iter().filter_map(|id| self.project_command(id, run(id))).collect();
         if let Some(laptop) = self.laptop.as_deref().filter(|laptop| *laptop != thread.project_id) {
-            let words = "home my laptop computer no project without project";
+            let words = "home my laptop computer no project without project".to_owned();
             all.push(Command { words, ..Command::new(Sign::Icon(icons::LAPTOP), HOME, run(laptop)) });
         }
         all
@@ -413,30 +419,59 @@ impl App {
             fits
         };
         if let Some(inside) = self.palette.inside {
-            let (name, commands) = match inside {
-                Inside::Projects => ("Projects", self.places_for_a_thread()),
-                Inside::Open => ("Projects", self.projects_to_open()),
-                Inside::Copy => ("Copy other", self.copies()),
-                Inside::Move => ("Move to project", self.places_to_move()),
+            let groups = match inside {
+                Inside::Projects => vec![("Projects", self.places_for_a_thread())],
+                Inside::Open => {
+                    let others = self.actions(&["project.folder", "project.new", "project.add"]);
+                    vec![("Projects", self.projects_to_open()), ("Another one", others)]
+                }
+                Inside::Thread => vec![("This thread", self.thread_actions())],
+                Inside::Copy => {
+                    let copies = self.actions(&["thread.copyId", "thread.copyBranch", "thread.copyPath"]);
+                    vec![("Copy other", copies)]
+                }
+                Inside::Move => vec![("Move to project", self.places_to_move())],
+                Inside::Show => vec![("Show", self.views_to_show())],
+                Inside::All => self.all_shortcuts(),
             };
-            return vec![(name, ranked(commands).into_iter().map(|(_, it)| it).collect())];
+            // Without words the groups keep their order, and with them what fits best stands first.
+            if words.is_empty() {
+                return groups;
+            }
+            if inside == Inside::All {
+                let mut all: Vec<Command> = groups.into_iter().flat_map(|(_, commands)| commands).collect();
+                // The way to the settings stands in its group already.
+                all.pop();
+                return vec![("Shortcuts", ranked(all).into_iter().map(|(_, it)| it).collect())];
+            }
+            let sorted = |commands| ranked(commands).into_iter().map(|(_, it)| it).collect();
+            return groups.into_iter().map(|(name, commands)| (name, sorted(commands))).collect();
         }
         let threads = self.shell.threads.values().filter(|it| it.is_listed());
         if words.is_empty() {
-            let mut groups = vec![("Actions", self.commands())];
+            let mut groups = self.first_screen();
             if !only_actions {
                 let mut recent: Vec<_> = threads.filter(|it| self.open.as_ref() != Some(&it.id)).collect();
                 recent.sort_by_key(|it| (-it.active_at().max(it.last_visited_at.unwrap_or(0)), it.id.clone()));
-                let recent = recent.into_iter().take(RECENT).map(|it| self.thread_command(it)).collect();
-                groups.push(("Recent Threads", recent));
+                let line = |thread: &Thread| {
+                    let detail = self.project_name(&thread.project_id);
+                    Command { detail, below: Below::Nothing, ..self.thread_command(thread) }
+                };
+                groups.push(("Recent threads", recent.into_iter().take(RECENT).map(line).collect()));
             }
             return groups;
         }
-        let mut groups = vec![("Actions", ranked(self.commands()))];
+        // In Home both ways to a new thread are the same.
+        let in_home = self.project_id().is_some_and(|project| self.is_laptop(&project));
+        let ids = ACTIONS.iter().map(|action| action.id).filter(|id| !in_home || *id != "chat.newWithoutProject");
+        let mut actions = self.actions(&ids.collect::<Vec<_>>());
+        if self.open_thread().is_some() {
+            actions.extend([Inside::Thread, Inside::Copy].map(|inside| self.list_entry(inside)));
+        }
+        actions.extend([Inside::Show, Inside::All].map(|inside| self.list_entry(inside)));
+        let mut groups = vec![("Actions", ranked(actions))];
         let mut hits = Vec::new();
         if !only_actions {
-            let copies = self.copies().into_iter().map(|it| Command { text: format!("Copy other: {}", it.text), ..it });
-            groups.push(("Suggestions", ranked(copies.collect())));
             let mut fits: Vec<_> = threads
                 .filter_map(|it| {
                     let command = self.thread_command(it);
@@ -454,7 +489,7 @@ impl App {
             groups.push(("Threads", threads));
             let projects = self.shell.projects.iter().filter(|it| it.archived_at.is_none() && !self.is_laptop(&it.id));
             let projects = projects.filter_map(|it| self.project_command(&it.id, Run::Project(it.id.clone())));
-            groups.push(("Projects", ranked(projects.collect())));
+            groups.push(("Projects", ranked(projects.chain(self.named_places()).collect())));
             let found = self.palette.messages.hits.iter();
             let found = found.filter(|hit| !listed.contains(&Run::Thread(hit.thread.clone())));
             hits.extend(found.filter_map(|hit| {
@@ -468,7 +503,7 @@ impl App {
         let any_thread = groups.iter().any(|(name, found)| *name == "Threads" && !found.is_empty());
         groups.sort_by_key(|(_, found)| found.first().map_or(usize::MAX, |(rank, _)| *rank));
         let short = |(name, found): (&'static str, Vec<(usize, Command)>)| {
-            let most = if name == "Threads" || (!any_thread && name != "Suggestions") { usize::MAX } else { 3 };
+            let most = if name == "Threads" || !any_thread { usize::MAX } else { 5 };
             (name, found.into_iter().take(most).map(|(_, it)| it).collect())
         };
         let mut groups: Groups = groups.into_iter().map(short).collect();
@@ -476,15 +511,29 @@ impl App {
         groups
     }
 
+    /// The entries of the lists of projects, with what they are for, because here they stand among all others.
+    fn named_places(&self) -> Vec<Command> {
+        let new = self.places_for_a_thread().into_iter().filter_map(|it| match &it.run {
+            Run::NewThreadIn(project) if self.project_id().as_ref() != Some(project) => {
+                Some(Command { text: format!("New thread in {}", it.text), ..it })
+            }
+            _ => None,
+        });
+        let moves = self.open_thread().is_some_and(Thread::can_move);
+        let moves = self.places_to_move().into_iter().filter(|_| moves);
+        new.chain(moves.map(|it| Command { text: format!("Move this thread to {}", it.text), ..it })).collect()
+    }
+
     fn step_inside(&mut self, inside: Inside) {
-        self.palette.before = std::mem::take(&mut self.palette.text);
+        let before = (self.palette.inside, std::mem::take(&mut self.palette.text));
+        self.palette.before.push(before);
         (self.palette.inside, self.palette.place, self.palette.fresh) = (Some(inside), 0, true);
     }
 
-    /// Goes back to the first list, with what was typed there.
+    /// Goes back to the list before, with what was typed there.
     fn step_out(&mut self) {
-        self.palette.text = std::mem::take(&mut self.palette.before);
-        (self.palette.inside, self.palette.moves) = (None, None);
+        (self.palette.inside, self.palette.text) = self.palette.before.pop().unwrap_or_default();
+        self.palette.moves = None;
         (self.palette.place, self.palette.fresh) = (0, true);
     }
 
@@ -523,18 +572,23 @@ impl App {
             self.palette.place = (self.palette.place + count.max(1) - 1) % count.max(1);
         }
         self.palette.place %= count.max(1);
-        let rows: f32 = groups.iter().flat_map(|(_, commands)| commands).map(Command::height).sum();
+        let rows = groups.iter().flat_map(|(_, commands)| commands);
+        let rows: f32 = rows.map(|command| command.height() + command.gap()).sum();
         let heads = 28.0 + 34.0 * groups.len().saturating_sub(1) as f32;
         let whole = 16.0 + heads + rows;
-        let most = room::list_height(ui.ctx(), LIST, 88.0);
+        // The lists of projects can be long, and all others show what they have.
+        let of_projects = matches!(inside, Some(Inside::Projects | Inside::Open | Inside::Move));
+        let is_long = self.palette.text.is_empty() && !of_projects;
+        // It grows down from where the highest one begins.
+        let top = top_of(ui.ctx());
+        let room = ui.ctx().content_rect().height() - top - AROUND - 12.0;
+        let most = if is_long { FIRST_SCREEN } else { LIST }.min(room).max(60.0);
         let height = if count == 0 { 100.0 } else { whole.min(most) };
         // The scroll bar has its own place beside the entries.
         let sheet = room::width(ui.ctx(), 574.0);
         let wide = sheet - if whole > most { 22.0 } else { 16.0 };
         let mut run = None;
         let mut step_out = false;
-        // It grows down from where the highest one begins.
-        let top = room::list_top(ui.ctx());
         let high =
             egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
@@ -555,10 +609,12 @@ impl App {
             if self.palette.text.is_empty() {
                 let words = if alone {
                     "Search projects..."
+                } else if inside == Some(Inside::All) {
+                    "Search all actions..."
                 } else if inside.is_some() {
                     "Search..."
                 } else {
-                    "Search commands, projects, and threads..."
+                    "Search actions, projects, and threads..."
                 };
                 sm(MUTED).at(&painter, field.min, words);
             }
@@ -572,62 +628,76 @@ impl App {
             let close = if steps { "Back" } else { "Close" };
             foot(ui, rect, if steps { "Backspace" } else { "" }, "Select", close);
             if count == 0 {
-                let words = sm(MUTED).lay(&painter, "No matching commands, projects, or threads.", sheet - 34.0);
+                let words = sm(MUTED).lay(&painter, "Nothing fits these words.", sheet - 34.0);
                 let at = pos2(rect.center().x - words.size().x / 2.0, rect.top() + 88.0);
                 painter.galley(at, words, MUTED);
                 return;
             }
             let list = Rect::from_min_max(rect.min + vec2(8.0, 48.0), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(list));
-            egui::ScrollArea::vertical().id_salt(("commands", inside)).auto_shrink(false).show(&mut inner, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.add_space(8.0);
-                let mut number = 0;
-                for (place, (name, commands)) in groups.iter().enumerate() {
-                    if place > 0 {
-                        ui.add_space(6.0);
-                    }
-                    let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
-                    xs(MUTED).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 6.0), name);
-                    for command in commands {
-                        let (row, response) = ui.allocate_exact_size(vec2(wide, command.height()), Sense::click());
-                        let chosen = number == self.palette.place;
-                        if chosen {
-                            theme::fill(ui.painter(), row, 8.0, tint(TEXT, 0.08));
-                            if down || up {
-                                let edge = if number == 0 { 40.0 } else { 24.0 };
-                                ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
+            egui::ScrollArea::vertical()
+                .id_salt(("commands", inside, self.palette.before.len()))
+                .auto_shrink(false)
+                .show(&mut inner, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(8.0);
+                    let mut number = 0;
+                    for (place, (name, commands)) in groups.iter().enumerate() {
+                        if place > 0 {
+                            ui.add_space(6.0);
+                        }
+                        let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
+                        xs(MUTED).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 6.0), name);
+                        for command in commands {
+                            if command.gap() > 0.0 {
+                                let (line, _) = ui.allocate_exact_size(vec2(wide, command.gap()), Sense::hover());
+                                theme::rule(
+                                    ui.painter(),
+                                    line.left() + 8.0,
+                                    line.right() - 8.0,
+                                    line.center().y,
+                                    theme::BORDER,
+                                );
                             }
+                            let (row, response) = ui.allocate_exact_size(vec2(wide, command.height()), Sense::click());
+                            let chosen = number == self.palette.place;
+                            if chosen {
+                                theme::row(ui.painter(), row, 8.0, true);
+                                if down || up {
+                                    let edge = if number == 0 { 40.0 } else { 24.0 };
+                                    ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
+                                }
+                            }
+                            if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
+                                self.palette.place = number;
+                            }
+                            if ui.is_rect_visible(row) {
+                                self.command_line(ui, row, command, chosen);
+                            }
+                            // What cannot be done now does not close the menu.
+                            let chooses = response.clicked() || (chosen && enter);
+                            if command.why.is_none() {
+                                response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if chooses {
+                                    run = Some(command.run.clone());
+                                }
+                            }
+                            number += 1;
                         }
-                        if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
-                            self.palette.place = number;
-                        }
-                        if ui.is_rect_visible(row) {
-                            self.command_line(ui, row, command);
-                        }
-                        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (chosen && enter) {
-                            run = Some(command.run.clone());
-                        }
-                        number += 1;
                     }
-                }
-                ui.add_space(8.0);
-            });
+                    ui.add_space(8.0);
+                });
         });
         if step_out {
             self.step_out();
             return;
         }
-        if let Some(Run::Inside(inside)) = run {
+        if let Some(inside) = run.as_ref().and_then(Run::list) {
             self.step_inside(inside);
             return;
         }
-        if run == Some(Run::Keys("projectSearch.toggle")) {
+        if run == Some(Run::Action("projectSearch.toggle")) {
             return self.open_contents(true);
-        }
-        // The list of the projects takes the place of this one.
-        if run == Some(Run::Keys("project.existing")) {
-            return self.open_projects();
         }
         if escape || shown.backdrop_response.clicked() || run.is_some() {
             self.palette.open = false;
@@ -639,14 +709,20 @@ impl App {
     }
 
     /// One entry with its icon, its second line, and its keys or time at the right.
-    fn command_line(&self, ui: &Ui, row: Rect, command: &Command) {
+    fn command_line(&self, ui: &Ui, row: Rect, command: &Command, lit: bool) {
         let painter = ui.painter();
         let sign = Rect::from_min_size(row.min + vec2(8.0, 8.0), vec2(16.0, 16.0));
+        let dim = theme::row_small(lit);
+        // Red is for deleting, and gray for what cannot be done now.
+        let (color, mark) = match command {
+            Command { why: Some(_), .. } => (dim, dim),
+            Command { danger: true, .. } => (theme::ERROR_TEXT, theme::ERROR_TEXT),
+            _ => (TEXT, theme::row_icon(lit)),
+        };
         match &command.sign {
-            Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, MUTED),
-            Sign::Project(id) => self.project_icon(ui, sign, id),
+            Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, mark),
+            Sign::Project(id) => self.project_icon_in(ui, sign, id, mark),
         }
-        let dim = MUTED;
         let top = if matches!(command.below, Below::Nothing) { 6.0 } else { 7.0 };
         let mut left = row.left() + 32.0;
         let mut right = row.right() - 8.0;
@@ -670,22 +746,40 @@ impl App {
                 left += 10.0 + state.at(painter, pos2(left + 10.0, row.top() + top + 3.0), name) + 6.0;
             }
         }
-        if matches!(command.run, Run::Inside(_)) {
+        if command.run.list().is_some() {
             icons::CHEVRON_RIGHT.at(painter, pos2(right - 14.0, row.top() + 8.0), 16.0, dim);
             right -= 24.0;
         }
-        for key in command.keys.split('+').filter(|key| !key.is_empty()).rev() {
-            let width = (xs(MUTED).weight(500.0).lay(painter, key, 80.0).size().x + 8.0).max(20.0);
-            key_cap(ui, pos2(right - width, row.top() + 6.0), key, MUTED);
-            right -= width + 4.0;
+        // Two of its shortcuts at most, and in a small window one.
+        let most = if row.width() < 440.0 { 1 } else { 2 };
+        if command.run == Run::Nothing {
+            let words = xs(dim).weight(500.0).lay(painter, &command.keys.concat(), 180.0);
+            right -= words.size().x + 8.0;
+            painter.galley(pos2(right + 8.0, row.top() + 8.0), words, dim);
+        }
+        let labels = command.keys.iter().filter(|_| command.run != Run::Nothing).take(most);
+        for (number, label) in labels.enumerate().collect::<Vec<_>>().into_iter().rev() {
+            for key in caps(label).into_iter().rev() {
+                let width = (xs(MUTED).weight(500.0).lay(painter, key, 160.0).size().x + 8.0).max(20.0);
+                key_cap(ui, pos2(right - width, row.top() + 6.0), key, dim);
+                right -= width + 4.0;
+            }
+            if number > 0 {
+                let words = xs(dim).lay(painter, "or", 20.0);
+                painter.galley(pos2(right - words.size().x - 2.0, row.top() + 8.0), words.clone(), dim);
+                right -= words.size().x + 8.0;
+            }
         }
         let at = pos2(left, row.top() + top);
         let room = (right - left).max(40.0);
-        let text = sm(TEXT).within(painter, at, &command.text, room);
-        left += text + sm(TEXT).weight(600.0).within(painter, at + vec2(text, 0.0), &command.strong, room - text);
-        if !command.detail.is_empty() {
-            let room = (right - left - 6.0).min(room * 0.45).max(20.0);
-            xs(dim).within(painter, pos2(left + 6.0, at.y + 2.0), &command.detail, room);
+        let detail = command.why.as_ref().unwrap_or(&command.detail);
+        // A long title leaves some room for what stands behind it.
+        let room = if detail.is_empty() { room } else { (room * 0.7).max(40.0) };
+        let text = sm(color).within(painter, at, &command.text, room);
+        left += text + sm(color).weight(600.0).within(painter, at + vec2(text, 0.0), &command.strong, room - text);
+        let rest = right - left - 6.0;
+        if !detail.is_empty() && rest > 30.0 {
+            xs(dim).within(painter, pos2(left + 6.0, at.y + 2.0), detail, rest);
         }
         let below = pos2(row.left() + 32.0, row.top() + 27.0);
         match &command.below {
@@ -696,13 +790,13 @@ impl App {
                 xs(TEXT).weight(600.0).within(painter, below + vec2(end, 0.0), name, right - below.x - end);
             }
             Below::Hit(hit) => self.hit_line(ui, below, right - below.x, hit),
-            Below::Thread => drop(thread.map(|thread| self.about_thread(ui, below, right, thread))),
+            Below::Thread => drop(thread.map(|thread| self.about_thread(ui, below, right, thread, lit))),
         }
     }
 
     /// The project of a thread, its branch and its agent, on one line.
-    fn about_thread(&self, ui: &Ui, at: egui::Pos2, right: f32, thread: &Thread) {
-        let (painter, dim) = (ui.painter(), MUTED);
+    fn about_thread(&self, ui: &Ui, at: egui::Pos2, right: f32, thread: &Thread, lit: bool) {
+        let (painter, dim) = (ui.painter(), theme::row_small(lit));
         let mut x = at.x;
         let word = |x: &mut f32, words: &str, most: f32| {
             *x += xs(dim).within(painter, pos2(*x, at.y), words, most.min(right - *x).max(0.0)) + 4.0;
@@ -731,54 +825,24 @@ impl App {
     }
 
     fn run(&mut self, ui: &Ui, run: Run) {
-        let id = self.open.clone().unwrap_or_default();
         match run {
-            Run::NewThread => {
-                self.log_command("chat.new", None);
-                self.show_draft();
-            }
-            Run::NewLaptopThread => {
-                self.log_command("chat.newWithoutProject", None);
-                self.stored.active = None;
-                self.show_draft();
+            Run::Action(id) => {
+                // These have a place of their own for the keyboard.
+                let part = find(id).map(|action| action.part);
+                let elsewhere = matches!(part, Some(Part::Views | Part::Page | Part::Terminal | Part::Files));
+                if elsewhere || id == "thread.rename" {
+                    self.composer.focus = false;
+                }
+                if self.run_command(ui, id) {
+                    self.log_command(id, None);
+                }
             }
             Run::NewThreadIn(project) => {
                 self.show_project(Some(project));
                 self.show_draft();
             }
-            Run::NewThreadBeside => {
-                if let Some(thread) = self.open_thread().cloned() {
-                    self.draft_beside(&thread);
-                }
-            }
-            Run::Inside(_) => {}
-            Run::Keys(command) => {
-                if self.run_command(ui, command) {
-                    self.log_command(command, None);
-                }
-            }
-            Run::Restart => self.restart_agent(&id),
-            Run::MarkUnread => {
-                let command = json!({ "type": "thread.mark-unread", "threadId": id });
-                self.command("The thread was not marked as unread", command);
-            }
-            Run::Copy(text) => self.ctx.copy_text(text),
-            Run::Delete => {
-                let title = self.open_thread().map(|thread| thread.title.clone()).unwrap_or_default();
-                self.question = Some(Question::DeleteThread { id, title });
-            }
-            Run::Regenerate => {
-                let command = json!({ "type": "thread.metadata.update", "threadId": id, "regenerateTitle": true });
-                self.command("The title was not made again", command);
-            }
-            Run::Sheet(sheet) => self.open_sheet(sheet),
-            Run::Idea => {
-                self.log_command("idea.write", None);
-                self.open_idea_box();
-            }
+            Run::Inside(_) | Run::Nothing => {}
             Run::Project(id) => self.show_project(Some(id)),
-            Run::AddProject => self.open_add_project(),
-            Run::NewProject => self.open_new_project(),
             Run::Move(id, project) => {
                 let title = self.project_name(&project);
                 self.question = Some(Question::MoveThread { id, project, title });
@@ -792,7 +856,7 @@ impl App {
     }
 
     /// Ends the program of the agent, so that the next message starts a new one with the same conversation.
-    fn restart_agent(&mut self, thread: &str) {
+    pub fn restart_agent(&mut self, thread: &str) {
         let payload =
             json!({ "threadId": thread, "acceptPrunedOffWindowMessages": true, "fields": ["providerSessions"] });
         self.ask("orchestration.getThreadProjection", payload, Topic::Sessions(thread.to_owned()));
@@ -909,13 +973,19 @@ impl App {
     }
 }
 
+/// Where the menu begins, so that its first screen has room if the window is high enough.
+pub fn top_of(ctx: &egui::Context) -> f32 {
+    let height = ctx.content_rect().height();
+    room::list_top(ctx).min(height - FIRST_SCREEN - AROUND - 12.0).max(8.0)
+}
+
 pub fn sheet_frame(radius: u8) -> egui::Frame {
-    theme::frame(theme::PANEL, radius)
+    theme::frame(radius)
 }
 
 /// The field for an idea, which is the same in the box and on the page.
 pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
-    theme::fill(ui.painter(), field, 8.0, theme::CONTROL);
+    theme::fill(ui.painter(), field, 8.0, theme::POPUP_FIELD);
     let edit = egui::TextEdit::multiline(text)
         .id(field_id(ui, "idea"))
         .frame(egui::Frame::NONE)
@@ -936,8 +1006,10 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
 pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str, color: Color32) -> f32 {
     let words = xs(color).weight(500.0).lay(ui.painter(), key, 80.0);
     let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 20.0));
-    theme::fill(ui.painter(), cap, 4.0, tint(TEXT, 0.07));
-    ui.painter().galley(cap.center() - words.size() / 2.0, words, MUTED);
+    let ground = if theme::pops(ui.painter()) { theme::POPUP_CONTROL } else { tint(TEXT, 0.07) };
+    theme::fill(ui.painter(), cap, 4.0, ground);
+    let color = if color == theme::POPUP_ROW_SMALL { color } else { MUTED };
+    ui.painter().galley_with_override_text_color(cap.center() - words.size() / 2.0, words, color);
     cap.right()
 }
 
@@ -960,20 +1032,25 @@ pub fn foot(ui: &Ui, rect: Rect, back: &str, enter: &str, escape: &str) {
 
 /// The word for what a thread is doing, for a list of all threads, with its color.
 fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
-    let blue = tint(rgb(0x74d4ff), 0.8);
     Some(match thread.status() {
-        Status::Approval => ("Pending Approval", tint(rgb(0xffd230), 0.9)),
-        Status::Input => ("Awaiting Input", tint(rgb(0xa3b3ff), 0.9)),
-        Status::Action => ("Needs you", tint(rgb(0xa3b3ff), 0.9)),
-        Status::Request => ("Guest Request", theme::WARNING),
-        Status::Working => ("Working", blue),
-        Status::Preparing => ("Connecting", blue),
+        // Blue is for work that goes on, white for what waits for the person: a popup has no color of a thread group.
+        Status::Approval => ("Pending Approval", TEXT),
+        Status::Input => ("Awaiting Input", TEXT),
+        Status::Action => ("Needs you", TEXT),
+        Status::Request => ("Guest Request", TEXT),
+        Status::Working => ("Working", theme::INFO_TEXT),
+        Status::Preparing => ("Connecting", theme::INFO_TEXT),
         Status::Waiting => ("Waiting", MUTED),
-        Status::Failed | Status::Limited => ("Failed", tint(rgb(0xffa2a2), 0.9)),
+        Status::Checking => ("Checking", MUTED),
+        Status::Failed | Status::Limited => ("Failed", theme::ERROR_TEXT),
+        Status::Stopped => ("Stopped", TEXT),
+        Status::Asks => ("Asks you", TEXT),
+        Status::Unfinished => ("Not finished", TEXT),
+        Status::Unchecked => ("Not checked", TEXT),
         Status::Ready if thread.interaction_mode == "plan" && thread.has_actionable_proposed_plan => {
-            ("Plan Ready", tint(rgb(0xc4b4ff), 0.9))
+            ("Plan Ready", TEXT)
         }
-        Status::Ready if thread.is_unread() => ("Completed", tint(rgb(0x5ee9b5), 0.9)),
+        Status::Ready if thread.is_unread() => ("Completed", theme::POPUP_ROW_SMALL),
         Status::Ready => return None,
     })
 }
@@ -1037,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_has_the_open_thread_and_the_ones_used_last() {
+    fn the_first_screen_is_short_and_has_the_threads_used_last() {
         let (mut app, _wire) = crate::app::fake::window();
         for (id, at) in [("a", 3), ("b", 1), ("c", 2)] {
             let thread = app.shell.threads.get_mut(id).unwrap();
@@ -1045,23 +1122,103 @@ mod tests {
             (thread.latest_run_completed_at, thread.branch) = (Some(at), Some("main".into()));
         }
         app.open_palette();
+        let start =
+            ["# Start", "New thread in p", "New thread in...", "Open project...", "Go to file", "Search in files"];
+        let here = ["# Here", "This thread...", "Show..."];
+        let whole = ["# App", "Write down an idea", "Usage", "Settings", "All shortcuts..."];
+        let recent = ["# Recent threads", "thread c", "thread b"];
+        assert_eq!(names(&app), [&start[..], &here, &whole, &recent].concat());
+        assert_eq!(app.found()[0].1[0].keys, ["Ctrl+Shift+O"]);
+        // With the most entries it has room without scrolling in a window of 1000 points.
+        let rows = (start.len() + here.len() + whole.len() + RECENT - 3) as f32 * 32.0;
+        assert!(16.0 + 28.0 + 3.0 * 34.0 + rows <= FIRST_SCREEN);
+        app.step_inside(Inside::Thread);
         let all = names(&app);
-        let there = |name: &str| all.iter().any(|it| it == name);
-        for name in ["New thread in...", "Restart agent session", "New thread on main", "Mark unread", "Copy other"] {
-            assert!(there(name), "{name}");
+        assert_eq!(all[1..5], ["Find in thread", "Copy link", "Copy other...", "New thread on main"]);
+        assert_eq!(all[5..9], ["Pin", "Move to Archive", "Mark unread", "Rename..."]);
+        assert_eq!(all[9..], ["New title", "Move to project...", "Restart agent", "Delete thread..."]);
+        assert!(app.found()[0].1.last().unwrap().danger);
+        app.step_inside(Inside::Copy);
+        assert_eq!(names(&app), ["# Copy other", "Copy thread ID", "Copy branch", "Copy path"]);
+        app.step_out();
+        assert_eq!(app.palette.inside, Some(Inside::Thread));
+        app.step_out();
+        // Without a thread there is nothing to do with one.
+        app.show_draft();
+        assert_eq!(names(&app)[6..8], ["# Here", "Show..."]);
+    }
+
+    #[test]
+    fn typing_finds_every_action_and_each_only_once() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.shell.threads.get_mut("b").unwrap().title = "thread b".into();
+        app.shell.threads.get_mut("b").unwrap().latest_run_id = Some("r".into());
+        app.open_palette();
+        for (words, first) in [
+            ("delete", "Delete thread..."),
+            ("pin", "Pin"),
+            ("zoom", "Zoom in"),
+            ("tips", "Turn tips off"),
+            ("context", "Change the context window"),
+            ("window", "New window"),
+            ("path", "Copy path"),
+            ("all shortcuts", "All shortcuts..."),
+            ("copy other", "Copy other..."),
+        ] {
+            app.palette.text = words.into();
+            assert_eq!(names(&app)[..2], ["# Actions", first], "{words}");
         }
-        for name in ["Delete", "Go to file", "Search project contents", "Open usage"] {
-            assert!(there(name), "{name}");
+        app.palette.text = "update".into();
+        assert!(names(&app).contains(&"Update Slop Factory".to_owned()));
+        for action in ACTIONS {
+            app.palette.text = action.name.trim_end_matches("...").to_owned();
+            let all: Vec<Run> = app.found().into_iter().flat_map(|(_, all)| all).map(|it| it.run).collect();
+            assert_eq!(all.iter().filter(|run| **run == Run::Action(action.id)).count(), 1, "{}", action.name);
         }
-        assert_eq!(all[all.len() - 3..], ["# Recent Threads", "thread c", "thread b"]);
-        app.palette.text = "path".into();
-        assert_eq!(names(&app), ["# Suggestions", "Copy other: Path"]);
-        app.palette.text = "copy".into();
-        assert_eq!(names(&app)[..3], ["# Actions", "Copy thread", "Copy other"]);
         app.palette.text = "thread b".into();
         assert_eq!(names(&app)[..2], ["# Threads", "thread b"]);
+        app.palette.text = "new thread in q".into();
+        assert!(names(&app).contains(&"New thread in q".to_owned()));
         app.palette.text = "> thread b".into();
-        assert!(names(&app).is_empty());
+        assert!(!names(&app).contains(&"thread b".to_owned()));
+    }
+
+    #[test]
+    fn all_shortcuts_has_every_action_with_its_keys() {
+        let (mut app, _wire) = crate::app::fake::window();
+        app.open_palette();
+        app.step_inside(Inside::All);
+        let all: Vec<Command> = app.found().into_iter().flat_map(|(_, all)| all).collect();
+        for action in ACTIONS {
+            let entry = all.iter().find(|it| it.run == Run::Action(action.id)).expect(action.id);
+            assert_eq!(entry.keys, app.shortcuts.labels(action.id), "{}", action.id);
+            assert_eq!(entry.why.is_some(), app.why_not(action.id).is_some());
+        }
+        assert_eq!(all.last().unwrap().run, Run::Action("shortcuts.open"));
+        let of = |id: &'static str| all.iter().find(|it| it.run == Run::Action(id)).unwrap();
+        assert_eq!(of("preview.find").why.as_deref(), Some("No page of the browser is open"));
+        assert_eq!(of("terminal.split").why.as_deref(), Some("The terminal is closed"));
+        for (words, id) in [("alt", ""), ("delete", "thread.delete"), ("zoom in on", "preview.zoomIn")] {
+            app.palette.text = words.into();
+            let found = app.found();
+            assert_eq!(found.len(), 1);
+            assert!(id.is_empty() || found[0].1[0].run == Run::Action(id), "{words}");
+        }
+    }
+
+    #[test]
+    fn what_the_menu_offers_can_be_run() {
+        let ids = ACTIONS.iter().map(|action| action.id);
+        // These open something outside of the window.
+        for id in ids.filter(|id| !["window.new", "composer.attach", "project.folder"].contains(id)) {
+            let (mut app, _wire) = crate::app::fake::window();
+            crate::theme::install(&app.ctx);
+            let ctx = app.ctx.clone();
+            if app.why_not(id).is_some() {
+                continue;
+            }
+            ctx.run_ui(egui::RawInput::default(), |ui| assert!(app.run_command(ui, id), "{id}")).textures_delta.clear();
+        }
     }
 
     #[test]
@@ -1082,6 +1239,7 @@ mod tests {
         let (mut app, mut wire) = crate::app::fake::window();
         app.stored.set_draft("a", "not sent yet".into());
         app.open_palette();
+        app.step_inside(Inside::Thread);
         assert!(names(&app).contains(&"Move to project...".to_owned()));
         app.choose_project_for("a");
         assert_eq!(names(&app), ["# Move to project", "q"]);

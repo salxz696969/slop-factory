@@ -65,12 +65,11 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::line(ui, response);
     crate::keyboard::named(ui, &response, text);
-    if on && response.hovered() {
-        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
-    }
+    let lit = on && response.hovered();
+    theme::row(ui.painter(), rect, 8.0, lit);
     let color = if on { TEXT } else { tint(TEXT, 0.64) };
     sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
-    let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
+    let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 100.0);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
     let clicked = response.clicked();
     if on {
@@ -467,7 +466,7 @@ impl App {
         let bar = Rect::from_min_size(pos2(area.right() - 12.0 - width, area.top() + 12.0), vec2(width, 36.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(covers::layer()).max_rect(bar));
         let painter = ui.painter().clone();
-        theme::float_in(&painter, bar, 16.0, theme::LOW, theme::LINE);
+        theme::float(&painter, bar, 16.0);
         let Some(find) = &mut self.browser.find else { return };
         let field = Rect::from_min_max(bar.min + vec2(15.0, 8.0), bar.max - vec2(134.0, 8.0));
         let edit = egui::TextEdit::singleline(&mut find.text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
@@ -631,17 +630,17 @@ fn broken_page(painter: &Painter, at: egui::Pos2, size: f32, color: Color32) {
 #[cfg(not(windows))]
 fn stand_in(ui: &Ui, area: Rect, page: crate::webview::PageId, name: &str) {
     let Some(page) = crate::webview::page(page) else { return };
-    let scale = ui.ctx().pixels_per_point();
+    let sight = crate::lens::sight(ui.ctx());
     if !page.place.covered {
         theme::fill(ui.painter(), area, 0.0, rgb(0xe8e8ee));
         sm(rgb(0x333344)).at(ui.painter(), area.min + vec2(16.0, 16.0), &format!("{name} — {}", page.state.url));
     }
     let painter = ui.ctx().debug_painter();
     for hole in &page.place.holes {
-        let corner = pos2(hole.area.x as f32, hole.area.y as f32) / scale;
-        let size = vec2(hole.area.width as f32, hole.area.height as f32) / scale;
+        let corner = pos2(hole.area.x as f32, hole.area.y as f32) / sight.dots + sight.corner;
+        let size = vec2(hole.area.width as f32, hole.area.height as f32) / sight.dots;
         let place = Rect::from_min_size(corner, size);
-        let radius = hole.radius as f32 / scale;
+        let radius = hole.radius as f32 / sight.dots;
         painter.rect_stroke(place, radius, Stroke::new(1.0, Color32::RED), StrokeKind::Outside);
     }
 }

@@ -4,12 +4,11 @@
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::client;
-use crate::composer::take_shortcut;
 use crate::highlight;
 use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{
-    self, Color32, Galley, Key, Modifiers, Rect, Ui, pos2,
+    self, Color32, Galley, Rect, Ui, pos2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
@@ -180,6 +179,22 @@ impl App {
         self.ask("projects.writeFile", payload, Topic::Saved(place.to_owned()));
     }
 
+    /// The file in front, if it was changed.
+    fn front_file(&self) -> Option<String> {
+        let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
+        let Some(View::File(path)) = front else { return None };
+        let place = place_of(&self.view_folder(), path);
+        self.edits.get(&place).is_some_and(Edit::is_changed).then_some(place)
+    }
+
+    pub fn has_unsaved_file(&self) -> bool {
+        self.front_file().is_some()
+    }
+
+    pub fn save_front_file(&mut self) -> bool {
+        self.front_file().inspect(|place| self.save_file(place)).is_some()
+    }
+
     pub fn file_saved(&mut self, place: &str, outcome: Result<Value, String>) {
         let shown = self.is_shown(place);
         let Some(edit) = self.edits.get_mut(place) else { return };
@@ -256,7 +271,9 @@ impl App {
         let changed = edit.is_changed();
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
         let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
-        let mut wanted = icon_button(ui, save, "Save file", icons::SAVE, 14.0, color).on_hover_text("Ctrl+S").clicked();
+        let wanted = icon_button(ui, save, "Save file", icons::SAVE, 14.0, color)
+            .on_hover_text(self.with_keys("Save", "file.save"))
+            .clicked();
         if changed {
             // It is more than looked at now, so the next file from the tree gets a tab of its own.
             self.viewers.glance.take_if(|glance| glance == path);
@@ -271,9 +288,6 @@ impl App {
         let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
         // What can be undone belongs to the file of this folder, not to all of this name.
         let id = ui.scope_id().with(("edit", &file));
-        if ui.memory(|memory| memory.has_focus(id)) {
-            wanted |= ui.input_mut(|input| take_shortcut(input, Modifiers::COMMAND, Key::S));
-        }
         // Long lines go on in the next row, unless the person wants them in one.
         let wraps = !self.stored.long_file_lines;
         let most = if wraps { (body.width() - side - 12.0).max(40.0) } else { f32::INFINITY };
@@ -421,7 +435,7 @@ mod tests {
             pos: pos2(500.0, 300.0),
             button: egui::PointerButton::Primary,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers: egui::Modifiers::NONE,
         };
         draw(&mut app, vec![egui::Event::PointerMoved(pos2(500.0, 300.0)), press(true)]);
         draw(&mut app, vec![press(false)]);

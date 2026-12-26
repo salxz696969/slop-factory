@@ -8,6 +8,7 @@ mod addresses;
 mod app;
 mod attach;
 mod bar;
+mod beside;
 mod branches;
 mod browser;
 mod browser_view;
@@ -16,6 +17,7 @@ mod chips;
 mod cleartype;
 mod client;
 mod clock;
+mod commands;
 mod composer;
 mod contents;
 mod context;
@@ -33,10 +35,13 @@ mod find;
 mod floating;
 mod flow;
 mod folds;
+mod hands;
 mod highlight;
 mod inside;
 mod keyboard;
+mod keys;
 mod launcher;
+mod lens;
 mod light;
 mod limited;
 mod limits;
@@ -46,11 +51,13 @@ mod machine;
 mod markdown;
 mod memory;
 mod menu;
+mod meters;
 mod minimap;
 mod model;
 mod motion;
 mod mouse;
 mod new_account;
+mod notices;
 mod order;
 mod page_host;
 mod pages;
@@ -61,6 +68,7 @@ mod picker;
 mod pictures;
 mod priority;
 mod project_icons;
+mod reading;
 mod replies;
 mod resets;
 mod review;
@@ -70,10 +78,12 @@ mod rows;
 mod safe;
 mod search;
 mod shell_block;
+mod shortcut_page;
 mod shortcuts;
 mod side;
 mod sidebar;
 mod signin;
+mod spark;
 #[cfg(test)]
 mod specimen;
 mod spend;
@@ -88,6 +98,7 @@ mod timeline;
 mod tips;
 mod title_menu;
 mod to_box;
+mod update;
 mod upstream;
 mod viewers;
 mod warnings;
@@ -212,10 +223,11 @@ fn window(size: [f32; 2], full: bool, scale: f32) -> eframe::NativeOptions {
     eframe::NativeOptions { viewport: viewport.with_min_inner_size(least), ..Default::default() }
 }
 
-/// The logo, for the window and the taskbar.
+/// The logo, for the window, the taskbar and notifications.
+const LOGO: &[u8] = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
+
 fn icon() -> egui::IconData {
-    let logo = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
-    let logo = image::load_from_memory(logo).expect("the logo is a picture").into_rgba8();
+    let logo = image::load_from_memory(LOGO).expect("the logo is a picture").into_rgba8();
     egui::IconData { width: logo.width(), height: logo.height(), rgba: logo.into_raw() }
 }
 
@@ -263,6 +275,10 @@ fn main() -> std::process::ExitCode {
     let level = zoom::known(stored.zoom);
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
+    let folders = match &options.server {
+        Server::Inside { data_dir, .. } => Some((data_dir.clone(), options.state_dir.clone())),
+        Server::At(_) => None,
+    };
     let run = move || {
         eframe::run_native(
             "slop-factory",
@@ -276,7 +292,12 @@ fn main() -> std::process::ExitCode {
         )
     };
     match safe::tried(run) {
-        Some(Ok(())) => std::process::ExitCode::SUCCESS,
+        Some(Ok(())) => {
+            if let Some((data, state)) = folders {
+                update::finish(&data, &state);
+            }
+            std::process::ExitCode::SUCCESS
+        }
         // What was open is gone, but a new start brings it back.
         None if safe::start_again() => std::process::ExitCode::SUCCESS,
         None => std::process::ExitCode::FAILURE,

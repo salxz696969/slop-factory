@@ -12,6 +12,7 @@ mod clones;
 mod codex;
 mod commands;
 mod context_size;
+mod ending;
 pub mod events;
 mod feedback;
 mod find;
@@ -49,6 +50,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub use ending::judge_endings;
 pub use idle::close_idle_agents;
 pub use limited::{follow_limited_threads, for_new_thread};
 pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
@@ -80,6 +82,15 @@ impl Agent {
         match self {
             Agent::Claude(session) => session.steer(app, message).await,
             Agent::Codex(conversation) => conversation.steer(app, message).await,
+        }
+    }
+
+    /// Lets the agent read at once what waits for its next step. `false` when it cannot.
+    async fn read_now(&self) -> bool {
+        match self {
+            Agent::Claude(session) => session.read_now().await,
+            // Codex has no way to leave a command running and go on.
+            Agent::Codex(_) => false,
         }
     }
 
@@ -134,6 +145,8 @@ pub struct Core {
     codex: codex::Programs,
     providers: providers::Providers,
     stopping: AtomicBool,
+    /// A run ended, so there is a reply to judge.
+    ended: tokio::sync::Notify,
 }
 
 impl Core {

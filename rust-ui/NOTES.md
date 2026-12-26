@@ -21,91 +21,115 @@ selection, input fields, menus and scrolling would all have to be written first)
 
 ## Where things are
 
-| File               | What                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `client.rs`        | The WebSocket protocol on a thread of its own, signing in, connecting again           |
-| `model.rs`         | Projects, threads and the open conversation; which group a thread is in               |
-| `app.rs`           | State of the window, what is asked for and what happens with the answers              |
-| `bar.rs`           | Project tabs, heading, bottom strip, menu lines                                       |
-| `sidebar.rs`       | The four groups                                                                       |
-| `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them              |
-| `writing.rs`       | How fast a reply is written out, and which part of a growing text can be shown        |
-| `flow.rs`          | How the rows of a conversation move together                                          |
-| `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection              |
-| `highlight.rs`     | Colors for code, without grammars                                                     |
-| `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart         |
-| `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page             |
-| `picker.rs`        | The accounts in the list of models, with their email, limits and own order            |
-| `context.rs`       | The ring of the context window and the menu for its size                              |
-| `tips.rs`          | The line with a tip above the message box; `rust/src/tips.rs` counts                  |
-| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with               |
-| `links.rs`         | Links in replies to files of the project                                              |
-| `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                               |
-| `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window           |
-| `pictures.rs`      | Pictures from the server                                                              |
-| `viewers.rs`       | Views beside the chat: files, code, Markdown, changes                                 |
-| `diff.rs`          | Reads patches                                                                         |
-| `review.rs`        | Changes side by side, comments on their lines                                         |
-| `edit.rs`          | Changing a text file                                                                  |
-| `pdf.rs`           | PDF files, drawn by `hayro` on a thread of their own                                  |
-| `mouse.rs`         | The mouse for programs in a terminal                                                  |
-| `panes.rs`         | Which terminals stand together, their list, buttons and keys                          |
-| `terminal.rs`      | Terminals                                                                             |
-| `actions.rs`       | Thread menu, rename, questions, all keys                                              |
-| `palette.rs`       | Ctrl+Shift+P and the idea box                                                         |
-| `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                                   |
-| `dialogs.rs`       | Add a project                                                                         |
-| `pages.rs`         | The pages over the window; ideas                                                      |
-| `accounts.rs`      | The settings: accounts                                                                |
-| `signin.rs`        | The settings: signing in to an account and out of it                                  |
-| `new_account.rs`   | The settings: the window that adds an account                                         |
-| `priority.rs`      | The settings: "Account priority", the order of the accounts                           |
-| `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent             |
-| `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                  |
-| `activity.rs`      | The activity page                                                                     |
-| `light.rs`         | The light over the words of what runs now                                             |
-| `limits.rs`        | Rings and the usage page                                                              |
-| `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`            |
-| `log.rs`           | What goes into the activity log                                                       |
-| `inside.rs`        | The server in the same program                                                        |
-| `theme.rs`         | Colors, fonts, icons, text styles                                                     |
-| `safe.rs`          | What keeps a text that cannot be drawn from ending the program                        |
-| `status.rs`        | What a measuring program may ask                                                      |
-| `text_size.rs`     | The text size of Windows                                                              |
-| `minimap.rs`       | The map of the turns at the left edge                                                 |
-| `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them                   |
-| `emoji.rs`         | Emoji from the font of the computer that has them in color                            |
-| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table                      |
-| `file_picker.rs`   | The box that opens a file by its name (Ctrl+P)                                        |
-| `file_tree.rs`     | The tree of files, also beside an open file, and the line above that file             |
-| `find.rs`          | Finding words in the open thread, and the marks behind them                           |
-| `folds.rs`         | What stays of a finished turn when its work is folded                                 |
-| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads                    |
-| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                                |
-| `switcher.rs`      | The list of threads while Ctrl+Tab is held                                            |
-| `replies.rs`       | Answering one reply, going back to an earlier message                                 |
-| `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed          |
-| `chips.rs`         | Files and threads in the message box as chips                                         |
-| `search.rs`        | Search in the thread list, and messages in the command palette                        |
-| `title_menu.rs`    | Menus of the title and of a project tab                                               |
-| `windows.rs`       | Several windows                                                                       |
-| `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                       |
-| `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge |
-| `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                    |
-| `copied.rs`        | Selecting copies; the card at a link with its address                                 |
-| `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere         |
-| `stored.rs`        | What the window remembers: tabs, drafts, sign-in                                      |
-| `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them          |
-| `launcher.rs`      | What the panel beside the chat shows while nothing is open in it                      |
-| `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong           |
-| `browser_view.rs`  | What is around a page: address field, menu, start page, finding words                 |
-| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages                |
-| `covers.rs`        | Finds what is drawn over a page, for the holes in it                                  |
-| `addresses.rs`     | What is typed in the address field: an address or words to search for                 |
-| `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`                     |
-| `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`          |
+| File               | What                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `client.rs`        | The WebSocket protocol on a thread of its own, signing in, connecting again               |
+| `model.rs`         | Projects, threads and the open conversation; which group a thread is in                   |
+| `app.rs`           | State of the window, what is asked for and what happens with the answers                  |
+| `bar.rs`           | Project tabs, heading, bottom strip, menu lines                                           |
+| `sidebar.rs`       | The four groups                                                                           |
+| `timeline.rs`      | The lines of a conversation: folding, tool calls, what opens; draws them                  |
+| `writing.rs`       | How fast a reply is written out, and which part of a growing text can be shown            |
+| `flow.rs`          | How the rows of a conversation move together                                              |
+| `markdown.rs`      | Markdown laid out in blocks that are kept while a reply grows; selection                  |
+| `highlight.rs`     | Colors for code, without grammars                                                         |
+| `drafts.rs`        | All that was typed and has not arrived: sending, coming back, moving, restart             |
+| `composer.rs`      | Message box, models, access, approvals, questions, queue, new thread page                 |
+| `picker.rs`        | The accounts in the list of models, with their email, limits and own order                |
+| `context.rs`       | The ring of the context window and the menu for its size                                  |
+| `tips.rs`          | The line with a tip above the message box; `rust/src/tips.rs` counts                      |
+| `branches.rs`      | Folder and branch of a new thread, branches and commits to compare with                   |
+| `links.rs`         | Links in replies to files of the project                                                  |
+| `menu.rs`          | Lists after `@`, `$` and `/`, and commands run with `!`                                   |
+| `attach.rs`        | Files and pictures of the message box, uploads, one picture over the window               |
+| `pictures.rs`      | Pictures from the server                                                                  |
+| `viewers.rs`       | Views beside the chat: files, code, Markdown, changes                                     |
+| `diff.rs`          | Reads patches                                                                             |
+| `review.rs`        | Changes side by side, comments on their lines                                             |
+| `edit.rs`          | Changing a text file                                                                      |
+| `pdf.rs`           | PDF files, drawn by `hayro` on a thread of their own                                      |
+| `mouse.rs`         | The mouse for programs in a terminal                                                      |
+| `panes.rs`         | Which terminals stand together, their list, buttons and keys                              |
+| `terminal.rs`      | Terminals                                                                                 |
+| `actions.rs`       | Thread menu, rename, questions, all keys                                                  |
+| `palette.rs`       | The command menu (Ctrl+Shift+P) and the idea box                                          |
+| `commands.rs`      | The table of all actions: names, groups, usual keys, and why one cannot be done now       |
+| `keys.rs`          | One shortcut: read from typed words, written, shown                                       |
+| `shortcut_page.rs` | The settings: "Shortcuts", with a text box for the keys of each action                    |
+| `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                                       |
+| `dialogs.rs`       | Add a project                                                                             |
+| `pages.rs`         | The pages over the window; ideas                                                          |
+| `accounts.rs`      | The settings: accounts                                                                    |
+| `signin.rs`        | The settings: signing in to an account and out of it                                      |
+| `new_account.rs`   | The settings: the window that adds an account                                             |
+| `priority.rs`      | The settings: "Account priority", the order of the accounts                               |
+| `warnings.rs`      | The triangle below the threads, and the note above a chat about its agent                 |
+| `machine.rs`       | The settings: version, clients, pairing links; the choice of a color                      |
+| `activity.rs`      | The activity page                                                                         |
+| `light.rs`         | The light over the words of what runs now                                                 |
+| `spark.rs`         | The star, the words and the colors of work                                                |
+| `lens.rs`          | A closer look with two fingers or Ctrl and the wheel, and moving around in it             |
+| `limits.rs`        | Rings and the usage page                                                                  |
+| `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`                |
+| `meters.rs`        | RAM, CPU, GPU, network and disk in the bottom bar; `rust/src/meters.rs` asks the computer |
+| `log.rs`           | What goes into the activity log                                                           |
+| `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                             |
+| `inside.rs`        | The server in the same program                                                            |
+| `theme.rs`         | Colors, fonts, icons, text styles                                                         |
+| `safe.rs`          | What keeps a text that cannot be drawn from ending the program                            |
+| `status.rs`        | What a measuring program may ask                                                          |
+| `text_size.rs`     | The text size of Windows                                                                  |
+| `minimap.rs`       | The map of the turns at the left edge                                                     |
+| `project_icons.rs` | Icons, emoji and letters of projects, and the window to choose them                       |
+| `emoji.rs`         | Emoji from the font of the computer that has them in color                                |
+| `file_icons.rs`    | Colored icons of files; `tools/file-icons.mjs` makes their table                          |
+| `file_picker.rs`   | The box that opens a file by its name (Ctrl+P)                                            |
+| `file_tree.rs`     | The tree of files, also beside an open file, and the line above that file                 |
+| `find.rs`          | Finding words in the open thread, and the marks behind them                               |
+| `folds.rs`         | What stays of a finished turn when its work is folded                                     |
+| `shortcuts.rs`     | Which key does what, the person's own ones, what each command does, links to threads      |
+| `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                                    |
+| `switcher.rs`      | Ctrl+Tab: which row of the thread list is lit while Ctrl is held                          |
+| `reading.rs`       | When a reply counts as read, which takes a done thread to Archive                         |
+| `replies.rs`       | Answering one reply, going back to an earlier message                                     |
+| `rich.rs`          | Markdown in the message box, drawn as what it means; the text stays as typed              |
+| `chips.rs`         | Files and threads in the message box as chips                                             |
+| `search.rs`        | Search in the thread list, and messages in the command palette                            |
+| `title_menu.rs`    | Menus of the title and of a project tab                                                   |
+| `windows.rs`       | Several windows                                                                           |
+| `beside.rs`        | Where a side chat stands: right of the main chat, or floating while a view is open        |
+| `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                           |
+| `hands.rs`         | The open and the closed hand of the mouse, for what can be dragged                        |
+| `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge     |
+| `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                        |
+| `copied.rs`        | Selecting copies; the card at a link with its address                                     |
+| `to_box.rs`        | Alt+C: the keyboard goes to the message box of the main chat, from everywhere             |
+| `stored.rs`        | What the window remembers: tabs, drafts, sign-in                                          |
+| `keyboard.rs`      | Who has the keyboard: fields, menus, dialogs, and the message box below them              |
+| `launcher.rs`      | The buttons at the top right, and what the empty panel beside the chat shows              |
+| `browser.rs`       | Tabs of the browser: what they do, their keys, and where their pages belong               |
+| `browser_view.rs`  | What is around a page: address field, menu, start page, finding words                     |
+| `page_host.rs`     | What the server knows of the tabs, and what agents do with their pages                    |
+| `covers.rs`        | Finds what is drawn over a page, for the holes in it                                      |
+| `addresses.rs`     | What is typed in the address field: an address or words to search for                     |
+| `update.rs`        | A newer release: finding, downloading and changing to it, and going back if it fails      |
+| `upstream.rs`      | The page "T3 Code updates"; the server's part is `extra/upstream`                         |
+| `webview/`         | The pages themselves, with WebView2: a crate of its own, because of `unsafe`              |
 
 Fonts: Inter (from the package the web app uses) and the font of Lucide icons, both made into `.ttf`.
+
+## In which group a thread is
+
+- "Recently done" holds only what is done and not read. The server says how a reply ended (`ending`, see `rust/NOTES.md`);
+  until then the thread is at "Working" as "Checking". What stopped, failed, asks, is not finished or could not be
+  checked is at "Needs my input" and stays there after it was read, until the person answers or moves it.
+- A done thread is in Archive as soon as it is read. Nothing is stored for that: `Thread::was_read` compares the last
+  visit with the end of the reply. So its agent and its terminals go on, "Mark unread" brings it back, and so does
+  the next message. `settledAt` is only for what was moved by hand or by the server after a week.
+  Ask `is_archived()`, not `settled_at`, whether a thread is in Archive.
+- Read means 10 seconds on the screen (`reading.rs`), with the window in front and without unsent words in the box. The
+  seconds begin when the person opens the thread, or first moves something after the reply came: a reply that came
+  while nobody was there stays unread.
 
 ## Requests, places and unsent text
 
@@ -151,15 +175,35 @@ Positions, sizes and colors were read out of the running web app at 1440 x 900 w
 `getBoundingClientRect` and `getComputedStyle`, not guessed from the class names. Do the same for each
 new screen, then put both screenshots side by side.
 
-## Quiet grays, and a thin light line around what floats
+## What floats, and what does not
 
-What floats over the window is gray (`PANEL`) with a line of 1 in white at 10% around it (`LINE`): menus, lists, dialogs, the command
-palette, notices, hover cards, the floating chat. What one reads stays close to the color of the page and has no line (`CODE`): code,
-commands with their output, a comment on a changed line. `LOW` is for the find bar and "Scroll to end", `SHEET` for the large pages,
-`CONTROL` for buttons and fields, `ACTIVE` for the chosen part of one. Nothing is black with a border.
+Everything that floats over the window has one look, in black, gray and blue: menus and their second menus, lists, the command palette, search,
+dialogs, sheets, notices, hints, hover cards, the find bars, "Scroll to end" and the button of the floating chat. Its colors begin with `POPUP`
+in `theme.rs`: the panel (`POPUP`) with a line of white at 12% (`POPUP_LINE`), fields (`POPUP_FIELD`), buttons and key labels (`POPUP_CONTROL`), and
+cards on a sheet (`POPUP_CARD`). `theme::frame` and `theme::float` draw the panel, `theme::focus` the blue line of 1.5 around a field that has the
+keyboard, and `theme::row` a row that is under the mouse, chosen with the keyboard or chosen in a list: `POPUP_ROW`, with `theme::row_icon` for its icon and
+`theme::row_small` for its keys and small words. Menus and lists have a radius of 12, dialogs and sheets 16.
 
-Use `theme::float` for what lies over other things and `theme::frame` for popups; both draw the line. Any other border says something:
-keyboard, error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+Red is for deleting and errors, amber for warnings. A project and a thread group have no color of their own there, so `project_icon` is gray in a popup;
+only what shows or chooses a color shows it. `color_in_popup` is the scale of the limits there.
+
+What stands in the window keeps `PANEL`, `CONTROL`, `ACTIVE`, `HOVER` and `CODE`: the message box, code, commands, cards in a conversation, tabs, views. A
+part that is drawn in both, such as `button` or `key_cap`, asks `theme::pops`, which looks at the layer of its painter. The floating chat is a chat and no
+popup: its layer is `Order::Middle`, below them.
+
+A new pair of text and ground belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+
+## The bars in the color of the project
+
+`Shades` in `bar.rs` has every ground of the bars, and `App::shades` gives those of the project in front. Do not write such a number elsewhere.
+
+- The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
+  column) and the bottom bar are both `band` with the line `band_line`. The window paints them once over its whole width before anything else, so
+  **what stands in them paints no ground of its own**. Only the thread list paints its part again, because it can lie over the chat.
+- `front` is the open tab, `on` a button that is on. Home and a new tab have `Shades::GRAY`.
+- A new color for words or icons there belongs in the test `words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart`. What does not reach
+  4.5 or 3 to 1 goes through `theme::readable`, which makes it lighter only there; icons of files do so with `file_icons::draw_on`.
+- What is inside a view begins below the bar and stays black, with gray buttons.
 
 ## Motion
 
@@ -183,11 +227,27 @@ In the conversation and around the message box:
 
 `trial/look/stage.mjs` opens the web app and this window on one server, takes pictures of both and films the window.
 
+## Actions and their keys
+
+- **A new action belongs in `ACTIONS` in `commands.rs`** and in `run_command` in `shortcuts.rs`. Then it is in the command menu, in "All shortcuts..." and in the settings by
+  itself. `why_not` says why it cannot be done now. No other place may listen for a fixed key, or name one: `with_keys` puts the present keys behind words. Keys that nobody can
+  change stand in `FIXED`.
+- `Shortcuts::label` gives only keys that really run the command. `keys_of` and `OVER_PAGE` in `browser.rs` tell the pages which keys are ours; `OF_WEBVIEW` has those that
+  WebView2 would use itself.
+- An entry with the condition `false` takes all keys from its command. The web app knows that form too.
+- While a box for keys has the keyboard (`writes_shortcut`), nothing may listen to keys. A new place that does must ask it.
+- The server changes the file with `slopFactory.changeShortcuts`, see `rust/NOTES.md`.
+
 ## Zoom
 
 `zoom.rs` has the size of all windows: the text size of Windows times one of Chrome's steps. egui's own keys for this are off, because they
 forget the text size. Whoever keeps a `Galley` for longer than one picture has to lay it out again when `pixels_per_point` changes, or its
 text gets blurred; the conversation and the file editor do.
+
+`lens.rs` is the other zoom: two fingers, or Ctrl with the wheel. It is a plugin of egui between the window and the app, so nothing in the app knows
+of it: the size of the window in points, all places and `hover_pos` stay as they are. What does not go through egui has to ask `lens::sight`, as the
+web pages do. While it moves, the letters of the last size are stretched; when it rests, `pixels_per_point` grows and texts are laid out again.
+Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to zero, or the window moves too (`lens::take_rest`).
 
 ## Small windows
 
@@ -299,6 +359,23 @@ on `main`. Only a client with `access:write` may ask, and only the first window 
 The tests use a bare repo and a small web server. To try the window, map the address of the repo to a bare one with `insteadOf` in the
 `.gitconfig` of the clean room, and put a made-up `review.json` in the folder `upstream`.
 
+## Updates of this app
+
+`update.rs` looks at the releases of this repo every six hours. A newer `rust-v<number>` shows "Update" at the foot of the
+thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
+
+- **With each release raise `RELEASE` in `build.rs`** and give the tag `rust-v` with the same number. The file must be called
+  `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.
+- **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version
+  (`rust/src/core/recovery.rs`).
+- **The program changes itself once its windows are gone:** it copies the threads to `before-update` beside the data, gives itself
+  the name `slop-factory-before.exe`, puts the download in its place and starts it. The new program takes the file `updating`
+  in the folder of the window away when it is connected. If that takes more than 90 seconds, or it ends with an error, the old
+  one opens again. The threads are not put back by itself, because work may have gone on in them.
+- **Trying it without a release:** set `SLOP_FACTORY_RELEASES` to the address of a list like that of GitHub. Without it only
+  files of this repo are taken. Programs that are not for Windows or not built for release never look.
+- To try on real Windows: a minimized window, two windows, and a page of the browser that is open.
+
 ## Speed and memory
 
 Measured on 25 December in the cloud, optimized, on Linux with a renderer that runs on the processor (so its memory and
@@ -361,11 +438,15 @@ answers with that file in small pieces. Needs `libxkbcommon-x11-0`.
 **Pictures in replies:** `reply_pictures` in `timeline.rs` loads them, and `paragraph` in `markdown.rs` gives them their place. Only replies set `Document::all_pictures`; in files a
 picture among words stays a link. `windows_path` reads a path from the source, because the parser takes backslashes out.
 
+**Links in replies** have a color and a sign for each place they lead to: `look_of` in `links.rs` chooses by what a click does, and the card at a link has the same color.
+Blue is a page on the web, green one that this computer serves, amber a file (also as code, as in `src/main.rs:12`), pink a picture, violet mail, teal a thread, and gray opens nothing.
+On the blue of a message they are lighter (`theme::on_message`). A hard space holds a sign to its words, for which `text/text_layout.rs` of the changed `epaint` has one more condition.
+
 ## The Windows program in Wine
 
 Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of
 the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read the CPU, and real Windows
-has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
+has them. For a test, compile a `pdh.dll` that exports all `Pdh…` names the program imports, each
 returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
 **The processor time in Wine says nothing.** The program uses half a core there, also the first one of 24 December. It asks to
@@ -417,6 +498,16 @@ program: agents went on after the program was ended by force. Version 10 repaire
   test program with `windows_tests` as its argument. The first one opens one console on purpose.
 - Only the laptop can show it with Windows Terminal, which takes the place of the console there, and with the real agents.
 
+## Notifications
+
+`notices.rs` compares the thread list with what it was, once for all windows, in `Windows::logic`, which also runs while the window is minimized.
+Windows shows a notification when a thread is finished, asks something, failed or reached a limit, unless that thread is on the screen in the
+window that has the keyboard. It goes away when the thread is opened, goes on or is archived. A click opens the thread. Helpers, side
+chats, archived threads and replies that the person stopped say nothing.
+
+- There is no switch in the settings: Windows has one for each app, under the name "Slop Factory" that `register` writes into the registry.
+- A click is heard only while the program runs and keeps the notification (`SHOWN`), so they are all taken away when it ends.
+
 ## The status port
 
 Off unless `--status-port` is given, and only on 127.0.0.1. `trial/measure.mjs` on `cloud/rust-compare` uses it.
@@ -452,8 +543,17 @@ the others, which are deferred viewports of egui. egui ends the program with the
 one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
 draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
 
-One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. Its state stays in
-`sides` when the thread changes and while it is put aside, unlike the others, which `put_sides_away` closes.
+**Where a side chat stands** is in `beside.rs`. `Viewers::beside` names the side chats of a thread, the newest at the end, and `Stored::beside` keeps them. Only
+the last one shows: with nothing else open as a column right of the main chat (`split_for_column`, its width is `Stored::side_width`), and while a view is open
+in the floating panel, left of the main chat (`first_spot`). `settle_sides` moves it at the begin of each picture. Its state in `sides` and the id of its message box stay
+the same, so draft, scroll place and keyboard do too. `drawn_side` keeps it from being drawn twice in the picture in which it moves.
+
+One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. `Floating::lent` says that it only floats for a view and
+goes back by itself; without it the person made it float, and it stays. Its state stays in `sides` when the thread changes and while it is put aside, unlike the
+others, which `put_sides_away` closes. As a tab among the views a side chat is still `View::Side`; when only such tabs are left they go to the column.
+The button in the bar at the top calls `toggle_side`: a side chat of the column is lent to the floating chat and put aside, so it needs no hidden state of its own.
+
+A message of the person has no ground in a side chat but a blue line (`message_ground`, `message_line` in `timeline.rs`). `App::ground` is what the conversation lies on.
 
 ## The night of 25 December
 
@@ -524,7 +624,7 @@ field for finding words, see below.
 - Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
   http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
   only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
-- Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
+- Hiding the views (Ctrl+Alt+B, Alt+Shift+2) keeps their tabs now, and the same key brings them back.
 
 - **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
   `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
@@ -549,19 +649,19 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 
 1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
    in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
-2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
+2. Alt+Shift+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
    Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
 3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
    goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
    arrows of the field, and with a new word after them. This is what went wrong before.
-   Then, without a click: Ctrl+Tab held shows the list of threads and letting go opens one; type a letter, which must be in the
-   message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
+   Then, without a click: Ctrl+Tab held lights a row of the thread list and letting go opens it; type a letter, which must be in the
+   message box. Again with Ctrl+Shift+O instead, with a click on another thread, and with a click into the message box.
 4. Menu with three dots, right click on the tab, Ctrl+Shift+P, Alt+N, settings, Ctrl+F: all on top of the page, at once.
 5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
    place. Then Alt+Tab away and back.
-6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+Shift+1, Alt+Shift+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
 7. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
-   with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
+   with another scaling. The page stays in its place. Also with a second window (Ctrl+Alt+N), and after the first one is closed.
 8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
 9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
 10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
@@ -586,7 +686,7 @@ itself at a start must be added to all three.**
 
 ## Next
 
-- Links to files are words, and the web app shows chips with an icon. It also looks for such a file in other projects.
+- The web app also looks for a file that a link names in other projects.
 - On a real Windows: a second Codex account with a `Shadow home path`, because Wine makes no links (`shadow_home.rs`); the sealed
   sign-in after a restart, files copied in Explorer and pasted, a very long paste into
   PowerShell, a minimized window while an agent writes much.

@@ -9,13 +9,26 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 const SESSION: i64 = 5 * 60;
 const WEEK: i64 = 7 * 24 * 60;
 const MONTH: i64 = 30 * 24 * 60;
 
 /// Between two looks at accounts that do not tell by themselves what changed.
-pub const PAUSE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub const PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// Between two questions to a Claude that works. After an answer of the model it knows its limits without a request.
+const BREATH: Duration = Duration::from_secs(5);
+
+/// How long to wait with the next question to a Claude that works, after so many without a useful answer.
+pub fn wait(failures: u32, is_end: bool) -> Duration {
+    match failures {
+        // The last answer of a turn always counts.
+        0 if is_end => Duration::ZERO,
+        _ => (BREATH * 2_u32.pow(failures.min(8))).min(PAUSE),
+    }
+}
 
 pub fn unavailable(reason: &str, message: Option<&str>) -> Value {
     let mut out = json!({
@@ -54,7 +67,10 @@ fn from_seconds(value: &Value) -> Option<String> {
 
 fn from_text(value: &Value) -> Option<String> {
     let at: jiff::Timestamp = value.as_str()?.parse().ok()?;
-    Some(time::iso(at.as_millisecond()))
+    // Claude gives another part of a second each time, so the same reset would look like a new one.
+    Some(time::iso(
+        (at.as_millisecond() + 500).div_euclid(1000) * 1000,
+    ))
 }
 
 fn in_order(mut windows: Vec<Value>) -> Vec<Value> {
@@ -134,7 +150,9 @@ pub fn of_claude(answer: Option<&Value>) -> Value {
     }
     let mut windows = Vec::new();
     for (id, kind, label, minutes) in CLAUDE_WINDOWS {
-        if let Some(used) = limits[id]["utilization"].as_f64() {
+        // Newer ones round up in the first number, and what Claude says while it works is not rounded up.
+        let exact = limits[id]["utilization_precise"].as_f64();
+        if let Some(used) = exact.or_else(|| limits[id]["utilization"].as_f64()) {
             let window = window(id, kind, label, Some(minutes), used);
             windows.push(resets(window, from_text(&limits[id]["resets_at"])));
         }
@@ -165,8 +183,25 @@ pub fn own_model(answer: Option<&Value>) -> Option<String> {
     models_of(limits).next().map(|(name, ..)| name.to_owned())
 }
 
-/// What Claude says about its limits while it works.
-pub fn claude_event(info: &Value, own_model: Option<&str>) -> Option<Value> {
+/// What Claude says about its limits after an answer: all of them, or from an older one the limit that is closest.
+pub fn claude_event(info: &Value, own_model: Option<&str>) -> Vec<Value> {
+    let mut windows = Vec::new();
+    for (id, kind, label, minutes) in CLAUDE_WINDOWS {
+        let now = &info["unifiedWindows"][id];
+        if let Some(used) = now["utilization"].as_f64() {
+            let window = window(id, kind, label, Some(minutes), used * 100.0);
+            windows.push(resets(window, from_seconds(&now["resetsAt"])));
+        }
+    }
+    if let Some(one) = closest(info, own_model)
+        && windows.iter().all(|window| window["id"] != one["id"])
+    {
+        windows.push(one);
+    }
+    windows
+}
+
+fn closest(info: &Value, own_model: Option<&str>) -> Option<Value> {
     let used = info["utilization"].as_f64()? * 100.0;
     let id = info["rateLimitType"].as_str()?;
     let known = CLAUDE_WINDOWS.iter().find(|(known, ..)| *known == id);
@@ -411,6 +446,41 @@ pub fn looks_again(provider: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_tells_all_limits_after_an_answer() {
+        let info = json!({ "status": "allowed", "resetsAt": 1_798_240_800, "rateLimitType": "five_hour",
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.08, "resetsAt": 1_798_240_800, "status": "allowed" },
+                "seven_day": { "utilization": 0.66, "resetsAt": 1_798_700_400, "status": "allowed" } } });
+        let told = claude_event(&info, None);
+        assert_eq!((told.len(), &told[0]["usedPercent"]), (2, &json!(8.0)));
+        assert_eq!(
+            (&told[1]["id"], &told[1]["usedPercent"]),
+            (&json!("seven_day"), &json!(66.0))
+        );
+        // An older one names one limit, and says how much is used only when that is a lot.
+        let old =
+            json!({ "rateLimitType": "seven_day", "utilization": 0.5, "resetsAt": 1_798_700_400 });
+        assert_eq!(claude_event(&old, None)[0]["usedPercent"], 50.0);
+        assert!(claude_event(&json!({ "rateLimitType": "five_hour" }), None).is_empty());
+        // What Claude answers when it is asked is the same number.
+        let asked = json!({ "rate_limits_available": true, "rate_limits": {
+            "five_hour": { "utilization": 9, "utilization_precise": 8.4 } } });
+        assert_eq!(of_claude(Some(&asked))["windows"][0]["usedPercent"], 8.4);
+        let reset = |at: &str| from_text(&json!(at));
+        assert_eq!(
+            reset("2026-12-26T08:59:59.912Z"),
+            reset("2026-12-26T09:00:00.204Z")
+        );
+    }
+
+    #[test]
+    fn a_claude_that_does_not_answer_is_asked_less_often() {
+        assert_eq!((wait(0, false), wait(0, true)), (BREATH, Duration::ZERO));
+        assert_eq!((wait(1, true), wait(1, false)), (BREATH * 2, BREATH * 2));
+        assert_eq!(wait(100, true), PAUSE);
+    }
 
     #[test]
     fn codex_tells_only_what_changed() {

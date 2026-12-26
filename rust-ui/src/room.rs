@@ -24,11 +24,12 @@ impl App {
     pub fn measure_room(&mut self, width: f32) {
         self.small.width = Some(width);
         self.small.list &= !self.list_fits();
+        self.viewers.chat_first &= self.is_narrow();
     }
 
     /// Whether the thread list has room beside the rest.
     fn list_fits(&self) -> bool {
-        let views = self.viewers.shown() && !self.choosing;
+        let views = (self.viewers.shown() && !self.choosing) || self.column().is_some();
         let needs = SIDEBAR + CHAT + 20.0 + if views { VIEWS } else { 0.0 };
         self.small.width.is_none_or(|width| width >= needs)
     }
@@ -38,9 +39,14 @@ impl App {
         self.list_fits() && !self.stored.sidebar_hidden
     }
 
+    /// The thread list lies over the chat: it was asked for, or Ctrl+Tab goes through it.
+    fn has_list_over(&self) -> bool {
+        self.small.list || (self.switcher.is_some() && !self.has_list())
+    }
+
     /// The thread list is on the screen, beside the chat or over it.
     pub fn sees_list(&self) -> bool {
-        self.has_list() || self.small.list
+        self.has_list() || self.has_list_over()
     }
 
     pub fn toggle_list(&mut self) {
@@ -70,13 +76,14 @@ impl App {
         self.small.width.is_some_and(|width| width < CHAT + VIEWS)
     }
 
-    /// The views stand where the chat would be.
+    /// The views or a side chat stand where the main chat would be.
     pub fn views_cover_chat(&self) -> bool {
-        self.viewers.shown() && (self.viewers.full || self.is_narrow())
+        self.viewers.shown() && (self.viewers.full || self.is_narrow()) || self.column().is_some() && self.is_narrow()
     }
 
     /// Brings the chat back beside the views, or in their place where both have no room. Their tabs stay.
     pub fn uncover_chat(&mut self) {
+        self.viewers.chat_first = self.is_narrow();
         if self.viewers.shown() && self.is_narrow() {
             // What was being written there, such as a comment on a line, waits as it is.
             self.save_edits();
@@ -96,7 +103,7 @@ impl App {
 
     /// The thread list over the chat. A press beside it takes it away.
     pub fn list_over_chat(&mut self, ui: &Ui, place: Rect) {
-        if !self.small.list {
+        if !self.has_list_over() {
             return;
         }
         let area = egui::Area::new(Id::unique(LIST)).order(Order::Middle).fixed_pos(place.min);
@@ -122,7 +129,7 @@ impl App {
 
     /// Whether the mouse is on the list that lies over the chat.
     pub fn is_over_list(&self, at: egui::Pos2, place: Rect) -> bool {
-        self.small.list && place.contains(at)
+        self.has_list_over() && place.contains(at)
     }
 }
 

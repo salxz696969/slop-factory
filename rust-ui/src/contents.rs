@@ -58,7 +58,7 @@ impl Contents {
         Contents { fresh: true, from_list, ..Contents::default() }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn text(&self) -> &str {
         &self.wanted.text
     }
@@ -228,7 +228,7 @@ impl App {
             contents.place = (contents.place.min(count - 1) + step) % count;
         }
         let sheet = room::width(ui.ctx(), 574.0);
-        let top = room::list_top(ui.ctx());
+        let top = crate::palette::top_of(ui.ctx());
         let high =
             egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
@@ -249,14 +249,14 @@ impl App {
                 edit.request_focus();
             }
             let group = Rect::from_min_size(pos2(rect.right() - 135.0, rect.top() + 9.0), vec2(125.0, 30.0));
-            theme::fill(&painter, group, 8.0, theme::CONTROL);
+            theme::fill(&painter, group, 8.0, theme::POPUP_CONTROL);
             let ways = [("Aa", "Match case"), ("ab", "Match whole word"), (".*", "Use regular expression")];
             for (place, (sign, name)) in ways.into_iter().enumerate() {
                 let spot = Rect::from_min_size(group.min + vec2(3.0 + place as f32 * 41.0, 3.0), vec2(37.0, 24.0));
                 let response = ui.interact(spot, ui.scope_id().with(name), Sense::click());
                 let on = contents.wanted.ways[place];
                 if on || response.hovered() {
-                    theme::fill(&painter, spot, 6.0, tint(TEXT, if on { 0.14 } else { 0.07 }));
+                    theme::fill(&painter, spot, 6.0, if on { theme::POPUP_ROW } else { tint(TEXT, 0.07) });
                 }
                 let color = if on { TEXT } else { MUTED };
                 let words = sm(color).mono().lay(&painter, sign, 30.0);
@@ -324,10 +324,8 @@ impl App {
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    if number == contents.place {
-                        theme::fill(ui.painter(), row, 0.0, theme::CONTROL);
-                    }
-                    let dim = MUTED;
+                    theme::row(ui.painter(), row, 0.0, number == contents.place);
+                    let dim = theme::row_small(number == contents.place);
                     let count = xs(dim).mono().lay(ui.painter(), &found.line.to_string(), 90.0);
                     let at = pos2(row.left() + 12.0 + column - count.size().x, row.top() + 6.0);
                     ui.painter().galley(at, count, dim);
@@ -370,7 +368,7 @@ fn file_line(ui: &Ui, row: Rect, path: &str, count: usize) {
     let words = xs(MUTED).size(10.0, 14.0).lay(painter, &count.to_string(), 40.0);
     let size = vec2((words.size().x + 12.0).max(18.0), 18.0);
     let mark = Rect::from_min_size(pos2(row.right() - 12.0 - size.x, row.top() + 7.0), size);
-    theme::fill(painter, mark, 9.0, theme::CONTROL);
+    theme::fill(painter, mark, 9.0, theme::POPUP_CONTROL);
     painter.galley(mark.center() - words.size() / 2.0, words, MUTED);
 }
 

@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 /// The space between two blocks.
 const GAP: f32 = 10.39;
-const LINK_TEXT: Color32 = rgb(0x50a2ff);
 const RULE: Color32 = rgb(0x1c1c2a);
 
 /// In which pieces a text shows while its reply is written out.
@@ -564,7 +563,8 @@ pub fn text(ui: &mut Ui, at: Pos2, galley: &Arc<Galley>, links: &[(std::ops::Ran
     {
         on_link = true;
         // The address is shown first, because the words of a link can say anything.
-        crate::copied::over_link(ui, (id, range.start), address, row.translate(at.to_vec2()));
+        let color = color_at(galley, range.start);
+        crate::copied::over_link(ui, (id, range.start), address, color, row.translate(at.to_vec2()));
         if response.clicked() {
             if is_web(address) || crate::shortcuts::thread_of(address).is_some() {
                 // A plain click stays in the app, one with a key held goes to the browser of the computer.
@@ -617,6 +617,15 @@ fn link_at<'a>(
     None
 }
 
+/// The color of this letter.
+fn color_at(galley: &Galley, letter: usize) -> Color32 {
+    let job = &galley.job;
+    let at = job.text.char_indices().nth(letter).map_or(0, |(at, _)| at);
+    let section =
+        job.sections.iter().find(|section| (section.byte_range.start.0..section.byte_range.end.0).contains(&at));
+    section.map_or(TEXT, |section| section.format.color)
+}
+
 /// The words between the tags of a piece of HTML.
 fn between_tags(html: &str) -> String {
     let mut words = String::new();
@@ -637,7 +646,7 @@ fn between_tags(html: &str) -> String {
 }
 
 /// Only pages on the web open, and only after a click. A file or another program never does.
-fn is_web(address: &str) -> bool {
+pub fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
@@ -768,7 +777,8 @@ struct Inline {
     bold: bool,
     slanted: bool,
     struck: bool,
-    link: bool,
+    /// The color of the link it belongs to.
+    link: Option<Color32>,
     /// The color of a thread or a comment that a message names.
     named: Option<Color32>,
 }
@@ -776,7 +786,7 @@ struct Inline {
 /// The sign and the color of something a message names by its link in this app.
 pub fn named(address: &str) -> Option<(Icon, Color32)> {
     match address.strip_prefix("t3-context://v1/")?.split('/').next()? {
-        "thread" => Some((icons::MESSAGES_SQUARE, rgb(0x52dfd7))),
+        "thread" => Some((icons::MESSAGES_SQUARE, theme::LINK_THREAD)),
         "review-comment" => Some((icons::MESSAGE_CIRCLE, rgb(0xcdc4ff))),
         "image" => Some((icons::IMAGE, TEXT)),
         "file" => Some((icons::FILE, TEXT)),
@@ -808,13 +818,15 @@ struct Words {
     links: Vec<(std::ops::Range<usize>, String)>,
     /// The pictures to show below.
     pictures: Vec<String>,
+    /// They stand on the blue of a message, where links need lighter colors.
+    on_message: bool,
 }
 
 impl Words {
     fn new(base: Type, width: f32) -> Self {
         let mut job = LayoutJob::default();
         job.wrap.max_width = width;
-        Words { job, base, letters: 0, links: Vec::new(), pictures: Vec::new() }
+        Words { job, base, letters: 0, links: Vec::new(), pictures: Vec::new(), on_message: false }
     }
 
     fn add(&mut self, text: &str, format: TextFormat) {
@@ -822,13 +834,18 @@ impl Words {
         self.letters += text.chars().count();
     }
 
+    /// This color of a link, as it can be read here.
+    fn shade(&self, color: Color32) -> Color32 {
+        if self.on_message { theme::on_message(color) } else { color }
+    }
+
     fn push(&mut self, text: &str, look: Inline) {
         let mut base = self.base;
         if look.bold {
             base = base.weight(700.0);
         }
-        if look.link {
-            base.color = LINK_TEXT;
+        if let Some(color) = look.link {
+            base.color = color;
         }
         if let Some(color) = look.named {
             base = Type { color, ..base }.weight(500.0);
@@ -846,25 +863,23 @@ impl Words {
     /// Text in which written addresses are links.
     fn push_linked(&mut self, text: &str, look: Inline) {
         let mut rest = 0;
-        let found = if look.link || look.named.is_some() { Vec::new() } else { addresses(text) };
+        let found = if look.link.is_some() || look.named.is_some() { Vec::new() } else { addresses(text) };
         for (range, address) in found {
             self.push(&text[rest..range.start], look);
             rest = range.end;
             let start = self.letters;
-            if is_web(&address) {
-                self.icon(icons::GLOBE, LINK_TEXT);
-            }
-            self.push(&text[range], Inline { link: true, ..look });
+            let (icon, color) = crate::links::look_of(&address);
+            let color = self.shade(color);
+            self.icon(icon, color);
+            self.push(&text[range], Inline { link: Some(color), ..look });
             self.links.push((start..self.letters, address));
         }
         self.push(&text[rest..], look);
     }
 
-    fn code(&mut self, text: &str, look: Inline) {
+    fn code(&mut self, text: &str, look: Inline, color: Color32) {
         let mut format = self.base.code(theme::CODE_IN_CHAT);
-        if look.link {
-            format.color = LINK_TEXT;
-        }
+        format.color = look.link.unwrap_or(color);
         format.background = tint(TEXT, 0.1);
         format.expand_bg = 0.0;
         format.background_margin = Margin { left: 5, right: 5, top: 0, bottom: 2 };
@@ -875,14 +890,17 @@ impl Words {
     fn icon(&mut self, icon: Icon, color: Color32) {
         let mut format = self.base.format();
         format.color = color;
-        format.valign = egui::Align::Center;
+        // A shorter line at the bottom brings the sign down to the middle of the letters.
+        let size = self.base.size;
+        format.valign = egui::Align::BOTTOM;
+        format.line_height = Some(self.base.line - size / 7.0);
         // No line ends beside the icon, so that it stays with its words.
         let mut space = format.clone();
         space.font_id.size *= 0.55;
         self.add("\u{a0}", space.clone());
         self.add(
             &icon.0.to_string(),
-            TextFormat { font_id: FontId::new(14.0, FontFamily::Name("icons".into())), ..format },
+            TextFormat { font_id: FontId::new(size, FontFamily::Name("icons".into())), ..format },
         );
         self.add("\u{a0}", space);
     }
@@ -1123,7 +1141,7 @@ impl<'a> Builder<'a> {
     }
 
     fn words(&self, events: Events, base: Type, width: f32) -> Words {
-        let mut words = Words::new(base, width);
+        let mut words = Words { on_message: self.keep_tags, ..Words::new(base, width) };
         let mut looks = vec![Inline::default()];
         let mut open: Vec<(usize, String)> = Vec::new();
         while let Some(event) = events.next_if(|event| !ends_block(event)) {
@@ -1138,8 +1156,12 @@ impl<'a> Builder<'a> {
                 Event::InlineHtml(text) | Event::Html(text) => words.push(&between_tags(&text), look),
                 Event::Code(text) => {
                     let start = words.letters;
-                    words.code(&text, look);
-                    if !look.link && crate::links::is_file(&text) {
+                    let names_file = look.link.is_none() && crate::links::is_file(&text);
+                    let link = if names_file { Some(words.shade(theme::LINK_FILE)) } else { look.link };
+                    // On the blue of a message of the person it stays white.
+                    let color = if self.keep_tags { words.base.color } else { crate::spark::CODE };
+                    words.code(&text, Inline { link, ..look }, color);
+                    if names_file {
                         words.links.push((start..words.letters, text.to_string()));
                     }
                 }
@@ -1161,17 +1183,18 @@ impl<'a> Builder<'a> {
                                 looks.push(look);
                                 continue;
                             }
-                            look.link = true;
+                            let (icon, color) = crate::links::look_of(&dest_url);
+                            let color = words.shade(color);
+                            look.link = Some(color);
                             open.push((words.letters, dest_url.to_string()));
-                            if is_web(&dest_url) {
-                                words.icon(icons::GLOBE, LINK_TEXT);
-                            }
+                            words.icon(icon, color);
                         }
                         // A picture from the web would tell its server that this was read.
                         Tag::Image { dest_url, .. } => {
-                            look.link = true;
+                            let color = words.shade(theme::LINK_PICTURE);
+                            look.link = Some(color);
                             open.push((words.letters, dest_url.to_string()));
-                            words.icon(icons::IMAGE, LINK_TEXT);
+                            words.icon(icons::IMAGE, color);
                         }
                         _ => {}
                     }
@@ -1390,7 +1413,8 @@ fn longest_word(galley: &Galley) -> f32 {
     for row in &galley.rows {
         let mut start = None;
         for glyph in &row.glyphs {
-            if glyph.chr.is_whitespace() {
+            // A hard space holds the sign of a link to its first word.
+            if glyph.chr.is_whitespace() && glyph.chr != '\u{a0}' {
                 start = None;
                 continue;
             }
@@ -1583,6 +1607,68 @@ pub mod tests {
     }
 
     #[test]
+    fn links_show_by_their_color_where_they_lead() {
+        for (text, words, color) in [
+            ("see [words](https://a.b) x", "words", theme::LINK_WEB),
+            ("see https://a.b x", "https://a.b", theme::LINK_WEB),
+            ("see [words](http://localhost:5733) x", "words", theme::LINK_HERE),
+            ("see [words](src/a.rs#L3) x", "words", theme::LINK_FILE),
+            ("see [`a.rs`](src/a.rs) x", "a.rs", theme::LINK_FILE),
+            ("see `src/a.rs:3` x", "src/a.rs:3", theme::LINK_FILE),
+            ("see `a.rs` x", "a.rs", crate::spark::CODE),
+            ("see ![words](a.png) x", "words", theme::LINK_PICTURE),
+            ("see me@a.com x", "me@a.com", theme::LINK_MAIL),
+        ] {
+            let document = laid_out(text);
+            let Part::Text { galley, .. } = &document.blocks[0].parts[0] else { panic!("{text} is no text") };
+            let job = &galley.job;
+            let of = |words: &str| {
+                let section = job.sections.iter().find(|section| {
+                    let range = &section.byte_range;
+                    job.text[range.start.0..range.end.0] == *words
+                });
+                section.unwrap_or_else(|| panic!("{words} in {text}")).format.color
+            };
+            assert_eq!((of(words), of("see "), of(" x")), (color, TEXT, TEXT), "{text}");
+        }
+    }
+
+    #[test]
+    fn links_in_a_message_are_lighter() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut document = Document { keep_tags: true, ..Document::default() };
+        let source = "see [web](https://a.b), https://c.d, `src/a.rs:3` and ![shot](a.png)";
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| document.update(ui.painter(), source, 700.0));
+        output.textures_delta.clear();
+        let Part::Text { galley, links, .. } = &document.blocks[0].parts[0] else { panic!("no text") };
+        let colors: Vec<_> = links.iter().map(|(range, _)| color_at(galley, range.start)).collect();
+        let kinds = [theme::LINK_WEB, theme::LINK_WEB, theme::LINK_FILE, theme::LINK_PICTURE];
+        assert_eq!(colors, kinds.map(theme::on_message));
+    }
+
+    #[test]
+    fn no_line_ends_with_the_sign_of_a_link() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let source = "Look at [the guide](https://a.b/c), [說明文字在這裡](https://a.b), [ការណែនាំនេះ](a.md), [`rows.rs`](src/rows.rs), \
+            [-x](a.md), https://a.b/one/two/three?four=five and me@example.com, or ![plan](a.png) and [Donaudampfschifffahrt](#x).";
+        for width in 60..420 {
+            let mut document = Document::default();
+            let draw = |ui: &mut Ui| document.update(ui.painter(), source, width as f32);
+            ctx.run_ui(egui::RawInput::default(), draw).textures_delta.clear();
+            for part in document.blocks.iter().flat_map(|block| &block.parts) {
+                let Part::Text { galley, .. } = part else { continue };
+                for row in &galley.rows {
+                    let last = row.glyphs.iter().rev().map(|glyph| glyph.chr).find(|letter| !letter.is_whitespace());
+                    let is_sign = last.is_some_and(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
+                    assert!(!is_sign, "{width}: {:?}", row.text());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_a_command_that_is_seen_as_a_whole_can_be_run() {
         assert_eq!(command_of("sh", "npm test\n"), Some("npm test"));
         for (language, code) in [
@@ -1620,6 +1706,9 @@ pub mod tests {
         });
         let heading = words.into_iter().find(|galley| galley.text() == "Finding").expect("the heading");
         assert_eq!(heading.rows.len(), 1);
+        let document = laid_out(&format!("| A | About |\n| --- | --- |\n| [Finding](https://a.b) | {long} |"));
+        let is_whole = |part: &Part| matches!(part, Part::Text { galley, .. } if galley.text().ends_with("Finding") && galley.rows.len() == 1);
+        assert!(document.blocks.iter().flat_map(|block| &block.parts).any(is_whole));
     }
 
     #[test]

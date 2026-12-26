@@ -473,7 +473,18 @@ impl Painter {
                         unsafe { self.prepare_painting(screen_size_px, pixels_per_point) };
                         set_clip_rect(&self.gl, screen_size_px, pixels_per_point, *clip_rect);
                     }
-                    self.paint_mesh(mesh);
+                    if crate::blur::is_behind(mesh.texture_id) {
+                        // The picture shows the window, so each corner takes what is at its own place there.
+                        let [wide, high] = screen_size_px.map(|side| side as f32);
+                        let mut mesh = mesh.clone();
+                        for corner in &mut mesh.vertices {
+                            let at = corner.pos * pixels_per_point;
+                            corner.uv = egui::pos2(at.x / wide, 1.0 - at.y / high);
+                        }
+                        self.paint_mesh(&mesh);
+                    } else {
+                        self.paint_mesh(mesh);
+                    }
                 }
                 Primitive::Clear(rect) => {
                     // `glClear` has no rect arg, so we need to use the clip_rect

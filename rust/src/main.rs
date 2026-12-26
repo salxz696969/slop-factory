@@ -15,6 +15,7 @@ mod git_actions;
 mod home;
 mod media;
 mod message_search;
+mod meters;
 mod paths;
 mod preferences;
 mod pressure;
@@ -96,7 +97,7 @@ fn modules(
     assets::register(registry, data_dir)?;
     attachments::register(registry);
     preferences::register(registry, config);
-    shortcuts::register(config);
+    shortcuts::register(registry, config);
     secrets::register(registry, config);
     core::register(registry, config);
     usage::register(registry);
@@ -533,6 +534,7 @@ async fn serve(
     tokio::spawn(shortcuts::follow(app.clone()));
     tokio::spawn(secrets::sweep(app.clone()));
     tokio::spawn(core::settle_quiet_threads(app.clone()));
+    tokio::spawn(core::judge_endings(app.clone()));
     tokio::spawn(core::close_idle_agents(app.clone()));
     tokio::spawn(core::follow_limited_threads(app.clone()));
     let looking = app.clone();

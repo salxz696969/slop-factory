@@ -97,6 +97,21 @@ pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
     }
 }
 
+/// The same on a ground with a color, where some icons need a lighter one.
+pub fn draw_on(painter: &Painter, at: Pos2, side: f32, path: &str, ground: Color32) {
+    let (icon, color) = icon_of(path);
+    let usual = Color32::from_hex(color).unwrap_or(MUTED);
+    let lighter = theme::readable(usual, ground, theme::FOR_ICONS);
+    if lighter == usual {
+        return draw(painter, at, side, path);
+    }
+    let [red, green, blue, _] = lighter.to_array();
+    let color = format!("#{red:02x}{green:02x}{blue:02x}");
+    if !draw_once(painter, at, side, (icon, &color), |pixels| picture(icon, &color, pixels)) {
+        theme::icons::FILE.at(painter, at, side, theme::readable(MUTED, ground, theme::FOR_ICONS));
+    }
+}
+
 /// Draws what stands inside of an SVG with colors of its own.
 pub fn draw_svg(painter: &Painter, at: Pos2, side: f32, frame: &'static str, body: &'static str) {
     draw_once(painter, at, side, (frame, body), |pixels| render(frame, "#fff", body, pixels));

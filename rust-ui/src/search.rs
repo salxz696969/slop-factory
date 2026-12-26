@@ -164,7 +164,7 @@ impl App {
 
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, project: &str) {
-        let top = area.top() + 8.0;
+        let top = area.top() + 10.0;
         let field = Rect::from_min_size(pos2(8.0, top), vec2(179.0, 32.0));
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
@@ -177,14 +177,16 @@ impl App {
             }
             return;
         }
-        theme::fill(ui.painter(), field, 6.0, theme::CONTROL);
-        icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
+        let ground = self.shades().on;
+        theme::fill(ui.painter(), field, 6.0, ground);
+        icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(ICON, ground, theme::FOR_ICONS));
         let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(115.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
         let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
         if self.search.text.is_empty() {
-            sm(MUTED).weight(500.0).at(ui.painter(), place.min, "Search");
+            let color = theme::readable(MUTED, ground, theme::FOR_WORDS);
+            sm(color).weight(500.0).at(ui.painter(), place.min, "Search");
         }
         if std::mem::take(&mut self.search.fresh) {
             edit.request_focus();
@@ -300,7 +302,7 @@ impl App {
 
 /// Who wrote a message, and the part of it with the words that were looked for.
 fn said(painter: &egui::Painter, at: egui::Pos2, hit: &Hit, query: &str, width: f32) {
-    let (who, color) = if hit.by_person { ("You:", INFO_TEXT) } else { ("Agent:", theme::SUCCESS) };
+    let (who, color) = if hit.by_person { ("You:", INFO_TEXT) } else { ("Agent:", theme::POPUP_ROW_SMALL) };
     let end = xs(color).at(painter, at, who) + 4.0;
     snippet(painter, at + vec2(end, 0.0), &hit.snippet, query, width - end);
 }

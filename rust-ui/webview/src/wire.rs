@@ -59,6 +59,8 @@ pub struct Place {
     pub covered: bool,
     /// Where the window has something that lies over the page, such as a menu.
     pub holes: Vec<Hole>,
+    /// How much larger than usual the page is drawn, in thousandths. It keeps its lines and everything in them.
+    pub grown: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

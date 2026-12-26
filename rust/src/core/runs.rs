@@ -589,6 +589,7 @@ pub async fn steered(
 
 /// What follows a finished run. It never holds up the agent, which may already say more.
 pub fn after(app: &App, turn: Turn) {
+    app.shared::<Core>().ended.notify_one();
     let app = app.clone();
     tokio::spawn(async move {
         {

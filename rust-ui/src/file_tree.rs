@@ -1,4 +1,4 @@
-//! The tree of files, alone or beside the file that was opened from it, and the line above that file.
+//! The tree of files at the left of the file that was opened from it, as in VS Code, and the line above that file.
 
 use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
@@ -9,7 +9,9 @@ use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
-const ROW: f32 = 24.0;
+const ROW: f32 = 22.0;
+/// How much further in the files of a folder begin.
+const STEP: f32 = 12.0;
 /// The width of the tree beside a file, and what it can be.
 const USUAL: f32 = 256.0;
 const LEAST: f32 = 160.0;
@@ -19,8 +21,17 @@ const DEEPEST: usize = 24;
 /// A file keeps at least this much room beside the tree.
 const FILE: f32 = 256.0;
 
-/// In a narrow panel the file needs all of it. The tree is among the views too.
-fn has_tree_room(area: Rect) -> bool {
+/// One line of the tree.
+struct Row {
+    path: String,
+    folder: bool,
+    depth: usize,
+    name: String,
+    ignored: bool,
+}
+
+/// In a narrow panel the file needs all of it, or the tree as long as no file is open.
+pub fn has_tree_room(area: Rect) -> bool {
     area.width() >= FILE + LEAST
 }
 
@@ -83,20 +94,22 @@ impl App {
         known.clone().next().is_some() && known.into_iter().all(|it| self.viewers.open_folders.contains(&it.path))
     }
 
-    /// Draws the tree at the right of a file unless it is hidden. Gives the room for the file.
-    pub fn tree_beside(&mut self, ui: &mut Ui, area: Rect, path: &str) -> Rect {
-        if self.stored.tree_hidden || !has_tree_room(area) {
+    /// Draws the tree at the left of a file unless it is hidden. Without a file it is always there. Gives the room for
+    /// the file.
+    pub fn tree_beside(&mut self, ui: &mut Ui, area: Rect, path: Option<&str>) -> Rect {
+        if (self.stored.tree_hidden && path.is_some()) || !has_tree_room(area) {
             return area;
         }
         let most = (area.width() - FILE).clamp(LEAST, MOST);
         let width = self.stored.tree_width.unwrap_or(USUAL).clamp(LEAST, most);
-        let (file, tree) = area.split_left_right_at_x(area.right() - width);
-        self.file_tree(ui, tree, Some(path));
-        ui.painter().vline(tree.left(), tree.y_range(), egui::Stroke::new(1.0, theme::BORDER));
-        let edge = Rect::from_center_size(pos2(tree.left(), tree.center().y), vec2(6.0, tree.height()));
+        let (tree, file) = area.split_left_right_at_x(area.left() + width);
+        self.file_tree(ui, tree, path);
+        let line = egui::Rangef::new(tree.top() - crate::viewers::BELOW_BAR, tree.bottom());
+        ui.painter().vline(tree.right(), line, egui::Stroke::new(1.0, theme::BORDER));
+        let edge = Rect::from_center_size(pos2(tree.right(), tree.center().y), vec2(6.0, tree.height()));
         let edge = ui.interact(edge, ui.scope_id().with("tree edge"), Sense::drag());
         if edge.dragged() {
-            self.stored.tree_width = Some((width - edge.drag_delta().x).clamp(LEAST, most));
+            self.stored.tree_width = Some((width + edge.drag_delta().x).clamp(LEAST, most));
         }
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
         file
@@ -117,6 +130,9 @@ impl App {
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
         if has_tree_room(area) && button(ui, name, icons::FOLDER_TREE, shown, &mut right) {
             self.stored.tree_hidden = shown;
+        }
+        if !has_tree_room(area) && button(ui, "Show the files", icons::FOLDER_TREE, false, &mut right) {
+            self.open_view(View::Files);
         }
         if has_text && button(ui, "Copy contents", icons::COPY, false, &mut right) {
             // What was typed and not saved belongs to it.
@@ -152,16 +168,12 @@ impl App {
         right
     }
 
-    /// The files of the project with a field to search in. `shown` is the one beside the tree.
+    /// The name of the folder that is open, a field to search in, and its files. `shown` is the one beside the tree.
     pub fn file_tree(&mut self, ui: &mut Ui, area: Rect, shown: Option<&str>) {
         if !self.viewers.folders.contains_key("") {
             self.list_folder("");
         }
         let painter = ui.painter().clone();
-        let refresh = square(area.left() + 8.0, area.top() + 5.5, 24.0);
-        if icon_button(ui, refresh, "Read the files again", icons::REFRESH_CW, 14.0, MUTED).clicked() {
-            self.refresh_views();
-        }
         let mut end = area.right() - 8.0;
         if self.viewers.folders.get("").is_some_and(|all| all.iter().flatten().any(|entry| entry.folder)) {
             let open = self.viewers.expand_all || self.all_folders_open();
@@ -169,7 +181,7 @@ impl App {
                 true => (icons::CHEVRONS_DOWN_UP, "Collapse all folders"),
                 false => (icons::CHEVRONS_UP_DOWN, "Expand all folders"),
             };
-            let place = square(end - 24.0, area.top() + 5.5, 24.0);
+            let place = square(end - 24.0, area.top() + 2.0, 24.0);
             if icon_button(ui, place, name, icon, 14.0, MUTED).on_hover_text(name).clicked() {
                 self.viewers.expand_all = !open;
                 match open {
@@ -177,9 +189,18 @@ impl App {
                     false => self.open_folders_in(""),
                 }
             }
-            end -= 28.0;
+            end -= 26.0;
         }
-        let field = Rect::from_min_max(area.min + vec2(36.0, 3.5), pos2(end, area.top() + 31.5));
+        let refresh = square(end - 24.0, area.top() + 2.0, 24.0);
+        let name = "Read the files again";
+        if icon_button(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).on_hover_text(name).clicked() {
+            self.refresh_views();
+        }
+        let folder = self.view_folder();
+        let title = folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_uppercase();
+        let look = xs(TEXT).size(11.0, 16.0).weight(700.0);
+        look.within(&painter, area.min + vec2(16.0, 6.0), &title, refresh.left() - area.left() - 24.0);
+        let field = Rect::from_min_max(area.min + vec2(8.0, 32.0), pos2(area.right() - 8.0, area.top() + 60.0));
         let edit = egui::TextEdit::singleline(&mut self.viewers.search)
             .id(field_id(ui, "files"))
             .frame(egui::Frame::NONE)
@@ -201,7 +222,9 @@ impl App {
         if let Some(path) = first.map(|entry| entry.path.clone()) {
             return self.glance_at(path);
         }
-        theme::focus(&painter, field, 8.0, edit.has_focus());
+        if edit.has_focus() {
+            theme::outline(&painter, field, 8.0, theme::FOCUS);
+        }
         if self.viewers.search.is_empty() {
             sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
         }
@@ -213,37 +236,46 @@ impl App {
                 self.ask("projects.searchEntries", payload, Topic::Found(query.clone()));
             }
         }
-        let mut rows: Vec<(String, bool, usize, String)> = Vec::new();
+        let mut rows: Vec<Row> = Vec::new();
         if query.is_empty() {
             self.rows_of("", 0, &mut rows);
         } else {
-            rows.extend(self.viewers.found.iter().map(|entry| (entry.path.clone(), false, 0, entry.path.clone())));
+            rows.extend(self.viewers.found.iter().map(|entry| {
+                let (path, name) = (entry.path.clone(), entry.path.clone());
+                Row { path, folder: false, depth: 0, name, ignored: false }
+            }));
         }
-        let list = area.with_min_y(area.top() + 40.0);
+        let list = area.with_min_y(area.top() + 66.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         let (mut pressed, mut keeps) = (None, false);
         let scroll = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false);
         scroll.show_rows(&mut inside, ROW, rows.len(), |ui, range| {
-            for (path, folder, depth, name) in &rows[range] {
+            for Row { path, folder, depth, name, ignored } in &rows[range] {
                 let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
                 let is_shown = shown == Some(path.as_str());
                 if response.hovered() || is_shown {
                     let place = Rect::from_min_max(row.min + vec2(8.0, 0.0), row.max - vec2(8.0, 0.0));
                     theme::fill(ui.painter(), place, 6.0, if is_shown { theme::CONTROL } else { theme::HOVER });
                 }
-                let left = row.left() + 16.0 + *depth as f32 * 16.0;
+                let left = row.left() + 14.0 + *depth as f32 * STEP;
+                // A thin line below each open folder says how far its files go.
+                for step in 0..*depth {
+                    let x = row.left() + 21.0 + step as f32 * STEP;
+                    ui.painter().vline(x, row.y_range(), egui::Stroke::new(1.0, theme::BORDER));
+                }
                 if *folder {
                     let open = self.viewers.open_folders.contains(path);
                     let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                    icon.at(ui.painter(), pos2(left, row.top() + 5.0), 14.0, MUTED);
+                    icon.at(ui.painter(), pos2(left, row.top() + 4.0), 14.0, MUTED);
                 } else {
-                    file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 4.0), 16.0, path);
+                    file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 3.0), 16.0, path);
                 }
-                sm(TEXT).size(13.0, 20.0).within(
+                // What Git leaves out is dimmer.
+                sm(if *ignored { tint(TEXT, 0.5) } else { TEXT }).size(13.0, 20.0).within(
                     ui.painter(),
-                    pos2(left + 20.0, row.top() + 2.0),
+                    pos2(left + 20.0, row.top() + 1.0),
                     name,
-                    row.width() - 60.0,
+                    (row.right() - left - 32.0).max(20.0),
                 );
                 keeps |= is_shown && response.double_clicked();
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -264,11 +296,12 @@ impl App {
         }
     }
 
-    fn rows_of(&self, folder: &str, depth: usize, rows: &mut Vec<(String, bool, usize, String)>) {
+    fn rows_of(&self, folder: &str, depth: usize, rows: &mut Vec<Row>) {
         let Some(Some(entries)) = self.viewers.folders.get(folder) else { return };
         for entry in entries {
             let name = entry.path.rsplit('/').next().unwrap_or(&entry.path).to_owned();
-            rows.push((entry.path.clone(), entry.folder, depth, name));
+            let (path, folder, ignored) = (entry.path.clone(), entry.folder, entry.ignored);
+            rows.push(Row { path, folder, depth, name, ignored });
             if entry.folder && self.viewers.open_folders.contains(&entry.path) {
                 self.rows_of(&entry.path, depth + 1, rows);
             }

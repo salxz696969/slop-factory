@@ -12,6 +12,7 @@ use crate::motion;
 use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
+use crate::spark::End;
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use crate::writing::{Writing, settled};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
@@ -76,9 +77,12 @@ pub enum Row {
         open: bool,
         at: Option<i64>,
     },
-    /// The run is still going on.
+    /// The run is still going on, below all that it did so far.
     Live {
+        run: String,
         since: Option<i64>,
+        /// Nothing else on the screen shows what the agent does.
+        thinks: bool,
     },
     /// Several tool calls in one line.
     Group {
@@ -103,8 +107,6 @@ pub enum Row {
     Failure(usize),
     /// An agent asks whether it may go on.
     Approval,
-    /// The agent works and has nothing else to show for it at the moment.
-    Thinking,
     /// Messages that wait for their turn.
     Queue,
 }
@@ -253,7 +255,6 @@ impl Row {
             Row::Group { key, .. } => (5, key),
             Row::Live { .. } => (6, ""),
             Row::Approval => (7, ""),
-            Row::Thinking => (8, ""),
             Row::Queue => (9, ""),
         }
     }
@@ -380,7 +381,6 @@ fn turn(
         return;
     };
     if run.is_live() {
-        rows.push(Row::Live { since: run.started_at.or(run.requested_at) });
         // What the agent has not read yet stands at the end and does not part the work above.
         let (unread, read): (Vec<usize>, Vec<usize>) = rest.iter().partition(|place| waits(place));
         work(open, &read, opened, false, rows);
@@ -388,9 +388,8 @@ fn turn(
             let item = item(place);
             item.streaming || (item.is_running() && item.kind != "user_message")
         };
-        if !rest.iter().any(busy) && open.open_request().is_none() {
-            rows.push(Row::Thinking);
-        }
+        let thinks = !rest.iter().any(busy);
+        rows.push(Row::Live { run: run.id.clone(), since: run.started_at.or(run.requested_at), thinks });
         rows.extend(unread.into_iter().map(Row::Person));
         return;
     }
@@ -692,13 +691,13 @@ const DELIVERY: f32 = 16.0;
 
 /// The space above a row, by what is before it.
 fn space(before: Option<&Row>, row: &Row) -> f32 {
-    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..) | Row::Thinking);
+    let is_work = |row: &Row| matches!(row, Row::Group { .. } | Row::Entry { .. } | Row::Detail(..));
     let Some(before) = before else { return 24.0 };
     match (before, row) {
         (Row::Person(_), Row::Fold { .. } | Row::Live { .. }) => 16.25,
         (Row::Person(_), row) if is_work(row) => 16.25,
         (Row::Person(_), _) | (_, Row::Person(_)) => 18.25,
-        (Row::Fold { .. } | Row::Live { .. }, row) if is_work(row) => 6.72,
+        (Row::Fold { .. }, row) if is_work(row) => 6.72,
         (Row::Fold { .. } | Row::Live { .. }, _) => 8.25,
         (Row::Group { .. }, Row::Entry { inset: true, .. }) => -2.0,
         (before, row) if is_work(before) && is_work(row) => 0.0,
@@ -903,8 +902,7 @@ impl App {
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         self.timeline.flow.scrolled(self.timeline.offset - offset);
-        let ground = if self.is_side { theme::SIDE } else { theme::CANVAS };
-        fade_below_heading(ui.painter(), area, ground);
+        fade_below_heading(ui.painter(), area, self.ground);
         if self.conversation.loaded {
             self.timeline.placed = true;
             self.keep_place(&rows, &sizes, area);
@@ -1174,8 +1172,8 @@ impl App {
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
-        let fill = motion::near(ui, &response, theme::LOW, theme::PANEL);
-        theme::float_in(ui.painter(), place, 12.0, fill, theme::LINE);
+        let fill = motion::near(ui, &response, theme::POPUP, theme::POPUP_CONTROL);
+        theme::float_in(ui.painter(), place, 12.0, fill, theme::POPUP_LINE);
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1376,10 +1374,29 @@ impl App {
     }
 
     /// Above a message that joined a running turn stands that it did, and whether the agent has read it.
-    fn delivery_label(&self, ui: &Ui, item: usize, rect: Rect) -> f32 {
+    fn delivery_label(&mut self, ui: &Ui, item: usize, rect: Rect) -> f32 {
         let Some((words, problem)) = self.delivery(item) else { return 0.0 };
         let painter = ui.painter();
         let mut right = rect.right() - 4.0;
+        if crate::folds::is_unread(&self.conversation.items[item]) && self.can_read_now().is_some() {
+            let name = "Send now";
+            let text = xs(TEXT).weight(600.0).lay(painter, name, 100.0);
+            right -= text.size().x;
+            let place = Rect::from_min_size(pos2(right, rect.top() - 2.5), text.size());
+            let response = ui.interact(place.expand(4.0), ui.scope_id().with("read now"), Sense::click());
+            let color = motion::near(ui, &response, self.accent().0, TEXT);
+            painter.galley_with_override_text_color(place.min, text, color);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            let hint = "Claude reads it now. A running command goes on in the background.";
+            let hint = self.with_keys(hint, "thread.steerQueuedMessage");
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                self.log_command("thread.steerQueuedMessage", None);
+                self.read_now();
+            }
+            right -= 4.0 + xs(MUTED).lay(painter, "·", 20.0).size().x;
+            xs(MUTED).at(painter, pos2(right, rect.top() - 2.5), "·");
+            right -= 4.0;
+        }
         let problem = problem.map(|problem| (problem, theme::ERROR_TEXT));
         let dot = problem.filter(|_| !words.is_empty()).map(|_| ("·", MUTED));
         for (text, color) in [problem, dot, Some((words, MUTED))].into_iter().flatten() {
@@ -1411,8 +1428,7 @@ impl App {
                 shown + 24.0 + 28.0 + media + quote
             }
             Row::Fold { .. } => 35.75,
-            Row::Live { .. } => 37.0,
-            Row::Group { .. } | Row::Entry { .. } | Row::Thinking => 28.0,
+            Row::Live { .. } | Row::Group { .. } | Row::Entry { .. } => 28.0,
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 let done = if self.conversation.items[*item].is_running() { 0.0 } else { 24.0 };
                 self.thought_text(ui, *item, *inset, width).size().y + 12.0 + done
@@ -1481,7 +1497,8 @@ impl App {
             let name = file["name"].as_str().unwrap_or("Attachment");
             if file["type"] != "image" {
                 let painter = ui.painter();
-                theme::fill(painter, place, 12.0, theme::MESSAGE);
+                self.message_ground(painter, place, 12.0);
+                self.message_line(painter, place, 12.0);
                 crate::file_icons::draw(painter, place.min + vec2(12.0, 12.0), 16.0, name);
                 let size = file["fullSizeBytes"].as_u64().or(file["sizeBytes"].as_u64()).unwrap_or(0);
                 let size = xs(rgb(0xb3cae0)).lay(painter, &crate::attach::size_name(size), 90.0);
@@ -1575,6 +1592,45 @@ impl App {
         sm(TEXT).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
     }
 
+    /// The color of the agent of this conversation, and whether it thinks with all it has.
+    fn accent(&self) -> (Color32, bool) {
+        let choice = &self.conversation.thread.model_selection;
+        let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
+        let options = choice.options.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let most = options.iter().any(|option| match option["id"].as_str() {
+            Some("effort" | "reasoningEffort") => {
+                matches!(option["value"].as_str(), Some("xhigh" | "max" | "ultrathink" | "ultracode"))
+            }
+            Some("ultracode") => option["value"] == true,
+            _ => false,
+        });
+        (crate::spark::accent(&driver), most)
+    }
+
+    /// The star, a word for what the agent does, and for how long it has done so.
+    fn live_line(&self, ui: &Ui, rect: Rect, run: &str, since: Option<i64>, thinks: bool) {
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let (star, line) = (rect.min + vec2(14.0, 13.6), rect.min + vec2(32.0, 2.6));
+        let seconds = since.map_or(0, |since| (self.now - since).max(0) / 1000);
+        let took = if seconds == 0 { "0s".to_owned() } else { clock::took(seconds * 1000) };
+        let look = |color| body(color).weight(600.0);
+        let (end, about) = if self.conversation.open_request().is_some() {
+            crate::spark::star(ui.painter(), star, theme::WARNING_TEXT);
+            let end = look(theme::WARNING_TEXT).at(ui.painter(), line, "Waiting for you");
+            (end, format!("({took})"))
+        } else {
+            let (accent, rainbow) = self.accent();
+            crate::spark::moving_star(ui, star, accent);
+            let word = format!("{}…", crate::spark::word(run, seconds));
+            let end = crate::spark::moving_word(ui, line, look(accent), &word, accent, rainbow);
+            (end, format!("({took}{} · Esc to stop)", if thinks { " · thinking" } else { "" }))
+        };
+        let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
+        body(MUTED).within(ui.painter(), line + vec2(end + 8.0, 0.0), &about, room);
+    }
+
     fn draw(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
         let painter = ui.painter().clone();
         match row {
@@ -1583,26 +1639,22 @@ impl App {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
                 let near = motion::lit(ui, &response, response.hovered());
                 let color = motion::blend(MUTED, TEXT, near);
-                let end = body(color).at(&painter, rect.min + vec2(4.0, 4.0), label);
+                crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent().0);
+                let end = body(color).at(&painter, rect.min + vec2(32.0, 4.0), label);
                 let turned = f32::from(u8::from(*open));
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
-                motion::chevron(&painter, rect.min + vec2(15.0 + end, 15.4), 14.0, color, turned);
+                motion::chevron(&painter, rect.min + vec2(43.0 + end, 15.4), 14.0, color, turned);
                 self.time_at_end(&painter, rect, *at, 7.4, near);
                 theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.toggle(run);
                 }
             }
-            Row::Live { since } => {
-                let took = since.map_or("0s".into(), |since| clock::took((self.now - since).max(0) / 1000 * 1000));
-                let took = if took == "1ms" { "0s".into() } else { took };
-                body(MUTED).at(&painter, rect.min + vec2(4.0, 4.0), &format!("Working for {took}"));
-                theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, theme::BORDER);
-            }
+            Row::Live { run, since, thinks } => self.live_line(ui, rect, run, *since, *thinks),
             Row::Group { key, items, .. } => {
                 let (icon, text) = summary(&self.conversation, items);
                 let at = self.conversation.items[items[0]].started_at;
-                if self.work_line(ui, rect, key, icon, &text, None, at, false, false) {
+                if self.work_line(ui, rect, key, icon, &text, None, at, false, false, Some(End::Done)) {
                     self.toggle(key);
                 }
             }
@@ -1618,13 +1670,12 @@ impl App {
                     _ => None,
                 };
                 let (id, at, live) = (entry.id.clone(), entry.started_at, entry.is_running());
+                let is_call = is_tool(entry) || entry.kind == "subagent";
+                let end = is_call.then(|| End::of(&entry.status, live));
                 let rect = if *inset { rect.with_min_x(rect.left() + 16.0) } else { rect };
-                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true, live) {
+                if self.work_line(ui, rect, &id, icon, &text, answer.as_deref(), at, true, live, end) {
                     self.toggle(&id);
                 }
-            }
-            Row::Thinking => {
-                self.work_line(ui, rect, "thinking", icons::CLOCK, "Thinking", None, None, false, true);
             }
             Row::Detail(item, inset) if self.conversation.items[*item].kind == "reasoning" => {
                 // It hangs from the icon of its line on a thin line.
@@ -1698,7 +1749,7 @@ impl App {
         painter.galley(pos2(rect.right() - 6.0 - text.size().x, rect.top() + down), text, MUTED);
     }
 
-    /// One line of work. Gives whether the person clicked it.
+    /// One line of work. A call of a tool also says how it ended. Gives whether the person clicked it.
     #[allow(clippy::too_many_arguments)]
     fn work_line(
         &self,
@@ -1711,6 +1762,7 @@ impl App {
         at: Option<i64>,
         arrow: bool,
         live: bool,
+        end: Option<End>,
     ) -> bool {
         let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
         let painter = ui.painter();
@@ -1723,15 +1775,35 @@ impl App {
         let open = arrow && self.timeline.opened.contains(key);
         let turned = f32::from(u8::from(open));
         let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::SLOWER);
-        icon.at(
-            painter,
-            rect.min + vec2(6.0, 5.6),
-            16.0,
-            tint(color, if icon == icons::CIRCLE_ALERT { 1.0 } else { 0.7 }),
-        );
+        let accent = self.accent().0;
+        let sign = match end.or(live.then_some(End::Runs)) {
+            Some(end) if ui.is_rect_visible(rect) => end.sign(ui, accent),
+            _ if icon == icons::CIRCLE_ALERT => color,
+            _ => tint(color, 0.7),
+        };
+        icon.at(painter, rect.min + vec2(6.0, 5.6), 16.0, sign);
         let line = rect.min + vec2(32.0, 2.6);
         let weight = if icon == icons::CIRCLE_ALERT { 500.0 } else { 400.0 };
-        let words = body(color).weight(weight).lay(painter, text, rect.width() - 130.0);
+        let words = match end {
+            Some(end) => {
+                // A line for several calls has no arrow and tells how many there were.
+                let head = if end == End::Done { TEXT } else { end.color(accent) };
+                let pieces = crate::spark::pieces(text.lines().next().unwrap_or_default(), !arrow);
+                let mut job = egui::text::LayoutJob::default();
+                for (piece, strong) in pieces {
+                    let look = if strong { body(head).weight(600.0) } else { body(color) };
+                    job.append(piece, 0.0, look.format());
+                }
+                job.wrap = egui::text::TextWrapping {
+                    max_width: rect.width() - 130.0,
+                    max_rows: 1,
+                    break_anywhere: true,
+                    overflow_character: Some('…'),
+                };
+                painter.layout_job(job)
+            }
+            None => body(color).weight(weight).lay(painter, text, rect.width() - 130.0),
+        };
         let end = words.size().x;
         painter.galley(line, words.clone(), color);
         // A thought can be opened, which its words alone do not tell.
@@ -1761,6 +1833,19 @@ impl App {
         response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
+    /// A message of the person is blue in the main chat. In a side chat it is only a blue line, which tells the two apart.
+    fn message_ground(&self, painter: &egui::Painter, place: Rect, radius: f32) {
+        if !self.is_side {
+            theme::fill(painter, place, radius, theme::MESSAGE);
+        }
+    }
+
+    fn message_line(&self, painter: &egui::Painter, place: Rect, radius: f32) {
+        if self.is_side {
+            theme::outline_of(painter, place, radius, 1.5, tint(theme::PRIMARY, 0.7));
+        }
+    }
+
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
         let rect = rect.with_min_y(rect.top() + self.delivery_label(ui, item, rect));
         if let Some((bottom, copied)) = self.shell_block(ui, item, rect) {
@@ -1785,7 +1870,9 @@ impl App {
             Rect::from_min_size(pos2(rect.right() - width, rect.top() + media), vec2(width, height + quoted + 24.0));
         let silent = media > 0.0 && entry.text.trim().is_empty();
         let bubble = if silent { bubble.with_max_y(bubble.top() - 4.0) } else { bubble };
-        theme::fill(&painter, bubble, 16.0, if silent { Color32::TRANSPARENT } else { theme::MESSAGE });
+        if !silent {
+            self.message_ground(&painter, bubble, 16.0);
+        }
         let corner = bubble.min + vec2(12.0, 12.0 + quoted);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bubble));
         let text = if long && !opened { height - 20.0 } else { height };
@@ -1798,17 +1885,22 @@ impl App {
         }
         if long && !opened {
             // The last lines go over into the color of the bubble, so that the cut is no surprise.
+            let ground = if self.is_side { self.ground } else { theme::MESSAGE };
             let end = bubble.top() + text + quoted + 14.0;
             let fade = Rect::from_min_max(pos2(bubble.left(), end - 28.0), pos2(bubble.right(), end));
             let mut mesh = egui::Mesh::default();
             for (corner, share) in
                 [(fade.left_top(), 0.0), (fade.right_top(), 0.0), (fade.left_bottom(), 1.0), (fade.right_bottom(), 1.0)]
             {
-                mesh.colored_vertex(corner, tint(theme::MESSAGE, share));
+                mesh.colored_vertex(corner, tint(ground, share));
             }
             mesh.add_triangle(0, 1, 2);
             mesh.add_triangle(1, 2, 3);
             painter.add(mesh);
+        }
+        // Over the end that fades, or the line would have a gap there.
+        if !silent {
+            self.message_line(&painter, bubble, 16.0);
         }
         if long {
             let words = if opened { "Show less" } else { "Show full message" };
@@ -2039,7 +2131,7 @@ mod tests {
         ];
         let open = conversation("running", &kinds);
         assert_eq!(rows(&open, &HashSet::new()).last(), Some(&Row::Person(1)));
-        assert_eq!(crate::folds::delivery(&open.items, 1), Some(("Steer · waiting to be read", None)));
+        assert_eq!(crate::folds::delivery(&open.items, 1), Some(("Read at the next step", None)));
     }
 
     #[test]
@@ -2057,10 +2149,12 @@ mod tests {
     #[test]
     fn running_work_stays_open() {
         let all = rows(&tools("running"), &HashSet::new());
-        assert!(matches!(all[1], Row::Live { .. }));
-        assert_eq!((all.len(), all.last()), (5, Some(&Row::Thinking)));
+        // What it does now stands below all that it did.
+        assert_eq!(all.len(), 4);
+        assert!(matches!(all[3], Row::Live { thinks: true, .. }), "{all:?}");
         let kinds = [("user_message", json!({ "text": "go" })), ("command_execution", json!({ "status": "running" }))];
-        assert!(!rows(&conversation("running", &kinds), &HashSet::new()).contains(&Row::Thinking));
+        let all = rows(&conversation("running", &kinds), &HashSet::new());
+        assert!(matches!(all.last(), Some(Row::Live { thinks: false, .. })), "{all:?}");
     }
 
     #[test]

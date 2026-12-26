@@ -1,6 +1,6 @@
 //! What opens beside a conversation: the files of the project and its changes.
 
-use crate::app::{App, Topic};
+use crate::app::{App, HEADER, Topic};
 use crate::bar::{icon_button, square, tab_cross};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
@@ -72,6 +72,12 @@ pub struct Viewers {
     pub active: usize,
     /// The file that was only looked at from the tree. The next one takes its tab, unless this one was changed.
     pub glance: Option<String>,
+    /// The side chats that stand beside the main one or float for a view, the newest at the end. See `beside.rs`.
+    pub beside: Vec<String>,
+    /// Those that are tabs only because another side chat has the panel.
+    pub parked: Vec<String>,
+    /// The window has no room for both, and the person wants the main chat and not the side chat.
+    pub chat_first: bool,
     /// The views that were closed, the last one at the end.
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
@@ -129,6 +135,12 @@ impl Viewers {
         self.pdfs.get(path).is_some_and(|pdf| pdf.hovered)
     }
 
+    pub fn pinch_pdf(&mut self, path: &str, notches: f32) {
+        if let Some(pdf) = self.pdfs.get_mut(path) {
+            pdf.pinch(notches);
+        }
+    }
+
     pub fn zoom_pdf(&mut self, path: &str, step: i32) {
         if let Some(pdf) = self.pdfs.get_mut(path) {
             pdf.step(step);
@@ -170,7 +182,12 @@ impl Viewers {
 
     /// There are tabs, or a comment that is being written.
     pub fn is_worth_keeping(&self) -> bool {
-        !self.tabs.is_empty() || self.comment.is_some()
+        !self.tabs.is_empty() || !self.beside.is_empty() || self.comment.is_some()
+    }
+
+    /// The panel without a view closes.
+    pub fn close_empty(&mut self) {
+        self.empty = false;
     }
 
     pub fn put_away(&mut self) {
@@ -184,6 +201,9 @@ impl Viewers {
             active: self.active,
             glance: self.glance.take(),
             closed: std::mem::take(&mut self.closed),
+            beside: std::mem::take(&mut self.beside),
+            parked: std::mem::take(&mut self.parked),
+            chat_first: self.chat_first,
             full: self.full,
             away: self.away,
             empty: self.empty,
@@ -296,14 +316,29 @@ impl App {
 
     /// Opens a view, or closes it when it is the one on screen.
     pub fn toggle_view(&mut self, view: View) {
-        if view == View::Browser {
-            return self.toggle_browser();
+        match view {
+            View::Browser => return self.toggle_browser(),
+            View::Files => return self.toggle_files(),
+            _ => {}
         }
         let place = self.viewers.tabs.iter().position(|tab| *tab == view).filter(|_| self.viewers.shown());
         match place {
             Some(place) if place == self.viewers.active => self.close_view(place),
             _ => self.open_view(view),
         }
+    }
+
+    /// The key of the files: the files with their tree, where the person was last, or puts them away when they are on the screen.
+    fn toggle_files(&mut self) {
+        let is_file = |view: &View| matches!(view, View::Files | View::File(_));
+        if self.viewers.shown() && self.viewers.tabs.get(self.viewers.active).is_some_and(is_file) {
+            self.close_views();
+            self.composer.focus = true;
+            return;
+        }
+        self.stored.tree_hidden = false;
+        let last = self.viewers.tabs.iter().rfind(|view| is_file(view)).cloned();
+        self.open_view(last.unwrap_or(View::Files));
     }
 
     pub fn open_view(&mut self, view: View) {
@@ -594,7 +629,8 @@ impl App {
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
         self.settle_folder();
         let painter = ui.painter().clone();
-        theme::fill(&painter, area, 0.0, theme::CANVAS);
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
@@ -615,14 +651,15 @@ impl App {
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
-                theme::fill(&painter, tab, 6.0, if on { theme::CONTROL } else { theme::HOVER });
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::HOVER });
             }
             if on {
                 front = Some((place, tab));
             }
             let color = if on || near { TEXT } else { MUTED };
             if let View::File(path) = &view {
-                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
+                let ground = if on { shades.front } else { shades.band };
+                file_icons::draw_on(&painter, tab.min + vec2(6.0, 6.0), 12.0, path, ground);
             } else if let View::Page(id) = &view {
                 self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
@@ -658,7 +695,7 @@ impl App {
             if place == self.viewers.active {
                 self.log_command("rightPanel.close", None);
             }
-            self.close_view(place);
+            self.close_tab_of_view(place);
             return;
         }
         if !self.viewers.shown() {
@@ -700,7 +737,7 @@ impl App {
                 28.0,
             );
             if on {
-                theme::fill(&painter, place, 8.0, theme::CONTROL);
+                theme::fill(&painter, place, 8.0, shades.on);
             }
             if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
                 if icon == icons::PANEL_RIGHT {
@@ -712,18 +749,24 @@ impl App {
                 self.toggle_full_views();
             }
         }
-        let body = area.with_min_y(area.top() + 52.0);
+        let below = area.with_min_y(area.top() + HEADER);
+        // The gray buttons of these rows do not touch the line of the bar.
+        let body = below.with_min_y(below.top() + BELOW_BAR);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
+            Some(View::Files) if crate::file_tree::has_tree_room(body) => {
+                let rest = self.tree_beside(ui, body, None);
+                middle_words(ui, rest, "Choose a file from the list.");
+            }
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::File(path)) => {
-                let body = self.tree_beside(ui, body, &path);
+                let body = self.tree_beside(ui, body, Some(&path));
                 self.file_view(ui, body, &path);
             }
-            Some(View::Side(thread)) => self.side_view(ui, body, &thread),
-            Some(View::Page(id)) => self.page_view(ui, body, &id),
+            Some(View::Side(thread)) => self.side_view(ui, below, &thread, false),
+            Some(View::Page(id)) => self.page_view(ui, below, &id),
             Some(View::Browser) => {}
-            None => self.launcher(ui, body),
+            None => self.launcher(ui, below),
         }
     }
 
@@ -1213,9 +1256,14 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     }
 }
 
-/// The line between a view and the chat.
-pub fn border(ui: &Ui, area: Rect) {
-    ui.painter().rect_filled(area.with_max_x(area.left() + 1.0), 0.0, BORDER);
+/// How far the first row of files and changes is below the second bar.
+pub const BELOW_BAR: f32 = 4.0;
+
+/// The line between a view and the chat. In the second bar it has the color of the line there.
+pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
+    let (band, rest) = area.with_max_x(area.left() + 1.0).split_top_bottom_at_y(area.top() + HEADER);
+    theme::fill(ui.painter(), band, 0.0, in_band);
+    theme::fill(ui.painter(), rest, 0.0, BORDER);
 }
 
 #[cfg(test)]

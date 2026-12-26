@@ -154,6 +154,10 @@ fn command_name(name: &str) -> String {
         "view.reopenClosed" => "Reopen Closed Tab",
         "preview.focusUrl" => "Preview: Focus URL",
         "preview.find" => "Preview: Find on Page",
+        // The names of the web app stay for what it has too.
+        _ if name.starts_with("layout.") || name.starts_with("thread.first") => {
+            return crate::commands::name_of(name).map_or_else(|| plain(name), str::to_owned);
+        }
         _ if name.contains('.') => return name.split('.').map(titled).collect::<Vec<_>>().join(": "),
         _ => return plain(name),
     };
@@ -217,7 +221,7 @@ fn bars(ui: &Ui, at: egui::Pos2, width: f32, words: &str, rows: &[(String, i64)]
         let time = xs(TEXT).lay(painter, &long(*seconds), 80.0);
         painter.galley(pos2(at.x + width - time.size().x, y + 3.0), time, TEXT);
         let track = Rect::from_min_size(pos2(at.x, y + 24.0), vec2(width, 4.0));
-        theme::fill(painter, track, 2.0, theme::CONTROL);
+        theme::fill(painter, track, 2.0, theme::POPUP_CONTROL);
         theme::fill(painter, track.with_max_x(track.left() + width * *seconds as f32 / whole), 2.0, PRIMARY);
         y += 36.0;
     }

@@ -1,5 +1,5 @@
-//! The whole window larger or smaller, as Chrome does it with a page: Ctrl with plus, minus and 0, Ctrl with the wheel,
-//! and two fingers on the touchpad. It comes on top of the text size of Windows, and all windows of the program share it.
+//! The whole window larger or smaller, as Chrome does it with a page: Ctrl with plus, minus and 0. It comes on top of the
+//! text size of Windows, and all windows of the program share it. The wheel and two fingers are in `lens.rs`.
 
 use crate::app::App;
 use crate::browser::ZOOM;
@@ -20,9 +20,6 @@ const MOST: f32 = 2.0;
 pub const SMALLEST: Vec2 = vec2(480.0, 320.0);
 /// How long the notice stays, in seconds.
 const SHOWN: f64 = 1.8;
-/// Fingers and wheels that turn in small steps have to come this far, and without a long rest.
-const NOTCH: f32 = 1.0;
-const REST: f64 = 0.4;
 
 /// What all windows share.
 #[derive(Clone, Copy)]
@@ -37,8 +34,6 @@ struct Now {
 pub struct Zoom {
     /// What the notice says, and until when.
     said: Option<(String, f64)>,
-    /// How far the wheel turned since the last step, and when.
-    turned: (f32, f64),
     /// The zoom for which the system knows how small the window may get.
     told: f32,
 }
@@ -58,6 +53,7 @@ pub fn known(level: Option<f32>) -> f32 {
 }
 
 pub fn begin(ctx: &Context, base: f32, level: f32) {
+    crate::lens::begin(ctx);
     ctx.data_mut(|data| data.insert_temp(id(), Now { base, level }));
     ctx.set_zoom_factor(base * level);
 }
@@ -92,7 +88,7 @@ fn has_room(ctx: &Context, growth: f32) -> bool {
 }
 
 impl App {
-    /// Takes the keys and the wheel for the zoom, before anything else hears them.
+    /// Takes the keys for the zoom before anything else hears them, and says what two fingers do.
     pub fn keep_zoom(&mut self, ui: &Ui) {
         let ctx = ui.ctx().clone();
         self.stored.zoom = Some(level(&ctx));
@@ -104,7 +100,7 @@ impl App {
         #[cfg(windows)]
         self.browser.find_window(ui);
         self.zoom_keys(ui);
-        self.zoom_wheel(ui);
+        self.pinch(ui);
     }
 
     fn zoom_keys(&mut self, ui: &Ui) {
@@ -117,6 +113,8 @@ impl App {
             });
             keys.collect()
         });
+        // Where keys are typed as words, they do nothing.
+        let pressed = if self.writes_shortcut() { Vec::new() } else { pressed };
         for (key, place, modifiers) in pressed {
             let Some((command, label)) = self.command_for(ui, key, place, modifiers) else { continue };
             if ![IN, OUT, RESET].contains(&&*command) {
@@ -128,38 +126,14 @@ impl App {
         }
     }
 
-    fn zoom_wheel(&mut self, ui: &Ui) {
-        // What is under the mouse zooms by itself.
-        if self.front_pdf().is_some_and(|path| self.viewers.is_over_pdf(&path)) {
-            self.zoom.turned = (0.0, 0.0);
-            return;
-        }
-        let (turned, time) = ui.input(|input| {
-            let turned = |event: &Event| match event {
-                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command && !modifiers.alt => match unit {
-                    egui::MouseWheelUnit::Point => delta.y / 40.0,
-                    _ => delta.y,
-                },
-                Event::Zoom(factor) if *factor > 0.0 => factor.ln() / 1.1_f32.ln(),
-                _ => 0.0,
-            };
-            (input.events.iter().map(turned).sum::<f32>(), input.time)
-        });
+    /// Two fingers on the touchpad. The wheel gets to the lens and to a PDF without this.
+    fn pinch(&mut self, ui: &Ui) {
         let pinched = self.browser.window().map_or(0.0, crate::webview::pinched);
-        let turned = turned + pinched;
-        if turned == 0.0 {
-            return;
+        let pdf = self.front_pdf().filter(|path| self.viewers.is_over_pdf(path));
+        crate::lens::follow(ui.ctx(), pdf.is_some(), pinched);
+        if let Some(path) = pdf.filter(|_| pinched != 0.0) {
+            self.viewers.pinch_pdf(&path, pinched);
         }
-        let (before, at) = self.zoom.turned;
-        let fresh = time - at > REST || before * turned < 0.0;
-        let way = if fresh { turned } else { before + turned };
-        self.zoom.turned = (way, time);
-        if way.abs() < NOTCH - 0.01 {
-            return;
-        }
-        self.zoom.turned.0 = 0.0;
-        let pointer = ui.input(|input| input.pointer.hover_pos());
-        self.zoom_by(ui.ctx(), if way > 0.0 { 1 } else { -1 }, pointer);
     }
 
     /// The PDF that the person works with, which has a zoom of its own.
@@ -176,6 +150,9 @@ impl App {
 
     /// One step larger or smaller, or back to 100% with 0.
     pub fn zoom_by(&mut self, ctx: &Context, step: i32, pointer: Option<egui::Pos2>) {
+        if step == 0 {
+            crate::lens::reset(ctx);
+        }
         if self.is_in_pdf() && pointer.is_none() {
             if let Some(path) = self.front_pdf() {
                 self.viewers.zoom_pdf(&path, step);
@@ -221,7 +198,7 @@ impl App {
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
         let place =
             Rect::from_min_size(pos2((area.center().x - wide / 2.0).round(), area.top() + 8.0), vec2(wide, 32.0));
-        theme::float(&painter, place, 10.0);
+        theme::float(&painter, place, 12.0);
         painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
         let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());
         if resets {
@@ -233,7 +210,7 @@ impl App {
                 &painter,
                 button,
                 7.0,
-                crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER),
+                crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
             );
             painter.galley(button.center() - reset.size() / 2.0, reset, TEXT);
             crate::keyboard::named(ui, &response, "Reset the zoom");
@@ -325,7 +302,7 @@ mod tests {
         draw(&mut app, LARGE, 0.0, vec![]);
         for (press, goal) in [
             (key(Key::Plus, false), 1.1),
-            (key(Key::Equals, false), 1.25),
+            (key(Key::Plus, false), 1.25),
             (key(Key::Plus, true), 1.5),
             (key(Key::Minus, false), 1.25),
             (key(Key::Num0, false), 1.0),
@@ -336,6 +313,9 @@ mod tests {
             assert!(says(&shapes, &percent(goal)));
             assert_eq!(says(&shapes, "Reset"), goal != 1.0);
         }
+        // The equals sign is no plus.
+        draw(&mut app, LARGE, 1.5, key(Key::Equals, false));
+        assert_eq!(level(&app.ctx), 0.9);
         (0..12).for_each(|_| drop(draw(&mut app, LARGE, 2.0, key(Key::Minus, false))));
         assert_eq!(level(&app.ctx), LEAST);
         // The next start has it again, also when nothing else was changed.
@@ -358,22 +338,21 @@ mod tests {
     }
 
     #[test]
-    fn a_wheel_takes_one_step_for_a_notch_and_fingers_need_some_way() {
+    fn the_wheel_comes_closer_and_gives_nothing_another_place() {
         let (mut app, _wire) = start();
-        draw(&mut app, LARGE, 0.0, vec![]);
-        draw(&mut app, LARGE, 1.0, wheel(1.0));
-        assert_eq!(level(&app.ctx), 1.1);
-        for step in 0..3 {
-            draw(&mut app, LARGE, 2.0 + f64::from(step) * 0.1, wheel(0.3));
+        draw(&mut app, LARGE, 0.0, vec![Event::PointerMoved(pos2(700.0, 400.0))]);
+        draw(&mut app, LARGE, 1.0, wheel(3.0));
+        for step in 0..20 {
+            draw(&mut app, LARGE, 1.1 + f64::from(step) * 0.05, vec![]);
         }
-        assert_eq!(level(&app.ctx), 1.1);
-        draw(&mut app, LARGE, 2.3, wheel(0.3));
-        assert_eq!(level(&app.ctx), 1.25);
-        // The other way begins anew, and so does a turn after a rest.
-        draw(&mut app, LARGE, 2.4, wheel(0.6));
-        draw(&mut app, LARGE, 2.5, wheel(-0.6));
-        draw(&mut app, LARGE, 4.0, wheel(-0.6));
-        assert_eq!(level(&app.ctx), 1.25);
+        assert!((crate::lens::sight(&app.ctx).grown - 1.25_f32.powi(3)).abs() < 0.01);
+        assert_eq!((level(&app.ctx), app.ctx.content_rect().size()), (1.0, LARGE));
+        // The key for 100% ends both.
+        draw(&mut app, LARGE, 3.0, key(Key::Num0, false));
+        for step in 0..20 {
+            draw(&mut app, LARGE, 3.1 + f64::from(step) * 0.05, vec![]);
+        }
+        assert_eq!(crate::lens::sight(&app.ctx).grown, 1.0);
     }
 
     #[test]

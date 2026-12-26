@@ -45,7 +45,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** everything stays open: the first answer, then the second message with "Steer" above it, then the answer to it. Before the agent has read it, it says "Steer · waiting to be read".
 - **Rust:** only the last answer stays. The message of the person and the whole first answer are behind "Worked for 5s". The same happens to what is typed to decline an approval.
 - **Where:** `timeline.rs:211-217`: `stays` lacks the messages of the person, and all text before the last answer counts as work.
-- **State:** repaired, by a test and in the window. The message stays, with "Steer" or "Steer · waiting to be read" above it, and so does a real
+- **State:** repaired, by a test and in the window. The message stays, with "Steer" or "Read at the next step" above it, and so does a real
   answer before it (`folds.rs` has the rules of the web app). Work after it folds below it as "Continued for …".
 
 ### S3. Escape in the message box ends the typing
@@ -122,6 +122,8 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Where:** `shortcuts.rs`, `thread.next` and `neighbour`. The original is `components/recentThreads/`.
 - **State:** repaired, by tests and in the window. Ctrl+Tab shows the threads of the group, the last visited first, each Tab goes one further
   and letting go of Ctrl opens the marked one (`switcher.rs`). Escape, a click beside it or another window leave all as it was.
+- **Since then:** the owner wanted no window for it. The row in the thread list is lit instead: first the thread that was open before,
+  then Recently done, Needs my input and Working from the top.
 
 ### S11. A click on Archive leaves the open thread
 

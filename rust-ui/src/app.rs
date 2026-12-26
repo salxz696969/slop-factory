@@ -14,6 +14,7 @@ use crate::inside::Inside;
 use crate::keyboard::{Keyboard, field_id};
 use crate::log::{Area, Log};
 use crate::menu::{Menu, Runs};
+use crate::meters::Host;
 use crate::model::{Conversation, ModelSelection, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
@@ -136,6 +137,8 @@ pub enum Topic {
         thread: String,
         title: String,
     },
+    /// Commands that get other keys, with what was typed in their boxes.
+    Shortcuts(Vec<(&'static str, String)>),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -310,14 +313,6 @@ impl Config {
     }
 }
 
-/// How full and busy the computer is.
-#[derive(Default, Clone, Copy)]
-pub struct Host {
-    pub free: f64,
-    pub total: f64,
-    pub cpu: Option<f64>,
-}
-
 /// The way back through the threads, as in a browser.
 #[derive(Default)]
 pub struct Visited {
@@ -340,13 +335,17 @@ impl Visited {
 
     /// The next thread that way which is still there.
     pub fn step(&mut self, back: bool, there: impl Fn(&str) -> bool) -> Option<String> {
+        self.place = self.next(back, there)?;
+        Some(self.threads[self.place].clone())
+    }
+
+    /// Where that thread stands.
+    pub fn next(&self, back: bool, there: impl Fn(&str) -> bool) -> Option<usize> {
         let mut place = self.place;
         loop {
             place = if back { place.checked_sub(1)? } else { place + 1 };
-            let thread = self.threads.get(place)?;
-            if there(thread) {
-                self.place = place;
-                return Some(thread.clone());
+            if there(self.threads.get(place)?) {
+                return Some(place);
             }
         }
     }
@@ -381,6 +380,8 @@ pub struct App {
     pub config: Config,
     pub host: Host,
     host_asked: i64,
+    /// The account whose limits the bottom bar shows, while the window has the keyboard.
+    pub limits_seen: Option<String>,
     pub memory: crate::memory::Memory,
     /// The project of the tab "Home".
     pub laptop: Option<String>,
@@ -446,15 +447,27 @@ pub struct App {
     pub is_guest: bool,
     /// This state draws only a side chat inside the window of another one.
     pub is_side: bool,
+    /// Side chats that were started here and that the list of threads does not know yet.
+    pub fresh_sides: HashSet<String>,
+    /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
+    /// comes with the next picture.
+    pub drawn_side: Option<String>,
+    /// How wide the side chat beside the main one is in the last picture.
+    pub column_width: f32,
+    /// What the conversation lies on.
+    pub ground: egui::Color32,
     /// The side chats that are open, by their threads.
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
+    pub shortcut_page: crate::shortcut_page::ShortcutPage,
     pub upstream: crate::upstream::Upstream,
+    pub update: crate::update::Updates,
     pub palette: Palette,
     pub switcher: Option<crate::switcher::Switcher>,
     /// The threads as they were visited, the last one first.
     pub recent: Vec<String>,
+    pub reading: crate::reading::Reading,
     pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
     pub find: Option<Find>,
@@ -546,6 +559,7 @@ impl App {
             config: Config::default(),
             host: Host::default(),
             host_asked: 0,
+            limits_seen: None,
             memory: Default::default(),
             laptop: None,
             open: None,
@@ -589,13 +603,20 @@ impl App {
             closed: false,
             is_guest: false,
             is_side: false,
+            fresh_sides: HashSet::new(),
+            column_width: 0.0,
+            drawn_side: None,
+            ground: theme::CANVAS,
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
+            shortcut_page: Default::default(),
             upstream: Default::default(),
+            update: Default::default(),
             palette: Palette::default(),
             switcher: None,
             recent: Vec::new(),
+            reading: Default::default(),
             file_picker: Default::default(),
             idea: IdeaBox::default(),
             find: None,
@@ -903,7 +924,7 @@ impl App {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
                 self.keep_order();
-                self.shortcuts.learn(&config["keybindings"]);
+                self.learn_shortcuts(config);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
                 self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
@@ -919,7 +940,7 @@ impl App {
                 self.keep_order();
             }
             Some("hostPressureUpdated") => self.config.pressure = Some(value["payload"].take()),
-            Some("keybindingsUpdated") => self.shortcuts.learn(&value["payload"]["keybindings"]),
+            Some("keybindingsUpdated") => self.learn_shortcuts(&value["payload"]),
             Some("providerStatuses" | "providersUpdated") => {
                 if let Value::Array(providers) = value["payload"]["providers"].take() {
                     self.config.providers = providers;
@@ -944,11 +965,7 @@ impl App {
                 self.settle_tabs();
             }
             (Some(Topic::Host), Ok(answer)) => {
-                self.host = Host {
-                    free: answer["availableMemoryBytes"].as_f64().unwrap_or(0.0),
-                    total: answer["totalMemoryBytes"].as_f64().unwrap_or(0.0),
-                    cpu: answer["cpuUtilization"].as_f64(),
-                };
+                self.host = Host::after(&self.host, &answer);
             }
             (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
             (Some(Topic::Item(item)), outcome) => {
@@ -1003,6 +1020,7 @@ impl App {
             (Some(Topic::Reset(id)), outcome) => self.hear_reset(&id, outcome),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
+            (Some(Topic::Shortcuts(asked)), outcome) => self.shortcuts_saved(asked, outcome),
             (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
@@ -1116,16 +1134,13 @@ impl App {
         }
         self.follow();
         self.leave_terminals();
-        self.visit();
+        self.begin_reading();
     }
 
     /// Each thread has views of its own, as in the web app. The pictures are loaded again.
     fn put_views_away(&mut self, next: Option<&str>) {
-        let stored = |next: &str| {
-            let (tabs, active) = self.stored.views.get(next).cloned()?;
-            Some(Viewers::with(tabs, active))
-        };
-        let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
+        let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| self.stored.viewers_of(next)));
+        let views = views.unwrap_or_default();
         self.save_edits();
         let floating = self.floats().map(str::to_owned);
         self.put_sides_away(|id| floating.as_deref() == Some(id));
@@ -1167,11 +1182,8 @@ impl App {
         if self.open.as_deref() == Some(thread) {
             return &mut self.viewers;
         }
-        let stored = &self.stored.views;
-        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| {
-            let (tabs, active) = stored.get(thread).cloned().unwrap_or_default();
-            Viewers::with(tabs, active)
-        })
+        let stored = &self.stored;
+        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| stored.viewers_of(thread).unwrap_or_default())
     }
 
     pub fn has_viewers_of(&self, thread: &str) -> bool {
@@ -1202,9 +1214,15 @@ impl App {
             } else {
                 self.stored.views.remove(open);
             }
+            if self.viewers.beside.is_empty() {
+                self.stored.beside.remove(open);
+            } else {
+                self.stored.beside.insert(open.clone(), self.viewers.beside.clone());
+            }
         }
         if self.shell.loaded {
             self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
+            self.stored.beside.retain(|thread, _| self.shell.threads.contains_key(thread));
             self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
         }
         if self.conversation.loaded
@@ -1270,20 +1288,6 @@ impl App {
         self.leave_terminals();
     }
 
-    /// Tells the server that the person has seen the open thread up to its last reply.
-    fn visit(&mut self) {
-        let Some(thread) = self.open_thread() else { return };
-        let Some(done) = thread.latest_run_completed_at.filter(|_| thread.is_unread()) else { return };
-        let id = thread.id.clone();
-        let seen = chrono::DateTime::from_timestamp_millis(done).unwrap_or_default();
-        let seen = seen.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        if let Some(thread) = self.shell.threads.get_mut(&id) {
-            thread.last_visited_at = Some(done);
-        }
-        let visit = json!({ "type": "thread.visit", "threadId": id, "visitedAt": seen, "opened": true });
-        self.command("The thread was not marked as read", visit);
-    }
-
     /// Asks for the output of a tool, which the server leaves out of the conversation.
     pub fn ask_for_item(&mut self, item: &str) {
         let Some(thread) = self.open.clone() else { return };
@@ -1331,7 +1335,11 @@ impl App {
 
     pub fn keep_time(&mut self) {
         self.now = clock::now();
-        if self.connected && self.now - self.host_asked > 5_000 {
+        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
+        self.keep_limits(focused);
+        // Memory and processor in the bottom bar, less often while nobody looks at them.
+        let look = if focused { 2_000 } else { 5_000 };
+        if self.connected && self.now - self.host_asked >= look {
             self.host_asked = self.now;
             self.ask("server.getHostResources", json!({}), Topic::Host);
         }
@@ -1344,12 +1352,8 @@ impl App {
         }
         // Counters of running threads move each second; the rest can wait for the next look at the computer.
         let counts = self.shell.threads.values().any(Thread::is_running);
-        let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
+        let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { look };
         self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
-        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
-        if focused && self.open_thread().is_some_and(Thread::is_unread) {
-            self.visit();
-        }
     }
 
     /// The edge between a view and the chat can be moved.
@@ -1379,7 +1383,7 @@ impl App {
         let left = if saved { 36.0 } else { 16.0 };
         painter.galley(rect.min + egui::vec2(left, 10.0), text, theme::TEXT);
         if saved {
-            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::SUCCESS);
+            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
             let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
             above.set_clip_rect(rect);
             let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
@@ -1489,6 +1493,7 @@ impl App {
             safe::tried(|| self.picture_failed());
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        crate::hands::show(ui.ctx());
     }
 
     fn picture_failed(&mut self) {
@@ -1503,6 +1508,7 @@ impl App {
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
                 self.palette = Palette::default();
                 self.switcher = None;
+                self.update.open = false;
                 self.file_picker = Default::default();
                 self.stored.floating.aside = true;
             }
@@ -1530,6 +1536,7 @@ impl App {
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
+        self.read_open(ui.input(|input| input.focused) || self.browser.active, active);
         self.keep_log(active);
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
@@ -1558,8 +1565,9 @@ impl App {
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);
         self.watch_keyboard(ui);
-        self.terminal_keys(ui);
         self.keys(ui);
+        self.drawn_side = None;
+        self.settle_sides();
         self.measure_room(area.width());
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
@@ -1580,6 +1588,7 @@ impl App {
         } else {
             middle
         };
+        let (chat, column) = if views_shown { (chat, None) } else { self.split_for_column(chat) };
         let views = middle.with_max_x(chat.left());
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
@@ -1587,6 +1596,10 @@ impl App {
         self.take_files(ui);
         self.take_commands();
         self.project_bar(ui, top);
+        // Both reach over the whole window, also below the thread list.
+        let shades = self.shades();
+        shades.paint_band(ui.painter(), rest);
+        shades.paint_foot(ui.painter(), rest.with_min_y(bottom.top()));
         if side > 0.0 {
             self.sidebar(ui, left);
         }
@@ -1618,9 +1631,12 @@ impl App {
                 self.broken_bar(ui, content);
             }
             if views_shown {
-                viewers::border(ui, chat);
+                viewers::border(ui, chat, shades.band_line);
                 self.chat_edge(ui, chat);
             }
+        }
+        if let Some(column) = column {
+            self.side_column(ui, column);
         }
         self.footer(ui, bottom);
         // A quick click is pressed and let go between two pictures.
@@ -1631,7 +1647,9 @@ impl App {
             })
         });
         let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
-        if pressed.is_some_and(|at| self.is_over_float(at) || self.is_over_list(at, over)) {
+        if pressed.is_some_and(|at| {
+            self.is_over_float(at) || self.is_over_list(at, over) || column.is_some_and(|it| it.contains(at))
+        }) {
             self.area = Area::Chat;
         } else if let Some(at) = pressed {
             if terminals && strip.contains(at) {
@@ -1648,7 +1666,7 @@ impl App {
         if chat.width() > 0.0 && !self.choosing {
             self.agent_note(ui, content);
         }
-        self.floating_chat(ui, rest.with_max_y(bottom.top()));
+        self.floating_chat(ui, rest.with_max_y(bottom.top()), views);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         self.show_notice(ui, content);
@@ -1657,20 +1675,18 @@ impl App {
         self.sheet_window(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);
-        self.switcher_window(ui);
         self.add_project_window(ui);
         self.icon_window(ui);
         self.idea_window(ui);
         self.enlarged_picture(ui);
         self.ask_question(ui);
+        self.update_window(ui);
         self.rewind_window(ui);
         crate::copied::show(ui);
         self.follow_thread_links(ui.ctx());
-        let front = self.viewers.tabs.get(self.viewers.active).cloned();
-        let floating = self.floats().map(str::to_owned);
-        self.put_sides_away(|id| {
-            floating.as_deref() == Some(id) || matches!(&front, Some(View::Side(shown)) if shown == id)
-        });
+        let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();
+        self.put_sides_away(|id| kept.iter().any(|kept| kept == id));
+        crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);
         crate::motion::layers(ui.ctx(), page);

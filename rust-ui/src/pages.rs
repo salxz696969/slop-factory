@@ -61,13 +61,13 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Opt
     let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
     let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
     let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
-    theme::fill(painter, whole, 8.0, theme::CONTROL);
+    theme::fill(painter, whole, 8.0, theme::POPUP_CONTROL);
     let mut left = whole.left() + 2.0;
     let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
         let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(words.size().x + 22.0, 24.0));
         if place == on {
-            theme::fill(painter, rect, 6.0, theme::ACTIVE);
+            theme::fill(painter, rect, 6.0, theme::POPUP_ACTIVE);
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let color = if place == on || response.hovered() { TEXT } else { MUTED };
@@ -93,7 +93,7 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let goal = f32::from(u8::from(on));
     let color = motion::toward(ui.ctx(), response.id.with("color"), goal, motion::SLOWER);
     let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
-    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::ACTIVE, PRIMARY, color));
+    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::POPUP_ACTIVE, PRIMARY, color));
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
     ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -120,6 +120,7 @@ impl App {
                 }
             }
             Sheet::Settings => {
+                self.shortcut_page.shown = false;
                 self.ask("server.refreshProviders", json!({}), Topic::Quiet);
             }
         }
@@ -173,21 +174,27 @@ impl App {
         // Escape closes only the menu that is open over the page.
         let menu = egui::Popup::is_any_open(ui.ctx());
         let busy = menu
+            || self.update.open
             || self.machine.makes_link()
             || self.new_account.is_some()
             || self.idea.open
             || self.palette.open
             || self.file_picker.open
             || self.question.is_some()
+            || self.writes_shortcut()
             || self.order.is_dragging();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = sheet_size(window.size());
-        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(theme::SHEET, 16));
+        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(16));
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter().clone();
-            let title = if sheet == Sheet::Activity && self.pages.ideas_shown { "Ideas" } else { sheet.name() };
+            let title = match sheet {
+                Sheet::Activity if self.pages.ideas_shown => "Ideas",
+                Sheet::Settings if self.shortcut_page.shown => "Shortcuts",
+                _ => sheet.name(),
+            };
             sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(20.0, 13.5), title);
             theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::BORDER);
             let cross = Rect::from_min_size(pos2(rect.right() - 36.0, rect.top() + 9.5), vec2(28.0, 28.0));
@@ -196,7 +203,15 @@ impl App {
             }
             let body = rect.with_min_y(rect.top() + 49.0);
             match sheet {
-                Sheet::Settings => self.settings_page(ui, body),
+                Sheet::Settings => {
+                    let (right, top) = (cross.left() - 8.0, rect.top() + 9.5);
+                    pair(ui, right, top, ["Settings", "Shortcuts"], &mut self.shortcut_page.shown);
+                    if self.shortcut_page.shown {
+                        self.shortcuts_page(ui, body);
+                    } else {
+                        self.settings_page(ui, body);
+                    }
+                }
                 Sheet::Upstream => self.upstream_page(ui, body),
                 Sheet::Activity => {
                     pair(ui, cross.left() - 8.0, rect.top() + 9.5, ["Activity", "Ideas"], &mut self.pages.ideas_shown);
@@ -224,6 +239,7 @@ impl App {
         });
         if close || (shown.backdrop_response.clicked() && !busy) {
             self.sheet = None;
+            self.shortcut_page.writes = false;
             self.composer.focus = true;
         }
     }
@@ -239,8 +255,11 @@ impl App {
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
         let enter = ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
-        let hint = "Press Enter to add it. Alt+N opens a box for this from anywhere in the app.";
-        xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), hint);
+        let hint = match self.shortcuts.label("idea.write") {
+            keys if keys.is_empty() => "Press Enter to add it.".to_owned(),
+            keys => format!("Press Enter to add it. {keys} opens a box for this from anywhere in the app."),
+        };
+        xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), &hint);
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
         }

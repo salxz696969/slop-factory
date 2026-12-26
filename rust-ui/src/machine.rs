@@ -146,7 +146,7 @@ fn small(ui: &Ui, right: f32, middle: f32, words: &str, name: &str, look: (Color
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.left())
 }
 
-const QUIET: Color32 = theme::CONTROL;
+const QUIET: Color32 = theme::POPUP_CONTROL;
 
 impl App {
     /// Follows who is signed in while the settings are open.
@@ -192,7 +192,7 @@ impl App {
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
         let set = |place: egui::layers::ShapeIdx, card: Rect| {
-            painter.set(place, egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
+            painter.set(place, egui::epaint::RectShape::filled(card, 12.0, theme::POPUP_CARD));
         };
         let version = [self.config.version.clone(), format!("{}/", self.address)];
         let version = version.into_iter().filter(|part| part.len() > 1).collect::<Vec<_>>().join(" · ");
@@ -271,7 +271,7 @@ impl App {
             let left = link["expiresAt"].as_str().and_then(clock::parse).map_or(0, |at| (at - self.now) / 1000);
             let rights = count_of(rights_of(&link), "scope");
             let about = format!("Expires in {}m {}s · {rights}", left / 60, left % 60);
-            row(y, theme::WARNING, link["label"].as_str().unwrap_or("Pairing link"), &about);
+            row(y, MUTED, link["label"].as_str().unwrap_or("Pairing link"), &about);
             let code = self.machine.codes.get(&id).cloned();
             let words = match code {
                 Some(_) => "Copy the token and pair from another client using this backend's reachable host.",
@@ -297,12 +297,12 @@ impl App {
         }
         for client in self.machine.clients.clone() {
             let (name, about) = about_client(&client);
-            let dot = if client["connected"] == true { theme::SUCCESS } else { tint(MUTED, 0.3) };
+            let dot = if client["connected"] == true { theme::INFO_TEXT } else { tint(MUTED, 0.3) };
             let end = row(y, dot, &name, &about);
             if client["current"] == true {
                 let words = xs(MUTED).size(10.0, 14.0).lay(&painter, "This device", 90.0);
                 let mark = Rect::from_min_size(pos2(end + 6.0, y + 13.0), words.size() + vec2(8.0, 4.0));
-                theme::fill(&painter, mark, 6.0, theme::CONTROL);
+                theme::fill(&painter, mark, 6.0, theme::POPUP_CONTROL);
                 painter.galley(mark.min + vec2(4.0, 2.0), words, MUTED);
             } else {
                 let id = client["sessionId"].as_str().unwrap_or_default().to_owned();
@@ -360,7 +360,7 @@ impl App {
             close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
             xs(TEXT).weight(500.0).at(&painter, pos2(left, rect.top() + 116.0), "Client label (optional)");
             let field = Rect::from_min_size(pos2(left, rect.top() + 138.0), vec2(wide, 32.0));
-            theme::fill(&painter, field, 8.0, theme::CONTROL);
+            theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
             let edit = egui::TextEdit::singleline(&mut link.label).id(field_id(ui, "client label"));
             let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
             let edit = ui.put(field.shrink2(vec2(12.0, 6.0)), edit);
@@ -382,7 +382,7 @@ impl App {
                 link.rights = READ_ONLY.to_vec();
             }
             let list = Rect::from_min_max(pos2(left, top + 44.0), pos2(left + wide, rect.bottom() - 64.0));
-            theme::fill(&painter, list, 8.0, theme::CONTROL);
+            theme::fill(&painter, list, 8.0, theme::POPUP_CARD);
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list.shrink(1.0)));
             egui::ScrollArea::vertical().id_salt("rights").auto_shrink(false).show(&mut inside, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -503,7 +503,7 @@ pub fn color_field(ui: &mut Ui, id: egui::Id, now: Color32) -> Option<Color32> {
     let chosen = of(color.h, color.s, color.v);
     let (space, _) = ui.allocate_exact_size(vec2(224.0, 28.0), Sense::hover());
     let field = space.shrink2(vec2(12.0, 0.0));
-    theme::fill(ui.painter(), field, 8.0, theme::CONTROL);
+    theme::fill(ui.painter(), field, 8.0, theme::POPUP_FIELD);
     let typed = id.with("typed");
     let mut text = ui.data(|data| data.get_temp::<String>(typed)).unwrap_or_else(|| name_of(chosen));
     if color != before {

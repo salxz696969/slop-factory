@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::composer::take_shortcut;
+use crate::notices::Notices;
 use crate::stored::Stored;
 use crate::theme::{self, MUTED, TEXT, icons, sm};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
@@ -21,6 +22,13 @@ pub fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     move || ctx.request_repaint_of(window)
 }
 
+/// The same after a dialog of Windows. Its window comes to the front, also when another one was used meanwhile.
+#[cfg(windows)]
+pub fn answered(ctx: &egui::Context) -> impl Fn() + Send + 'static {
+    let (ctx, window) = (ctx.clone(), ctx.viewport_id());
+    move || ctx.send_viewport_cmd_to(window, ViewportCommand::Focus)
+}
+
 /// Windows that were closed in so short a time were closed as one, so they come back together.
 const TOGETHER: i64 = 120_000;
 
@@ -35,11 +43,13 @@ pub struct Windows {
     /// The windows of the last time are open again.
     restored: bool,
     noted: i64,
+    notices: Notices,
 }
 
 impl Windows {
     pub fn new(main: App) -> Self {
-        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0 }
+        let notices = Notices::default();
+        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0, notices }
     }
 
     fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
@@ -99,6 +109,7 @@ impl Windows {
             stored.folder.clone_from(&self.main.stored.folder);
             let mut app = App::with(ctx, stored, self.main.address.clone());
             app.tips.shared = self.main.tips.shared.clone();
+            app.update = self.main.update.share();
             self.open(ctx, app, near);
             near = near.map(|near| near.translate(vec2(32.0, 32.0)));
         }
@@ -116,12 +127,52 @@ impl Windows {
         self.main.stored.others = open.chain(self.closed.iter().map(|(_, stored)| stored.clone())).collect();
         self.noted = now;
     }
+
+    /// Tells the person about threads that nobody looks at, and opens the one whose notification was clicked.
+    pub fn notify(&mut self, ctx: &egui::Context) {
+        let mut seen: Vec<String> = self.main.thread_in_front(ViewportId::ROOT).into_iter().collect();
+        for extra in &self.extras {
+            seen.extend(extra.app.lock().unwrap_or_else(PoisonError::into_inner).thread_in_front(extra.id));
+        }
+        self.notices.follow(&self.main.shell, &seen, ctx);
+        while let Some(thread) = self.notices.clicked() {
+            self.show_clicked(ctx, &thread);
+        }
+    }
+
+    #[cfg(all(test, not(windows)))]
+    pub fn first(&mut self) -> &mut App {
+        &mut self.main
+    }
+
+    /// The window that shows the thread comes to the front, or else one with a tab of its project.
+    fn show_clicked(&mut self, ctx: &egui::Context, thread: &str) {
+        let Some(project) = self.main.shell.threads.get(thread).map(|thread| thread.project_id.clone()) else { return };
+        let fits = |app: &App| match app.open.as_deref() == Some(thread) && !app.choosing {
+            true => 2,
+            false => i32::from(app.stored.tabs.contains(&project)),
+        };
+        let mut best = (fits(&self.main), None);
+        for extra in &self.extras {
+            let other = fits(&extra.app.lock().unwrap_or_else(PoisonError::into_inner));
+            if other > best.0 {
+                best = (other, Some(extra));
+            }
+        }
+        match best.1 {
+            Some(extra) => {
+                extra.app.lock().unwrap_or_else(PoisonError::into_inner).come_with(ctx, extra.id, thread);
+            }
+            None => self.main.come_with(ctx, ViewportId::ROOT, thread),
+        }
+    }
 }
 
 impl eframe::App for Windows {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let is_hidden = |id| ctx.input_for(id, |input| input.viewport().visible()) == Some(false);
         self.main.listen_hidden();
+        self.main.follow_update();
         // Agents go on using their pages while a window is hidden and nothing is drawn.
         if is_hidden(ViewportId::ROOT) {
             self.main.serve_agents(ctx);
@@ -137,9 +188,12 @@ impl eframe::App for Windows {
                 ctx.request_repaint_of(extra.id);
             }
         }
+        self.notify(ctx);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Nobody would hear a click on them any more.
+        crate::webview::notices::clear();
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
         }
@@ -155,7 +209,9 @@ impl eframe::App for Windows {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if !self.extras.is_empty() && ctx.input(|input| input.viewport().close_requested()) {
+        // For an update all windows close, and the new version opens them again.
+        let closes = !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
+        if !self.extras.is_empty() && closes {
             self.close_main(&ctx);
         }
         self.restore(&ctx);
@@ -215,6 +271,7 @@ impl App {
         app.choosing = project.is_none();
         app.is_guest = true;
         app.tips.shared = self.tips.shared.clone();
+        app.update = self.update.share();
         app
     }
 
@@ -258,7 +315,7 @@ impl App {
             for (id, title) in &choices {
                 let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
                 let row = space.with_max_y(space.bottom() - 6.0);
-                theme::fill(ui.painter(), row, 8.0, theme::control(response.hovered()));
+                theme::fill(ui.painter(), row, 8.0, theme::control(ui.painter(), response.hovered()));
                 crate::keyboard::ring(ui.painter(), &response, 8.0);
                 self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
                 sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);

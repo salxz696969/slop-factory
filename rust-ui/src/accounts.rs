@@ -98,6 +98,7 @@ impl App {
             let left = area.center().x - width / 2.0;
             let bottom = self.priority_card(ui, left, width, bottom + 32.0);
             let bottom = self.machine_page(ui, left, width, bottom + 32.0);
+            let bottom = if self.update.is_able() { self.update_line(ui, left, width, bottom + 32.0) } else { bottom };
             let bottom = self.upstream_line(ui, left, width, bottom + 32.0);
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, bottom + 24.0)), Sense::hover());
         });
@@ -154,7 +155,7 @@ impl App {
             let response = ui.interact(row, ui.scope_id().with(("account", &id)), Sense::click());
             if chosen.as_ref() == Some(&id) {
                 let round = egui::CornerRadius { nw: if y < top + 2.0 { 11 } else { 0 }, ..Default::default() };
-                painter.rect_filled(row, round, tint(TEXT, 0.06));
+                painter.rect_filled(row, round, theme::POPUP_ROW);
             }
             let (icon, color) = brand(provider["driver"].as_str().unwrap_or_default()).unwrap_or((icons::BOT, MUTED));
             icon.brand_or_icon(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
@@ -219,7 +220,7 @@ impl App {
             });
         }
         let card = card.with_max_y(end);
-        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::PANEL));
+        painter.set(frame[0], egui::epaint::RectShape::filled(card, 12.0, theme::POPUP_CARD));
         let stroke = egui::Stroke::new(1.0, theme::BORDER);
         let line = if below {
             egui::Shape::hline(card.x_range(), middle, stroke)
@@ -435,7 +436,7 @@ impl App {
         secret: bool,
     ) -> Option<String> {
         let painter = ui.painter().clone();
-        theme::fill(&painter, place, 8.0, theme::CONTROL);
+        theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
         let look = if mono { sm(TEXT).size(13.0, 20.0).mono() } else { sm(TEXT) };
         let text = self.pages.typing.entry(key.to_owned()).or_insert_with(|| now.to_owned());
         let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
@@ -494,7 +495,7 @@ impl App {
             let mut open = true;
             for (text, usual, wide_from, wide_to) in [(&mut name, "NAME", 0.0, 0.4), (&mut value, "value", 0.42, 1.0)] {
                 let place = Rect::from_min_max(pos2(left + wide * wide_from, y), pos2(left + wide * wide_to, y + 28.0));
-                theme::fill(&painter, place, 8.0, theme::CONTROL);
+                theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
                 let look = sm(TEXT).size(13.0, 20.0).mono();
                 // A new variable is always kept secret, so its value is not shown either.
                 let edit = egui::TextEdit::singleline(text).password(usual == "value");
@@ -628,11 +629,10 @@ pub fn color_button(ui: &mut Ui, at: egui::Pos2, id: &str, now: Option<&str>) ->
         }
         if now.is_some() {
             let (row, response) = ui.allocate_exact_size(vec2(224.0, 32.0), Sense::click());
-            if response.hovered() {
-                theme::fill(ui.painter(), row.shrink(4.0), 4.0, theme::HOVER);
-            }
-            icons::X.at(ui.painter(), row.min + vec2(12.0, 9.0), 14.0, MUTED);
-            sm(MUTED).at(ui.painter(), row.min + vec2(34.0, 6.0), "Clear color");
+            let lit = response.hovered();
+            theme::row(ui.painter(), row.shrink(4.0), 8.0, lit);
+            icons::X.at(ui.painter(), row.min + vec2(12.0, 9.0), 14.0, theme::row_icon(lit));
+            sm(theme::row_small(lit)).at(ui.painter(), row.min + vec2(34.0, 6.0), "Clear color");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(None);
                 ui.close();

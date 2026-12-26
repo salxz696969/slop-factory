@@ -9,6 +9,9 @@ use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Id, Painter, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
+/// Limits that were read so many milliseconds ago are read again when the person looks at them.
+const OLD: i64 = 120_000;
+
 #[derive(Debug, PartialEq)]
 pub struct Reading {
     kind: String,
@@ -92,6 +95,15 @@ pub fn color(used: f32) -> Color32 {
     Color32::from_rgb(part(0), part(1), part(2))
 }
 
+/// The same in a popup, which is blue until it is a warning and then an error.
+pub fn color_in_popup(used: f32) -> Color32 {
+    match used {
+        used if used >= 100.0 => theme::ERROR_TEXT,
+        used if used >= 80.0 => theme::WARNING_TEXT,
+        _ => theme::PRIMARY,
+    }
+}
+
 pub fn ring(painter: &Painter, center: Pos2, used: f32) {
     painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(TEXT, 0.15)));
     if used >= 0.5 {
@@ -124,6 +136,13 @@ impl App {
         }
     }
 
+    /// Where the button begins when it has all the room it wants.
+    pub fn plan_left(&self, painter: &Painter, right: f32, line: f32) -> f32 {
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        self.plan_rings(&unseen, right, line, right - 10_000.0).0 - 8.0
+    }
+
     /// Gives where the words begin, and what they say in full.
     fn plan_rings(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
         let instance = self.chosen_model().instance_id;
@@ -138,15 +157,18 @@ impl App {
         let limits = &provider["usageLimits"];
         let name = self.config.account_name(&instance);
         let readings = readings(limits, self.now);
-        if readings.is_empty() {
-            let words = format!("{name}: {}", notice(limits));
-            let text = xs(MUTED).lay(painter, &words, room(right));
-            let left = right - text.size().x;
-            painter.galley(pos2(left, line), text, MUTED);
-            return (left, words);
-        }
+        // The logo says which agent it is, and the email which account. Without one its name does.
+        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
+        let (account, color) = email.map_or((name.as_str(), TEXT), |email| (email, MUTED));
         let mut x = right;
         let mut about = Vec::new();
+        if readings.is_empty() {
+            let text = xs(MUTED).lay(painter, notice(limits), (room(right) - 30.0).max(0.0));
+            x -= text.size().x;
+            painter.galley(pos2(x, line), text, MUTED);
+            x -= 10.0;
+            about.push(notice(limits).to_owned());
+        }
         let number = |reading: &Reading| xs(TEXT).lay(painter, &format!("{:.0}%", reading.used), 60.0);
         let resets_in = |reading: &Reading| reading.left.as_ref().map(|left| xs(MUTED).lay(painter, left, 80.0));
         // With little room the times go first, and then what is left over. The words of the mouse still say all.
@@ -172,24 +194,38 @@ impl App {
             x -= 8.0;
             x -= 14.0;
         }
-        about.insert(0, name.clone());
+        about.insert(0, email.map_or_else(|| name.clone(), |email| format!("{name} ({email})")));
         if room(x) < 24.0 {
             return (x + 6.0, about.join("\n"));
         }
-        let words = xs(TEXT).lay(painter, &name, room(x));
-        let email = provider["auth"]["email"].as_str().map(str::trim).filter(|email| !email.is_empty());
-        if let Some(email) = email {
-            let left = room(x) - words.size().x - 6.0;
-            if left > 24.0 {
-                let email = xs(MUTED).lay(painter, email, left);
-                x -= email.size().x;
-                painter.galley(pos2(x, line), email, MUTED);
-                x -= 6.0;
-            }
+        let left = room(x) - 20.0;
+        if left > 24.0 {
+            let words = xs(color).lay(painter, account, left);
+            x -= words.size().x;
+            painter.galley(pos2(x, line), words, color);
+            x -= 6.0;
         }
-        x -= words.size().x;
-        painter.galley(pos2(x, line), words, TEXT);
+        x -= 14.0;
+        self.quiet_mark(painter, pos2(x + 7.0, line + 8.0), 14.0, &instance);
         (x, about.join("\n"))
+    }
+
+    /// Reads the limits in the bottom bar again when the person comes back to the window or goes to another account,
+    /// unless they are fresh. While an agent works, the server asks it by itself.
+    pub fn keep_limits(&mut self, focused: bool) {
+        if self.is_side || !self.connected {
+            return;
+        }
+        let shown = focused.then(|| self.chosen_model().instance_id);
+        if shown == self.limits_seen {
+            return;
+        }
+        self.limits_seen.clone_from(&shown);
+        let Some(id) = shown else { return };
+        let checked = self.config.provider(&id).and_then(|provider| provider["usageLimits"]["checkedAt"].as_str());
+        if checked.and_then(clock::parse).is_some_and(|at| self.now - at > OLD) {
+            self.ask("server.refreshProviders", json!({ "limitsOnly": true, "instanceId": id }), Topic::Quiet);
+        }
     }
 
     pub fn read_limits(&mut self, fresh: bool) {
@@ -225,10 +261,11 @@ impl App {
         let plan = plan.trim_end_matches(" Subscription").to_owned();
         let name = self.config.account_name(&one.id);
         let readings = self.readings_of(&one.id);
-        let mut left = card.left() + 28.0;
         if let Some(number) = number {
-            left += sm(MUTED).at(&painter, pos2(left, card.top() + 20.0), &number.to_string()) + 10.0;
+            sm(MUTED).at(&painter, pos2(card.left() + 28.0, card.top() + 20.0), &number.to_string());
         }
+        // In one line with the icon of the provider, also without a number.
+        let left = card.left() + 46.0;
         let end = card.right() - 14.0;
         let end = end - self.order_button(ui, pos2(end, card.top() + 18.0), one, &mut drawn);
         let wide = sm(TEXT).weight(500.0).within(
@@ -242,8 +279,8 @@ impl App {
             sm(MUTED).within(&painter, pos2(plan_at, card.top() + 20.0), &plan, end - plan_at - 8.0);
         }
         if readings.is_empty() {
-            let at = pos2(card.left() + 28.0, card.top() + 48.0);
-            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 48.0);
+            let at = pos2(left, card.top() + 48.0);
+            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 66.0);
         }
         let half = (card.width() - 80.0) / 2.0;
         for (place, reading) in readings.iter().enumerate() {
@@ -259,7 +296,7 @@ impl App {
             theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
             let id = Id::unique(("used", &one.id, place));
             let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
-            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color(part));
+            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
             if let Some(left) = &reading.left {
                 xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
             }
@@ -386,6 +423,11 @@ mod tests {
         // Another thread has its own.
         app.show_thread("b");
         assert_eq!(bar_words(&mut app), "First\nWeek: 20% used");
+        // The email tells two accounts apart, also when there is no room for it and without limits.
+        app.config.providers[0]["auth"]["email"] = json!("a@example.com");
+        assert_eq!(bar_words(&mut app), "First (a@example.com)\nWeek: 20% used");
+        app.config.providers[0]["usageLimits"] = json!({ "windows": [] });
+        assert_eq!(bar_words(&mut app), "First (a@example.com)\nNo limits reported.");
     }
 
     #[test]
