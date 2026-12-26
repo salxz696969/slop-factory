@@ -58,6 +58,7 @@ impl Drop for Lab {
     }
 }
 
+#[cfg(unix)]
 async fn next(out: &mut Receiver<String>) -> Value {
     try_next(out).await.expect("the terminal said nothing")
 }
