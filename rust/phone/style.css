@@ -153,6 +153,13 @@ svg.i {
   flex-direction: column;
   background: var(--canvas);
 }
+#home,
+#thread {
+  translate: 0 var(--pull-offset, 0px);
+}
+#home {
+  transition: translate 180ms ease-out;
+}
 .band {
   --on: color-mix(in srgb, var(--p) 16%, #0a0a0d);
   --bl: color-mix(in srgb, var(--p) 35%, #0a0a0d);
@@ -251,7 +258,7 @@ svg.i {
   bottom: 14px;
   width: 54px;
   height: 54px;
-  border-radius: 50%;
+  border-radius: 16px;
   background: var(--blue);
   color: #fff;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
@@ -410,7 +417,8 @@ svg.i {
   visibility: hidden;
   transition:
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s 0.28s;
+    visibility 0s 0.28s,
+    translate 180ms ease-out;
   z-index: 5;
 }
 #thread.on {
@@ -420,6 +428,10 @@ svg.i {
 }
 /* The swipe of the phone moved it already. */
 .still #thread {
+  transition: none;
+}
+.pull-drag #home,
+.pull-drag #thread {
   transition: none;
 }
 .title {
@@ -452,17 +464,23 @@ svg.i {
 #pull-refresh {
   position: absolute;
   z-index: 10;
-  top: calc(var(--top) + 62px);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: var(--popup);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--muted);
-  font-size: 13px;
+  inset: 0 0 auto;
+  height: calc(var(--top) + var(--pull-offset, 0px));
+  overflow: hidden;
+  color: var(--icon);
   pointer-events: none;
-  white-space: nowrap;
+}
+#pull-refresh > svg {
+  margin: calc(var(--top) + 12px) auto 0;
+  opacity: var(--pull-opacity, 1);
+  transform: rotate(var(--pull-turn, 0deg));
+  stroke-width: 2.8;
+}
+#pull-refresh.busy > svg {
+  animation: pull-spin 800ms steps(8) infinite;
+}
+@keyframes pull-spin {
+  to { transform: rotate(1turn); }
 }
 .chat-loading {
   display: grid;

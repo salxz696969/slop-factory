@@ -1788,24 +1788,42 @@ function followOverview(onSync) {
 /* ---------- Pull to refresh ---------- */
 
 const pullStatus = $("pull-refresh");
+const pullApp = $("app");
 const PULL_DISTANCE = 76;
 let refreshing;
+let refreshSettle;
+
+function movePull(offset) {
+  pullApp.style.setProperty("--pull-offset", `${offset}px`);
+}
 
 function finishRefresh() {
   clearTimeout(refreshing);
+  clearTimeout(refreshSettle);
   refreshing = undefined;
+  pullApp.classList.remove("pull-drag");
+  pullStatus.classList.remove("busy");
   pullStatus.hidden = true;
+  pullStatus.removeAttribute("aria-label");
+  movePull(0);
 }
 
 function refreshPhone() {
   if (!net.connected) {
+    finishRefresh();
     net.wake();
     return toast("Reconnecting…");
   }
-  pullStatus.textContent = "Refreshing…";
+  pullApp.classList.remove("pull-drag");
+  movePull(56);
+  pullStatus.style.removeProperty("--pull-opacity");
+  pullStatus.style.removeProperty("--pull-turn");
+  pullStatus.classList.add("busy");
+  pullStatus.setAttribute("aria-label", "Refreshing");
   pullStatus.hidden = false;
   limitsSeen = undefined;
   const waiting = new Set(main ? ["shell", "config", "thread"] : ["shell", "config"]);
+  const earliest = performance.now() + 240;
   const timeout = setTimeout(() => {
     finishRefresh();
     toast("Refresh timed out. Pull down to try again.");
@@ -1814,7 +1832,7 @@ function refreshPhone() {
   const done = (part) => {
     if (refreshing !== timeout) return;
     waiting.delete(part);
-    if (!waiting.size) finishRefresh();
+    if (!waiting.size) refreshSettle = setTimeout(finishRefresh, Math.max(0, earliest - performance.now()));
   };
   followOverview(done);
   main?.follow(() => done("thread"));
@@ -1823,10 +1841,12 @@ function refreshPhone() {
 for (const area of [$("list"), $("talk")]) {
   let start;
   let distance = 0;
-  function end() {
+  function end(released = false) {
+    const ready = released && distance >= PULL_DISTANCE;
     start = undefined;
     distance = 0;
-    if (!refreshing) pullStatus.hidden = true;
+    if (ready) refreshPhone();
+    else if (!refreshing) finishRefresh();
   }
   area.addEventListener("touchstart", (event) => {
     end();
@@ -1842,15 +1862,15 @@ for (const area of [$("list"), $("talk")]) {
     if (dy < 8 && !distance) return;
     if (event.cancelable) event.preventDefault();
     distance = Math.max(0, dy);
-    pullStatus.textContent = distance >= PULL_DISTANCE ? "Release to refresh" : "Pull down to refresh";
+    const progress = Math.min(distance / PULL_DISTANCE, 1);
+    pullApp.classList.add("pull-drag");
+    movePull(Math.min(144, distance * 0.65));
+    pullStatus.style.setProperty("--pull-opacity", progress);
+    pullStatus.style.setProperty("--pull-turn", `${progress * 270}deg`);
     pullStatus.hidden = false;
   }, { passive: false });
-  area.addEventListener("touchend", () => {
-    const ready = distance >= PULL_DISTANCE;
-    end();
-    if (ready) refreshPhone();
-  }, { passive: true });
-  area.addEventListener("touchcancel", end, { passive: true });
+  area.addEventListener("touchend", () => end(true), { passive: true });
+  area.addEventListener("touchcancel", () => end(), { passive: true });
 }
 
 function offline() {
@@ -1937,6 +1957,10 @@ async function begin() {
   history.replaceState(null, "", "/");
   fill($("new-thread"), icon("square-pen", 22));
   fill($("thread-menu"), icon("ellipsis", 24));
+  const spokes = Array.from({ length: 8 }, (_, i) =>
+    `<path d="M12 2.5v4.5" transform="rotate(${i * 45} 12 12)" opacity="${(0.25 + i * 0.1).toFixed(2)}"/>`,
+  ).join("");
+  fill(pullStatus, `<svg class="i" style="--s:28px" viewBox="0 0 24 24" aria-hidden="true">${spokes}</svg>`);
   home();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })
