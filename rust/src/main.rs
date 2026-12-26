@@ -15,6 +15,7 @@ mod git_actions;
 mod home;
 mod media;
 mod message_search;
+mod meters;
 mod paths;
 mod preferences;
 mod pressure;

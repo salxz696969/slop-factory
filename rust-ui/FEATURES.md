@@ -488,6 +488,8 @@ each of these. What came out when they were put together:
 - **Notifications and thread groups:** a reply is only called finished once the server knows that it is. One that asks or is not finished says so.
 - **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
   command palette, as all that waits for the person.
+- **The bottom bar shows five parts:** RAM, CPU with its speed, GPU, Wi-Fi (or LAN) and disk, each with a small upright bar that goes from green over yellow and
+  orange to red. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
 
@@ -534,7 +536,7 @@ New usual keys:
   below the thread list. The open file, page or view has the same color as the open project. Home and a new tab are gray. LOOK.md has the shades.
 - A side chat in its column has its head in that bar. Floating side chats, popups, settings and the usage page keep their own look.
 - The terminals have no row of tabs but a list at the right, once there are two. Its head and the open terminal in it have the same colors.
-- RAM and CPU stand there with small upright bars that go from green over yellow and orange to red as the computer fills up (`meters.rs`).
+- RAM, CPU, GPU and disk stand there with small upright bars that go from green over yellow and orange to red as the computer fills up (`meters.rs`).
 - **The tip is as wide as the message box.** All of it can be clicked, and the cross is at the right end.
 - **The window has the title bar of Windows**, as in version 2. An earlier try for version 3 drew its own, which the owner did not want.
 

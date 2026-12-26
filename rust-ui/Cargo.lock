@@ -3605,6 +3605,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-factory-counters"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "slop-factory-server"
 version = "0.1.0"
 dependencies = [
@@ -3632,6 +3639,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shell-words",
+ "slop-factory-counters",
  "socket2",
  "sysinfo",
  "tokio",
