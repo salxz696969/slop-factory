@@ -448,6 +448,9 @@ pub struct App {
     pub is_side: bool,
     /// Side chats that were started here and that the list of threads does not know yet.
     pub fresh_sides: HashSet<String>,
+    /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
+    /// comes with the next picture.
+    pub drawn_side: Option<String>,
     /// How wide the side chat beside the main one is in the last picture.
     pub column_width: f32,
     /// What the conversation lies on.
@@ -597,6 +600,7 @@ impl App {
             is_side: false,
             fresh_sides: HashSet::new(),
             column_width: 0.0,
+            drawn_side: None,
             ground: theme::CANVAS,
             sides: HashMap::new(),
             sheet: None,
@@ -1569,6 +1573,7 @@ impl App {
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
+        self.drawn_side = None;
         self.settle_sides();
         self.measure_room(area.width());
         let side = if self.has_list() { SIDEBAR } else { 0.0 };

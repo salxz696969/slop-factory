@@ -74,6 +74,8 @@ pub struct Viewers {
     pub glance: Option<String>,
     /// The side chats that stand beside the main one or float for a view, the newest at the end. See `beside.rs`.
     pub beside: Vec<String>,
+    /// Those that are tabs only because another side chat has the panel.
+    pub parked: Vec<String>,
     /// The window has no room for both, and the person wants the main chat and not the side chat.
     pub chat_first: bool,
     /// The views that were closed, the last one at the end.
@@ -194,6 +196,7 @@ impl Viewers {
             glance: self.glance.take(),
             closed: std::mem::take(&mut self.closed),
             beside: std::mem::take(&mut self.beside),
+            parked: std::mem::take(&mut self.parked),
             chat_first: self.chat_first,
             full: self.full,
             away: self.away,

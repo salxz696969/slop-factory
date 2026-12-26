@@ -1,4 +1,4 @@
-//! Puts the logo, the name and the number of the release (`rust-v2`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v4`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,16 +6,16 @@ use std::process::Command;
 const RESOURCES: &str = r#"
 1 ICON "ICON_PATH"
 1 VERSIONINFO
-FILEVERSION 2,0,0,0
-PRODUCTVERSION 2,0,0,0
+FILEVERSION 4,0,0,0
+PRODUCTVERSION 4,0,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "Slop Factory"
-      VALUE "FileVersion", "2"
-      VALUE "ProductVersion", "2"
+      VALUE "FileVersion", "4"
+      VALUE "ProductVersion", "4"
       VALUE "ProductName", "Slop Factory"
       VALUE "OriginalFilename", "slop-factory.exe"
     END

@@ -196,6 +196,9 @@ impl App {
         }
         self.settle_float();
         let Some(id) = self.stored.floating.thread.clone() else { return };
+        if self.drawn_side.as_ref() == Some(&id) {
+            return ui.ctx().request_repaint();
+        }
         if self.stored.floating.aside {
             self.float.place = None;
             if let Some(side) = self.sides.get_mut(&id) {
@@ -341,10 +344,10 @@ impl App {
         let top = room.top() + EDGE + way * self.stored.floating.button.clamp(0.0, 1.0);
         let place = Rect::from_min_size(pos2(room.right() - size.x, top), size);
         let state = self.shell.threads.get(id).and_then(|thread| match thread.status() {
-            Status::Approval | Status::Input | Status::Action => Some((theme::WARNING, "Needs your input")),
+            Status::Approval | Status::Input | Status::Action => Some((TEXT, "Needs your input")),
             Status::Working | Status::Preparing | Status::Waiting => Some((theme::INFO_TEXT, "Working")),
             Status::Failed | Status::Limited => Some((theme::ERROR_TEXT, "Failed")),
-            _ if thread.is_unread() => Some((theme::SUCCESS, "New reply")),
+            _ if thread.is_unread() => Some((theme::PRIMARY, "New reply")),
             _ => None,
         });
         let area = egui::Area::new(Id::unique(BUTTON)).order(Order::Middle).fixed_pos(place.min);

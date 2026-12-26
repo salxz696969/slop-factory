@@ -174,6 +174,7 @@ impl App {
     /// The side chat in its part of the window, with its own heading.
     pub fn side_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
         let mut side = self.take_side(ui, id);
+        self.drawn_side = Some(id.to_owned());
         let painter = ui.painter().clone();
         side.ground = theme::CANVAS;
         theme::fill(&painter, area, 0.0, side.ground);

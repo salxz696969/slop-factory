@@ -89,6 +89,14 @@ impl App {
         }
         let lent_here = self.stored.floating.lent.as_ref().is_some_and(|lent| lent.home == open);
         if !self.viewers.shown() {
+            // Hidden views keep their tabs, but not the side chats that were put among them.
+            let parked = std::mem::take(&mut self.viewers.parked);
+            for id in parked.into_iter().rev() {
+                if self.viewers.tabs.contains(&View::Side(id.clone())) {
+                    self.close_side(&id);
+                    self.viewers.beside.insert(0, id);
+                }
+            }
             if lent_here && !self.stored.floating.aside {
                 self.take_back();
             }
@@ -98,11 +106,18 @@ impl App {
         if self.floats() == Some(&front) {
             return;
         }
-        if self.floats().is_some() && self.stored.floating.lent.is_none() {
-            // The person gave the panel to another side chat, which keeps it. These are tabs until the views close.
-            let tabs = std::mem::take(&mut self.viewers.beside).into_iter().map(View::Side);
-            self.viewers.tabs.extend(tabs);
-            return;
+        if self.stored.floating.lent.is_none()
+            && let Some(other) = self.floats().map(str::to_owned)
+        {
+            if !self.stored.floating.aside {
+                // The person gave the panel to another side chat, which keeps it. These are tabs until the views close.
+                self.viewers.parked = std::mem::take(&mut self.viewers.beside);
+                self.viewers.tabs.extend(self.viewers.parked.iter().cloned().map(View::Side));
+                return;
+            }
+            // It is out of sight, so the one that is seen gets the panel.
+            self.forget_float();
+            self.put_behind(&other);
         }
         // Another one of this thread takes the place that the person gave the panel.
         let spot = self.stored.floating.lent.take().filter(|_| lent_here).and_then(|lent| lent.spot);
@@ -546,8 +561,8 @@ mod tests {
     fn one_that_the_person_floats_stays_floating() {
         let (mut app, mut wire) = window(LARGE);
         let id = start(&mut app, &mut wire, LARGE);
-        app.float_side(&id);
-        rest(&mut app, LARGE);
+        let button = pos2(LARGE.x - 72.0, crate::app::BAR + 18.0);
+        drag(&mut app, LARGE, button, button);
         let place = app.float.place.unwrap();
         assert!(app.stored.floating.lent.is_none() && app.column().is_none());
         app.open_view(View::Changes);
@@ -602,9 +617,18 @@ mod tests {
         app.open_view(View::Changes);
         rest(&mut app, LARGE);
         assert_eq!((app.floats(), app.viewers.tabs.len()), (Some(one.as_str()), 2), "a tab until the view closes");
+        app.close_views();
+        rest(&mut app, LARGE);
+        assert_eq!((app.column(), app.viewers.tabs.len()), (Some(two.as_str()), 1), "also when they are hidden");
+        // Put aside it is out of sight, so the panel is for the other one.
+        app.put_float_aside(&app.ctx.clone());
+        app.open_view(View::Changes);
+        rest(&mut app, LARGE);
+        assert_eq!((app.floats(), app.viewers.beside.len()), (Some(two.as_str()), 2));
+        assert!(!app.stored.floating.aside);
         let four = start(&mut app, &mut wire, LARGE);
         assert_eq!(app.floats(), Some(four.as_str()));
-        assert_eq!(app.viewers.beside, [one, four]);
+        assert_eq!(app.viewers.beside, [one, two, four]);
     }
 
     #[test]

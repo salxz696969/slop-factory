@@ -355,6 +355,8 @@ impl App {
                 "Type your own answer, or leave this blank to use the selected option"
             }
             Some(_) if !self.stored.editing.contains_key(&key) => "Send feedback to decline this request",
+            // In the narrowest side chat the whole one would run into the buttons below.
+            _ if width < 230.0 => "Ask anything",
             _ => PLACEHOLDER,
         };
         self.attached_files(ui, frame.min + vec2(17.0, 17.0), width - 34.0, settles);
@@ -1088,6 +1090,9 @@ impl App {
                 painter.galley(pos2(left, up + 41.0), words, TEXT);
                 let id = text_of(&question["id"]);
                 let many = question["multiSelect"] == true;
+                // In a narrow side chat the names of the options need the place of their keys.
+                let has_keys = width >= 260.0;
+                let room = width - if has_keys { 140.0 } else { 74.0 };
                 for (place, option) in options.iter().enumerate() {
                     let label = text_of(&option["label"]);
                     let top = up + 41.5 + lines + 12.0 + place as f32 * 50.0;
@@ -1107,10 +1112,10 @@ impl App {
                         painter.circle_filled(dot, 3.0, TEXT);
                     }
                     let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
-                    sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, width - 140.0);
+                    sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, room);
                     let about = option["description"].as_str().unwrap_or_default();
-                    xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, width - 140.0);
-                    if place < 9 {
+                    xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, room);
+                    if place < 9 && has_keys {
                         let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
                         let cap = Rect::from_min_size(
                             pos2(panel.right() - 19.0 - keys.size().x - 6.0, top),
