@@ -241,7 +241,7 @@ function chatUsage(choice) {
   const name = titleOf(id)[0];
   const readings = model.readings(plan, Date.now());
   const windows = readings.map(({ name, used, left, resets }) =>
-    `<span class="usage-window" title="${esc(name)}"><strong>${used}%</strong>${left ? `<span class="muted" data-reset="${resets}">${left}</span>` : ""}</span>`,
+    `<span class="usage-window" title="${esc(name)}">${ring(used)}<strong>${used}%</strong>${left ? `<span class="muted" data-reset="${resets}">${left}</span>` : ""}</span>`,
   );
   const account = `<span class="usage-account"><span aria-hidden="true">${logo(id, 14)}</span><span class="muted cut" title="${esc(name)}">${esc(name)}</span></span>`;
   const status = windows.join("") || `<span class="muted cut">${esc(model.noLimits(plan))}</span>`;
