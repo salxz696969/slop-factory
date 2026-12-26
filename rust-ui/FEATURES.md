@@ -447,6 +447,7 @@ five times, and what is at the mouse stays there. Nothing gets another place. Be
 - The caret comes into view when one types. A PDF and a web page under the mouse zoom by themselves. Each window has its own, and a new start has none.
 - A web page beside the chat is a picture while the size changes, and gets its new size once at the end. Before version 3.2 it was made larger in each step: it lagged
   behind, left traces, and sites hid their side bars.
+- The whole window is stretched like one picture while the size changes, as in Chrome. Before version 3.2 each line and box was rounded to whole pixels by itself, which trembled.
 
 To try on the laptop: two fingers over the chat, and how fast that is (`STEP` in `lens.rs`); a web page beside the chat while the chat is magnified, which only
 WebView2 can show; a menu and a dialog over that page; a side chat; a window on a screen with another scaling.

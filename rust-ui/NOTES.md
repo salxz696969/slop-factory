@@ -246,7 +246,8 @@ text gets blurred; the conversation and the file editor do.
 
 `lens.rs` is the other zoom: two fingers, or Ctrl with the wheel. It is a plugin of egui between the window and the app, so nothing in the app knows
 of it: the size of the window in points, all places and `hover_pos` stay as they are. What does not go through egui has to ask `lens::sight`, as the
-web pages do. While it moves, the letters of the last size are stretched; when it rests, `pixels_per_point` grows and texts are laid out again.
+web pages do. While it moves, the finished picture of the last size is stretched as a whole
+(`transform_after_tessellation`), or lines and boxes would go to whole pixels each by itself and tremble; when it rests, `pixels_per_point` grows and texts are laid out again.
 Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to zero, or the window moves too (`lens::take_rest`).
 
 ## Small windows
