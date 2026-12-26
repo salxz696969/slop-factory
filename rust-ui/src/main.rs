@@ -63,6 +63,7 @@ mod picker;
 mod pictures;
 mod priority;
 mod project_icons;
+mod reading;
 mod replies;
 mod resets;
 mod review;
@@ -92,6 +93,7 @@ mod tips;
 mod title_bar;
 mod title_menu;
 mod to_box;
+mod update;
 mod upstream;
 mod viewers;
 mod warnings;
@@ -270,6 +272,10 @@ fn main() -> std::process::ExitCode {
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
     // The app draws the title bar itself, and the window library makes room for one of Windows.
     let size = [size[0], size[1] - webview::caption_height() / (scale * level)];
+    let folders = match &options.server {
+        Server::Inside { data_dir, .. } => Some((data_dir.clone(), options.state_dir.clone())),
+        Server::At(_) => None,
+    };
     let run = move || {
         eframe::run_native(
             "slop-factory",
@@ -285,7 +291,12 @@ fn main() -> std::process::ExitCode {
         )
     };
     match safe::tried(run) {
-        Some(Ok(())) => std::process::ExitCode::SUCCESS,
+        Some(Ok(())) => {
+            if let Some((data, state)) = folders {
+                update::finish(&data, &state);
+            }
+            std::process::ExitCode::SUCCESS
+        }
         // What was open is gone, but a new start brings it back.
         None if safe::start_again() => std::process::ExitCode::SUCCESS,
         None => std::process::ExitCode::FAILURE,

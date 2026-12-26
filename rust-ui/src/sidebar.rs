@@ -44,6 +44,8 @@ struct Part<'a> {
     open: f32,
     /// The place of the open thread among the shown ones. Its row stays when the group is closed.
     selected: Option<usize>,
+    /// The group is closed, but Ctrl+Tab is at one of its rows. That and the row of the open thread show.
+    stacked: bool,
     /// The height of the rows above and below that one. Without it all are below.
     above: f32,
     below: f32,
@@ -57,6 +59,9 @@ impl Part<'_> {
 
     /// Where the rows below that one begin.
     fn after(&self) -> f32 {
+        if self.stacked {
+            return self.shown.len() as f32 * ROW;
+        }
         self.kept() + if self.selected.is_some() { ROW } else { 0.0 }
     }
 
@@ -68,6 +73,9 @@ impl Part<'_> {
     /// the rows come out from under what is above them.
     fn row(&self, number: usize) -> (f32, f32, f32) {
         let natural = number as f32 * ROW;
+        if self.stacked {
+            return (natural, 0.0, self.after());
+        }
         let behind = |height: f32| (1.0 - self.open) * height.min(TRAVEL);
         match self.selected {
             Some(kept) if number == kept => (self.kept(), self.kept(), self.after()),
@@ -156,6 +164,11 @@ impl App {
         // A release of T3 Code was reviewed. The settings lead to its page.
         let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
         ui.painter().circle_filled(pos2(33.0, foot + 15.0), 3.0, tint(theme::PRIMARY, news));
+
+        // The words for taking something back need this place for some seconds.
+        if self.undo.list(self.now).is_empty() {
+            self.update_button(ui, 84.0, foot + 12.0);
+        }
 
         let mut end = area.right() - 9.0;
         if self.pressure_warning(ui, end, foot + 10.0) {
@@ -259,23 +272,35 @@ impl App {
         }
     }
 
+    pub fn is_closed(&self, group: Group) -> bool {
+        match group {
+            Group::Archive => !self.stored.archive_open,
+            _ => self.stored.collapsed.contains(&format!("{group:?}")),
+        }
+    }
+
+    /// Whether Ctrl+Tab is at this thread now.
+    fn is_marked(&self, thread: &str) -> bool {
+        self.switcher.as_ref().is_some_and(|list| list.marked() == Some(thread))
+    }
+
     /// Which rows of a group show, and how high it is.
     fn part<'a>(&self, ui: &Ui, group: Group, threads: &'a [Thread]) -> Part<'a> {
         let key = format!("{group:?}");
-        let is_archive = group == Group::Archive;
-        let closed = if is_archive { !self.stored.archive_open } else { self.stored.collapsed.contains(&key) };
+        let closed = self.is_closed(group);
         let open = self.open.clone().unwrap_or_default();
         let goal = if closed { 0.0 } else { 1.0 };
         let share = motion::toward(ui.ctx(), egui::Id::unique(("group opens", &key)), goal, motion::FOLD);
         let folded = share == 0.0;
+        let stays = |thread: &Thread| thread.id == open || self.is_marked(&thread.id);
         let short = |place: usize, thread: &Thread| {
             let first = group != Group::Done || self.all_done || place < SHOWN_DONE;
-            thread.id == open || (!folded && first)
+            stays(thread) || (!folded && first)
         };
         let shown: Vec<_> =
             threads.iter().enumerate().filter(|(place, thread)| short(*place, thread)).map(|(_, it)| it).collect();
         let hidden = if group == Group::Done && !folded {
-            let brief = threads.iter().enumerate().filter(|(place, it)| *place < SHOWN_DONE || it.id == open).count();
+            let brief = threads.iter().enumerate().filter(|(place, it)| *place < SHOWN_DONE || stays(it)).count();
             threads.len() - brief
         } else {
             0
@@ -287,7 +312,8 @@ impl App {
         let more = if hidden > 0 { MORE - 4.0 } else { 0.0 };
         let below = (shown.len() - selected.map_or(0, |kept| kept + 1)) as f32 * ROW + more;
         let (above, below) = (above.min(most), below.min(most));
-        Part { group, key, threads, shown, hidden, closed, open: share, selected, above, below }
+        let stacked = folded && shown.iter().any(|thread| self.is_marked(&thread.id));
+        Part { group, key, threads, shown, hidden, closed, open: share, selected, stacked, above, below }
     }
 
     fn group(&mut self, ui: &mut Ui, part: Part) {
@@ -348,9 +374,12 @@ impl App {
         };
         for (place, thread) in part.shown.iter().enumerate() {
             let (away, share) = self.rows.now(&thread.id, time);
-            let kept = part.selected == Some(place);
+            let kept = part.stacked || part.selected == Some(place);
             let (top, from, to) = part.row(place);
             let row = Rect::from_min_size(pos2(panel.left() + 5.0, begin + top + away + 1.0), vec2(229.0, 54.0));
+            if self.switcher.as_mut().is_some_and(|list| list.goes_to(&thread.id)) {
+                ui.scroll_to_rect(row.translate(vec2(0.0, -away)).expand(8.0), None);
+            }
             ui.set_clip_rect(if kept { clip } else { within(&part, from, to) });
             if ui.clip_rect().is_positive() && ui.is_rect_visible(row) {
                 self.status.drawn.thread_rows = true;
@@ -396,15 +425,17 @@ impl App {
 
     fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, color: Color32, open: bool) {
         let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click());
-        // Also over the small buttons in the row, which take the hover away from it.
-        let hovered = response.hovered() || ui.rect_contains_pointer(rect);
+        // Also over the small buttons in the row, which take the hover away from it. While Ctrl+Tab goes through the list
+        // only its row is lit, wherever the mouse rests.
+        let hovered = self.switcher.is_none() && (response.hovered() || ui.rect_contains_pointer(rect));
+        let marked = self.is_marked(&thread.id);
         // The words of the open thread are on the screen.
         let draft = !open && self.has_draft(&thread.id);
         let painter = ui.painter().clone();
         if open {
             theme::fill(&painter, rect, 6.0, tint(color, 0.35));
             theme::outline(&painter, rect, 6.0, tint(color, 0.8));
-        } else if hovered {
+        } else if hovered || marked {
             theme::fill(&painter, rect, 6.0, tint(color, 0.18));
         } else if draft {
             theme::fill(&painter, rect, 6.0, tint(theme::WARNING, 0.04));
@@ -448,9 +479,12 @@ impl App {
 
         let mut x = rect.left() + 10.0;
         let line = rect.top() + 30.0;
-        let account = self.config.account_name(&thread.provider_instance_id);
-        x += xs(MUTED).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
-        x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
+        // What it waits for needs the whole line.
+        if thread.reason().is_none() {
+            let account = self.config.account_name(&thread.provider_instance_id);
+            x += xs(MUTED).within(&painter, pos2(x, line), &account, 110.0) + 6.0;
+            x += xs(MUTED).at(&painter, pos2(x, line), "·") + 6.0;
+        }
         self.row_status(&painter, pos2(x, line), thread, status);
         if renames {
             return;
@@ -461,6 +495,7 @@ impl App {
             self.thread_card(ui, rect, thread);
         }
         if response.clicked() {
+            self.switcher = None;
             self.show_thread(&thread.id);
         }
         if response.double_clicked() {
@@ -497,6 +532,7 @@ impl App {
             lines.push((Some(icons::SERVER), self.config.machine.clone(), tint(TEXT, 0.75)));
         }
         lines.extend(branch.map(|branch| (Some(icons::GIT_BRANCH), branch, MUTED)));
+        lines.extend(thread.reason().map(|why| (Some(icons::MESSAGE_CIRCLE_QUESTION_MARK), why, theme::WARNING)));
         let model = self.model_name(choice);
         let model = model.trim_start_matches("Claude ").to_owned();
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("thread card"));
@@ -561,6 +597,24 @@ impl App {
             Status::Limited => {
                 round(theme::WARNING_TEXT, "!");
                 ("Limited".to_owned(), theme::WARNING_TEXT)
+            }
+            Status::Stopped => {
+                round(theme::WARNING, "!");
+                ("Stopped".to_owned(), theme::WARNING)
+            }
+            Status::Asks | Status::Unfinished => {
+                round(theme::WARNING, if status == Status::Asks { "?" } else { "!" });
+                let why = thread.reason().unwrap_or_default();
+                xs(theme::WARNING).weight(500.0).within(painter, at + vec2(18.0, 0.0), &why, 193.0);
+                return;
+            }
+            Status::Unchecked => {
+                round(theme::WARNING, "?");
+                ("Not checked".to_owned(), theme::WARNING)
+            }
+            Status::Checking => {
+                icons::CLOCK.draw(painter, center, 14.0, MUTED);
+                ("Checking".to_owned(), MUTED)
             }
             Status::Waiting => {
                 icons::CLOCK.draw(painter, center, 14.0, MUTED);
@@ -716,6 +770,14 @@ mod tests {
         mouse.draw(&mut app, 0.1, Vec::new());
         mouse.draw(&mut app, 1.0, Vec::new());
         assert_eq!((heads(&app)[1], app.open.as_deref()), (HEAD + ROW + 12.0, Some("a")));
+        // So does the row where Ctrl+Tab is.
+        app.recent = vec!["a".into(), "t7".into()];
+        app.ctx.clone().run_ui(RawInput::default(), |ui| assert!(app.switch_threads(ui, false))).textures_delta.clear();
+        assert_eq!(app.switcher.as_ref().and_then(|list| list.marked()), Some("t7"));
+        mouse.draw(&mut app, 0.1, vec![Event::ModifiersChanged(Modifiers::CTRL)]);
+        assert_eq!(heads(&app)[1], HEAD + 2.0 * ROW + 12.0);
+        app.switcher = None;
+        mouse.draw(&mut app, 0.1, vec![Event::ModifiersChanged(Modifiers::NONE)]);
         // Its row opens it, and the head beside it does not.
         app.show_draft();
         app.stored.collapsed.clear();

@@ -19,6 +19,12 @@ fn need(thread: &Thread) -> Option<(&'static str, String)> {
         Status::Request => "Guest request",
         Status::Limited => "Usage limit reached",
         Status::Failed => "Failed",
+        Status::Asks => "Question for you",
+        Status::Unfinished => "Not finished",
+        // Nobody could say how the reply ended, but it did.
+        Status::Unchecked => "Ended, not checked",
+        // The person did that.
+        Status::Stopped => return None,
         _ => "Plan ready",
     };
     let request = thread.pending_runtime_request.as_ref().map(|request| &request.id).filter(|id| !id.is_empty());
@@ -176,8 +182,14 @@ mod tests {
         app.shell.apply(json!({ "kind": "thread.updated", "thread": thread }));
     }
 
+    /// A reply that ended, and how the server says that it left the work.
+    fn ended(second: u32, kind: &str) -> Value {
+        let at = format!("2026-01-01T00:00:{second:02}.000Z");
+        json!({ "status": "completed", "latestRunCompletedAt": at, "ending": { "runId": "r", "kind": kind } })
+    }
+
     fn done(second: u32) -> Value {
-        json!({ "status": "completed", "latestRunCompletedAt": format!("2026-01-01T00:00:{second:02}.000Z") })
+        ended(second, "done")
     }
 
     fn working() -> Value {
@@ -284,6 +296,12 @@ mod tests {
         assert_eq!(step(&mut app, stopped), [], "the person stopped it");
         assert_eq!(step(&mut app, json!({ "status": "interrupted" })), []);
         assert_eq!(step(&mut app, json!({ "status": "failed", "lastError": "x" })), [is("b", "Failed")]);
+        assert_eq!(step(&mut app, working()), []);
+        // Until the server has read the reply nothing is said, and then what it is.
+        let mut unread = done(20);
+        unread.as_object_mut().unwrap().remove("ending");
+        assert_eq!(step(&mut app, unread), []);
+        assert_eq!(step(&mut app, ended(20, "asks")), [is("b", "Question for you")]);
         let mut helper = done(30);
         helper["lineage"] = json!({ "relationshipToParent": "subagent" });
         clear();

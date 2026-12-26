@@ -274,6 +274,10 @@ function addTheRest({ done, limited, projectId }) {
     `UPDATE ${V2}threads SET payload_json = json_set(payload_json, '$.titleRegeneration',
        json('{"requestId":"c-title","startedAt":"${now}"}')) WHERE thread_id = ?`,
   ).run(done);
+  // A reply that no model has read yet, as in data from before the server did that.
+  db.prepare(
+    `UPDATE ${V2}threads SET payload_json = json_remove(payload_json, '$.ending') WHERE thread_id = ?`,
+  ).run(done);
   // Gaps in the numbers of the rows, because the search finds a message by its number.
   const [{ first }] = db.prepare(`SELECT min(rowid) AS first FROM ${V2}messages`).all();
   db.prepare(`UPDATE ${V2}messages SET rowid = rowid + 5000 WHERE rowid > ?`).run(first);

@@ -453,10 +453,12 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub upstream: crate::upstream::Upstream,
+    pub update: crate::update::Updates,
     pub palette: Palette,
     pub switcher: Option<crate::switcher::Switcher>,
     /// The threads as they were visited, the last one first.
     pub recent: Vec<String>,
+    pub reading: crate::reading::Reading,
     pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
     pub find: Option<Find>,
@@ -600,9 +602,11 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             upstream: Default::default(),
+            update: Default::default(),
             palette: Palette::default(),
             switcher: None,
             recent: Vec::new(),
+            reading: Default::default(),
             file_picker: Default::default(),
             idea: IdeaBox::default(),
             find: None,
@@ -1125,7 +1129,7 @@ impl App {
         }
         self.follow();
         self.leave_terminals();
-        self.visit();
+        self.begin_reading();
     }
 
     /// Each thread has views of its own, as in the web app. The pictures are loaded again.
@@ -1279,20 +1283,6 @@ impl App {
         self.leave_terminals();
     }
 
-    /// Tells the server that the person has seen the open thread up to its last reply.
-    fn visit(&mut self) {
-        let Some(thread) = self.open_thread() else { return };
-        let Some(done) = thread.latest_run_completed_at.filter(|_| thread.is_unread()) else { return };
-        let id = thread.id.clone();
-        let seen = chrono::DateTime::from_timestamp_millis(done).unwrap_or_default();
-        let seen = seen.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        if let Some(thread) = self.shell.threads.get_mut(&id) {
-            thread.last_visited_at = Some(done);
-        }
-        let visit = json!({ "type": "thread.visit", "threadId": id, "visitedAt": seen, "opened": true });
-        self.command("The thread was not marked as read", visit);
-    }
-
     /// Asks for the output of a tool, which the server leaves out of the conversation.
     pub fn ask_for_item(&mut self, item: &str) {
         let Some(thread) = self.open.clone() else { return };
@@ -1359,9 +1349,6 @@ impl App {
         let counts = self.shell.threads.values().any(Thread::is_running);
         let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { look };
         self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
-        if focused && self.open_thread().is_some_and(Thread::is_unread) {
-            self.visit();
-        }
     }
 
     /// The edge between a view and the chat can be moved.
@@ -1516,6 +1503,7 @@ impl App {
                 (self.new_project, self.question, self.rewind, self.renaming) = (None, None, None, None);
                 self.palette = Palette::default();
                 self.switcher = None;
+                self.update.open = false;
                 self.file_picker = Default::default();
                 self.stored.floating.aside = true;
             }
@@ -1543,6 +1531,7 @@ impl App {
         self.settle_stopped();
         let did = |event: &egui::Event| !matches!(event, egui::Event::WindowFocused(_) | egui::Event::PointerGone);
         let active = ui.input(|input| input.focused && input.events.iter().any(did)) || self.browser.active;
+        self.read_open(ui.input(|input| input.focused) || self.browser.active, active);
         self.keep_log(active);
         self.keep_tips(ui);
         self.keep_title(ui.ctx());
@@ -1673,12 +1662,12 @@ impl App {
         self.sheet_window(ui);
         self.palette_window(ui);
         self.file_picker_window(ui);
-        self.switcher_window(ui);
         self.add_project_window(ui);
         self.icon_window(ui);
         self.idea_window(ui);
         self.enlarged_picture(ui);
         self.ask_question(ui);
+        self.update_window(ui);
         self.rewind_window(ui);
         crate::copied::show(ui);
         self.follow_thread_links(ui.ctx());

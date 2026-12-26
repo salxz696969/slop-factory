@@ -97,6 +97,8 @@ fn divider(ui: &mut Ui) {
 /// Something that can be taken back for some seconds.
 pub enum Done {
     Settled(String),
+    /// It went to Archive because the person had read it.
+    Read(String),
     /// What was in the box of this thread.
     Discarded(String, Box<Unsent>),
 }
@@ -104,7 +106,7 @@ pub enum Done {
 impl Done {
     pub fn word(&self) -> &'static str {
         match self {
-            Done::Settled(_) => "done",
+            Done::Settled(_) | Done::Read(_) => "done",
             Done::Discarded(..) => "discarded",
         }
     }
@@ -120,7 +122,7 @@ pub struct Undo {
 }
 
 impl Undo {
-    fn add(&mut self, done: Done, now: i64) {
+    pub fn add(&mut self, done: Done, now: i64) {
         if self.done.last().is_some_and(|last| last.word() != done.word()) {
             self.done.clear();
         }
@@ -128,8 +130,8 @@ impl Undo {
         (self.since, self.has_key) = (now, true);
     }
 
-    fn forget(&mut self, id: &str) {
-        self.done.retain(|done| !matches!(done, Done::Settled(known) if known == id));
+    pub fn forget(&mut self, id: &str) {
+        self.done.retain(|done| !matches!(done, Done::Settled(known) | Done::Read(known) if known == id));
     }
 
     fn take(&mut self) -> Vec<Done> {
@@ -153,7 +155,7 @@ impl App {
         let is_open = self.open.as_deref() == Some(id);
         let keys = |command: &str| if is_open { self.shortcuts.label(command) } else { String::new() };
         let (pin, settle) = (keys("thread.pin"), keys("thread.settle"));
-        let settled = thread.settled_at.is_some();
+        let settled = thread.is_archived();
         let words = if settled { "Take out of Archive" } else { "Move to Archive" };
         let end = xs(MUTED).lay(ui.painter(), &settle, 100.0).size().x;
         ui.set_width((sm(TEXT).lay(ui.painter(), words, 200.0).size().x + end + 32.0).max(216.0));
@@ -172,7 +174,7 @@ impl App {
             self.set_settled(id, !settled);
         }
         if thread.can_be_unread() && choice(ui, "Mark unread", TEXT).clicked() {
-            self.command("The thread was not marked as unread", action("thread.mark-unread"));
+            self.mark_unread(id);
         }
         divider(ui);
         if choice(ui, "Rename…", TEXT).clicked() {
@@ -393,7 +395,7 @@ impl App {
     /// Marks the open thread as done, or removes that mark, as Ctrl+Shift+S does.
     pub fn settle_open(&mut self) {
         let Some(thread) = self.open_thread().cloned() else { return };
-        if thread.settled_at.is_some() {
+        if thread.is_archived() {
             self.set_settled(&thread.id, false);
             return;
         }
@@ -438,6 +440,7 @@ impl App {
                 Done::Settled(id) => {
                     self.set_settled(&id, false);
                 }
+                Done::Read(id) => self.mark_unread(&id),
                 Done::Discarded(id, unsent) => self.put_back(&id, *unsent),
             }
         }
@@ -524,7 +527,9 @@ impl App {
     /// The thread after or before the open one in its group.
     pub fn neighbour(&self, step: isize) -> Option<String> {
         let project = self.project_id()?;
-        let group = self.open_thread().map_or(Group::Done, |thread| thread.group());
+        let open = self.open_thread();
+        // One that went to Archive while the person read it is followed by the first that is done.
+        let group = open.filter(|it| it.settled_at.is_some() || !it.is_archived()).map_or(Group::Done, Thread::group);
         let threads = self.shell.in_group(&project, group);
         let place = threads.iter().position(|thread| Some(&thread.id) == self.open.as_ref());
         let count = threads.len() as isize;

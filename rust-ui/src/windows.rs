@@ -117,6 +117,7 @@ impl Windows {
             stored.folder.clone_from(&self.main.stored.folder);
             let mut app = App::with(ctx, stored, self.main.address.clone());
             app.tips.shared = self.main.tips.shared.clone();
+            app.update = self.main.update.share();
             self.open(ctx, app, near);
             near = near.map(|near| near.translate(vec2(32.0, 32.0)));
         }
@@ -179,6 +180,7 @@ impl eframe::App for Windows {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let is_hidden = |id| ctx.input_for(id, |input| input.viewport().visible()) == Some(false);
         self.main.listen_hidden();
+        self.main.follow_update();
         // Agents go on using their pages while a window is hidden and nothing is drawn.
         if is_hidden(ViewportId::ROOT) {
             self.main.serve_agents(ctx);
@@ -215,7 +217,9 @@ impl eframe::App for Windows {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if !self.extras.is_empty() && ctx.input(|input| input.viewport().close_requested()) {
+        // For an update all windows close, and the new version opens them again.
+        let closes = !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
+        if !self.extras.is_empty() && closes {
             self.close_main(&ctx);
         }
         self.restore(&ctx);
@@ -275,6 +279,7 @@ impl App {
         app.choosing = project.is_none();
         app.is_guest = true;
         app.tips.shared = self.tips.shared.clone();
+        app.update = self.update.share();
         app
     }
 

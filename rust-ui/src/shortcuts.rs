@@ -380,14 +380,13 @@ impl App {
                 }
                 None => return false,
             },
-            "thread.toggleRead" | "thread.regenerateTitle" => {
+            "thread.toggleRead" => {
                 let Some(thread) = self.open.clone() else { return false };
-                let regenerates = command == "thread.regenerateTitle";
-                let command = if regenerates {
-                    json!({ "type": "thread.metadata.update", "threadId": thread, "regenerateTitle": true })
-                } else {
-                    json!({ "type": "thread.mark-unread", "threadId": thread })
-                };
+                self.mark_unread(&thread);
+            }
+            "thread.regenerateTitle" => {
+                let Some(thread) = self.open.clone() else { return false };
+                let command = json!({ "type": "thread.metadata.update", "threadId": thread, "regenerateTitle": true });
                 self.command("The thread was not changed", command);
             }
             "window.new" => self.open_window(None),

@@ -101,7 +101,7 @@ impl App {
             self.log_command("thread.pin", None);
             self.toggle_pin();
         }
-        let settled = thread.settled_at.is_some();
+        let settled = thread.is_archived();
         let settle = if settled { "Take out of Archive" } else { "Move to Archive" };
         if line(ui, icons::ARCHIVE, settle, &self.shortcuts.label("thread.settle"), false) {
             self.log_command("thread.settle", None);
@@ -117,8 +117,7 @@ impl App {
             self.command("The title was not made again", command);
         }
         if thread.can_be_unread() && line(ui, icons::MAIL_OPEN, "Mark unread", "", false) {
-            let command = json!({ "type": "thread.mark-unread", "threadId": thread.id });
-            self.command("The thread was not marked as unread", command);
+            self.mark_unread(&thread.id);
         }
         divider(ui);
         if line(ui, icons::MESSAGE_SQUARE, "Copy link", "", false) {

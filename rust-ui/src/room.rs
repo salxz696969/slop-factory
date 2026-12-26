@@ -38,9 +38,14 @@ impl App {
         self.list_fits() && !self.stored.sidebar_hidden
     }
 
+    /// The thread list lies over the chat: it was asked for, or Ctrl+Tab goes through it.
+    fn has_list_over(&self) -> bool {
+        self.small.list || (self.switcher.is_some() && !self.has_list())
+    }
+
     /// The thread list is on the screen, beside the chat or over it.
     pub fn sees_list(&self) -> bool {
-        self.has_list() || self.small.list
+        self.has_list() || self.has_list_over()
     }
 
     pub fn toggle_list(&mut self) {
@@ -96,7 +101,7 @@ impl App {
 
     /// The thread list over the chat. A press beside it takes it away.
     pub fn list_over_chat(&mut self, ui: &Ui, place: Rect) {
-        if !self.small.list {
+        if !self.has_list_over() {
             return;
         }
         let area = egui::Area::new(Id::unique(LIST)).order(Order::Middle).fixed_pos(place.min);
@@ -122,7 +127,7 @@ impl App {
 
     /// Whether the mouse is on the list that lies over the chat.
     pub fn is_over_list(&self, at: egui::Pos2, place: Rect) -> bool {
-        self.small.list && place.contains(at)
+        self.has_list_over() && place.contains(at)
     }
 }
 

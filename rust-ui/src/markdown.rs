@@ -1615,7 +1615,7 @@ pub mod tests {
             ("see [words](src/a.rs#L3) x", "words", theme::LINK_FILE),
             ("see [`a.rs`](src/a.rs) x", "a.rs", theme::LINK_FILE),
             ("see `src/a.rs:3` x", "src/a.rs:3", theme::LINK_FILE),
-            ("see `a.rs` x", "a.rs", TEXT),
+            ("see `a.rs` x", "a.rs", crate::spark::CODE),
             ("see ![words](a.png) x", "words", theme::LINK_PICTURE),
             ("see me@a.com x", "me@a.com", theme::LINK_MAIL),
         ] {
