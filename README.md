@@ -10,7 +10,18 @@ A personal control panel for coding agents such as Claude Code and Codex. Agents
 
 ## The Rust app
 
-`slop-factory.exe` on the [Releases page](https://github.com/salxz696969/slop-factory/releases) is a rewrite in Rust: one Windows program with its own window and server, without Node or a web page. Its code is in [rust-ui](./rust-ui/README.md) and [rust](./rust/README.md).
+`slop-factory.exe` on the [Releases page](https://github.com/salxz696969/slop-factory/releases) is one Windows program with its own Rust window and server. Its code is in [rust-ui](./rust-ui/README.md) and [rust](./rust/README.md).
+
+### Use it from an iPhone
+
+The desktop server also serves a phone web app with the four thread groups, project switching, AI account limits and btw chat. You can start a thread, follow replies live and answer an agent's questions or approvals.
+
+1. Connect the laptop and iPhone to the same Tailscale network.
+2. On the laptop, run `tailscale serve --bg --https=8443 http://127.0.0.1:14073`. If Slop Factory was started with `--port`, use that port as the target.
+3. Open the HTTPS address printed by Tailscale in Safari. To install a home screen shortcut, use **Share → Add to Home Screen** before pairing.
+4. In Slop Factory on the laptop, open **Settings → Authorized clients → Create link**. Enter the code after `#token=` on the phone. The pairing link works once, for five minutes.
+
+Keep the laptop awake with Slop Factory running for the phone to connect. Pairing can be revoked under **Authorized clients** on the laptop.
 
 ## What differs from the original
 
