@@ -500,5 +500,9 @@ each of these. What came out when they were put together:
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`. It is on `cloud/rust-v2-build`,
+The last one is version 3, made from `087a17b2` of `cloud/rust-v3`, SHA-256 `d32fb30ad2130ac498c3ee8f8e607a09ff9be46db2322d5a01ceb9f9b85f79eb`. It is on
+`cloud/rust-v3-build`. In Wine a message was typed, the window was made large and small with its own buttons, and the Update button changed the program to a made-up version 4.
+With `--status-port` an update goes back to the old version, because the old program still has that port; nobody uses that option but measuring programs.
+
+Version 2 is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`. It is on `cloud/rust-v2-build`,
 and the ones before that on `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.
