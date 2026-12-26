@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 3
+
+SHA-256: 51d526503caf41bf6b70c28969e952d232ec0a11ae47ac4508efe9fa3165ec7e
+Commit:  27269b15ff18b92b68357cc86aeec56b956a6baa of cloud/rust-v3-release
+
+This is the program for the release: all of version 3, with the bars in the color of the project and RAM, CPU, GPU, Wi-Fi and disk in the bottom bar. RELEASE-NOTES.md has the whole list.
