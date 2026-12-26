@@ -12,8 +12,8 @@
 use crate::app::{App, new_id};
 use crate::floating::{Floating, Lent, Spot};
 use crate::log::Area;
-use crate::room::{CHAT, VIEWS};
 use crate::motion::{self, SLOWER};
+use crate::room::{CHAT, VIEWS};
 use crate::theme::{self, MUTED, TEXT, icons, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Id, LayerId, Order, Rect, Sense, Ui, epaint::ClippedShape, pos2, vec2};
@@ -744,7 +744,8 @@ mod tests {
     /// Where the head of the side chat is painted in the next picture, or nothing when it is not.
     fn head(app: &mut App, events: Vec<Event>) -> Option<Pos2> {
         let ctx = app.ctx.clone();
-        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)), events, ..Default::default() };
+        let input =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)), events, ..Default::default() };
         let mut output = ctx.run_ui(input, |ui| app.window(ui));
         output.textures_delta.clear();
         app.sides.values_mut().for_each(|side| side.page = crate::app::Page::Main);
