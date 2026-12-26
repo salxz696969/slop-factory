@@ -285,8 +285,6 @@ mod windows_tests {
             std::fs::write(mark, "").unwrap();
             return;
         }
-        // Without "wait" it is left on purpose, to see whether it ends too.
-        #[expect(clippy::zombie_processes)]
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(std::env::args().skip(1))
             .env("SLOP_TEST_STEP", "mark")
