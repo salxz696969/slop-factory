@@ -1,0 +1,132 @@
+# Tests the Rust app and builds the Windows program. It publishes nothing: the program is an artifact of the run.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "cloud/**", "!cloud/**-build"]
+    paths: ["rust/**", "rust-ui/**", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  TARGET: x86_64-pc-windows-gnu
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rust, rust-ui, rust-ui/webview]
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy mingw-w64 pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustup target add "$TARGET"
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ matrix.part }}/target
+          key: check-${{ matrix.part }}-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}
+          restore-keys: check-${{ matrix.part }}-
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy for Windows
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+      - name: Clippy for Linux
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast
+
+  # The browser beside the chat exists only on Windows.
+  windows:
+    name: Browser on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        working-directory: rust-ui/webview
+        run: cargo test --locked --no-fail-fast
+
+  program:
+    name: Program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy mingw-w64
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-ui/target
+          key: program-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}
+          restore-keys: program-
+      - name: Build
+        working-directory: rust-ui
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Pack
+        run: |
+          program="rust-ui/target/$TARGET/release/slop-factory.exe"
+          # WebView2 must not be needed to start: its loader is inside the program and is no import of it.
+          if x86_64-w64-mingw32-objdump -p "$program" | grep -qi "DLL Name: WebView2Loader"; then
+            echo "The program needs WebView2Loader.dll to start." >&2; exit 1
+          fi
+          python3 - "$program" rust-ui/webview/loader/WebView2Loader.dll <<'P'
+          import sys
+          program, loader = (open(name, "rb").read() for name in sys.argv[1:])
+          assert loader in program, "The loader of WebView2 is not in the program."
+          P
+          version=$(sed -n 's/.*const RELEASE: &str = "\(.*\)";.*/\1/p' rust-ui/build.rs)
+          test -n "$version"
+          mkdir pack
+          cp "$program" pack/
+          printf 'slop-factory.exe for Windows (x86_64), version %s\n\nSHA-256: %s\nCommit:  %s of %s\n' \
+            "$version" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slop-factory
+          path: pack
+          if-no-files-found: error
+          retention-days: 30

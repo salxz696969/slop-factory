@@ -648,7 +648,7 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 
 ### The browser on the laptop
 
-1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
+1. Take `slop-factory.exe` from the run of the workflow "Build" on GitHub, compare its SHA-256 with `VERSION.txt`, and start it as
    in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
 2. Alt+Shift+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
    Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
