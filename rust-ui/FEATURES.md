@@ -411,7 +411,7 @@ Written on the laptop without Rust, and built, tested and repaired in the cloud 
 - **The list of models** has the providers at the left, the model at the top and the accounts with their limits below. Dragging changes only
   the order there (`account_order` in `window.json`), never who takes over from whom. With several accounts a model of another provider counts once its account is chosen.
   Repaired: a hint covered the next account with the keyboard, and each provider keeps its own place in the list.
-- **The mouse is a hand on links**, and **code stands on the line of its words**, in the chat and in the message box.
+- **The mouse is a hand on links** and on pictures that a click makes large, and **code stands on the line of its words**, in the chat and in the message box.
 - **The bottom bar** drew the limits over RAM and CPU in small windows. Now the times go first, then the rings.
 - **The lights** on the heads of the thread groups and on the two buttons of the bottom bar have the same room on every side, measured at 100, 120 and 150 percent.
 
@@ -434,8 +434,8 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 - **"Send now"** above such a message, or Ctrl+Shift+Enter, lets Claude read it at once. A command that runs goes on in the background. Codex cannot do this, so
   it has no button there.
 - **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, and the time.
-  Each kind of work has a color, on the sign of its line, which stays the same while it runs: commands violet, edits green, reading blue, searches cyan, the web pink,
-  subagents lime, other tools yellow, thoughts and mixed work lavender. What failed is red, and what was stopped amber. The star and its word are always in the orange of Claude, and no tool is.
+  Each kind of work has one soft color for its whole line, sign and words, which stays the same while it runs: commands violet, edits green, reading blue, searches teal,
+  the web pink, subagents lime, other tools sand, mixed work gray blue. What failed is red, and what was stopped amber. The star and its word are always in the orange of Claude, and no tool is.
   It stands below the work, where the news is.
   Code among the words of a reply is lavender. Nothing moves when Windows has its animations switched off or nobody sees the window.
 

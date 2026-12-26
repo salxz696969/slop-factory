@@ -890,7 +890,7 @@ impl App {
                 ui.painter().add(image.with_texture(texture.id(), whole));
                 theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
                 let response = ui.interact(rect, ui.scope_id().with(("picture", address)), Sense::click());
-                if response.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.enlarged = Some((key, false));
                 }
             }

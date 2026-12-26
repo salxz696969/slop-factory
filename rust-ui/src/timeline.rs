@@ -1231,7 +1231,7 @@ impl App {
             crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
             let response = ui.interact(place, ui.scope_id().with(("picture", id, number)), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.enlarged = Some((key, false));
             }
         }
@@ -1761,31 +1761,33 @@ impl App {
         let response = ui.interact(rect, ui.scope_id().with(("work", key)), Sense::click());
         let painter = ui.painter();
         let near = motion::lit(ui, &response, response.hovered());
-        let color = match icon {
-            icons::CIRCLE_ALERT => theme::WARNING_TEXT,
-            icons::FACTORY => TEXT,
-            _ => motion::blend(MUTED, TEXT, near),
+        let accent = crate::spark::color_of(icon);
+        let color = match (end, icon) {
+            // A call has one color from its sign to its last word, a little brighter under the mouse.
+            (Some(end), _) => motion::blend(end.color(accent), TEXT, 0.4 * near),
+            (None, icons::CIRCLE_ALERT) => theme::WARNING_TEXT,
+            (None, icons::FACTORY) => TEXT,
+            (None, _) => motion::blend(MUTED, TEXT, near),
         };
         let open = arrow && self.timeline.opened.contains(key);
         let turned = f32::from(u8::from(open));
         let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::SLOWER);
-        let accent = crate::spark::color_of(icon);
-        let sign = match end.or(live.then_some(End::Runs)) {
-            Some(end) => end.color(accent),
-            _ if icon == icons::CIRCLE_ALERT => color,
-            _ => tint(color, 0.7),
+        let sign = match end {
+            Some(_) => color,
+            None if live => accent,
+            None if icon == icons::CIRCLE_ALERT => color,
+            None => tint(color, 0.7),
         };
         icon.at(painter, rect.min + vec2(6.0, 5.6), 16.0, sign);
         let line = rect.min + vec2(32.0, 2.6);
         let weight = if icon == icons::CIRCLE_ALERT { 500.0 } else { 400.0 };
         let words = match end {
-            Some(end) => {
+            Some(_) => {
                 // A line for several calls has no arrow and tells how many there were.
-                let head = if end == End::Done { TEXT } else { end.color(accent) };
                 let pieces = crate::spark::pieces(text.lines().next().unwrap_or_default(), !arrow);
                 let mut job = egui::text::LayoutJob::default();
                 for (piece, strong) in pieces {
-                    let look = if strong { body(head).weight(600.0) } else { body(color) };
+                    let look = if strong { body(color).weight(600.0) } else { body(color) };
                     job.append(piece, 0.0, look.format());
                 }
                 job.wrap = egui::text::TextWrapping {
@@ -2500,6 +2502,18 @@ mod tests {
         let document = &app.timeline.documents["reply"].2;
         assert_eq!(document.pictures(Pos2::ZERO)[0].0.size(), vec2(480.0, 200.0));
         assert!(document.height > before + 150.0);
+
+        // A click makes it large, so the mouse is a hand over all of it. Windows has no magnifier.
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let hands = (0..35u8).filter(|step| {
+            let events = vec![egui::Event::PointerMoved(pos2(500.0, f32::from(*step) * 20.0))];
+            let time = Some(2.0 + f64::from(*step));
+            let input = egui::RawInput { screen_rect: Some(area), time, events, ..Default::default() };
+            let mut output = app.ctx.clone().run_ui(input, |ui| app.timeline(ui, area.with_max_y(700.0), 100.0));
+            output.textures_delta.clear();
+            output.platform_output.cursor_icon == egui::CursorIcon::PointingHand
+        });
+        assert!(hands.count() >= 9);
     }
 
     #[test]

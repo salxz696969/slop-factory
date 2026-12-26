@@ -1,5 +1,5 @@
 //! The colors and the movement of work, in the manner of Claude Code in a terminal: a star that opens and closes beside
-//! a word that changes, a light over that word, and signs in a color for each kind of work.
+//! a word that changes, a light over that word, and lines in a color for each kind of work.
 
 use crate::motion;
 use crate::theme::{INFO_TEXT, Icon, TEXT, Type, WARNING_TEXT, icons, rgb};
@@ -18,15 +18,15 @@ const FAILED: Color32 = rgb(0xff6b80);
 /// The color of a kind of work, by the icon of its line. Red and amber are left to what failed or stopped.
 pub fn color_of(icon: Icon) -> Color32 {
     match icon {
-        icons::TERMINAL => rgb(0xa684ff),
-        icons::SQUARE_PEN => rgb(0x05df72),
-        icons::EYE => INFO_TEXT,
-        icons::SEARCH => rgb(0x00d3f2),
-        icons::GLOBE => rgb(0xed6aff),
-        icons::BOT => rgb(0x9ae600),
-        icons::WRENCH => rgb(0xffe45c),
+        icons::TERMINAL => rgb(0xc4a7f5),
+        icons::SQUARE_PEN => rgb(0x9ddb9f),
+        icons::EYE => rgb(0x8fbdf5),
+        icons::SEARCH => rgb(0x7fd6d6),
+        icons::GLOBE => rgb(0xf2a7d3),
+        icons::BOT => rgb(0xc9dc8a),
+        icons::WRENCH => rgb(0xe6d595),
         // Thoughts, replies and several kinds at once.
-        _ => CODE,
+        _ => rgb(0xb4b9d6),
     }
 }
 
