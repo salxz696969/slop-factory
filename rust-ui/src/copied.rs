@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub const CARD: &str = "link card";
 pub const NOTE: &str = "copied";
 /// So long the mouse has to stay on a link, in seconds. Passing over it is much faster.
-const RESTS: f64 = 0.5;
+const RESTS: f64 = 0.25;
 /// How far a resting hand moves.
 const SHAKES: f32 = 4.0;
 /// The card stays so long after the mouse left, which is enough for a way around a corner.
@@ -460,9 +460,9 @@ mod tests {
             let link = page.place("first link");
             page.to(0.05, pos2(link.x, link.y - 60.0));
             page.to(0.05, link);
-            page.wait(0.4);
+            page.wait(0.15);
             assert!(page.copied.is_empty() && !page.says(FIRST));
-            page.wait(0.2);
+            page.wait(0.15);
             assert_eq!(page.copied, [FIRST]);
             page.wait(1.0);
             assert_eq!(page.copied, [FIRST]);

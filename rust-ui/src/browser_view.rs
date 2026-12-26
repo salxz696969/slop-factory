@@ -91,21 +91,24 @@ impl App {
     /// The browser in `area`, below the tabs of the views.
     pub fn page_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
         let Some(tab) = self.browser.tabs.get(id) else { return };
-        let row = Rect::from_min_size(area.min + vec2(0.0, 3.5), vec2(area.width(), 28.0));
+        let (toolbar, mut body) = area.split_top_bottom_at_y(area.top() + 44.0);
+        let row = Rect::from_min_size(toolbar.min + vec2(0.0, 8.0), vec2(toolbar.width(), 28.0));
         let (loading, since, url) = (tab.loading, tab.since, tab.url.clone());
         let (is_empty, failed, gone) = (url.is_empty(), tab.failed.clone(), tab.gone.clone());
+        theme::fill(ui.painter(), toolbar, 0.0, CONTROL);
         self.address_row(ui, row, id);
         if loading {
             let time = ui.input(|input| input.time) - since;
-            let bar =
-                Rect::from_min_size(pos2(area.left(), row.bottom() + 1.0), vec2(area.width() * progress(time), 2.0));
+            let bar = Rect::from_min_size(
+                pos2(toolbar.left(), toolbar.bottom() - 2.0),
+                vec2(toolbar.width() * progress(time), 2.0),
+            );
             theme::fill(ui.painter(), bar, 1.0, PRIMARY);
             // It stands still after some seconds, so that a slow page does not keep the window drawing.
             if time < 5.3 {
                 ui.request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
-        let mut body = area.with_min_y(row.bottom() + 12.0);
         if self.browser.tabs.get(id).is_some_and(|tab| !tab.wanted.is_empty()) {
             let (question, rest) = body.split_top_bottom_at_y(body.top() + 44.0);
             self.download_row(ui, question, id);
@@ -175,7 +178,7 @@ impl App {
             let name = names.iter().find(|(id, _)| *id == profile).map_or("Removed profile", |(_, name)| name);
             let words = xs(TEXT).weight(500.0).lay(ui.painter(), name, 96.0);
             let badge = Rect::from_min_size(pos2(left, row.top() + 4.0), vec2(words.size().x + 12.0, 20.0));
-            theme::fill(ui.painter(), badge, 6.0, CONTROL);
+            theme::fill(ui.painter(), badge, 6.0, theme::COMPOSER);
             ui.painter().galley(badge.min + vec2(6.0, 2.0), words, TEXT);
             left = badge.right() + 4.0;
         }
@@ -199,11 +202,10 @@ impl App {
         let name = ui.scope_id().with(("address", id));
         let had_focus = ui.memory(|memory| memory.has_focus(name));
         let over = ui.rect_contains_pointer(field);
+        let fill = if had_focus || over { theme::COMPOSER } else { theme::CODE_IN_BOX };
+        theme::fill(ui.painter(), field, 8.0, fill);
         if had_focus {
-            theme::fill(ui.painter(), field, 8.0, CONTROL);
             theme::outline(ui.painter(), field, 8.0, theme::FOCUS);
-        } else if over {
-            theme::fill(ui.painter(), field, 8.0, tint(theme::HOVER, 0.6));
         }
         let mut text = self.browser.typed.clone().filter(|_| had_focus).unwrap_or_else(|| url.to_owned());
         let shows_link = over && !had_focus && !url.is_empty();

@@ -2052,9 +2052,16 @@ impl App {
             painter.galley(pos2(center, line), words, TEXT);
             let below = sm(MUTED).weight(500.0).lay(&painter, "or use Home", 200.0);
             let at = pos2(center - below.size().x / 2.0, line + height + 10.0);
-            let response =
-                ui.interact(Rect::from_min_size(at, below.size()), ui.scope_id().with("laptop"), Sense::click());
-            painter.galley(at, below, MUTED);
+            let hit = Rect::from_min_size(at, below.size()).expand2(vec2(8.0, 3.0));
+            let response = ui.interact(hit, ui.scope_id().with("laptop"), Sense::click());
+            if response.hovered() {
+                theme::fill(&painter, hit, 6.0, theme::CONTROL);
+                painter.galley_with_override_text_color(at, below, TEXT);
+            } else {
+                painter.galley(at, below, MUTED);
+            }
+            crate::keyboard::named(ui, &response, "or use Home");
+            crate::keyboard::ring(&painter, &response, 6.0);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.show_project(None);
             }
