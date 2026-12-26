@@ -1,5 +1,7 @@
 // Writes assets/file-icons.txt from the icons of @pierre/trees and own-file-icons.mjs:
+// npm install --no-save --prefix . @pierre/trees@1.0.0
 // node rust-ui/tools/file-icons.mjs
+// Remove node_modules afterwards: nothing else needs it.
 import * as NodeFS from "node:fs";
 
 import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "./own-file-icons.mjs";

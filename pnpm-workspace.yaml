@@ -1,9 +1,0 @@
-# The project has no packages of its own any more. pnpm only installs the commit checks and the
-# icons that rust-ui/tools/file-icons.mjs reads.
-overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-
-peerDependencyRules:
-  allowAny:
-    - typescript
-    - vite
