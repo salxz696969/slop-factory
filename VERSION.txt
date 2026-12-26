@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 4
+
+SHA-256: 1c98ffa0555a9d5cae15a7683107d2c71a99f166a36f31fa6b2bbadf546daac1
+Commit:  5eebd0cf039964dd721dcbf28021a68f9533731e of cloud/popup-look
+
+New: all popups are black, gray and blue. A side chat (/btw) has the ground of the main chat, with a blue line around your messages. It stands right of the main chat, and floats left of it over a page, file or other view while one is open. It has all of version 2. Version 3 was not finished when this was built, so nothing of version 3 is in it.
