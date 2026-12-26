@@ -152,7 +152,7 @@ impl App {
             };
             let label = xs(TEXT).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
             let size = label.size() + vec2(16.0, 8.0);
-            let spot = Rect::from_min_size(pos2(right - size.x, middle - size.y / 2.0), size);
+            let spot = Rect::from_min_size(pos2(right - size.x, bar.top() + 37.0 - size.y / 2.0), size);
             right = spot.left() - 8.0;
             let response = ui.interact(spot, ui.scope_id().with("resume"), Sense::click());
             let fill = tint(TEXT, if response.hovered() { 0.18 } else { 0.07 });
@@ -169,9 +169,10 @@ impl App {
             }
         }
         icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
-        let width = (right - left).max(1.0);
-        xs(TEXT).weight(500.0).within(&painter, pos2(left, middle - 8.0), "Usage limit reached", width);
-        xs(MUTED).within(&painter, pos2(left, bar.top() + 30.0), &about, (bar.right() - left - 12.0).max(1.0));
+        let title_width = (bar.right() - left - 12.0).max(1.0);
+        xs(TEXT).weight(500.0).within(&painter, pos2(left, middle - 8.0), "Usage limit reached", title_width);
+        let detail = bar.left() + 12.0;
+        xs(MUTED).within(&painter, pos2(detail, bar.top() + 29.0), &about, (right - detail).max(1.0));
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.
