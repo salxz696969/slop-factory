@@ -75,6 +75,14 @@ button {
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
+  transition: background-color 130ms ease-out;
+}
+:is(.sq, .model, .switch, .rings, .wherechip, .send, .btn, .chat-usage) {
+  transition: background-color 130ms ease-out, scale 130ms ease-out;
+}
+:is(.sq, .model, .switch, .rings, .wherechip, .send, .btn, .chat-usage):active:enabled {
+  scale: 0.97;
+  transition-duration: 70ms;
 }
 button:focus-visible,
 textarea:focus-visible,
@@ -1019,7 +1027,10 @@ button.step[aria-expanded="true"] svg:last-child {
   align-items: center;
   gap: 5px;
 }
-.usage-account > :first-child,
+.usage-account > :first-child {
+  display: flex;
+  flex: none;
+}
 .usage-window {
   flex: none;
 }

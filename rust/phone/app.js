@@ -6,6 +6,17 @@ import * as model from "./model.js";
 import { ReplyReveal } from "./writing.js";
 
 const $ = (id) => document.getElementById(id);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function appear(element) {
+  if (!reducedMotion.matches)
+    element.animate({ opacity: [0.55, 1], translate: ["0 4px", "0 0"] }, { duration: 160, easing: "ease-out" });
+}
+
+function highlight(element) {
+  if (!reducedMotion.matches && element)
+    element.animate([{ backgroundColor: "transparent" }, {}], { duration: 150, easing: "ease-out" });
+}
+
 const { at } = model;
 const uuid = () =>
   crypto.randomUUID?.() ??
@@ -414,7 +425,7 @@ class Talk {
     this.words = new Map();
     this.instant = new WeakSet();
     this.reveals = new Map();
-    this.motion = matchMedia("(prefers-reduced-motion: reduce)");
+    this.motion = reducedMotion;
     this.stick = true;
     element.rows = undefined;
     element.innerHTML = "";
@@ -1304,15 +1315,25 @@ const SHEETS = {
 /** Opens a sheet, or draws the open one again. */
 function sheet(name, again) {
   const element = $("sheet");
+  const previous = kind;
   const down = again || kind === name ? (element.querySelector(".body")?.scrollTop ?? 0) : 0;
   kind = name;
   const html = SHEETS[name]();
   if (again && element.told === html) return;
+  const resize = previous && (!again || name === "model") && !reducedMotion.matches;
+  const height = resize && element.querySelector(".body").offsetHeight;
   element.told = html;
   element.innerHTML = html;
   element.setAttribute("aria-label", name);
-  element.querySelector(".body").scrollTop = down;
+  const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
+  if (resize) {
+    const next = body.offsetHeight;
+    if (height !== next)
+      body.animate({ height: [`${height}px`, `${next}px`] }, { duration: 200, easing: "ease-out" });
+    if (previous !== name) appear(body);
+  }
+  body.scrollTop = down;
   drag(element, closeAll);
   if (again) return;
   $("scrim").classList.add("on");
@@ -1340,10 +1361,12 @@ function closeAll() {
   closeSheet();
 }
 
-function choose(choice) {
+function choose(choice, selector) {
   S.models[modelKey(forBox)] = choice;
   keep();
   refresh(forBox);
+  sheet("model", true);
+  highlight($("sheet").querySelector(selector));
 }
 
 /* ---------- The btw chat ---------- */
@@ -1609,10 +1632,12 @@ const TAPS = {
     photosChanged(key);
   },
   tab(name) {
-    if (S.tab === name) return void $("list").scrollTo({ top: 0, behavior: "smooth" });
+    if (S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
     S.tab = name;
     more = 0;
     home();
+    appear($("group"));
+    highlight($("tabs").querySelector('[aria-selected="true"]'));
     $("list").scrollTop = 0;
   },
   open: openThread,
@@ -1656,6 +1681,7 @@ const TAPS = {
     keep();
     closeSheet();
     home();
+    appear($("group"));
     $("list").scrollTop = 0;
   },
   where(project) {
@@ -1666,21 +1692,18 @@ const TAPS = {
     const now = chosen(modelKey(forBox));
     const same = provider(now?.instanceId)?.driver === provider(id)?.driver;
     const has = same && modelsOf(id).some((one) => one.slug === now.model);
-    choose(has ? { ...now, instanceId: id } : usualModel(id));
-    sheet("model", true);
+    choose(has ? { ...now, instanceId: id } : usualModel(id), "[data-account].on");
   },
   slug(slug) {
     const now = chosen(modelKey(forBox));
     // The same amount of thinking stays where the new model knows it.
-    choose({ ...withoutSize(now), model: slug });
-    sheet("model", true);
+    choose({ ...withoutSize(now), model: slug }, "[data-slug].on");
   },
   effort(value) {
     const now = chosen(modelKey(forBox));
     const { id } = effortOf(now);
     const others = (Array.isArray(now.options) ? now.options : []).filter((one) => one.id !== id);
-    choose({ ...now, options: [...others, { id, value }] });
-    sheet("model", true);
+    choose({ ...now, options: [...others, { id, value }] }, '[data-effort][aria-pressed="true"]');
   },
 };
 
