@@ -2,6 +2,9 @@
 const WINDOW = 4;
 /** A socket that says nothing for so long after a question is dead, as after the phone slept. */
 const SILENT = 4000;
+/** An answer within the first is a strong connection, one after the second a bad one. In milliseconds. */
+const STRONG = 300;
+const BAD = 1000;
 
 /** What an error of the server says. */
 export function reason(cause) {
@@ -30,11 +33,15 @@ export class Net {
     const socket = new WebSocket(`${base}/ws?orchestrationProtocol=2&frameParts=1&ackWindow=${WINDOW}`);
     this.socket = socket;
     this.parts = "";
+    this.asked = [];
+    this.took = [];
     socket.onopen = () => {
       clearTimeout(this.timer);
       this.connected = true;
       this.tries = 0;
       this.heard = Date.now();
+      // Before the threads are asked for, so that it does not wait behind them.
+      this.ping();
       this.up();
     };
     socket.onmessage = ({ data }) => this.take(data);
@@ -79,12 +86,23 @@ export class Net {
       this.tries = 0;
       return this.start();
     }
+    // What was asked before the phone slept says nothing about the connection now.
+    this.asked = [];
     this.ping();
+  }
+
+  /** How good the connection is: "strong", "weak" or "bad". One slow answer alone does not count. */
+  strength() {
+    if (!this.connected) return "bad";
+    const waits = this.asked.length ? Date.now() - this.asked[0] : 0;
+    const time = Math.max(this.took.length ? Math.min(...this.took) : STRONG, waits);
+    return time < STRONG ? "strong" : time < BAD ? "weak" : "bad";
   }
 
   ping() {
     if (!this.connected) return;
     const asked = Date.now();
+    this.asked.push(asked);
     this.put({ _tag: "Ping" });
     clearTimeout(this.silence);
     this.silence = setTimeout(() => this.connected && this.heard < asked && this.lost(), SILENT);
@@ -103,6 +121,11 @@ export class Net {
   }
 
   frame(frame) {
+    if (frame._tag === "Pong") {
+      const asked = this.asked.shift();
+      if (asked !== undefined) this.took = [...this.took, Date.now() - asked].slice(-2);
+      return;
+    }
     const id = String(frame.requestId);
     const request = this.open.get(id);
     if (!request) return;

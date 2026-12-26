@@ -281,6 +281,11 @@ function picture(key, resource) {
 
 const nameOf = (id) => (id === laptop ? "Home" : (shell.project(id)?.title ?? ""));
 
+/** How good the connection is, as a dot beside the name of the project. */
+let strength = "weak";
+const signal = () =>
+  `<i class="signal ${strength}" role="img" aria-label="${{ strong: "Strong", weak: "Weak", bad: "Bad" }[strength]} connection"></i>`;
+
 function badge(id, size = 18) {
   const project = shell.project(id);
   if (id === "all") return `<span class="pi" style="--s:${size}px">${icon("layers", size)}</span>`;
@@ -376,7 +381,7 @@ function home() {
     : "";
   fill(
     $("head"),
-    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-down", 16)}</button><span class="grow"></span><button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button>${usage}</div>`,
+    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${signal()}${icon("chevron-down", 16)}</button><span class="grow"></span><button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button>${usage}</div>`,
   );
   const lists = Object.fromEntries(model.GROUPS.map((name) => [name, shell.inGroup(name, only)]));
   const [name, sign_, , empty] = GROUPS[S.tab];
@@ -1139,7 +1144,7 @@ function thead() {
   band($("thead"), project);
   fill(
     $("thead"),
-    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}<button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button></div>`,
+    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span>${signal()}</small></span>${btw}<button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button></div>`,
   );
 }
 
@@ -1883,6 +1888,15 @@ view?.addEventListener("scroll", fit);
 /* ---------- The connection ---------- */
 
 let lostAt;
+/** Shows a new strength of the connection. A short break is only weak, as it says nothing below either. */
+function judge() {
+  const breaks = !net.connected && (lostAt === undefined || Date.now() - lostAt < 1500);
+  const now = breaks ? "weak" : net.strength();
+  if (now === strength) return;
+  strength = now;
+  changed();
+}
+
 const net = new Net({
   up() {
     lostAt = undefined;
@@ -1936,9 +1950,10 @@ setInterval(() => {
   if (document.hidden) return;
   tick();
   read();
+  judge();
   if (lostAt !== undefined) offline();
 }, 1000);
-setInterval(() => !document.hidden && net.ping(), 10_000);
+setInterval(() => !document.hidden && net.ping(), 5000);
 const wake = () => {
   if (document.hidden) {
     limitsSeen = undefined;
