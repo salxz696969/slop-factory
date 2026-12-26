@@ -1011,10 +1011,14 @@ button.step[aria-expanded="true"] svg:last-child {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.usage-account,
 .usage-window {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+.usage-account > :first-child,
+.usage-window {
   flex: none;
 }
 .usage-window strong {
