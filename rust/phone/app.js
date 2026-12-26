@@ -1198,7 +1198,7 @@ async function ask() {
 
 function pullTo(up) {
   const element = $("btw");
-  if (up && !isPulled && !element.classList.contains("drag")) prepareSide();
+  if (up && !isPulled) prepareSide();
   isPulled = up;
   element.classList.remove("drag");
   element.style.transform = "";
@@ -1254,22 +1254,6 @@ function drag(element, shut) {
     });
   const grip = element.querySelector(".grip");
   grip.onclick = () => grip.dataset.dragged || shut();
-}
-
-{
-  const element = $("btw");
-  const high = () => element.offsetHeight;
-  moves($("pull"), {
-    begin() {
-      prepareSide();
-      element.classList.add("drag");
-      element.style.transform = `translateY(${high()}px)`;
-      $("scrim").classList.add("on");
-    },
-    move: (far) => (element.style.transform = `translateY(${Math.min(high(), Math.max(0, high() + far))}px)`),
-    end: (far, speed) => pullTo(far < -110 || speed < -0.4),
-  });
-  $("pull").onclick = () => $("pull").dataset.dragged || pullTo(true);
 }
 
 /* ---------- What the buttons do ---------- */
