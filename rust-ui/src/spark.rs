@@ -2,14 +2,15 @@
 //! a word that changes, a light over that word, and signs in a color for each kind of work.
 
 use crate::motion;
-use crate::theme::{INFO_TEXT, Icon, TEXT, Type, WARNING_TEXT, icons, rgb, tint};
-use eframe::egui::{Color32, Galley, Painter, Pos2, Stroke, Ui, text::LayoutJob, vec2};
+use crate::theme::{INFO_TEXT, Icon, TEXT, Type, WARNING_TEXT, icons, rgb};
+use eframe::egui::{Color32, Painter, Pos2, Stroke, Ui, vec2};
 use std::f32::consts::TAU;
-use std::sync::Arc;
 use std::time::Duration;
 
-/// The color of work as a whole, the same for every agent. The owner wants no orange here, as Claude has it.
-pub const WORK: Color32 = INFO_TEXT;
+/// The orange of Claude. Only the star and the word of its work have it, never a line of a tool.
+pub const CLAUDE: Color32 = rgb(0xd97757);
+/// The other agents have no color of their own.
+pub const OTHER: Color32 = INFO_TEXT;
 /// Code among the words of a reply.
 pub const CODE: Color32 = rgb(0xb1b9f9);
 const FAILED: Color32 = rgb(0xff6b80);
@@ -28,10 +29,6 @@ pub fn color_of(icon: Icon) -> Color32 {
         _ => CODE,
     }
 }
-
-/// The colors that go through the word while an agent thinks with all it has: a rainbow without orange.
-const RAINBOW: [Color32; 6] =
-    [rgb(0xeb5f57), rgb(0xfac35f), rgb(0x91c882), rgb(0x82aadc), rgb(0x9b82c8), rgb(0xc882b4)];
 
 /// What the agent does, in a word that means nothing. Some come from a factory.
 const WORDS: [&str; 40] = [
@@ -81,8 +78,11 @@ const WORDS: [&str; 40] = [
 const WORD_STAYS: i64 = 24;
 /// One picture of the star.
 const STEP: f64 = 0.12;
-/// A sign of something that runs is there for so long, and dim for as long.
-const BLINK: f64 = 0.6;
+
+/// The color of the star and the word. It stays the same whatever the agent does.
+pub fn accent(driver: &str) -> Color32 {
+    if driver == "claudeAgent" { CLAUDE } else { OTHER }
+}
 
 /// The word of a run after so many seconds. Each run begins with another one.
 pub fn word(run: &str, seconds: i64) -> &'static str {
@@ -131,26 +131,11 @@ pub fn moving_star(ui: &Ui, center: Pos2, color: Color32) {
     ui.ctx().request_repaint_after(Duration::from_secs_f64(STEP));
 }
 
-/// The word beside the star, with the light over it, or in all colors. Gives its width.
-pub fn moving_word(ui: &Ui, at: Pos2, look: Type, words: &str, accent: Color32, rainbow: bool) -> f32 {
-    let still = motion::still(ui.ctx());
-    let time = if still { 0.0 } else { ui.input(|input| input.time) };
-    let galley: Arc<Galley> = if rainbow {
-        let mut job = LayoutJob::default();
-        let shift = (time / STEP) as usize;
-        for (place, letter) in words.chars().enumerate() {
-            // From the left to the right, one letter with each picture.
-            let color = RAINBOW[(place + RAINBOW.len() - shift % RAINBOW.len()) % RAINBOW.len()];
-            job.append(letter.encode_utf8(&mut [0; 4]), 0.0, Type { color, ..look }.format());
-        }
-        ui.painter().layout_job(job)
-    } else {
-        Type { color: accent, ..look }.lay(ui.painter(), words, f32::INFINITY)
-    };
-    ui.painter().galley(at, galley.clone(), accent);
-    if !still && rainbow {
-        ui.ctx().request_repaint_after(Duration::from_secs_f64(STEP));
-    } else if !still {
+/// The word beside the star, with the light over it. Gives its width.
+pub fn moving_word(ui: &Ui, at: Pos2, look: Type, words: &str) -> f32 {
+    let galley = look.lay(ui.painter(), words, f32::INFINITY);
+    ui.painter().galley(at, galley.clone(), look.color);
+    if !motion::still(ui.ctx()) {
         crate::light::over(ui, at, &galley, TEXT);
     }
     galley.size().x
@@ -181,17 +166,6 @@ impl End {
             End::Failed => FAILED,
             End::Stopped => WARNING_TEXT,
         }
-    }
-
-    /// The color of its sign now: what runs blinks.
-    pub fn sign(self, ui: &Ui, accent: Color32) -> Color32 {
-        let color = self.color(accent);
-        if self != End::Runs || motion::still(ui.ctx()) {
-            return color;
-        }
-        let time = ui.input(|input| input.time).rem_euclid(2.0 * BLINK);
-        ui.ctx().request_repaint_after(Duration::from_secs_f64(BLINK - time % BLINK));
-        if time < BLINK { color } else { tint(color, 0.25) }
     }
 }
 
@@ -239,7 +213,7 @@ mod tests {
         ];
         let colors: std::collections::HashSet<_> = kinds.into_iter().map(color_of).collect();
         assert_eq!(colors.len(), kinds.len());
-        assert!(!colors.contains(&FAILED) && !colors.contains(&WARNING_TEXT));
+        assert!(!colors.contains(&FAILED) && !colors.contains(&WARNING_TEXT) && !colors.contains(&CLAUDE));
     }
 
     #[test]
