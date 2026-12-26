@@ -29,6 +29,7 @@ const LIST: &str = "https://api.github.com/repos/salxz696969/slop-factory/releas
 const FILES: &str = "https://github.com/salxz696969/slop-factory/releases/download/";
 /// Names another list, to try an update before there is a release.
 const TRIAL: &str = "SLOP_FACTORY_RELEASES";
+const CHECK_NOTICE_MS: i64 = 8_000;
 
 /// The names beside the program: what was downloaded, and the version before this one.
 const NEXT: &str = "slop-factory.download";
@@ -106,6 +107,7 @@ struct State {
 pub struct Updates {
     shared: Arc<Mutex<State>>,
     pub open: bool,
+    check_notice: Option<(String, i64)>,
     /// Since when no thread works.
     calm: Option<i64>,
     told: bool,
@@ -450,7 +452,7 @@ impl App {
         }
         if let Some(said) = state.said {
             lock(&self.update.shared).quick = false;
-            self.say(said);
+            self.update.check_notice = Some((said, self.now + CHECK_NOTICE_MS));
         } else if state.offer.is_some() {
             self.begin_update(false);
             // Then the person can choose not to wait.
@@ -499,12 +501,30 @@ impl App {
         crate::keyboard::ring(ui.painter(), &response, 8.0);
         let (enabled, name) = (ui.is_enabled(), about.clone());
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            self.update.check_notice = None;
             if state.wanted {
                 self.update.open = true;
             } else {
                 self.update_at_once();
             }
+        } else if let Some((words, until)) = &self.update.check_notice
+            && self.now < *until
+        {
+            let ctx = ui.ctx();
+            ctx.request_repaint_after(Duration::from_millis((*until - self.now) as u64));
+            let bounds = ctx.content_rect().shrink(8.0);
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
+            let text = sm(TEXT).wrap(&painter, words, (bounds.width() - 32.0).clamp(1.0, 420.0));
+            let size = text.size() + vec2(32.0, 20.0);
+            let max_left = (bounds.right() - size.x).max(bounds.left());
+            let left = (rect.center().x - size.x / 2.0).clamp(bounds.left(), max_left);
+            let notice = Rect::from_min_size(pos2(left, rect.top() - size.y - 6.0), size);
+            theme::float(&painter, notice, 12.0);
+            painter.galley(notice.min + vec2(16.0, 10.0), text, TEXT);
+        } else {
+            response.on_hover_text(about);
         }
     }
 
@@ -730,7 +750,7 @@ mod tests {
             let said = said.map(str::to_owned);
             *lock(&app.update.shared) = State { able: true, quick: true, looking, said, ..State::default() };
             app.follow_quick();
-            (app.update.state().quick, app.notice.take().map(|(words, _)| words))
+            (app.update.state().quick, app.update.check_notice.take().map(|(words, _)| words))
         };
         assert_eq!(found(&mut app, true, None), (true, None));
         let newest = "This is the newest version.";
