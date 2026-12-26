@@ -451,7 +451,14 @@ impl App {
             (_, true) => 500.0,
             _ => 400.0,
         };
-        let width = if unread || hovered { 195.0 } else { 203.0 };
+        let archives = hovered && thread.group() != Group::Archive;
+        let width = if archives {
+            185.0
+        } else if unread || hovered {
+            195.0
+        } else {
+            203.0
+        };
         let renames = self.rename_field(ui, rect, &thread.id);
         if !renames {
             let mut left = 10.0;
@@ -469,15 +476,25 @@ impl App {
                 icon.at(&painter, rect.min + vec2(left, 12.0), 12.0, color);
                 left += 18.0;
             }
-            let width = if hovered && draft { width - 18.0 } else { width };
+            let width = if hovered && draft { width - 26.0 } else { width };
             sm(TEXT).weight(weight).within(&painter, rect.min + vec2(left, 8.0), &thread.title, width - left + 10.0);
         }
+        let mut on_button = false;
+        if archives && !renames {
+            let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
+            let button = icon_button(ui, place, "Move to Archive", icons::ARCHIVE, 14.0, MUTED);
+            on_button = button.hovered();
+            if button.on_hover_text("Move to Archive").clicked() {
+                self.log_command("thread.settle", None);
+                self.set_settled(&thread.id, true);
+            }
+        }
         if hovered && draft && !renames {
-            let cross = square(rect.right() - 36.0, rect.top() + 6.0, 24.0);
+            let cross = square(rect.right() - if archives { 56.0 } else { 36.0 }, rect.top() + 6.0, 24.0);
             if icon_button(ui, cross, "Discard draft", icons::X, 14.0, MUTED).clicked() {
                 self.discard_draft(&thread.id);
             }
-        } else if unread && !renames {
+        } else if unread && !archives && !renames {
             painter.circle_filled(rect.min + vec2(215.0, 18.0), 4.0, color);
         }
 
@@ -495,7 +512,8 @@ impl App {
         }
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         egui::Popup::context_menu(&response).show(|ui| self.thread_menu(ui, &thread.id));
-        if hovered {
+        // The words of the button stand where the card would be.
+        if hovered && !on_button {
             self.thread_card(ui, rect, thread);
         }
         if response.clicked() {
@@ -725,6 +743,26 @@ mod tests {
                 mouse.click(&mut app, at, 0.05);
                 assert_eq!((is_open(&app), app.open.as_deref()), (before, None), "{group:?} at {x}");
             }
+        }
+    }
+
+    #[test]
+    fn a_row_under_the_mouse_has_a_button_for_the_archive() {
+        for archived in [false, true] {
+            let mut app = with_threads(3);
+            app.show_draft();
+            app.stored.archive_open = true;
+            if archived {
+                app.shell.threads.values_mut().for_each(|thread| thread.settled_at = Some(1));
+            }
+            let mut mouse = Mouse { time: 1.0 };
+            mouse.draw(&mut app, 0.0, Vec::new());
+            mouse.draw(&mut app, 1.0, Vec::new());
+            let head = heads(&app)[if archived { 3 } else { 0 }];
+            let at = pos2(224.0, crate::app::BAR + HEADER + 6.0 + head + HEAD + 19.0);
+            mouse.click(&mut app, at, 0.5);
+            // In Archive there is no such button, so the click opens the thread.
+            assert_eq!((app.undo.list(app.now).len(), app.open.is_some()), (usize::from(!archived), archived));
         }
     }
 

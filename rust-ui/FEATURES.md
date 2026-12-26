@@ -492,6 +492,8 @@ each of these. What came out when they were put together:
   orange to red. A thin line around each bar shows how high it can be. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
+- **A button for Archive (version 3.1):** a row under the mouse has it at its right end, in every group but Archive. It does the same as "Move to Archive" in the menu
+  of the thread, so Ctrl+Z brings the thread back, and one that still works has to be stopped first.
 
 ## The command menu and the shortcuts
 
