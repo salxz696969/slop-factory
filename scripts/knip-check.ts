@@ -18,15 +18,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const EXPORT_WORKSPACES = [
-  "apps/server",
-  "apps/web",
   "packages/client-runtime",
   "packages/contracts",
   "packages/effect-acp",
-  "packages/effect-codex-app-server",
   "packages/shared",
-  "packages/ssh",
-  "packages/tailscale",
   "packages/provider-core",
   "packages/provider-acp",
   "packages/provider-acp-registry",

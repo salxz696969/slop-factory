@@ -16,13 +16,7 @@ const TEST_EXCLUDE = [
 ];
 
 // Directories whose tests belong to a package's own test config.
-const TEST_CONFIG_PACKAGES = [
-  "apps/mobile",
-  "apps/mobile-nitro",
-  "apps/server",
-  "apps/web",
-  "packages/client-runtime",
-];
+const TEST_CONFIG_PACKAGES = ["apps/mobile", "apps/mobile-nitro", "packages/client-runtime"];
 
 // `vp test run <file>` from the repo root hands each file to its package's
 // config. Packages that borrow this config (`--config ../../vite.config.ts`) run
@@ -73,15 +67,6 @@ const RESTRICTED_IMPORT_PATHS = [
   },
 ];
 
-const RESTRICTED_UI_VARIANT_PATTERNS = [
-  {
-    group: ["**/components/ui/*", "**/ui/*", "./ui/*"],
-    importNames: ["buttonVariants", "toggleVariants", "badgeVariants", "selectTriggerVariants"],
-    message:
-      "Render the components/ui export instead of borrowing its class recipe (render={<Button …/>}, SelectButton, ToggleGroup).",
-  },
-];
-
 const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
   name: "lucide-react",
   importNames: [
@@ -101,7 +86,7 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
     "GitPullRequestCreateArrowIcon",
   ],
   message:
-    "Pick a glyph by meaning from PullRequestGlyph in apps/web/src/components/pullRequest/pullRequestIcons.tsx so every surface draws the same pull request the same way.",
+    "Pick a glyph by meaning from the app's PullRequestGlyph so every surface draws the same pull request the same way.",
 };
 
 // Vite+ supports remote configuration before its published types include it.
@@ -283,7 +268,6 @@ export const lintIgnorePatterns = [
   "**/routeTree.gen.ts",
   "**/*.graphql.ts",
   "packages/source-control-github/schema/**",
-  "apps/server/schema/**",
   "apps/mobile/android/**",
   "apps/mobile/ios/**",
   "apps/mobile/uniwind-types.d.ts",
@@ -294,12 +278,7 @@ export const lintIgnorePatterns = [
 // Registered always so a disable comment for intentional English counts as used.
 // `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
 export const untranslatedCopy = {
-  files: [
-    "apps/web/src/**",
-    "apps/mobile/src/**",
-    "apps/mobile-nitro/src/**",
-    "packages/client-runtime/src/**",
-  ],
+  files: ["apps/mobile/src/**", "apps/mobile-nitro/src/**", "packages/client-runtime/src/**"],
   excludeFiles: [
     "**/*.{test,spec,story,bench}.{ts,tsx}",
     "**/{test,testkit,testing,fixtures}/**",
@@ -316,11 +295,6 @@ export default defineConfig({
     cache: taskCacheConfig,
     tasks: {
       ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
-    },
-  },
-  resolve: {
-    alias: {
-      "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)),
     },
   },
   test: {
@@ -398,7 +372,6 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
@@ -574,12 +547,7 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: [
-          "apps/web/**",
-          "apps/mobile/**",
-          "apps/mobile-nitro/**",
-          "packages/terminal-ghostty/**",
-        ],
+        files: ["apps/mobile/**", "apps/mobile-nitro/**"],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
@@ -607,18 +575,9 @@ export default defineConfig({
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**"],
+        files: ["apps/mobile/src/**"],
         // Users still pick their own project icon from the full Lucide set.
-        excludeFiles: ["apps/web/src/projectIconOptions.ts"],
         rules: { "t3code/no-sparkles-icon": "error" },
-      },
-      {
-        files: ["apps/web/**/*.test.{ts,tsx}"],
-        rules: { "t3code/require-disposable-render": "error" },
-      },
-      {
-        files: ["apps/web/src/**/*.browser.test.{ts,tsx}"],
-        rules: { "t3code/no-frame-waits-in-browser-tests": "error" },
       },
       {
         files: ["apps/**/src/**", "packages/**/src/**"],
@@ -641,12 +600,7 @@ export default defineConfig({
         },
       },
       {
-        files: [
-          "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
-          "apps/mobile/src/features/updates/app-updates.ts",
-          "apps/web/src/components/device/DevicePhoneViewport.tsx",
-          "apps/web/src/components/device/DeviceDuoViewport.tsx",
-        ],
+        files: ["apps/mobile/src/features/updates/app-updates.ts"],
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
       },
       {
@@ -671,37 +625,6 @@ export default defineConfig({
           "t3code/no-global-process-runtime": "off",
           "t3code/namespace-node-imports": "off",
         },
-      },
-      {
-        files: ["apps/server/src/mcp/McpHttpServer.ts"],
-        rules: { "t3code/no-raw-mcp-registration": "off" },
-      },
-      {
-        // The client RPC, the layer that builds it, and the tests that stand in for a person.
-        files: [
-          "apps/server/src/ws.ts",
-          "apps/server/src/server.ts",
-          "apps/server/src/ws.test.ts",
-          "apps/server/src/workspace/TaskFolders.testkit.ts",
-        ],
-        rules: { "t3code/no-layout-command-approval-writes": "off" },
-      },
-      {
-        files: ["apps/web/src/**"],
-        excludeFiles: ["apps/web/src/components/ui/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS],
-              patterns: RESTRICTED_UI_VARIANT_PATTERNS,
-            },
-          ],
-        },
-      },
-      {
-        files: ["apps/web/src/components/pullRequest/pullRequestIcons.tsx"],
-        rules: { "eslint/no-restricted-imports": ["error", { paths: RESTRICTED_IMPORT_PATHS }] },
       },
       {
         // The server and every client load a forge's shared definition, so a UI runtime
@@ -741,7 +664,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/server/src/**", "packages/source-control-*/src/server/**"],
+        files: ["packages/source-control-*/src/server/**"],
         rules: {
           "eslint/no-restricted-imports": [
             "error",
@@ -785,27 +708,6 @@ export default defineConfig({
         rules: { "t3code/no-ambiguous-detail-navigation": "error" },
       },
       {
-        // Raw ResizeObserver state commits miss the paint; observeResize flushes derived layout together.
-        files: ["apps/web/src/**"],
-        excludeFiles: [
-          "apps/web/src/lib/observeResize.ts",
-          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-        ],
-        rules: { "t3code/no-raw-resize-observer": "error" },
-      },
-      {
-        files: ["apps/web/src/**"],
-        rules: { "shadcn/no-unknown-classes": "error" },
-      },
-      {
-        files: ["apps/web/src/**"],
-        rules: { "t3code/no-outset-state-indicators": "error" },
-      },
-      {
-        files: ["apps/web/src/**"],
-        rules: { "t3code/max-settings-description-length": "error" },
-      },
-      {
         files: ["apps/*/src/**", "packages/*/src/**"],
         excludeFiles: [
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
@@ -814,83 +716,7 @@ export default defineConfig({
         ],
         rules: { "t3code/no-em-dash-copy": "error" },
       },
-      {
-        files: ["apps/web/src/**"],
-        rules: { "shadcn/no-raw-colors": "error" },
-      },
-      {
-        // Third-party marks must retain their exact colors.
-        files: ["apps/web/src/components/Icons.tsx", "apps/web/src/components/JetBrainsIcons.tsx"],
-        rules: { "shadcn/no-raw-colors": "off" },
-      },
-      {
-        files: ["apps/web/src/**"],
-        excludeFiles: ["apps/web/src/components/ui/**"],
-        rules: {
-          "shadcn/require-static-classes": "error",
-          "shadcn/no-arbitrary-values": [
-            "error",
-            {
-              allow: [
-                "layout",
-                "transition",
-                "rounded-[inherit]",
-                "gap-[0.33em]",
-                "gap-[0.2em]",
-                "leading-[normal]",
-                "underline-offset-[0.2em]",
-                "rounded-[25%]",
-                "text-[length:80cqh]",
-                "bg-[Highlight]",
-                "fill-[#26251E]",
-                "fill-[#EDECEC]",
-                "fill-[#0F0F0F]",
-                "fill-[#F5F5F5]",
-                "fill-[#d97757]",
-                "text-[#d97757]",
-              ],
-            },
-          ],
-          "shadcn/no-restyle": [
-            "error",
-            {
-              allow: ["layout"],
-              contracts: [
-                {
-                  // CollapsibleTrigger has no styled counterpart; other triggers use render={<Button …/>}.
-                  pattern: "^CollapsibleTrigger$",
-                  allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
-                },
-              ],
-            },
-          ],
-        },
-      },
       untranslatedCopy,
-      {
-        // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
-        files: ["apps/web/src/**/*.{ts,tsx}"],
-        rules: {
-          "react/exhaustive-effect-dependencies": "error",
-          "react/globals": "error",
-          "react/hooks": "error",
-          "react/immutability": "error",
-          // The compiler memoizes context values; this rule would ask for useMemo.
-          "react/jsx-no-constructed-context-values": "off",
-          "react/memo-dependencies": "error",
-          "react/preserve-manual-memoization": "error",
-          // Render-time clock reads use @t3tools/client-runtime/clock or state seeded with the
-          // time; any other read carries a suppression that says why. oxlint also flags time reads
-          // inside event handlers (oxc#27309); those suppressions cite it.
-          "react/purity": "error",
-          "react/refs": "error",
-          "react/set-state-in-effect": "error",
-          "react/set-state-in-render": "error",
-          "react/static-components": "error",
-          "react/unsupported-syntax": "error",
-          "t3code/no-manual-memo": "error",
-        },
-      },
       {
         // ESNext types allow APIs absent from Hermes; restrict shared client code, exempting Node tests.
         files: [
@@ -908,12 +734,12 @@ export default defineConfig({
         rules: { "t3code/no-manual-memo": ["error", { allowMemoHooks: true }] },
       },
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/*/src/**"],
+        files: ["apps/mobile/src/**", "packages/*/src/**"],
         rules: { "t3code/no-unreasoned-state-sync": "error" },
       },
       {
         // React Compiler caches use* functions only if they call a hook.
-        files: ["apps/web/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"],
+        files: ["apps/mobile/src/**/*.{ts,tsx}"],
         excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hookless-use-function": "error" },
       },

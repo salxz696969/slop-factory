@@ -4,37 +4,30 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 
 - **This app is tailored to one person, its owner.** Build what the owner asks for, not what a general audience might want. When the owner has no use for something, remove it instead of adding a switch: they change the source when they want something different. Choices so far: dark only, no light mode; one short Settings page; a permanent "Home" tab first on the left ("My laptop" in the web app), for general questions and work anywhere on the laptop, with every project in its own tab, which can be moved and closed; four thread groups in the order Recently done, Needs my input, Working and a gray Archive, closed at each start, which threads enter with Ctrl+Shift+S or after a week; each group is a panel in its own color that brightens while its thread is open, with the open thread brightest and hover in the same color: only Archive is gray. Do not bring removed things back, including during an upstream update. The owner has asked for four of them again, in a minimal form: the in-app browser, the file viewer, the terminal at the bottom, and diffs for review.
 - **Push every change without asking.** The owner wants the GitHub repo to always match the working app. After each finished, working change, commit to `main` and push to `origin` yourself. Several agents share this checkout, so stage only your own files by name. Never push to `upstream`.
-- **Keep the phone app working.** The official T3 Code phone app connects to this server. Do not change `packages/contracts`, pairing, auth or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it. Remove features from the UI, not from the server.
+- **The phone app comes later.** `apps/mobile` and `apps/mobile-nitro` stay, with the packages they need. The old server they talked to is deleted, so they do not work now. The owner will connect them to the Rust server later. The official T3 Code phone app cannot connect either: the Rust server only listens on this computer. Do not change `packages/contracts` or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it.
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).
-- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/marketing`, `apps/docs`, `apps/desktop`, `evals`, `infra/relay` and `infra/state-key` stay deleted. `apps/mobile` and `apps/mobile-nitro` stay: the owner wants to work on the phone app later.
+- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/web`, `apps/server`, `apps/desktop`, `apps/marketing`, `apps/docs`, `evals`, `infra/relay` and `infra/state-key` stay deleted.
 - **Keep GitHub Actions off.** The upstream workflows publish releases and mobile builds.
-- **No full frontend builds** on the owner's laptop. Use the dev server and targeted tests.
+- **No full frontend builds** on the owner's laptop. Use targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
 
-## Two copies on the owner's laptop
+## The app on the owner's laptop
 
-The owner works in one copy and changes the other. Both run from source, because full builds are not allowed there.
+The owner works in the Rust app only. The web app, its server and its two copies ("Slop Factory" and "Slop Factory Dev") were deleted on 26 December 2026. Commit `51b2f334` is the last one that has them.
 
-| Copy             | Folder                                   | Data                  | Web and server ports |
-| ---------------- | ---------------------------------------- | --------------------- | -------------------- |
-| Slop Factory     | `D:/UserData/Coding/slop-factory-normal` | `~/.t3/dev`           | 5733, 13773          |
-| Slop Factory Dev | `D:/UserData/Coding/slop-factory`        | `~/.slop-factory-dev` | 5833, 13873          |
-
-- **Make every change in the Dev folder.** Never edit, commit or run commands that write in `slop-factory-normal`: it reloads on save, and the owner is working in it.
-- **Update Slop Factory only when the owner asks.** Commit the Dev work to `main`, check that Dev starts, then run `C:/Users/User/.local/bin/slop-factory-update.ps1`. It queues that commit, and Slop Factory installs it the next time it is closed and opened. `-Cancel` removes a queued update.
-- **To undo an update,** `%LOCALAPPDATA%/SlopFactory/before-update` holds the previous version number and a copy of the threads from just before it.
-- **Read the owner's ideas and activity** when they ask to improve the app. Both are in the data folder that holds `settings.json`: `~/.t3/dev` for Slop Factory, which the owner works in, and `~/.slop-factory-dev/userdata` for Slop Factory Dev.
-  - `ideas.md` is a checklist of what the owner wants, written with Alt+N. Change `- [ ]` to `- [x]` for each idea you finish, and leave every other line as it is. This is the one file agents may change in the data folder of `slop-factory-normal`.
+- **Change the code in this folder,** `D:/UserData/Coding/slop-factory`. The program itself is in `~/.local/share/slop-factory`. Replace it only when the owner asks.
+- **The data of the app** is in `~/.slop-factory-rust-full/userdata`. Never start a trial on it, and never clean it up. `~/.t3` holds the old threads: only read it.
+- **Read the owner's ideas and activity** when they ask to improve the app. Both are in the data folder.
+  - `ideas.md` is a checklist of what the owner wants, written with Alt+N. Change `- [ ]` to `- [x]` for each idea you finish, and leave every other line as it is. This is the one file agents may change in the data folder.
   - `activity/YYYY-MM.ndjson` shows what the owner uses: time per project, thread and panel, shortcuts, commands, files and sites. Only read it. Keep message text, typed text, full web addresses and secrets out of it.
   - Never commit either one, quote them in a commit or send them anywhere: this repo is public.
-- **Start Dev** with its desktop shortcut or `vp run dev`. The Git-ignored `.env.local` gives it its own data and ports, so do not delete it.
 
 ## Long-term goal: all Rust
 
 The owner wants this app to become all Rust in the end, server and screens, and to stay small and made for them. They do not want to follow T3 Code closely, because they dislike its interface and clutter.
 
-- **The Rust app is the version the owner chose** (25 December 2026): `rust-ui/` is the window, `rust/` the server, and together they make one `slop-factory.exe`. Its releases are on GitHub under `rust-v*`. New features for it go there. The copies in the table above are still the web app, until the owner switches.
+- **The Rust app is the version the owner chose** (25 December 2026): `rust-ui/` is the window, `rust/` the server, and together they make one `slop-factory.exe`. Its releases are on GitHub under `rust-v*`. New features for it go there. It is the only version the owner uses.
 - **Build it in the cloud only.** The laptop has no Rust. A cloud session builds a commit and puts the program with its `VERSION.txt` on `cloud/rust-full-build`; see [rust-ui/NOTES.md](rust-ui/NOTES.md). Check the SHA-256, then try it on a copy made with `trial/prepare-trial.mjs`, never on `~/.t3`.
 - **The other versions stay on their branches** and out of `main`: `cloud/electron-app` and `cloud/tauri-app`.
 - **Release with** `gh release create --repo salxz696969/slop-factory`. Without `--repo`, `gh` uses the repo of T3 Code here.
@@ -53,6 +46,8 @@ To update, fetch the new commit with `git fetch --depth 1 upstream <commit or ta
 ---
 
 # T3 Code
+
+> This is the guide of the original project. `apps/web`, `apps/server`, `apps/desktop` and their dev servers, scenarios and scripts are deleted here, so skip what it says about them. It still helps with the phone apps and `packages/`.
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
