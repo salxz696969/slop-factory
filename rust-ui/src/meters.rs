@@ -140,6 +140,8 @@ struct Meter {
     /// Without a share there is only the name, in gray.
     fill: Option<f64>,
     color: Color32,
+    /// The line around the track, which shows how high the bar can be.
+    edge: Color32,
     is_full: bool,
     number: String,
     /// What stands behind the number only moves for a longer one than this.
@@ -161,6 +163,7 @@ impl Meter {
             name,
             fill: Some(load.share),
             color: load.color(),
+            edge: MUTED,
             is_full: load.is_full(),
             number: load.percent(),
             number_usual: "88%".into(),
@@ -187,7 +190,7 @@ impl Meter {
         if room.names {
             x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), self.name) + INSIDE;
         }
-        upright(painter, pos2(x, line), fill, self.color);
+        upright(painter, pos2(x, line), fill, self.color, self.edge);
         x += BAR.x + INSIDE;
         let strong = xs(alarm(TEXT)).weight(600.0);
         let quiet = xs(MUTED).weight(500.0);
@@ -208,12 +211,20 @@ impl Meter {
     }
 }
 
+/// The color of a bar and of the line around it on the bottom bar, also under the mouse.
+fn on_bar(color: Color32, band: Color32) -> (Color32, Color32) {
+    let lit = band.blend(theme::HOVER);
+    let shown = |color| theme::readable(color, lit, theme::FOR_ICONS);
+    (shown(color), shown(theme::mix(MUTED, 0.4, band)))
+}
+
 /// A bar that fills from below.
-fn upright(painter: &Painter, at: egui::Pos2, share: f64, color: Color32) {
+fn upright(painter: &Painter, at: egui::Pos2, share: f64, color: Color32, edge: Color32) {
     use egui::emath::GuiRounding as _;
     let track = Rect::from_min_size(at.round_to_pixels(painter.pixels_per_point()), BAR);
     let round = BAR.x / 2.0;
     painter.rect_filled(track, round, tint(MUTED, 0.25));
+    painter.rect_stroke(track, round, (1.0, edge), egui::StrokeKind::Outside);
     if share > 0.0 {
         let high = (BAR.y * share as f32).max(2.0);
         // Below its own width it is the end of the track.
@@ -315,9 +326,9 @@ impl App {
         if meters.is_empty() {
             return left;
         }
-        let lit = self.shades().band.blend(theme::HOVER);
+        let band = self.shades().band;
         for meter in &mut meters {
-            meter.color = theme::readable(meter.color, lit, theme::FOR_ICONS);
+            (meter.color, meter.edge) = on_bar(meter.color, band);
         }
         let painter = &ui.painter().clone();
         let mut unseen = painter.clone();
@@ -374,6 +385,23 @@ mod tests {
         assert_eq!(down, [3, 2, 2, 1, 1, 0, 0, 1, 0]);
         assert_eq!(Load::after(None, 0.88).step, 2, "without a color before it");
         assert!(Load::after(None, 0.9).is_full());
+    }
+
+    #[test]
+    fn every_bar_and_its_track_stand_out_on_every_project() {
+        use crate::bar::Shades;
+        let projects = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color).band));
+        for (name, band) in projects.into_iter().chain([("Home", Shades::GRAY.band)]) {
+            for (_, color) in STEPS {
+                let (fill, edge) = on_bar(color, band);
+                for ground in [band, band.blend(theme::HOVER)] {
+                    for shown in [fill, edge] {
+                        let found = theme::contrast(shown, ground);
+                        assert!(found >= theme::FOR_ICONS, "{name}: {shown:?} on {ground:?}: {found}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
