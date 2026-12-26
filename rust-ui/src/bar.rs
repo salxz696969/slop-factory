@@ -119,9 +119,11 @@ impl App {
             self.log_command("sidebar.toggle", None);
             self.toggle_list();
         }
+        let (window_buttons, hold) = self.window_buttons(ui, area);
+        let bar = area.with_max_x(window_buttons);
         // A new tab covers the thread, and has nothing to open beside it.
-        let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
+        let end = if choosing { bar.right() } else { self.surface_buttons(ui, bar, front_color) };
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0 - hold, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
@@ -196,6 +198,9 @@ impl App {
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
         let menu = egui::Popup::menu(&plus.on_hover_text("Open a project")).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
+        // All else in the bar moves the window.
+        let taken = |from: f32, to: f32| Rect::from_min_max(pos2(from, 8.5), pos2(to, 37.0));
+        self.bar_taken = vec![taken(10.0, 38.0), taken(room.left(), left + 28.0), taken(end, bar.right())];
     }
 
     /// The tab that is moved with the mouse: its number and where it begins. The others change their order as

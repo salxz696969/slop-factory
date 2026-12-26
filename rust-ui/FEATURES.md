@@ -423,6 +423,9 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 - **The limits in the bottom bar follow the work.** The server dropped what a newer Claude says about them, so only its look every five minutes
   changed the numbers. Now it reads that, and asks the Claude that works at most every five seconds and at the end of each turn. This costs nothing of the plan.
 
+- **The title bar is the bar with the tabs**, as in Chrome: one bar of the usual height with larger buttons to minimize, maximize and close, in
+  place of the thin one of Windows. The free part moves the window, and a double click there makes it large.
+
 ## Programs
 
 The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the

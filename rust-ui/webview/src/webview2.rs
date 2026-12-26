@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF, SetWindowRgn, WindowFromDC,
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF,
+    SetWindowRgn, WindowFromDC,
 };
 use windows::Win32::Graphics::OpenGL::wglGetCurrentDC;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
@@ -30,8 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
     PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN,
-    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND,
+    WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -669,7 +670,7 @@ fn make_frame(window: Window) -> Result<HWND> {
 }
 
 /// Listens to what happens to a window: the pages in it have to know some of it.
-fn watch(window: Window) -> Result<()> {
+pub(crate) fn watch(window: Window) -> Result<()> {
     if !host(|host| host.watched.insert(window.0)) {
         return Ok(());
     }
@@ -694,6 +695,9 @@ unsafe extern "system" fn window_procedure(
     if message == LEAVE_PAGE {
         keep_keyboard(id);
         return LRESULT(0);
+    }
+    if let Some(answer) = crate::frame::hear(window, message, word, long) {
+        return answer;
     }
     if matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_POINTERDOWN) {
         // Windows leaves the keyboard with the page when the person clicks beside it.
