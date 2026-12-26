@@ -295,10 +295,13 @@ fn draw_card(ui: &mut Ui) {
     ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
     painter.galley(place.min + vec2(12.0, 10.0), text, over.color);
     let line = place.bottom() - 34.0;
-    let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button_width, 26.0));
+    let label_width = if copied { done.size().x } else { copy.size().x };
+    let mut part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(label_width + 34.0, 26.0));
     let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
     let clicked = response.clicked();
     let copied = copied || clicked;
+    let label = if copied { done } else { copy };
+    part.max.x = part.min.x + label.size().x + 34.0;
     theme::fill(
         &painter,
         part,
@@ -307,7 +310,7 @@ fn draw_card(ui: &mut Ui) {
     );
     let icon = if copied { icons::CHECK } else { icons::COPY };
     icon.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
-    painter.galley(part.min + vec2(26.0, 5.0), if copied { done } else { copy }, TEXT);
+    painter.galley(part.min + vec2(26.0, 5.0), label, TEXT);
     crate::keyboard::named(ui, &response, if copied { "Copied" } else { "Copy the address" });
     of(&ctx, |window| {
         if let Some(card) = &mut window.card {
@@ -450,6 +453,16 @@ mod tests {
 
     #[test]
     fn a_link_card_copies_only_when_clicked_and_updates_its_button() {
+        let button = |page: &Page, label| {
+            let at = page.place(label);
+            page.shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == 26.0 && rect.rect.contains(at) => Some(rect.rect),
+                    _ => None,
+                })
+                .expect("the button is behind its label")
+        };
         for zoom in [1.0, 1.5] {
             let mut page = Page::new(zoom);
             let link = page.place("first link");
@@ -460,6 +473,7 @@ mod tests {
             page.wait(1.15);
             assert!(page.copied.is_empty());
             assert!(page.says(FIRST) && page.says("Copy") && !page.says("Copied"));
+            let before = button(&page, "Copy");
             // The way into the card keeps it open.
             let copy = page.place("Copy");
             for step in 1..=10 {
@@ -471,6 +485,9 @@ mod tests {
             page.button(copy, false);
             assert_eq!(page.copied, [FIRST]);
             assert!(page.says("Copied") && !page.says("Copy"));
+            let after = button(&page, "Copied");
+            assert_eq!(after.min, before.min);
+            assert!(after.width() > before.width());
             page.to(0.05, pos2(500.0, 450.0));
             page.wait(0.5);
             assert!(!page.says(FIRST));
