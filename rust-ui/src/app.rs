@@ -381,6 +381,8 @@ pub struct App {
     pub config: Config,
     pub host: Host,
     host_asked: i64,
+    /// The account whose limits the bottom bar shows, while the window has the keyboard.
+    pub limits_seen: Option<String>,
     pub memory: crate::memory::Memory,
     /// The project of the tab "Home".
     pub laptop: Option<String>,
@@ -546,6 +548,7 @@ impl App {
             config: Config::default(),
             host: Host::default(),
             host_asked: 0,
+            limits_seen: None,
             memory: Default::default(),
             laptop: None,
             open: None,
@@ -1331,7 +1334,11 @@ impl App {
 
     pub fn keep_time(&mut self) {
         self.now = clock::now();
-        if self.connected && self.now - self.host_asked > 5_000 {
+        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
+        self.keep_limits(focused);
+        // Memory and processor in the bottom bar, less often while nobody looks at them.
+        let look = if focused { 2_000 } else { 5_000 };
+        if self.connected && self.now - self.host_asked >= look {
             self.host_asked = self.now;
             self.ask("server.getHostResources", json!({}), Topic::Host);
         }
@@ -1344,9 +1351,8 @@ impl App {
         }
         // Counters of running threads move each second; the rest can wait for the next look at the computer.
         let counts = self.shell.threads.values().any(Thread::is_running);
-        let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { 5_000 };
+        let wait = if counts { 1_000 - self.now.rem_euclid(1_000) } else { look };
         self.ctx.request_repaint_after(Duration::from_millis(wait as u64));
-        let focused = self.ctx.input(|input| input.focused) || self.browser.active;
         if focused && self.open_thread().is_some_and(Thread::is_unread) {
             self.visit();
         }

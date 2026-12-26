@@ -16,7 +16,7 @@ const MOST_TEXT: f32 = 230.0;
 /// The part of the list of models with the favorites, beside those of the providers.
 const FAVORITES: &str = "favorites";
 /// The least room for the name and the effort of a model.
-const LEAST_MODEL: f32 = 92.0;
+const LEAST_MODEL: f32 = 114.0;
 /// How much of the page above the box is for a tip.
 pub const PLACE_FOR_TIP: f32 = 27.0;
 /// A question that is only one line.
@@ -177,7 +177,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
 }
 
 /// The logo of a provider beside the name of a model, without the color of an account.
-fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
+pub fn provider_logo(painter: &egui::Painter, center: egui::Pos2, driver: &str) {
     let (icon, color) = brand(driver).unwrap_or((icons::BOT, MUTED));
     icon.brand_or_icon(painter, center, 16.0, if color == TEXT { ICON } else { color });
 }
@@ -1214,7 +1214,7 @@ impl App {
         let choice = self.chosen_model();
         let words = [short(&self.model_name(&choice)).to_owned(), self.effort_name(&choice).unwrap_or_default()];
         let wide = words.iter().map(|words| sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x);
-        22.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
+        44.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
     }
 
     /// The options of a model that are on or off: the id, the name and whether it is on.
@@ -1238,16 +1238,16 @@ impl App {
         let wanted = sm(TEXT).weight(500.0).lay(&painter, short(&name), 260.0).size().x.min(70.0);
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
         // With very little room the name of the model says more than how much it thinks.
-        let effort = if room - 22.0 - effort.size().x < wanted { sm(MUTED).lay(&painter, "", 0.0) } else { effort };
+        let effort = if room - 44.0 - effort.size().x < wanted { sm(MUTED).lay(&painter, "", 0.0) } else { effort };
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
-        let space = (room - 22.0 - more - effort.size().x).clamp(0.0, 260.0);
+        let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
         let name = sm(TEXT).weight(500.0).lay(
             &painter,
             if choice.model.is_empty() { "No agent found" } else { short(&name) },
             space,
         );
-        let width = 9.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
+        let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
         // With full access the choice of it is only there.
@@ -1271,9 +1271,11 @@ impl App {
         }
         let near = crate::motion::lit(ui, &response, response.hovered() || open);
         theme::fill(&painter, rect, 8.0, tint(theme::COMPOSER_HOVER, near));
+        let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
+        provider_logo(&painter, pos2(rect.left() + 17.0, line + 14.0), &driver);
         let after = name.size().x;
-        painter.galley(rect.min + vec2(9.0, 4.0), name, TEXT);
-        painter.galley(rect.min + vec2(13.0 + after, 4.0), effort, MUTED);
+        painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
+        painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
         }

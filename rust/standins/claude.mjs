@@ -147,19 +147,41 @@ const event = (message) => {
   if (message.type === "assistant") remember({ type: "assistant", uuid, message: message.message });
   send({ ...message, uuid, session_id: session });
 };
-const plan = {
+// STANDIN_LIVE: each answer uses one percent more of the plan. "tells" says so after each answer as a newer Claude
+// does, "asked" only when it is asked, and "refuses" tells it but answers a question with an error while it works.
+const live = process.env.STANDIN_LIVE;
+let answers = 0;
+const plan = () => ({
   five_hour: {
-    utilization: Number(process.env.STANDIN_USED ?? 0.415) * 100,
+    utilization: Number(process.env.STANDIN_USED ?? 0.415) * 100 + answers,
     resets_at: "2030-01-01T03:00:00.123456+00:00",
   },
-  seven_day: { utilization: 12, resets_at: "2030-01-05T03:00:00Z" },
+  seven_day: { utilization: 12 + answers, resets_at: "2030-01-05T03:00:00Z" },
   seven_day_opus: { utilization: 99, resets_at: null },
   model_scoped: [
     { display_name: "Fable 5 (big)", utilization: 77, resets_at: null },
     { display_name: "Unknown", utilization: null, resets_at: null },
   ],
   extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 1234, utilization: 1 },
-};
+});
+/** What a newer Claude says of its own accord: all limits as shares, and no share at the top. */
+function tellLimits() {
+  const { five_hour, seven_day } = plan();
+  const told = ({ utilization, resets_at }) => ({
+    status: "allowed",
+    utilization: utilization / 100,
+    resetsAt: Math.floor(Date.parse(resets_at) / 1000),
+  });
+  event({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "allowed",
+      rateLimitType: "five_hour",
+      resetsAt: told(five_hour).resetsAt,
+      unifiedWindows: { five_hour: told(five_hour), seven_day: told(seven_day) },
+    },
+  });
+}
 const usage = {
   input_tokens: 3,
   cache_creation_input_tokens: 200,
@@ -227,7 +249,9 @@ async function say(blocks, wait = 15) {
     }
     const { pieces: _, ...whole } = block;
     if (stopped) return;
+    if (live) answers += 1;
     event({ type: "assistant", message: { ...base, content: [whole] }, parent_tool_use_id: null });
+    if (live === "tells" || live === "refuses") tellLimits();
     stream({ type: "content_block_stop", index });
   }
   const stop_reason = blocks.at(-1).type === "tool_use" ? "tool_use" : "end_turn";
@@ -541,7 +565,7 @@ async function turn(message, uuid) {
       terminal_reason: "aborted_streaming",
     });
   } else {
-    if (process.env.STANDIN_PLAN)
+    if (process.env.STANDIN_PLAN && !live)
       event({
         type: "rate_limit_event",
         rate_limit_info: {
@@ -588,7 +612,7 @@ lines(
       }
       if (subtype === "set_model") model = message.request.model ?? model;
       if (subtype === "set_permission_mode") mode = message.request.mode;
-      const answers = {
+      const replies = {
         initialize: {
           commands: [],
           agents: [],
@@ -606,7 +630,7 @@ lines(
         set_permission_mode: { mode },
         // STANDIN_PLAN: an account with limits. Without it, one that has none.
         get_usage: process.env.STANDIN_PLAN
-          ? { rate_limits_available: true, rate_limits: plan }
+          ? { rate_limits_available: true, rate_limits: plan() }
           : { rate_limits_available: false, rate_limits: null },
         mcp_set_servers: {
           added: Object.keys(message.request.servers ?? {}),
@@ -614,12 +638,18 @@ lines(
           errors: {},
         },
       };
+      if (subtype === "get_usage" && live === "refuses" && answers) {
+        const { request_id } = message;
+        const error = "The stand-in does not say it, as asked.";
+        send({ type: "control_response", response: { subtype: "error", request_id, error } });
+        return;
+      }
       send({
         type: "control_response",
         response: {
           subtype: "success",
           request_id: message.request_id,
-          response: answers[subtype] ?? {},
+          response: replies[subtype] ?? {},
         },
       });
     }

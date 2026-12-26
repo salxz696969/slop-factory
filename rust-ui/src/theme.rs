@@ -592,6 +592,7 @@ mod tests {
             pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, below)));
         }
         pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
+        pairs.extend(PROJECT_COLORS.map(|(_, color, _)| (TEXT, crate::bar::front_fill(color))));
         pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));
         for (text, below) in pairs {
             let found = contrast(text, below);

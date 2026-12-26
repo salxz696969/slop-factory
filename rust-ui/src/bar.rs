@@ -44,7 +44,7 @@ pub fn tab_cross(ui: &Ui, tab: Rect, id: impl egui::AsIdSalt, name: &str, color:
     let response = ui.interact(rect, ui.scope_id().with(("cross", id)), Sense::click());
     let near = response.hovered() || response.has_focus();
     if response.hovered() {
-        theme::fill(ui.painter(), rect, 4.0, theme::CONTROL);
+        theme::fill(ui.painter(), rect, 4.0, theme::HOVER);
     }
     icons::X.draw(ui.painter(), rect.center(), 12.0, if near { color } else { tint(color, 0.6) });
     let (enabled, name) = (ui.is_enabled(), name.to_owned());
@@ -54,6 +54,11 @@ pub fn tab_cross(ui: &Ui, tab: Rect, id: impl egui::AsIdSalt, name: &str, color:
 
 pub fn square(left: f32, top: f32, size: f32) -> Rect {
     Rect::from_min_size(pos2(left, top), Vec2::splat(size))
+}
+
+/// The tab in front, and a button of the bar that is on: the color of the bar, only lighter.
+pub fn front_fill(color: Color32) -> Color32 {
+    mix(color, 0.45, CANVAS)
 }
 
 /// The color and the two letters a project without an icon gets from its name.
@@ -97,9 +102,10 @@ impl App {
         let shown = self.stored.active.as_deref().filter(|_| !choosing);
         let color = shown.and_then(|id| self.shell.project(id)).map(|it| self.project_color(it));
         let (fill, line) = match color {
-            Some(color) => (mix(color, 0.24, CANVAS), mix(color, 0.45, CANVAS)),
+            Some(color) => (mix(color, 0.24, CANVAS), front_fill(color)),
             None => (theme::SIDEBAR, theme::BORDER),
         };
+        let front_color = color.map_or(theme::CONTROL, front_fill);
         theme::fill(ui.painter(), area, 0.0, fill);
         theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, line);
 
@@ -113,13 +119,15 @@ impl App {
             self.log_command("sidebar.toggle", None);
             self.toggle_list();
         }
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(area.right() - 36.0, area.bottom() - 1.0));
+        // A new tab covers the thread, and has nothing to open beside it.
+        let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
         let waiting = self.shell.waiting(&laptop);
         let active = self.stored.active.is_none() && !choosing;
-        let (response, width) = self.tab(ui, left, false, &laptop, HOME, waiting, active);
+        let (response, width) = self.tab(ui, left, false, &laptop, HOME, waiting, active.then_some(front_color));
         if response.clicked() {
             self.show_project(None);
         }
@@ -152,9 +160,9 @@ impl App {
             };
             let held = moved.is_some_and(|(it, _)| it == number);
             if held && !shown[number] {
-                theme::fill(ui.painter(), place(at, width), 8.0, theme::ACTIVE);
+                theme::fill(ui.painter(), place(at, width), 8.0, fill.blend(theme::HOVER));
             }
-            let (response, _) = self.tab(ui, at, true, project, name, *waiting, shown[number]);
+            let (response, _) = self.tab(ui, at, true, project, name, *waiting, shown[number].then_some(front_color));
             let cross = tab_cross(ui, place(at, width), project, &format!("Close {name}"), TEXT);
             if response.drag_started_by(egui::PointerButton::Primary)
                 && let Some(from) = ui.input(|input| input.pointer.press_origin())
@@ -245,6 +253,7 @@ impl App {
         true
     }
 
+    /// `front` is the color of the tab that is in front.
     #[allow(clippy::too_many_arguments)]
     fn tab(
         &self,
@@ -254,8 +263,9 @@ impl App {
         project: &str,
         name: &str,
         waiting: usize,
-        active: bool,
+        front: Option<Color32>,
     ) -> (Response, f32) {
+        let active = front.is_some();
         let painter = &ui.painter().clone();
         let text = sm(TEXT).weight(600.0).lay(painter, name, 240.0);
         let (icon, before, after) = if closes { (20.0, 10.0, 6.0) } else { (16.0, 8.0, 4.0) };
@@ -267,8 +277,8 @@ impl App {
         let sense = if closes { Sense::click_and_drag() } else { Sense::click() };
         let response = ui.interact(rect, ui.scope_id().with(("tab", project)), sense);
         let near = response.hovered() || ui.rect_contains_pointer(rect);
-        if active {
-            theme::fill(painter, rect, 8.0, theme::CONTROL);
+        if let Some(color) = front {
+            theme::fill(painter, rect, 8.0, color);
         } else if near {
             theme::fill(painter, rect, 8.0, theme::HOVER);
         }

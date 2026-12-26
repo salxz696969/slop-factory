@@ -130,6 +130,8 @@ conversations on either server and writes down the events, so `diff` shows what 
 
 With `STANDIN_MEMORY` the stand-in of Claude keeps conversations in files as the real one; `recall` says what
 either agent remembers and `forget` loses it. With `STANDIN_PLAN` in the variables of an account, the stand-ins have a plan with limits.
+With `STANDIN_LIVE` besides, each answer of Claude uses one percent more: `tells` says it as a newer Claude does (`unifiedWindows`),
+`asked` only when it is asked, and `refuses` answers that question with an error while it works.
 `trial/compare/usage.mjs`, `accounts.mjs` and `conversations.mjs` compare both servers without a browser.
 
 **Settings that the app may change** are those with a default in `settings-defaults.json`, except the

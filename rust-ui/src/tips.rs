@@ -127,7 +127,7 @@ fn choose(facts: &Value, kept: &Kept, has_keys: impl Fn(&str) -> bool, now: i64)
 
 impl App {
     /// The keys of a command as the person has them now. Some stand in no list and never change.
-    fn keys_for(&self, command: &str) -> String {
+    pub fn keys_for(&self, command: &str) -> String {
         match command {
             "idea.write" => "Alt+N".into(),
             "layout.files" => "Alt+3".into(),

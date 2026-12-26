@@ -592,7 +592,14 @@ impl Session {
                     .retain(|_, waiting| waiting.control != control);
                 return Ok(());
             }
-            "control_response" | "keep_alive" => return Ok(()),
+            "control_response" => {
+                let response = &message["response"];
+                if response["request_id"] == "usage" {
+                    super::providers::claude_usage(app, &self.launch.account.id, response);
+                }
+                return Ok(());
+            }
+            "keep_alive" => return Ok(()),
             _ => {}
         }
         // An error about the conversation itself, before any work: it is handled when the program ends.
@@ -621,6 +628,13 @@ impl Session {
                 let event = Event::new("provider-session.updated", state.session.clone(), meta);
                 store(app, &active.turn.thread, vec![event]).await?;
             }
+        }
+        // The model answered, also a helper agent, so more of the plan is used.
+        let is_end = message["type"] == "result";
+        if (is_end || message["type"] == "assistant")
+            && super::providers::asks_usage(app, &self.launch.account.id, is_end)
+        {
+            self.program.send(&super::providers::usage_question());
         }
         // What a helper agent does belongs to the call that started it.
         if !message["parent_tool_use_id"].is_null() {

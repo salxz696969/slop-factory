@@ -296,14 +296,29 @@ impl App {
 
     /// Opens a view, or closes it when it is the one on screen.
     pub fn toggle_view(&mut self, view: View) {
-        if view == View::Browser {
-            return self.toggle_browser();
+        match view {
+            View::Browser => return self.toggle_browser(),
+            View::Files => return self.toggle_files(),
+            _ => {}
         }
         let place = self.viewers.tabs.iter().position(|tab| *tab == view).filter(|_| self.viewers.shown());
         match place {
             Some(place) if place == self.viewers.active => self.close_view(place),
             _ => self.open_view(view),
         }
+    }
+
+    /// Alt+3: the files with their tree, where the person was last, or puts them away when they are on the screen.
+    fn toggle_files(&mut self) {
+        let is_file = |view: &View| matches!(view, View::Files | View::File(_));
+        if self.viewers.shown() && self.viewers.tabs.get(self.viewers.active).is_some_and(is_file) {
+            self.close_views();
+            self.composer.focus = true;
+            return;
+        }
+        self.stored.tree_hidden = false;
+        let last = self.viewers.tabs.iter().rfind(|view| is_file(view)).cloned();
+        self.open_view(last.unwrap_or(View::Files));
     }
 
     pub fn open_view(&mut self, view: View) {
@@ -714,10 +729,14 @@ impl App {
         }
         let body = area.with_min_y(area.top() + 52.0);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
+            Some(View::Files) if crate::file_tree::has_tree_room(body) => {
+                let rest = self.tree_beside(ui, body, None);
+                middle_words(ui, rest, "Choose a file from the list.");
+            }
             Some(View::Files) => self.file_tree(ui, body, None),
             Some(View::Changes) => self.change_list(ui, body),
             Some(View::File(path)) => {
-                let body = self.tree_beside(ui, body, &path);
+                let body = self.tree_beside(ui, body, Some(&path));
                 self.file_view(ui, body, &path);
             }
             Some(View::Side(thread)) => self.side_view(ui, body, &thread),
