@@ -47,6 +47,16 @@ Settings page, Alt+Up and Alt+Down move it.
 Everything that can be clicked says on hover what it does, with the first of its keys as they are set now. A button that acts on one row,
 such as the cross of a tab, only names keys while that row is the one in front, because the keys act on that one.
 
+## Ideas
+
+The lightbulb left of Files, and Alt+N, open a popup with a field and the open ideas below their project: the project in front first, then
+the one with the newest idea. After Alt+N, Enter saves and closes it; after a click it stays for the next one. Its button for the full page
+shows the page Ideas, which also has the done ones and when each was written. An idea is for the project in front. Older ones that were
+written on a page such as Settings are under "Other". A project is known by its name, so after a new name its old ideas keep the old one.
+
+The phone has the same list behind the lightbulb of the list and of a thread, where an idea is for the project of the thread. It has a route
+of its own, `/api/ideas`, because a phone may not read the activity log that `/api/activity` gives.
+
 ## Where the groups met
 
 - **Tips and the motion of the message box:** the room of the tip is always kept, and a strip for a reply, an edit or a limit slides over the tip while

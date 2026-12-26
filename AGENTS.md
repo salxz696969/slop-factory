@@ -19,7 +19,7 @@ The owner works in the Rust app only. The web app, its server and its two copies
 - **Change the code in this folder,** `D:/UserData/Coding/slop-factory`. The program itself is in `~/.local/share/slop-factory`. Replace it only when the owner asks.
 - **The data of the app** is in `~/.slop-factory-rust-full/userdata`. Never start a trial on it, and never clean it up. `~/.t3` holds the old threads: only read it.
 - **Read the owner's ideas and activity** when they ask to improve the app. Both are in the data folder.
-  - `ideas.md` is a checklist of what the owner wants, written with Alt+N. Change `- [ ]` to `- [x]` for each idea you finish, and leave every other line as it is. This is the one file agents may change in the data folder.
+  - `ideas.md` is a checklist of what the owner wants, written with Alt+N, the lightbulb at the top or on the phone. Each idea ends with its project ("in slop-factory"). For this app read those of `slop-factory`, and those without a project or with the name of a page, such as "in settings". The others are for other projects. Change `- [ ]` to `- [x]` for each idea you finish, and leave every other line as it is. This is the one file agents may change in the data folder.
   - `activity/YYYY-MM.ndjson` shows what the owner uses: time per project, thread and panel, shortcuts, commands, files and sites. Only read it. Keep message text, typed text, full web addresses and secrets out of it.
   - Never commit either one, quote them in a commit or send them anywhere: this repo is public.
 
