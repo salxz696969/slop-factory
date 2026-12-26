@@ -452,6 +452,7 @@ pub mod icons {
         ARROW_UP '\u{e04a}'
         ELLIPSIS '\u{e0b6}'
         MEMORY_STICK '\u{e445}'
+        CPU '\u{e0a9}'
         FOLD_VERTICAL '\u{e43c}'
         COG '\u{e30b}'
         FOLDER '\u{e0d7}'

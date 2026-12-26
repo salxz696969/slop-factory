@@ -310,7 +310,8 @@ mod tests {
     fn a_click_on_ram_asks_and_lists_the_programs() {
         let (mut app, mut wire) = crate::app::fake::window();
         theme::install(&app.ctx);
-        app.host = crate::app::Host { free: 6.0 * GIGABYTE, total: 16.0 * GIGABYTE, cpu: None };
+        let answer = json!({ "availableMemoryBytes": 6.0 * GIGABYTE, "totalMemoryBytes": 16.0 * GIGABYTE });
+        app.host = crate::meters::Host::after(&Default::default(), &answer);
         let draw = |app: &mut App, events: Vec<egui::Event>| {
             let ctx = app.ctx.clone();
             let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0)));
