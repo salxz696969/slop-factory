@@ -407,8 +407,9 @@ class Talk {
       "orchestration.subscribeThread",
       payload,
       (change) => {
+        const wasLoaded = this.open.loaded;
         if (!this.open.apply(change)) return this.follow();
-        this.changed();
+        this.changed(!wasLoaded && this.open.loaded);
       },
       (error) => error.message !== LOST && !this.closed && toast(error.message),
     );
@@ -417,14 +418,20 @@ class Talk {
 
   close() {
     this.closed = true;
+    clearTimeout(this.timer);
+    this.arrival?.cancel();
     this.end?.();
     this.element.onscroll = null;
   }
 
   /** Draws soon, and not for each letter of a reply. */
-  changed() {
+  changed(firstSnapshot = false) {
+    if (firstSnapshot) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
     if (this.timer || this.closed) return;
-    const wait = Math.max(0, 90 - (Date.now() - (this.drawn ?? 0)));
+    const wait = firstSnapshot ? 0 : Math.max(0, 90 - (Date.now() - (this.drawn ?? 0)));
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (this.closed) return;
@@ -476,11 +483,21 @@ class Talk {
     );
     for (const one of this.pending)
       rows.push([`sent ${one.id}`, `<div class="me waits"><p>${plain(one.text)}</p></div>`]);
+    const loading = this.id && !open.loaded;
     if (!rows.length) {
-      const words = !this.id || open.loaded ? "Ask about this thread without disturbing the agent." : "Loading…";
-      rows.push(["hint", `<p class="hint">${this === main ? "Loading…" : words}</p>`]);
+      if (loading) rows.push(["loading", '<p class="chat-loading" role="status">Loading…</p>']);
+      else if (this !== main)
+        rows.push(["hint", '<p class="hint">Ask about this thread without disturbing the agent.</p>']);
     }
     patch(element, rows);
+    if (open.loaded && !this.ready) {
+      this.ready = true;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        this.arrival = element.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 100,
+          easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+        });
+    }
     if (this.stick) element.scrollTop = element.scrollHeight;
     tick();
     this.painted();
