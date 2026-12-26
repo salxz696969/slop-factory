@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// The list of the original, so an update of that file updates this server too.
-const MANIFEST: &str = include_str!("../../../apps/server/src/provider/model-manifest.json");
+const MANIFEST: &str = include_str!("model-manifest.json");
 
 fn everything() -> &'static Value {
     static PARSED: OnceLock<Value> = OnceLock::new();

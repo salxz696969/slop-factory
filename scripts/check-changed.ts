@@ -332,12 +332,6 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
-    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
-
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -541,9 +535,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  for (const test of docReaderTests(files)) tests.add(test);
-  // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -551,16 +542,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // would drop every other test. An app is skipped when the main step already
   // runs its coverage file unfiltered. File filters mirror each coverage test.
   const compilerApps = [
-    {
-      test: "apps/web/src/reactCompilerCoverage.test.ts",
-      root: "apps/web/src/",
-      // Test names keep the repo-relative path.
-      name: (file: string) => file,
-      compiled: (file: string) =>
-        /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file) && !file.endsWith(".gen.ts"),
-      // Web has only per-file cases.
-      always: [],
-    },
     {
       test: "apps/mobile/src/reactCompilerCoverage.test.ts",
       root: "apps/mobile/src/",
@@ -596,7 +577,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       file === ".pnpmfile.cjs" ||
       file.startsWith("patches/") ||
       file.startsWith("apps/mobile/deps/") ||
-      file.startsWith("apps/web/deps/") ||
       path.basename(file) === "package.json",
   );
 
@@ -623,7 +603,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
       }
-      for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
+      for (const extra of ["apps/mobile/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
@@ -640,16 +620,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
   // CI's Lint job checks that generated GraphQL operations match their sources.
-  const graphql = [
-    "apps/server",
-    "packages/issue-tracker-linear",
-    "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  const graphql = ["packages/issue-tracker-linear", "packages/source-control-github"].filter(
+    (dir) => files.some((file) => file.startsWith(`${dir}/`)),
+  );
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
-  );
+  const runI18n = affected.includes("@t3tools/mobile");
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);

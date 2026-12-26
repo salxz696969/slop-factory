@@ -10,7 +10,6 @@ tools:
 include:
   - "**/*.test.*"
 exclude:
-  - ".repos/**"
 requires:
   - Check
 maxBudgetPerRun: 1

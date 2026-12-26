@@ -78,8 +78,6 @@ export function matchesTestPath(file: string, filters: Array<string>) {
 
 // Their `test` task is in their vite.config.ts, not package.json, and runs with the root config.
 const rootConfigTestPackages = new Set([
-  "evals",
-  "infra/relay",
   "oxlint-plugin-t3code",
   "packages/contracts",
   "packages/provider-core",

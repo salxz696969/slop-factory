@@ -9,7 +9,7 @@ curl -fsSL https://vite.plus | bash
 # Windows PowerShell: irm https://vite.plus/ps1 | iex
 ```
 
-On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
+On Windows, clone with long paths enabled:
 
 ```powershell
 git clone -c core.longpaths=true https://github.com/pingdotgg/t3code.git

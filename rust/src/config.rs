@@ -17,7 +17,7 @@ pub const ORCHESTRATION_PROTOCOL: u64 = 2;
 
 /// The version of Slop Factory that this server stands in for.
 pub static VERSION: LazyLock<String> = LazyLock::new(|| {
-    let package = include_str!("../../apps/server/package.json");
+    let package = include_str!("t3-version.json");
     let package: Value = serde_json::from_str(package).expect("valid JSON");
     package["version"].as_str().unwrap_or_default().to_owned()
 });
