@@ -362,7 +362,7 @@ The tests use a bare repo and a small web server. To try the window, map the add
 
 ## Updates of this app
 
-`update.rs` looks at the releases of this repo every six hours. A newer `rust-v<number>` shows "Update" at the foot of the
+`update.rs` looks at the releases of this repo every five minutes. A newer `rust-v<number>` shows "Update" at the foot of the
 thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
 
 - **With each release raise `RELEASE` in `build.rs`** (such as 3.1 or 4) and give the tag `rust-v` with the same number. The file must be called

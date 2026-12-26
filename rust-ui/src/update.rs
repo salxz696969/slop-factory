@@ -36,7 +36,8 @@ const BEFORE: &str = "slop-factory-before.exe";
 /// A file in the folder of the window while a program that was just started has not connected yet.
 const NOTE: &str = "updating";
 
-const EVERY: i64 = 6 * 3_600_000;
+/// GitHub answers 60 times an hour to an address without an account, and this leaves room for others.
+const EVERY: i64 = 5 * 60_000;
 const AFTER_FAILURE: i64 = 10 * 60_000;
 /// So long no thread may work, because one that ends can start the next.
 const CALM: i64 = 3_000;
