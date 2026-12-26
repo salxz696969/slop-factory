@@ -104,7 +104,8 @@ impl App {
         let width = self.stored.tree_width.unwrap_or(USUAL).clamp(LEAST, most);
         let (tree, file) = area.split_left_right_at_x(area.left() + width);
         self.file_tree(ui, tree, path);
-        ui.painter().vline(tree.right(), tree.y_range(), egui::Stroke::new(1.0, theme::BORDER));
+        let line = egui::Rangef::new(tree.top() - crate::viewers::BELOW_BAR, tree.bottom());
+        ui.painter().vline(tree.right(), line, egui::Stroke::new(1.0, theme::BORDER));
         let edge = Rect::from_center_size(pos2(tree.right(), tree.center().y), vec2(6.0, tree.height()));
         let edge = ui.interact(edge, ui.scope_id().with("tree edge"), Sense::drag());
         if edge.dragged() {

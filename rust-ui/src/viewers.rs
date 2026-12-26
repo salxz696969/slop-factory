@@ -749,7 +749,9 @@ impl App {
                 self.toggle_full_views();
             }
         }
-        let body = area.with_min_y(area.top() + HEADER);
+        let below = area.with_min_y(area.top() + HEADER);
+        // The gray buttons of these rows do not touch the line of the bar.
+        let body = below.with_min_y(below.top() + BELOW_BAR);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
@@ -761,10 +763,10 @@ impl App {
                 let body = self.tree_beside(ui, body, Some(&path));
                 self.file_view(ui, body, &path);
             }
-            Some(View::Side(thread)) => self.side_view(ui, body, &thread, false),
-            Some(View::Page(id)) => self.page_view(ui, body, &id),
+            Some(View::Side(thread)) => self.side_view(ui, below, &thread, false),
+            Some(View::Page(id)) => self.page_view(ui, below, &id),
             Some(View::Browser) => {}
-            None => self.launcher(ui, body),
+            None => self.launcher(ui, below),
         }
     }
 
@@ -1253,6 +1255,9 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
         _ => middle_words(ui, area, "Loading…"),
     }
 }
+
+/// How far the first row of files and changes is below the second bar.
+pub const BELOW_BAR: f32 = 4.0;
 
 /// The line between a view and the chat. In the second bar it has the color of the line there.
 pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
