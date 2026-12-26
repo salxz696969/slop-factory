@@ -54,17 +54,53 @@ pub struct Host {
     pub total: f64,
     ram: Option<Load>,
     cpu: Option<Load>,
+    /// How fast the processor is now.
+    megahertz: Option<f64>,
+    gpu: Option<Load>,
+    disk: Option<Load>,
+    /// Such as `C:`, and its free bytes.
+    drive: Option<(String, f64)>,
+    network: Option<Network>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Network {
+    Offline,
+    /// Bytes received and sent per second, which are not known yet for a card that was just connected.
+    On {
+        is_wifi: bool,
+        rates: Option<(f64, f64)>,
+    },
+}
+
+impl Network {
+    fn read(answer: &Value) -> Option<Self> {
+        let is_wifi = match answer["kind"].as_str()? {
+            "offline" => return Some(Self::Offline),
+            "wifi" => true,
+            "lan" => false,
+            _ => return None,
+        };
+        let rate = |name: &str| answer[name].as_f64();
+        Some(Self::On { is_wifi, rates: rate("receivedBytesPerSecond").zip(rate("sentBytesPerSecond")) })
+    }
 }
 
 impl Host {
     pub fn after(before: &Host, answer: &Value) -> Self {
         let number = |name: &str| answer[name].as_f64();
+        let disk = &answer["systemDisk"];
         let (free, total) = (number("availableMemoryBytes").unwrap_or(0.0), number("totalMemoryBytes").unwrap_or(0.0));
         Self {
             free,
             total,
             ram: (total > 0.0).then(|| Load::after(before.ram, (total - free) / total)),
             cpu: number("cpuUtilization").map(|share| Load::after(before.cpu, share)),
+            megahertz: number("cpuMegahertz").filter(|speed| *speed > 0.0),
+            gpu: number("gpuUtilization").map(|share| Load::after(before.gpu, share)),
+            disk: disk["utilization"].as_f64().map(|share| Load::after(before.disk, share)),
+            drive: disk["drive"].as_str().map(str::to_owned).zip(disk["freeBytes"].as_f64()),
+            network: Network::read(&answer["network"]),
         }
     }
 }
@@ -78,11 +114,31 @@ fn widest(text: &str) -> String {
     text.chars().map(|sign| if sign.is_ascii_digit() { '8' } else { sign }).collect()
 }
 
+/// `0 KB/s`, `4.2 KB/s`, `340 KB/s` or `1.2 MB/s`, as number and unit.
+fn speed(bytes: f64) -> (String, &'static str) {
+    let short = |value: f64| {
+        let digits = usize::from((0.05..99.95).contains(&value));
+        format!("{value:.digits$}")
+    };
+    let kilobytes = bytes / 1_000.0;
+    match kilobytes {
+        ..9.95 => (short(kilobytes), "KB/s"),
+        ..999.5 => (format!("{kilobytes:.0}"), "KB/s"),
+        _ => (short(kilobytes / 1_000.0), "MB/s"),
+    }
+}
+
+/// How high the bar of the network is: empty at 10 KB/s, full at 100 MB/s, and each step of ten times as much is as large.
+fn traffic(bytes: f64) -> f64 {
+    ((bytes / 10_000.0).max(1.0).log10() / 4.0).min(1.0)
+}
+
 /// One part of the bar. Each text has the widest one it usually is, so that the parts after it stay where they are.
 struct Meter {
     icon: Icon,
     name: &'static str,
-    fill: f64,
+    /// Without a share there is only the name, in gray.
+    fill: Option<f64>,
     color: Color32,
     is_full: bool,
     number: String,
@@ -90,7 +146,7 @@ struct Meter {
     number_usual: String,
     number_room: String,
     /// What belongs to the number and stays with it.
-    unit: String,
+    unit: &'static str,
     unit_room: &'static str,
     /// What gives way first.
     more: String,
@@ -103,13 +159,13 @@ impl Meter {
         Self {
             icon,
             name,
-            fill: load.share,
+            fill: Some(load.share),
             color: load.color(),
             is_full: load.is_full(),
             number: load.percent(),
             number_usual: "88%".into(),
             number_room: "100%".into(),
-            unit: String::new(),
+            unit: "",
             unit_room: "",
             more: String::new(),
             more_room: String::new(),
@@ -124,10 +180,14 @@ impl Meter {
         let middle = Icon::settled(painter, pos2(x + ICON / 2.0, line + 8.0), ICON);
         self.icon.draw(painter, middle, ICON, alarm(MUTED));
         x += ICON + INSIDE;
+        let Some(fill) = self.fill else {
+            let name = |color| xs(color).weight(500.0).at(painter, pos2(x, line), self.name);
+            return if room.names { x + name(MUTED) - left } else { ICON };
+        };
         if room.names {
             x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), self.name) + INSIDE;
         }
-        upright(painter, pos2(x, line), self.fill, self.color);
+        upright(painter, pos2(x, line), fill, self.color);
         x += BAR.x + INSIDE;
         let strong = xs(alarm(TEXT)).weight(600.0);
         let quiet = xs(MUTED).weight(500.0);
@@ -137,7 +197,7 @@ impl Meter {
         x += strong.at(painter, pos2(x, line), &self.number);
         if !self.unit_room.is_empty() {
             end += WORD + width(quiet, self.unit_room);
-            x += WORD + quiet.at(painter, pos2(x + WORD, line), &self.unit);
+            x += WORD + quiet.at(painter, pos2(x + WORD, line), self.unit);
         }
         if room.more && !self.more.is_empty() {
             let after = x.max(begin + width(strong, &self.number_usual)) + WORD;
@@ -196,8 +256,54 @@ impl Host {
                 ..Meter::of(icons::MEMORY_STICK, "RAM", load)
             }
         });
-        let cpu = self.cpu.map(|load| Meter::of(icons::CPU, "CPU", load));
-        [ram, cpu].into_iter().flatten().collect()
+        let cpu = self.cpu.map(|load| {
+            let meter = Meter::of(icons::CPU, "CPU", load);
+            let Some(speed) = self.megahertz.map(|speed| format!("{:.1} GHz", speed / 1_000.0)) else { return meter };
+            let about = format!("{}, at {speed}", meter.about);
+            Meter { more_room: widest(&speed), more: speed, about, ..meter }
+        });
+        let gpu = self.gpu.map(|load| Meter::of(icons::GPU, "GPU", load));
+        let disk = self.disk.map(|load| {
+            let free = self.drive.as_ref();
+            let free = free.map(|(drive, free)| format!("\n{} GB free on {drive}", gigabytes(*free)));
+            let about = format!("Disk: {} busy{}", load.percent(), free.unwrap_or_default());
+            Meter { about, ..Meter::of(icons::HARD_DRIVE, "Disk", load) }
+        });
+        let network = self.network.as_ref().map(Network::meter);
+        [ram, cpu, gpu, network, disk].into_iter().flatten().collect()
+    }
+}
+
+impl Network {
+    fn meter(&self) -> Meter {
+        // Much traffic is not a problem, so this one is always green.
+        let quiet = Meter::of(icons::WIFI, "Wi-Fi", Load::default());
+        let Self::On { is_wifi, rates } = self else {
+            let about = "Offline: no Wi-Fi and no cable".into();
+            return Meter { icon: icons::WIFI_OFF, name: "Offline", fill: None, about, ..quiet };
+        };
+        let (icon, name) = if *is_wifi { (icons::WIFI, "Wi-Fi") } else { (icons::ETHERNET_PORT, "LAN") };
+        let sum = rates.map(|(received, sent)| received + sent);
+        let (number, unit) = sum.map(speed).unwrap_or_default();
+        let about = rates.map(|(received, sent)| {
+            let words = |bytes| {
+                let (number, unit) = speed(bytes);
+                format!("{number} {unit}")
+            };
+            format!("{name}: {} received\n{} sent", words(received), words(sent))
+        });
+        Meter {
+            icon,
+            name,
+            fill: Some(sum.map_or(0.0, traffic)),
+            number,
+            number_usual: "88.8".into(),
+            number_room: "88.8".into(),
+            unit,
+            unit_room: "MB/s",
+            about: about.unwrap_or_else(|| format!("{name}: connected")),
+            ..quiet
+        }
     }
 }
 
@@ -220,22 +326,23 @@ impl App {
         let room = room_for(meters.len(), most_right - 8.0 - first, wide);
         let behind = painter.add(egui::Shape::Noop);
         let mut x = first;
-        let mouse = ui.input(|input| input.pointer.hover_pos());
-        let mut about = meters[0].about.as_str();
+        let mut places = Vec::new();
         for meter in &meters[..room.parts] {
-            if mouse.is_some_and(|mouse| mouse.x >= x - BETWEEN / 2.0) {
-                about = &meter.about;
-            }
-            x += meter.draw(painter, x, line, room) + BETWEEN;
+            let wide = meter.draw(painter, x, line, room);
+            let place = Rect::from_min_size(pos2(x, line - 5.0), vec2(wide, 26.0));
+            places.push((place.expand2(vec2(BETWEEN / 2.0, 0.0)), meter));
+            x += wide + BETWEEN;
         }
         let end = x - BETWEEN + 8.0;
         let button = Rect::from_min_max(pos2(left, line - 5.0), pos2(end, line + 21.0));
         let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));
-        let mut response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if !self.memory.is_open() {
-            response = response.on_hover_text(about);
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // Each part has a hint of its own, right above it.
+        for (place, meter) in places.iter().filter(|_| !self.memory.is_open()) {
+            let id = ui.scope_id().with(("meter", meter.icon.0));
+            ui.interact(*place, id, Sense::hover()).on_hover_text(&meter.about);
         }
         self.memory_menu(&response);
         if response.hovered() || self.memory.is_open() {
@@ -248,6 +355,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_color_begins_at_its_step_and_ends_three_points_below() {
@@ -281,5 +389,52 @@ mod tests {
         assert_eq!(kept(119.0), (false, false, 2));
         assert_eq!(kept(-10.0), (false, false, 2));
         assert_eq!(room_for(1, 0.0, width).parts, 1);
+    }
+
+    #[test]
+    fn a_speed_has_at_most_one_digit_after_the_point() {
+        let words = |bytes: f64| {
+            let (number, unit) = speed(bytes);
+            format!("{number} {unit}")
+        };
+        let speeds = [0.0, 30.0, 400.0, 9_940.0, 9_960.0, 340_400.0, 999_400.0, 999_600.0, 1_234_000.0, 99_960_000.0];
+        let texts = ["0", "0", "0.4", "9.9", "10", "340", "999", "1.0", "1.2", "100"].map(str::to_owned);
+        for (at, (bytes, text)) in speeds.into_iter().zip(texts).enumerate() {
+            assert_eq!(words(bytes), format!("{text} {}", if at < 7 { "KB/s" } else { "MB/s" }));
+        }
+    }
+
+    #[test]
+    fn the_bar_of_the_network_grows_by_ten_times_as_much() {
+        let bytes = [0.0, 10_000.0, 100_000.0, 1_000_000.0, 100_000_000.0, 1_000_000_000.0];
+        for (bytes, share) in bytes.into_iter().zip([0.0, 0.0, 0.25, 0.5, 1.0, 1.0]) {
+            assert!((traffic(bytes) - share).abs() < 1e-9, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn a_part_without_a_number_is_left_out() {
+        let names = |answer: Value| {
+            let host = Host::after(&Host::default(), &answer);
+            host.meters().iter().map(|meter| (meter.name, meter.more.clone())).collect::<Vec<_>>()
+        };
+        let part = |name, more: &str| (name, more.to_owned());
+        assert_eq!(names(json!({})), []);
+        // A server from before this change, on a computer or with a counter that says nothing.
+        let mut answer = json!({ "availableMemoryBytes": 0, "totalMemoryBytes": 16_u64 << 30, "cpuUtilization": 0.5 });
+        let old = [part("RAM", "of 16.0 GB"), part("CPU", "")];
+        assert_eq!(names(answer.clone()), old);
+        answer["cpuMegahertz"] = json!(0);
+        answer["network"] = Value::Null;
+        answer["systemDisk"] = json!({ "drive": "C:", "utilization": null });
+        assert_eq!(names(answer.clone()), old);
+        answer["cpuMegahertz"] = json!(2_840);
+        answer["gpuUtilization"] = json!(0);
+        answer["network"] = json!({ "kind": "lan", "receivedBytesPerSecond": 5, "sentBytesPerSecond": 5 });
+        answer["systemDisk"]["utilization"] = json!(0.03);
+        let all = [old[0].clone(), part("CPU", "2.8 GHz"), part("GPU", ""), part("LAN", ""), part("Disk", "")];
+        assert_eq!(names(answer.clone()), all);
+        answer["network"] = json!({ "kind": "offline" });
+        assert_eq!(names(answer)[3], part("Offline", ""));
     }
 }

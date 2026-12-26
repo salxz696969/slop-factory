@@ -68,6 +68,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `lens.rs`          | A closer look with two fingers or Ctrl and the wheel, and moving around in it                |
 | `limits.rs`        | Rings and the usage page                                                                     |
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`                   |
+| `meters.rs`        | RAM, CPU, GPU, Wi-Fi and disk in the bottom bar; the server's part is `rust/src/meters.rs`   |
 | `log.rs`           | What goes into the activity log                                                              |
 | `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                                |
 | `inside.rs`        | The server in the same program                                                               |
@@ -420,7 +421,7 @@ On the blue of a message they are lighter (`theme::on_message`). A hard space ho
 
 Wine 9 works here only in a clean environment (`env -i`, which the clean room gives); with the variables of
 the sandbox even `wine cmd` aborts. Wine lacks functions of `pdh.dll` that read the CPU, and real Windows
-has them. For a test, compile a `pdh.dll` that exports the seven `Pdh…` names the program imports, each
+has them. For a test, compile a `pdh.dll` that exports all `Pdh…` names the program imports, each
 returning `0xC0000BB8`, put it beside the program and set `WINEDLLOVERRIDES=pdh=n`.
 
 **The processor time in Wine says nothing.** The program uses half a core there, also the first one of 24 December. It asks to

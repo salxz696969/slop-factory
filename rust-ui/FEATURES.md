@@ -492,6 +492,8 @@ each of these. What came out when they were put together:
 - **Notifications and thread groups:** a reply is only called finished once the server knows that it is. One that asks or is not finished says so.
 - **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
   command palette, as all that waits for the person.
+- **The bottom bar shows five parts:** RAM, CPU with its speed, GPU, Wi-Fi (or LAN) and disk, each with a small upright bar that goes from green over yellow and
+  orange to red. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
 

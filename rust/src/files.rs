@@ -90,7 +90,7 @@ pub fn register(registry: &mut Registry) {
         "orchestration:read",
         |call| async move {
             let folder = call.app.identity.data_dir.clone();
-            let mut found = host_resources().await?;
+            let mut found = tokio::task::spawn_blocking(crate::meters::look).await?;
             let disk = tokio::task::spawn_blocking(move || crate::pressure::disk(&folder));
             let (free, total) = disk.await?.unzip();
             found["diskFreeBytes"] = json!(free);
@@ -162,35 +162,6 @@ pub async fn branch(cwd: &str) -> Value {
     // Exit code 1 is a commit without a branch; 128 is a folder without Git.
     let is_repo = output.is_ok_and(|output| output.code != Some(128));
     json!({ "refName": if name.is_empty() { None } else { Some(name) }, "isRepo": is_repo })
-}
-
-pub async fn host_resources() -> Result<Value, Failure> {
-    let (total, available, cpus, used) = tokio::task::spawn_blocking(|| {
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        system.refresh_cpu_usage();
-        // Use is the change between two readings.
-        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.max(Duration::from_millis(200)));
-        system.refresh_cpu_usage();
-        let cpus = system.cpus().len();
-        (
-            system.total_memory(),
-            system.available_memory(),
-            cpus,
-            system.global_cpu_usage(),
-        )
-    })
-    .await?;
-    let sampled_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_millis() as u64;
-    Ok(json!({
-        "sampledAt": sampled_at,
-        "cpuUtilization": f64::from(used) / 100.0,
-        "cpuCount": cpus,
-        "availableMemoryBytes": available,
-        "totalMemoryBytes": total,
-    }))
 }
 
 fn text(path: &Path) -> String {

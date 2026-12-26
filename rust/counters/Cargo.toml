@@ -1,0 +1,17 @@
+[package]
+name = "slop-factory-counters"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The counters of Windows that its Task Manager shows. Apart from the server, because asking Windows needs `unsafe`"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_Performance",
+] }
+
+[lints.clippy]
+all = "warn"
