@@ -12,7 +12,7 @@ use crate::motion;
 use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
-use crate::spark::End;
+use crate::spark::{End, WORK};
 use crate::theme::{self, Icon, MUTED, TEXT, body, icons, rgb, sm, tint, xs};
 use crate::writing::{Writing, settled};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, epaint::ClippedShape, pos2, vec2};
@@ -1384,7 +1384,7 @@ impl App {
             right -= text.size().x;
             let place = Rect::from_min_size(pos2(right, rect.top() - 2.5), text.size());
             let response = ui.interact(place.expand(4.0), ui.scope_id().with("read now"), Sense::click());
-            let color = motion::near(ui, &response, self.accent().0, TEXT);
+            let color = motion::near(ui, &response, WORK, TEXT);
             painter.galley_with_override_text_color(place.min, text, color);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             let hint = "Claude reads it now. A running command goes on in the background.";
@@ -1592,19 +1592,17 @@ impl App {
         sm(TEXT).size(12.0, 18.0).mono().wrap(ui.painter(), text.trim_end(), width - 60.0)
     }
 
-    /// The color of the agent of this conversation, and whether it thinks with all it has.
-    fn accent(&self) -> (Color32, bool) {
+    /// Whether the agent of this conversation thinks with all it has.
+    fn thinks_most(&self) -> bool {
         let choice = &self.conversation.thread.model_selection;
-        let driver = self.driver_of(&choice.instance_id).unwrap_or_default();
         let options = choice.options.as_ref().and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        let most = options.iter().any(|option| match option["id"].as_str() {
+        options.iter().any(|option| match option["id"].as_str() {
             Some("effort" | "reasoningEffort") => {
                 matches!(option["value"].as_str(), Some("xhigh" | "max" | "ultrathink" | "ultracode"))
             }
             Some("ultracode") => option["value"] == true,
             _ => false,
-        });
-        (crate::spark::accent(&driver), most)
+        })
     }
 
     /// The star, a word for what the agent does, and for how long it has done so.
@@ -1621,7 +1619,11 @@ impl App {
             let end = look(theme::WARNING_TEXT).at(ui.painter(), line, "Waiting for you");
             (end, format!("({took})"))
         } else {
-            let (accent, rainbow) = self.accent();
+            let busy = |item: &&Item| item.streaming || (item.is_running() && item.kind != "user_message");
+            let now = if thinks { None } else { self.conversation.items.iter().rev().find(busy) };
+            // The color of what runs now; without a call it is that of thoughts.
+            let icon = now.map_or(icons::CLOCK, |item| describe(item, "").0);
+            let (accent, rainbow) = (crate::spark::color_of(icon), self.thinks_most());
             crate::spark::moving_star(ui, star, accent);
             let word = format!("{}…", crate::spark::word(run, seconds));
             let end = crate::spark::moving_word(ui, line, look(accent), &word, accent, rainbow);
@@ -1639,7 +1641,7 @@ impl App {
                 let response = ui.interact(rect, ui.scope_id().with(("fold", run)), Sense::click());
                 let near = motion::lit(ui, &response, response.hovered());
                 let color = motion::blend(MUTED, TEXT, near);
-                crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent().0);
+                crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), WORK);
                 let end = body(color).at(&painter, rect.min + vec2(32.0, 4.0), label);
                 let turned = f32::from(u8::from(*open));
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
@@ -1775,7 +1777,7 @@ impl App {
         let open = arrow && self.timeline.opened.contains(key);
         let turned = f32::from(u8::from(open));
         let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::SLOWER);
-        let accent = self.accent().0;
+        let accent = crate::spark::color_of(icon);
         let sign = match end.or(live.then_some(End::Runs)) {
             Some(end) if ui.is_rect_visible(rect) => end.sign(ui, accent),
             _ if icon == icons::CIRCLE_ALERT => color,

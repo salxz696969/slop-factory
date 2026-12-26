@@ -433,8 +433,10 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
   and says so (`command_lifecycle`). Now the label goes when Claude has it. The wait for an answer also ends then; before, it cut off work that took longer than 20 seconds.
 - **"Send now"** above such a message, or Ctrl+Shift+Enter, lets Claude read it at once. A command that runs goes on in the background. Codex cannot do this, so
   it has no button there.
-- **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, the time, and signs
-  that are green, red, or blink while something runs. It stands below the work, where the news is. With the highest efforts the word has all colors of the rainbow.
+- **Work in color**, in the manner of Claude Code in a terminal (`spark.rs`): a star that opens and closes beside a changing word with a light over it, and the time.
+  Each kind of work has a color, on the sign of its line and on the star while it runs: commands violet, edits green, reading blue, searches cyan, the web pink,
+  subagents lime, other tools yellow, thoughts and mixed work lavender. What failed is red, what was stopped amber, and what runs blinks. Orange is left to Claude's logo.
+  It stands below the work, where the news is. With the highest efforts the word has the colors of the rainbow without orange.
   Code among the words of a reply is lavender. Nothing moves when Windows has its animations switched off or nobody sees the window.
 
 ## Pinch to zoom
