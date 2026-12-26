@@ -17,8 +17,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   TARGET: x86_64-pc-windows-gnu
-  # A newer one brings new rules of Clippy, which must not fail a build by themselves.
-  RUST: 1.101.0
+  # With 1.101 the program crashes at once: the linker of Ubuntu 24.04 breaks its thread-local storage. Before a newer one,
+  # see that the job "Start" passes and the program opens on the laptop.
+  RUST: 1.100.1
 
 defaults:
   run:
@@ -132,3 +133,29 @@ jobs:
           path: pack
           if-no-files-found: error
           retention-days: 30
+
+  # The program is linked on Linux, so only this shows that Windows can start it. Without a graphics card it may end by
+  # itself with a message, but never with a crash.
+  start:
+    name: Start
+    needs: program
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: slop-factory
+          path: pack
+      - name: Start
+        shell: pwsh
+        run: |
+          $program = Start-Process pack/slop-factory.exe -ArgumentList "--data-dir $env:RUNNER_TEMP/slop/userdata --port 14093" -PassThru
+          $null = $program.Handle
+          if ($program.WaitForExit(15000)) {
+            "It ended with {0} (0x{0:X8})." -f $program.ExitCode
+            if ($program.ExitCode -notin 0, 1) { exit 1 }
+          } else {
+            "It runs."
+            $program.Kill()
+          }
+          exit 0
