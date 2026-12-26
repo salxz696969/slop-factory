@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Slop Factory</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0d" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Slop Factory" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="/phone/icon-180.png" />
+    <link rel="icon" type="image/png" href="/phone/icon-192.png" />
+    <link rel="manifest" href="/phone/app.webmanifest" />
+    <link rel="stylesheet" href="/phone/style.css" />
+    <script type="module" src="/phone/app.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <main class="screen" id="home">
+        <div class="band" id="head"></div>
+        <div id="list"><div class="group" id="group"></div></div>
+        <div id="tabs" role="tablist"></div>
+      </main>
+      <section class="screen" id="thread" inert>
+        <div class="band" id="thead"></div>
+        <div class="talk" id="talk"></div>
+        <div id="dock"></div>
+        <div id="foot">
+          <button id="pull" aria-label="Open btw chat"><span class="bar"></span>btw</button>
+          <div class="box" id="mainbox"></div>
+        </div>
+      </section>
+      <div id="scrim"></div>
+      <section class="sheet" id="btw" aria-label="Btw chat" inert></section>
+      <section class="sheet" id="sheet" inert></section>
+      <div id="offline" role="status"></div>
+      <div id="toast" role="status"></div>
+      <form class="screen" id="door" hidden></form>
+    </div>
+  </body>
+</html>

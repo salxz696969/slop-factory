@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod meters;
 mod paths;
+mod phone_page;
 mod preferences;
 mod pressure;
 mod previews;
@@ -82,6 +83,7 @@ fn modules(
     data_dir: &Path,
 ) -> Result<(), Failure> {
     rpc::register(registry);
+    phone_page::register(registry);
     previews::register(registry);
     activity::register(registry);
     clients::register(registry);

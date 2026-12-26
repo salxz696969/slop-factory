@@ -1,0 +1,63 @@
+//! Public app files. Thread data and actions still go through the authenticated server.
+
+use crate::registry::{Http, Registry};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::MethodFilter;
+
+const PAGE: &[u8] = include_bytes!("../phone/index.html");
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
+    base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+pub fn register(registry: &mut Registry) {
+    for path in ["/", "/pair", "/phone/{file}"] {
+        registry.route(MethodFilter::GET, path, None, serve);
+    }
+}
+
+async fn serve(http: Http) -> Response {
+    let (kind, bytes): (&str, &[u8]) = match http.request.uri().path() {
+        "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
+        "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
+        "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
+        "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
+        "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),
+        "/phone/words.js" => ("text/javascript", include_bytes!("../phone/words.js")),
+        "/phone/style.css" => ("text/css", include_bytes!("../phone/style.css")),
+        "/phone/app.webmanifest" => (
+            "application/manifest+json",
+            include_bytes!("../phone/app.webmanifest"),
+        ),
+        "/phone/inter.ttf" => (
+            "font/ttf",
+            include_bytes!("../../rust-ui/assets/inter-latin.ttf"),
+        ),
+        "/phone/brands.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/brands.ttf")),
+        "/phone/lucide.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/lucide.ttf")),
+        "/phone/lucide-names.txt" => (
+            "text/plain; charset=utf-8",
+            include_bytes!("../../rust-ui/assets/lucide-names.txt"),
+        ),
+        "/phone/icon-180.png" => (
+            "image/png",
+            include_bytes!("../../assets/prod/t3-black-web-apple-touch-180.png"),
+        ),
+        "/phone/icon-192.png" => (
+            "image/png",
+            include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png"),
+        ),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::CONTENT_SECURITY_POLICY, POLICY),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        bytes,
+    )
+        .into_response()
+}

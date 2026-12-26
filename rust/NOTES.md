@@ -11,6 +11,7 @@
 | `settings.rs`       | Reads `settings.json`; `preferences.rs` changes it and shows it to the app                                      |
 | `shortcuts.rs`      | `keybindings.json`                                                                                              |
 | `clients.rs`        | Pairing links and signed-in devices                                                                             |
+| `phone_page.rs`     | Serves the bundled iPhone web app from `phone/` on the desktop server                                           |
 | `activity.rs`       | The activity log and the idea box                                                                               |
 | `core/`             | Threads and agents, see below                                                                                   |
 | `config.rs`         | What the app gets when it opens (`subscribeServerConfig`)                                                       |
