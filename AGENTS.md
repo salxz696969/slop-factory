@@ -8,7 +8,7 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).
 - **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/web`, `apps/server`, `apps/desktop`, `apps/marketing`, `apps/docs`, `apps/mobile`, `apps/mobile-nitro`, `packages`, `native`, `infra`, `evals`, `patches` and `oxlint-plugin-t3code` stay deleted.
-- **Keep GitHub Actions off.** The upstream workflows publish releases and mobile builds.
+- **GitHub Actions runs one workflow only,** `.github/workflows/build.yml`: it tests the Rust app and builds the Windows program, and publishes nothing. Never bring back the workflows of T3 Code; after an upstream update, delete those that came with it.
 - **No full frontend builds** on the owner's laptop. Use targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
 
@@ -28,7 +28,7 @@ The owner works in the Rust app only. The web app, its server and its two copies
 The owner wants this app to become all Rust in the end, server and screens, and to stay small and made for them. They do not want to follow T3 Code closely, because they dislike its interface and clutter.
 
 - **The Rust app is the version the owner chose** (25 December 2026): `rust-ui/` is the window, `rust/` the server, and together they make one `slop-factory.exe`. Its releases are on GitHub under `rust-v*`. New features for it go there. It is the only version the owner uses.
-- **Build it in the cloud only.** The laptop has no Rust. A cloud session builds a commit and puts the program with its `VERSION.txt` on `cloud/rust-full-build`; see [rust-ui/NOTES.md](rust-ui/NOTES.md). Check the SHA-256, then try it on a copy made with `trial/prepare-trial.mjs`, never on `~/.t3`.
+- **Build it on GitHub only.** The laptop has no Rust. Each push of Rust code to `main` or to a branch `cloud/...` starts the workflow "Build". It keeps the program with its `VERSION.txt` for 30 days: `gh run download <run> --repo salxz696969/slop-factory`. Do not start Claude cloud sessions for builds. Check the SHA-256, then try it on a copy made with `trial/prepare-trial.mjs`, never on `~/.t3`.
 - **The other versions stay on their branches** and out of `main`: `cloud/electron-app` and `cloud/tauri-app`.
 - **Release with** `gh release create --repo salxz696969/slop-factory`. Without `--repo`, `gh` uses the repo of T3 Code here.
 - **Update only for a reason.** Take something from T3 Code when it keeps the app working (new Claude or Codex versions, Windows), fixes lost data or a security hole, makes something the owner uses clearly faster, or is a feature the owner would use. Leave the rest, above all new interface, settings, providers and mobile clients.
