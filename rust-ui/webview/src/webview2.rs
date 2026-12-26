@@ -29,8 +29,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
-    PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetParent, HWND_TOP, IsChild,
+    IsIconic, PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND,
     WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
@@ -929,7 +929,7 @@ pub fn look(window: Window, area: Area) -> Option<(Area, Vec<u8>)> {
         if copied.is_err() || lines != height {
             return None;
         }
-        for dot in dots.chunks_exact_mut(4) {
+        for dot in dots.as_chunks_mut::<4>().0 {
             dot.swap(0, 2);
             dot[3] = 255;
         }
@@ -1564,5 +1564,39 @@ mod tests {
         assert!(unsafe { GetActiveWindow() } == front);
         take_keyboard(window);
         assert!(focus() == front);
+    }
+
+    unsafe extern "system" fn plain(window: HWND, message: u32, word: WPARAM, long: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(window, message, word, long) }
+    }
+
+    #[test]
+    fn a_look_has_the_colors_of_the_window_and_only_what_is_in_it() {
+        let class = w!("one color");
+        let window = unsafe {
+            let brush = CreateSolidBrush(COLORREF(0x30_60_c0));
+            let about = WNDCLASSW {
+                lpfnWndProc: Some(plain),
+                lpszClassName: class,
+                hbrBackground: brush,
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&about), 0);
+            make(class, WINDOW_EX_STYLE::default(), None)
+        };
+        let mut inside = RECT::default();
+        unsafe { GetClientRect(window, &mut inside) }.unwrap();
+        // The screen shows a window a moment after it was made.
+        for _ in 0..20 {
+            read_messages();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let place = Window(window.0 as isize);
+        let (width, height) = (inside.right, inside.bottom);
+        let (seen, dots) = look(place, Area { x: -10, y: 5, width: width + 50, height: 20 }).unwrap();
+        assert_eq!(seen, Area { x: 0, y: 5, width, height: 20 });
+        let other = dots.as_chunks::<4>().0.iter().position(|dot| *dot != [0xc0, 0x60, 0x30, 0xff]);
+        assert_eq!(other.map(|at| (at, &dots[at * 4..at * 4 + 4])), None);
+        assert!(look(place, Area { x: 0, y: height, width: 10, height: 10 }).is_none());
     }
 }

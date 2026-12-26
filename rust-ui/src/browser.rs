@@ -139,12 +139,18 @@ pub struct Tab {
 #[derive(Default)]
 struct Still {
     tab: String,
+    /// The site that the pictures are from.
+    url: String,
     /// Pictures of the page, with the share of it that each one shows. A magnified page is seen only in part, so the
     /// picture of all of it is kept below that of the part.
     pieces: Vec<(Rect, TextureHandle)>,
     /// Until when they are shown, while they are.
     until: Option<f64>,
-    /// The page had the keyboard, which a page that is not seen loses.
+    /// The window was drawn with them, so the page above them can go.
+    drawn: bool,
+    /// The tab came to the screen while the size changed. What the screen shows there may be another page.
+    late: bool,
+    /// The page had the keyboard or was about to get it. A page that is not seen cannot have it.
     had_keyboard: bool,
 }
 
@@ -153,7 +159,7 @@ struct Still {
 enum Step {
     /// It is seen in its place.
     Live,
-    /// Its picture was taken just now, and is on the screen only with the next picture of the window.
+    /// Its picture was taken, but is not on the screen yet, so the page stays where it is.
     Taken,
     /// Its picture is seen. The page itself stays as it was.
     Waits,
@@ -287,6 +293,7 @@ impl Browser {
     /// Neither a page nor the address field gets the keyboard that it was about to get.
     pub fn keep_out(&mut self) {
         (self.to_page, self.to_address, self.typed) = (None, false, None);
+        self.still.had_keyboard = false;
     }
 
     fn act(&self, tab: &str, action: Action) {
@@ -334,9 +341,20 @@ impl Browser {
         let time = ctx.input(|input| input.time);
         let moves = crate::lens::moves(ctx);
         if self.still.tab != id {
-            self.still = Still { tab: id.to_owned(), ..Still::default() };
+            self.still = Still { tab: id.to_owned(), late: moves, ..Still::default() };
         }
         if let Some(until) = self.still.until {
+            if ctx.input(|input| input.pointer.any_pressed()) {
+                self.still.had_keyboard = false;
+            }
+            if self.to_page.take_if(|wanted| wanted == id).is_some() {
+                self.still.had_keyboard = true;
+            }
+            if !std::mem::replace(&mut self.still.drawn, true) {
+                self.still.until = Some(time + SETTLES);
+                ctx.request_repaint();
+                return Step::Taken;
+            }
             if moves {
                 self.still.until = Some(time + SETTLES);
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -354,14 +372,21 @@ impl Browser {
             return Step::Live;
         }
         if !moves {
+            self.still.late = false;
             if crate::lens::sight(ctx).grown == 1.0 {
                 self.still.pieces.clear();
             }
             return Step::Live;
         }
+        if self.still.late {
+            return Step::Live;
+        }
         let Some((tab, page)) = self.tabs.get(id).and_then(|tab| Some((tab, tab.page?))) else { return Step::Live };
-        // Behind a dialog there is a picture already.
-        if tab.picture.is_none() {
+        let all = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        if let Some(picture) = &tab.picture {
+            // Behind a dialog there is a picture already, but it goes with the dialog.
+            self.still.pieces = vec![(all, picture.clone())];
+        } else {
             let whole = tab.place;
             let Some((seen, dots)) = webview::look(window, whole) else { return Step::Live };
             let share = |x: i32, y: i32| {
@@ -370,11 +395,15 @@ impl Browser {
             let share = Rect::from_min_max(share(seen.x, seen.y), share(seen.right(), seen.bottom()));
             let picture = egui::ColorImage::from_rgba_unmultiplied([seen.width as usize, seen.height as usize], &dots);
             let picture = ctx.load_texture(format!("still {id}"), picture, egui::TextureOptions::LINEAR);
-            self.still.pieces.truncate(if seen == whole { 0 } else { 1 });
+            // The whole of another site would stand around the part of this one.
+            let keeps = seen != whole && self.still.url == tab.url;
+            self.still.pieces.truncate(usize::from(keeps));
             self.still.pieces.push((share, picture));
         }
-        self.still.had_keyboard = webview::has_keyboard(page);
+        self.still.url.clone_from(&tab.url);
+        self.still.had_keyboard = webview::has_keyboard(page) || self.to_page.take_if(|wanted| wanted == id).is_some();
         self.still.until = Some(time + SETTLES);
+        self.still.drawn = false;
         ctx.request_repaint();
         Step::Taken
     }
@@ -1230,6 +1259,16 @@ mod tests {
         assert_eq!(page(id).unwrap().window, Window(7));
     }
 
+    fn wheel(lines: f32) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::COMMAND | Modifiers::CTRL,
+            source: egui::MouseWheelSource::Unknown,
+        }
+    }
+
     #[test]
     fn a_picture_stands_in_for_the_page_while_the_window_is_magnified() {
         let (mut app, _wire) = window();
@@ -1238,16 +1277,11 @@ mod tests {
         draw(&mut app);
         let (_, id) = front(&app);
         let before = page(id).unwrap().place;
-        let wheel = |lines: f32| egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: vec2(0.0, lines),
-            phase: egui::TouchPhase::Move,
-            modifiers: Modifiers::COMMAND | Modifiers::CTRL,
-            source: egui::MouseWheelSource::Unknown,
-        };
         let chat = egui::Event::PointerMoved(pos2(1300.0, 400.0));
         draw_with(&mut app, 1.0, vec![chat, wheel(3.0)]);
-        assert_eq!(page(id).unwrap().place, before, "the picture is seen only after this one");
+        assert_eq!(page(id).unwrap().place, before, "the picture is taken");
+        draw_with(&mut app, 1.0, vec![wheel(0.1)]);
+        assert_eq!(page(id).unwrap().place, before, "the window with the picture is not on the screen yet");
         for _ in 0..3 {
             draw_with(&mut app, 1.0, vec![wheel(0.1)]);
             assert_eq!(page(id).unwrap().place, Place { covered: true, ..before.clone() });
@@ -1264,6 +1298,78 @@ mod tests {
         draw_with(&mut app, 1.0, vec![wheel(-3.0)]);
         draw_with(&mut app, 1.0, Vec::new());
         assert_eq!(page(id).unwrap().place, before);
+    }
+
+    #[test]
+    fn a_dialog_that_closes_while_the_size_changes_leaves_its_picture() {
+        let (mut app, _wire) = window();
+        crate::lens::begin(&app.ctx);
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        app.open_palette();
+        draw(&mut app);
+        let picture = app.ctx.load_texture("page", egui::ColorImage::example(), egui::TextureOptions::LINEAR);
+        app.browser.tabs.get_mut(&tab).unwrap().picture = Some(picture.clone());
+        let chat = egui::Event::PointerMoved(pos2(1300.0, 400.0));
+        draw_with(&mut app, 1.0, vec![chat, wheel(3.0)]);
+        draw_with(&mut app, 1.0, vec![key(Key::Escape, Modifiers::NONE), wheel(0.1)]);
+        for _ in 0..6 {
+            draw_with(&mut app, 1.0, vec![wheel(0.1)]);
+        }
+        assert!(page(id).unwrap().place.covered && app.browser.tabs[&tab].picture.is_none());
+        assert_eq!(app.browser.still.pieces.last().unwrap().1.id(), picture.id());
+        (0..90).for_each(|_| draw_with(&mut app, 1.0, Vec::new()));
+        assert!(!page(id).unwrap().place.covered);
+    }
+
+    #[test]
+    fn a_tab_that_opens_while_the_size_changes_is_no_picture_of_the_one_before() {
+        let (mut app, _wire) = window();
+        crate::lens::begin(&app.ctx);
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let chat = egui::Event::PointerMoved(pos2(1300.0, 400.0));
+        draw_with(&mut app, 1.0, vec![chat, wheel(3.0)]);
+        app.open_page_tab("https://example.org/", DEFAULT);
+        for _ in 0..5 {
+            draw_with(&mut app, 1.0, vec![wheel(0.1)]);
+            assert!(app.browser.still.pieces.is_empty());
+        }
+        let (_, id) = front(&app);
+        let place = page(id).unwrap().place;
+        assert!(place.shown && !place.covered);
+    }
+
+    #[test]
+    fn the_page_has_the_keyboard_again_after_the_size_changed() {
+        let (mut app, _wire) = window();
+        crate::lens::begin(&app.ctx);
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let zoom = |app: &mut App, lines: f32| {
+            let chat = egui::Event::PointerMoved(pos2(1300.0, 400.0));
+            draw_with(app, 1.0, vec![chat, wheel(lines)]);
+            (0..4).for_each(|_| draw_with(app, 1.0, Vec::new()));
+            assert!(page(id).unwrap().place.covered);
+        };
+        app.ctx.memory_mut(|memory| memory.stop_text_input());
+        say(id, Event::Focus);
+        draw(&mut app);
+        assert!(gets_keys(id));
+        zoom(&mut app, 3.0);
+        (0..90).for_each(|_| draw_with(&mut app, 1.0, Vec::new()));
+        assert!(gets_keys(id), "it had it before");
+        webview::take_keyboard(Window(1));
+        draw(&mut app);
+        assert!(!gets_keys(id));
+        zoom(&mut app, -9.0);
+        app.browser.to_page = Some(tab);
+        draw(&mut app);
+        assert!(!gets_keys(id), "nobody can write in a page that is not seen");
+        (0..90).for_each(|_| draw_with(&mut app, 1.0, Vec::new()));
+        assert!(gets_keys(id), "it was about to get it");
     }
 
     #[test]

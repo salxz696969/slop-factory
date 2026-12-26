@@ -105,11 +105,10 @@ impl View {
         let at = self.pointer.unwrap_or((self.size / 2.0).to_pos2());
         let stays = self.seen.whole(at);
         let part = (self.goal.part * STEP.powf(-notches)).clamp(LEAST, 1.0);
-        let corner = stays.to_vec2() - at.to_vec2() * part;
-        let goal = Look { part, corner }.kept(self.size);
-        // At its end the zoom has nowhere to go, and nothing changes.
-        if goal != self.goal {
-            (self.goal, self.changed) = (goal, self.time);
+        // At its end the zoom has nowhere to go, and nothing changes. The corner would, by what is lost in rounding.
+        if part != self.goal.part {
+            let corner = stays.to_vec2() - at.to_vec2() * part;
+            (self.goal, self.changed) = (Look { part, corner }.kept(self.size), self.time);
         }
     }
 
@@ -125,7 +124,9 @@ impl View {
         if self.seen == self.goal {
             return;
         }
-        self.changed = self.time;
+        if self.seen.part != self.goal.part {
+            self.changed = self.time;
+        }
         // Both go the same share of their way, so what is at the pointer stays there on the whole way.
         let share = 1.0 - (-seconds / SLOW).exp();
         let part = self.seen.part + (self.goal.part - self.seen.part) * share;
@@ -366,7 +367,7 @@ pub fn take_rest(ctx: &Context) {
 
 /// Whether the size changes, or did a moment ago.
 pub fn moves(ctx: &Context) -> bool {
-    with(ctx, |view| view.seen != view.goal || view.time - view.changed < REST).unwrap_or(false)
+    with(ctx, |view| view.seen.part != view.goal.part || view.time - view.changed < REST).unwrap_or(false)
 }
 
 /// Whether something else came below the mouse without the mouse moving.
@@ -559,5 +560,21 @@ mod tests {
         let before = view.goal;
         view.show(Rect::from_min_size(pos2(600.0, 600.0), vec2(1.0, 16.0)));
         assert_eq!(view.goal, before);
+    }
+
+    #[test]
+    fn only_another_size_counts_as_one() {
+        let mut window = Window::new();
+        window.draw(vec![Event::PointerMoved(pos2(333.3, 471.7)), closer(30.0)]);
+        assert!(moves(&window.ctx));
+        window.rest();
+        assert!(!moves(&window.ctx));
+        for at in 0..20 {
+            window.draw(vec![Event::PointerMoved(pos2(333.3 + 7.1 * at as f32, 471.7)), closer(1.0)]);
+            assert!(!moves(&window.ctx), "it is as close as it can be");
+        }
+        with(&window.ctx, |view| view.show(Rect::from_min_size(pos2(980.0, 20.0), vec2(1.0, 16.0))));
+        window.draw(vec![]);
+        assert!(!moves(&window.ctx), "the caret only moves the part that is seen");
     }
 }
