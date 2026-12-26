@@ -293,7 +293,8 @@ impl App {
         let after = left + name.size().x + chip;
         // Without room for the reason there is none.
         let reason = xs(color(MUTED, 1.0)).lay(&painter, &tip.reason, 600.0);
-        let reason = Some(reason).filter(|words| !tip.reason.is_empty() && after + AROUND_KEYS + words.size().x <= most);
+        let reason =
+            Some(reason).filter(|words| !tip.reason.is_empty() && after + AROUND_KEYS + words.size().x <= most);
         // It never takes the keyboard, not even with Tab.
         let response = ui.interact(card, id.with(&tip.command), Sense::CLICK);
         let near = crate::motion::lit(ui, &response, same && response.hovered());
