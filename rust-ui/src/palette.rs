@@ -994,7 +994,10 @@ impl App {
                 self.composer.focus = true;
             }
         }
-        self.say(crate::app::SAVED);
+        // The popup shows it in its list, and the notice would lie over the field.
+        if from_page || !self.idea.open {
+            self.say(crate::app::SAVED);
+        }
     }
 }
 
