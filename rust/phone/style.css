@@ -153,13 +153,6 @@ svg.i {
   flex-direction: column;
   background: var(--canvas);
 }
-#home,
-#thread {
-  translate: 0 var(--pull-offset, 0px);
-}
-#home {
-  transition: translate 180ms ease-out;
-}
 .band {
   --on: color-mix(in srgb, var(--p) 16%, #0a0a0d);
   --bl: color-mix(in srgb, var(--p) 35%, #0a0a0d);
@@ -417,8 +410,7 @@ svg.i {
   visibility: hidden;
   transition:
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s 0.28s,
-    translate 180ms ease-out;
+    visibility 0s 0.28s;
   z-index: 5;
 }
 #thread.on {
@@ -428,10 +420,6 @@ svg.i {
 }
 /* The swipe of the phone moved it already. */
 .still #thread {
-  transition: none;
-}
-.pull-drag #home,
-.pull-drag #thread {
   transition: none;
 }
 .title {
@@ -461,26 +449,21 @@ svg.i {
   padding-bottom: 82px;
   overscroll-behavior-y: none;
 }
-#pull-refresh {
-  position: absolute;
-  z-index: 10;
-  inset: 0 0 auto;
-  height: calc(var(--top) + var(--pull-offset, 0px));
-  overflow: hidden;
-  color: var(--icon);
-  pointer-events: none;
-}
-#pull-refresh > svg {
-  margin: calc(var(--top) + 12px) auto 0;
-  opacity: var(--pull-opacity, 1);
-  transform: rotate(var(--pull-turn, 0deg));
-  stroke-width: 2.8;
-}
-#pull-refresh.busy > svg {
-  animation: pull-spin 800ms steps(8) infinite;
-}
-@keyframes pull-spin {
-  to { transform: rotate(1turn); }
+/* Let scrolling reach the browser's viewport at the top of the list or chat. */
+@media (display-mode: browser) {
+  body {
+    position: static;
+    height: 100dvh;
+    overflow: visible;
+  }
+  #app {
+    position: relative;
+    overflow: clip;
+  }
+  #list,
+  #talk {
+    overscroll-behavior-y: auto;
+  }
 }
 .chat-loading {
   display: grid;

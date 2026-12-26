@@ -426,31 +426,16 @@ class Talk {
     this.follow();
   }
 
-  follow(onSync) {
+  follow() {
     this.end?.();
     if (!this.id) return this.changed();
-    const payload = {
-      threadId: this.id,
-      acceptBoundedSnapshot: true,
-      phoneSnapshot: true,
-      acceptTextDeltas: true,
-      requestCompletionMarker: true,
-    };
-    if (onSync && this.logId && this.open.loaded) {
-      payload.eventLogId = this.logId;
-      payload.afterSequence = this.open.sequence;
-    }
+    const payload = { threadId: this.id, acceptBoundedSnapshot: true, phoneSnapshot: true, acceptTextDeltas: true };
     this.end = net.follow(
       "orchestration.subscribeThread",
       payload,
       (change) => {
-        if (change.kind === "synchronized") {
-          this.logId = change.eventLogId ?? this.logId;
-          onSync?.();
-          return;
-        }
         const wasLoaded = this.open.loaded;
-        if (!this.open.apply(change)) return this.follow(onSync);
+        if (!this.open.apply(change)) return this.follow();
         if (change.kind === "snapshot") {
           this.preview = undefined;
           for (const reveal of this.reveals.values()) reveal.finish();
@@ -1148,7 +1133,6 @@ function thead() {
 }
 
 function show(id) {
-  if (refreshing) finishRefresh();
   main?.close();
   if (!id) limitsSeen = undefined;
   S.open = id;
@@ -1744,12 +1728,18 @@ view?.addEventListener("scroll", fit);
 /* ---------- The connection ---------- */
 
 let lostAt;
-let overview = [];
 const net = new Net({
   up() {
     lostAt = undefined;
     $("offline").classList.remove("on");
-    followOverview();
+    net.follow("orchestration.subscribeShell", {}, (item) => {
+      shell.apply(item);
+      changed();
+    });
+    net.follow("subscribeServerConfig", {}, (item) => {
+      configure(item);
+      changed();
+    });
     net.ask("projects.ensureScratch", {}).then(({ projectId }) => {
       laptop = projectId;
       changed();
@@ -1758,7 +1748,6 @@ const net = new Net({
     side?.follow();
   },
   down() {
-    if (refreshing) finishRefresh();
     limitsSeen = undefined;
     lostAt ??= Date.now();
     setTimeout(offline, 1500);
@@ -1768,110 +1757,6 @@ const net = new Net({
     door();
   },
 });
-
-function followOverview(onSync) {
-  for (const stop of overview) stop();
-  overview = [
-    net.follow("orchestration.subscribeShell", {}, (item) => {
-      shell.apply(item);
-      changed();
-      if (item.kind === "snapshot") onSync?.("shell");
-    }),
-    net.follow("subscribeServerConfig", {}, (item) => {
-      configure(item);
-      changed();
-      if (["snapshot", "compactSnapshot"].includes(item.type)) onSync?.("config");
-    }),
-  ];
-}
-
-/* ---------- Pull to refresh ---------- */
-
-const pullStatus = $("pull-refresh");
-const pullApp = $("app");
-const PULL_DISTANCE = 76;
-let refreshing;
-let refreshSettle;
-
-function movePull(offset) {
-  pullApp.style.setProperty("--pull-offset", `${offset}px`);
-}
-
-function finishRefresh() {
-  clearTimeout(refreshing);
-  clearTimeout(refreshSettle);
-  refreshing = undefined;
-  pullApp.classList.remove("pull-drag");
-  pullStatus.classList.remove("busy");
-  pullStatus.hidden = true;
-  pullStatus.removeAttribute("aria-label");
-  movePull(0);
-}
-
-function refreshPhone() {
-  if (!net.connected) {
-    finishRefresh();
-    net.wake();
-    return toast("Reconnecting…");
-  }
-  pullApp.classList.remove("pull-drag");
-  movePull(56);
-  pullStatus.style.removeProperty("--pull-opacity");
-  pullStatus.style.removeProperty("--pull-turn");
-  pullStatus.classList.add("busy");
-  pullStatus.setAttribute("aria-label", "Refreshing");
-  pullStatus.hidden = false;
-  limitsSeen = undefined;
-  const waiting = new Set(main ? ["shell", "config", "thread"] : ["shell", "config"]);
-  const earliest = performance.now() + 240;
-  const timeout = setTimeout(() => {
-    finishRefresh();
-    toast("Refresh timed out. Pull down to try again.");
-  }, 8000);
-  refreshing = timeout;
-  const done = (part) => {
-    if (refreshing !== timeout) return;
-    waiting.delete(part);
-    if (!waiting.size) refreshSettle = setTimeout(finishRefresh, Math.max(0, earliest - performance.now()));
-  };
-  followOverview(done);
-  main?.follow(() => done("thread"));
-}
-
-for (const area of [$("list"), $("talk")]) {
-  let start;
-  let distance = 0;
-  function end(released = false) {
-    const ready = released && distance >= PULL_DISTANCE;
-    start = undefined;
-    distance = 0;
-    if (ready) refreshPhone();
-    else if (!refreshing) finishRefresh();
-  }
-  area.addEventListener("touchstart", (event) => {
-    end();
-    if (refreshing || kind || isPulled || area.scrollTop > 1 || event.touches.length !== 1) return;
-    start = event.touches[0];
-  }, { passive: true });
-  area.addEventListener("touchmove", (event) => {
-    if (!start) return;
-    const finger = event.touches[0];
-    const dy = finger.clientY - start.clientY;
-    const dx = finger.clientX - start.clientX;
-    if (event.touches.length !== 1 || area.scrollTop > 1 || dy < -8 || Math.abs(dx) > Math.max(8, dy)) return end();
-    if (dy < 8 && !distance) return;
-    if (event.cancelable) event.preventDefault();
-    distance = Math.max(0, dy);
-    const progress = Math.min(distance / PULL_DISTANCE, 1);
-    pullApp.classList.add("pull-drag");
-    movePull(Math.min(144, distance * 0.65));
-    pullStatus.style.setProperty("--pull-opacity", progress);
-    pullStatus.style.setProperty("--pull-turn", `${progress * 270}deg`);
-    pullStatus.hidden = false;
-  }, { passive: false });
-  area.addEventListener("touchend", () => end(true), { passive: true });
-  area.addEventListener("touchcancel", () => end(), { passive: true });
-}
 
 function offline() {
   if (net.connected || lostAt === undefined) return;
@@ -1957,10 +1842,6 @@ async function begin() {
   history.replaceState(null, "", "/");
   fill($("new-thread"), icon("square-pen", 22));
   fill($("thread-menu"), icon("ellipsis", 24));
-  const spokes = Array.from({ length: 8 }, (_, i) =>
-    `<path d="M12 2.5v4.5" transform="rotate(${i * 45} 12 12)" opacity="${(0.25 + i * 0.1).toFixed(2)}"/>`,
-  ).join("");
-  fill(pullStatus, `<svg class="i" style="--s:28px" viewBox="0 0 24 24" aria-hidden="true">${spokes}</svg>`);
   home();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })
