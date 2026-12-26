@@ -1596,10 +1596,9 @@ impl App {
         self.take_files(ui);
         self.take_commands();
         self.project_bar(ui, top);
-        // Both reach over the whole window, also below the thread list.
+        // It reaches over the whole window, also over the thread list.
         let shades = self.shades();
         shades.paint_band(ui.painter(), rest);
-        shades.paint_foot(ui.painter(), rest.with_min_y(bottom.top()));
         if side > 0.0 {
             self.sidebar(ui, left);
         }

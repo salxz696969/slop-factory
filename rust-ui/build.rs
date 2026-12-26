@@ -1,17 +1,17 @@
-//! Puts the logo, the name and the number of the release (`rust-v3`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v3.1`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;
 
 /// The number after `rust-v` in the tag of the next release. Raise it with each release, because the app compares
 /// it with the newest one to know whether there is an update.
-const RELEASE: &str = "3";
+const RELEASE: &str = "3.1";
 
 const RESOURCES: &str = r#"
 1 ICON "ICON_PATH"
 1 VERSIONINFO
-FILEVERSION NUMBER,0,0,0
-PRODUCTVERSION NUMBER,0,0,0
+FILEVERSION PLACES
+PRODUCTVERSION PLACES
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -42,7 +42,8 @@ fn main() {
     }
     let folder = std::env::var("OUT_DIR").expect("cargo names a folder");
     let (script, object) = (Path::new(&folder).join("app.rc"), Path::new(&folder).join("app.o"));
-    let text = RESOURCES.replace("NUMBER", RELEASE);
+    let (whole, part) = RELEASE.split_once('.').unwrap_or((RELEASE, "0"));
+    let text = RESOURCES.replace("PLACES", &format!("{whole},{part},0,0")).replace("NUMBER", RELEASE);
     let text = text.replace("ICON_PATH", &icon.display().to_string().replace('\\', "/"));
     std::fs::write(&script, text).expect("the folder of the build can be written");
     let tool = Command::new("x86_64-w64-mingw32-windres").arg(&script).args(["-O", "coff", "-o"]).arg(&object).status();

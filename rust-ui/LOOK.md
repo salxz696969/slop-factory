@@ -80,8 +80,9 @@ The owner chose this on 26 December 2026. The web app has black there. Shares ar
 | Part                                     | Share | Home and a new tab |
 | ---------------------------------------- | ----- | ------------------ |
 | Strip with the project tabs              | 24%   | black, as before   |
-| Second bar, 52 high, and the bottom bar  | 16%   | `#222226`          |
-| The line of both                         | 35%   | `#38383d`          |
+| Second bar, 52 high                      | 16%   | `#222226`          |
+| Its line                                 | 35%   | `#38383d`          |
+| Bottom bar, as in version 2 again        | none  | black, as before   |
 | Open tab of a view, as that of a project | 45%   | `#45454b`          |
 | Button that is on                        | 32%   | `#3a3a3f`          |
 

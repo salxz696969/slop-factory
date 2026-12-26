@@ -13,6 +13,7 @@ use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportComma
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -46,9 +47,29 @@ const LONGEST_START: Duration = Duration::from_secs(90);
 /// Set when the windows close for an update, and read once they are gone.
 static CHANGES: Mutex<bool> = Mutex::new(false);
 
+/// The number of a release, such as 3 or 3.1. After 3.9 comes 3.10.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Number(u32, u32);
+
+impl Number {
+    fn read(text: &str) -> Option<Self> {
+        let (whole, part) = text.split_once('.').unwrap_or((text, "0"));
+        Some(Number(whole.parse().ok()?, part.parse().ok()?))
+    }
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Number(whole, 0) => write!(to, "{whole}"),
+            Number(whole, part) => write!(to, "{whole}.{part}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Offer {
-    number: u32,
+    number: Number,
     address: String,
     sha: String,
     size: u64,
@@ -124,9 +145,9 @@ fn agent(limit: Duration) -> ureq::Agent {
 }
 
 /// The newest release after this number that has a program with a known hash.
-fn newest(list: &Value, own: u32, files: &str) -> Option<Offer> {
+fn newest(list: &Value, own: Number, files: &str) -> Option<Offer> {
     let offer = |release: &Value| {
-        let number: u32 = release["tag_name"].as_str()?.strip_prefix("rust-v")?.parse().ok()?;
+        let number = Number::read(release["tag_name"].as_str()?.strip_prefix("rust-v")?)?;
         let file = release["assets"].as_array()?.iter().find(|file| file["name"] == "slop-factory.exe")?;
         let address = file["browser_download_url"].as_str()?.to_owned();
         let sha = file["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
@@ -154,7 +175,8 @@ fn look() -> Result<Option<Offer>, String> {
     let text = answer.and_then(|mut answer| answer.body_mut().with_config().limit(4 << 20).read_to_string());
     let text = text.map_err(|error| format!("GitHub did not answer: {error}"))?;
     let list: Value = serde_json::from_str(&text).map_err(|_| "The list of releases could not be read.")?;
-    let Some(offer) = newest(&list, RELEASE.parse().unwrap_or(u32::MAX), files) else { return Ok(None) };
+    let own = Number::read(RELEASE).unwrap_or(Number(u32::MAX, 0));
+    let Some(offer) = newest(&list, own, files) else { return Ok(None) };
     // Without a new number in `build.rs` the newest program would offer itself again and again.
     let own = std::env::current_exe().and_then(|own| hash_of(&own));
     Ok(Some(offer).filter(|offer| own.is_ok_and(|own| own != offer.sha)))
@@ -579,10 +601,14 @@ mod tests {
             unknown,
             release("rust-v11", "https://example.com/"),
         ]);
-        let offer = newest(&list, 2, FILES).unwrap();
-        assert_eq!((offer.number, offer.size, offer.sha), (10, 5, "a".repeat(64)));
-        assert_eq!(newest(&list, 10, FILES), None);
-        assert_eq!(newest(&json!({ "message": "rate limit" }), 2, FILES), None);
+        let offer = newest(&list, Number(2, 0), FILES).unwrap();
+        assert_eq!((offer.number, offer.size, offer.sha), (Number(10, 0), 5, "a".repeat(64)));
+        assert_eq!(newest(&list, Number(10, 0), FILES), None);
+        assert_eq!(newest(&json!({ "message": "rate limit" }), Number(2, 0), FILES), None);
+        let list = json!([release("rust-v3.10", FILES), release("rust-v3.9", FILES), release("rust-v3", FILES)]);
+        assert_eq!(newest(&list, Number(3, 1), FILES).unwrap().number.to_string(), "3.10");
+        assert_eq!(newest(&list, Number(4, 0), FILES), None);
+        assert!(Number::read(RELEASE).is_some_and(|own| own.to_string() == RELEASE));
     }
 
     #[test]
@@ -598,7 +624,7 @@ mod tests {
             }
         });
         let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".to_owned();
-        let good = Offer { number: 3, address, sha, size: 5 };
+        let good = Offer { number: Number(3, 0), address, sha, size: 5 };
         let file = folder.join(NEXT);
         assert_eq!(load(&good, &file, |_| {}), Ok(()));
         assert_eq!((fs::read(&file).unwrap(), hash_of(&file).unwrap()), (b"hello".to_vec(), good.sha.clone()));
@@ -661,7 +687,7 @@ mod tests {
         assert!(!app.is_time_to_update(20_000, false) && app.is_time_to_update(20_000 + CALM, false));
 
         // Every state of the window can be drawn.
-        let offer = Offer { number: 9, address: String::new(), sha: String::new(), size: 40_000_000 };
+        let offer = Offer { number: Number(9, 0), address: String::new(), sha: String::new(), size: 40_000_000 };
         for stage in [Stage::Rest, Stage::Loading(20_000_000), Stage::Ready] {
             for wanted in [false, true] {
                 let state = State { able: true, offer: Some(offer.clone()), stage, wanted, ..State::default() };

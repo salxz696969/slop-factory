@@ -212,10 +212,10 @@ impl Meter {
 }
 
 /// The color of a bar and of the line around it on the bottom bar, also under the mouse.
-fn on_bar(color: Color32, band: Color32) -> (Color32, Color32) {
-    let lit = band.blend(theme::HOVER);
+fn on_bar(color: Color32) -> (Color32, Color32) {
+    let lit = theme::SURFACE.blend(theme::HOVER);
     let shown = |color| theme::readable(color, lit, theme::FOR_ICONS);
-    (shown(color), shown(theme::mix(MUTED, 0.4, band)))
+    (shown(color), shown(theme::mix(MUTED, 0.4, theme::SURFACE)))
 }
 
 /// A bar that fills from below.
@@ -326,9 +326,8 @@ impl App {
         if meters.is_empty() {
             return left;
         }
-        let band = self.shades().band;
         for meter in &mut meters {
-            (meter.color, meter.edge) = on_bar(meter.color, band);
+            (meter.color, meter.edge) = on_bar(meter.color);
         }
         let painter = &ui.painter().clone();
         let mut unseen = painter.clone();
@@ -388,17 +387,13 @@ mod tests {
     }
 
     #[test]
-    fn every_bar_and_its_track_stand_out_on_every_project() {
-        use crate::bar::Shades;
-        let projects = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color).band));
-        for (name, band) in projects.into_iter().chain([("Home", Shades::GRAY.band)]) {
-            for (_, color) in STEPS {
-                let (fill, edge) = on_bar(color, band);
-                for ground in [band, band.blend(theme::HOVER)] {
-                    for shown in [fill, edge] {
-                        let found = theme::contrast(shown, ground);
-                        assert!(found >= theme::FOR_ICONS, "{name}: {shown:?} on {ground:?}: {found}");
-                    }
+    fn every_bar_and_its_track_stand_out() {
+        for (_, color) in STEPS {
+            let (fill, edge) = on_bar(color);
+            for ground in [theme::SURFACE, theme::SURFACE.blend(theme::HOVER)] {
+                for shown in [fill, edge] {
+                    let found = theme::contrast(shown, ground);
+                    assert!(found >= theme::FOR_ICONS, "{shown:?} on {ground:?}: {found}");
                 }
             }
         }

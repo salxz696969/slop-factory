@@ -68,7 +68,7 @@ pub struct Shades {
     pub strip: Color32,
     pub strip_line: Color32,
     pub strip_front: Color32,
-    /// The second bar and the bottom bar, and their line.
+    /// The second bar and its line.
     pub band: Color32,
     pub band_line: Color32,
     /// The open tab of the second bar, and a button there that is on.
@@ -105,12 +105,6 @@ impl Shades {
         let band = area.with_max_y(area.top() + HEADER);
         theme::fill(painter, band, 0.0, self.band);
         theme::rule(painter, band.left(), band.right(), band.bottom() - 1.0, self.band_line);
-    }
-
-    /// The bottom bar.
-    pub fn paint_foot(&self, painter: &egui::Painter, area: Rect) {
-        theme::fill(painter, area, 0.0, self.band);
-        theme::rule(painter, area.left(), area.right(), area.top(), self.band_line);
     }
 }
 
@@ -445,9 +439,12 @@ impl App {
         self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
     }
 
-    /// What stands in the bottom bar, right of the thread list. The light of each button has as much room beside it as above and below.
+    /// The bottom bar, right of the thread list and black in every project. The light of each button has as much room beside it as
+    /// above and below.
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = &ui.painter().clone();
+        theme::fill(painter, area, 0.0, theme::SURFACE);
+        theme::rule(painter, area.left(), area.right(), area.top(), theme::BORDER);
         let line = area.top() + 11.5;
         let (left, right) = (area.left() + BESIDE, area.right() - BESIDE - 8.0);
         let limits = self.plan_left(painter, right, line);
@@ -725,11 +722,12 @@ mod tests {
             let shades = app.shades();
             let fills = fills(&mut app, size);
             let band = Rect::from_min_size(pos2(0.0, crate::app::BAR), vec2(1200.0, HEADER));
-            let foot = Rect::from_min_max(pos2(0.0, 800.0 - crate::app::FOOTER), size.to_pos2());
-            assert!(fills.contains(&(band, shades.band)) && fills.contains(&(foot, shades.band)), "{project:?}");
+            assert!(fills.contains(&(band, shades.band)), "{project:?}");
             let line = Rect::from_min_max(pos2(0.0, band.bottom() - 1.0), band.max);
             assert!(fills.contains(&(line, shades.band_line)));
-            assert!(fills.contains(&(Rect::from_min_size(foot.min, vec2(1200.0, 1.0)), shades.band_line)));
+            let foot = Rect::from_min_max(pos2(crate::app::SIDEBAR, 800.0 - crate::app::FOOTER), size.to_pos2());
+            assert!(fills.contains(&(foot, theme::SURFACE)), "the bottom bar has no color: {project:?}");
+            assert!(fills.contains(&(foot.with_max_y(foot.top() + 1.0), theme::BORDER)));
             let Some(project) = project else {
                 assert_eq!(shades, Shades::GRAY);
                 continue;

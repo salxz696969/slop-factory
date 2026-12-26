@@ -489,7 +489,7 @@ each of these. What came out when they were put together:
 - **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
   command palette, as all that waits for the person.
 - **The bottom bar shows five parts:** RAM, CPU with its speed, GPU, Wi-Fi (or LAN) and disk, each with a small upright bar that goes from green over yellow and
-  orange to red. A thin line around each bar shows how high it can be, on every project color. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
+  orange to red. A thin line around each bar shows how high it can be. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
 
@@ -532,8 +532,8 @@ New usual keys:
 
 ## Bars in the color of the project, a wide tip, and the title bar of Windows
 
-- **The second bar and the bottom bar have the color of the project**, darker than the strip with the project tabs. They go over the whole window, also above and
-  below the thread list. The open file, page or view has the same color as the open project. Home and a new tab are gray. LOOK.md has the shades.
+- **The second bar has the color of the project**, darker than the strip with the project tabs. It goes over the whole window, also above the thread list. The bottom
+  bar had it too, and is black again since version 3.1. The open file, page or view has the same color as the open project. Home and a new tab are gray. LOOK.md has the shades.
 - A side chat in its column has its head in that bar. Floating side chats, popups, settings and the usage page keep their own look.
 - The terminals have no row of tabs but a list at the right, once there are two. Its head and the open terminal in it have the same colors.
 - **The tip is as wide as the message box.** All of it can be clicked, and the cross is at the right end.

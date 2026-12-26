@@ -198,8 +198,8 @@ A new pair of text and ground belongs in the test `text_can_be_read_on_every_gra
 `Shades` in `bar.rs` has every ground of the bars, and `App::shades` gives those of the project in front. Do not write such a number elsewhere.
 
 - The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
-  column) and the bottom bar are both `band` with the line `band_line`. The window paints them once over its whole width before anything else, so
-  **what stands in them paints no ground of its own**. Only the thread list paints its part again, because it can lie over the chat.
+  column) is `band` with the line `band_line`. The window paints it once over its whole width before anything else, so
+  **what stands in it paints no ground of its own**. The bottom bar is black in every project, because the owner wanted it as in version 2 again. Only the thread list paints its part again, because it can lie over the chat.
 - `front` is the open tab, `on` a button that is on. Home and a new tab have `Shades::GRAY`.
 - A new color for words or icons there belongs in the test `words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart`. What does not reach
   4.5 or 3 to 1 goes through `theme::readable`, which makes it lighter only there; icons of files do so with `file_icons::draw_on`.
@@ -364,7 +364,7 @@ The tests use a bare repo and a small web server. To try the window, map the add
 `update.rs` looks at the releases of this repo every six hours. A newer `rust-v<number>` shows "Update" at the foot of the
 thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
 
-- **With each release raise `RELEASE` in `build.rs`** and give the tag `rust-v` with the same number. The file must be called
+- **With each release raise `RELEASE` in `build.rs`** (such as 3.1 or 4) and give the tag `rust-v` with the same number. The file must be called
   `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.
 - **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version
   (`rust/src/core/recovery.rs`).

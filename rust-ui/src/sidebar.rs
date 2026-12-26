@@ -144,13 +144,12 @@ impl App {
         let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
         let list = Rect::from_min_max(pos2(area.left(), band), pos2(area.right() - 1.0, foot));
         let shades = self.shades();
-        theme::fill(ui.painter(), list, 0.0, theme::SIDEBAR);
+        theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
         // Over the chat it covers what is below it, and beside it this is the same once more.
         shades.paint_band(ui.painter(), area);
-        shades.paint_foot(ui.painter(), area.with_min_y(foot));
         let edge = |from: f32, to: f32| Rect::from_min_max(pos2(area.right() - 1.0, from), pos2(area.right(), to));
         theme::fill(ui.painter(), edge(area.top(), band), 0.0, shades.band_line);
-        theme::fill(ui.painter(), edge(band, foot), 0.0, theme::SIDEBAR.blend(tint(TEXT, 0.08)));
+        theme::fill(ui.painter(), edge(band, area.bottom()), 0.0, theme::SIDEBAR.blend(tint(TEXT, 0.08)));
         let Some(project) = self.project_id() else { return };
 
         let top = area.top();
