@@ -426,16 +426,31 @@ class Talk {
     this.follow();
   }
 
-  follow() {
+  follow(onSync) {
     this.end?.();
     if (!this.id) return this.changed();
-    const payload = { threadId: this.id, acceptBoundedSnapshot: true, phoneSnapshot: true, acceptTextDeltas: true };
+    const payload = {
+      threadId: this.id,
+      acceptBoundedSnapshot: true,
+      phoneSnapshot: true,
+      acceptTextDeltas: true,
+      requestCompletionMarker: true,
+    };
+    if (onSync && this.logId && this.open.loaded) {
+      payload.eventLogId = this.logId;
+      payload.afterSequence = this.open.sequence;
+    }
     this.end = net.follow(
       "orchestration.subscribeThread",
       payload,
       (change) => {
+        if (change.kind === "synchronized") {
+          this.logId = change.eventLogId ?? this.logId;
+          onSync?.();
+          return;
+        }
         const wasLoaded = this.open.loaded;
-        if (!this.open.apply(change)) return this.follow();
+        if (!this.open.apply(change)) return this.follow(onSync);
         if (change.kind === "snapshot") {
           this.preview = undefined;
           for (const reveal of this.reveals.values()) reveal.finish();
@@ -1133,6 +1148,7 @@ function thead() {
 }
 
 function show(id) {
+  if (refreshing) finishRefresh();
   main?.close();
   if (!id) limitsSeen = undefined;
   S.open = id;
@@ -1728,18 +1744,12 @@ view?.addEventListener("scroll", fit);
 /* ---------- The connection ---------- */
 
 let lostAt;
+let overview = [];
 const net = new Net({
   up() {
     lostAt = undefined;
     $("offline").classList.remove("on");
-    net.follow("orchestration.subscribeShell", {}, (item) => {
-      shell.apply(item);
-      changed();
-    });
-    net.follow("subscribeServerConfig", {}, (item) => {
-      configure(item);
-      changed();
-    });
+    followOverview();
     net.ask("projects.ensureScratch", {}).then(({ projectId }) => {
       laptop = projectId;
       changed();
@@ -1748,6 +1758,7 @@ const net = new Net({
     side?.follow();
   },
   down() {
+    if (refreshing) finishRefresh();
     limitsSeen = undefined;
     lostAt ??= Date.now();
     setTimeout(offline, 1500);
@@ -1757,6 +1768,90 @@ const net = new Net({
     door();
   },
 });
+
+function followOverview(onSync) {
+  for (const stop of overview) stop();
+  overview = [
+    net.follow("orchestration.subscribeShell", {}, (item) => {
+      shell.apply(item);
+      changed();
+      if (item.kind === "snapshot") onSync?.("shell");
+    }),
+    net.follow("subscribeServerConfig", {}, (item) => {
+      configure(item);
+      changed();
+      if (["snapshot", "compactSnapshot"].includes(item.type)) onSync?.("config");
+    }),
+  ];
+}
+
+/* ---------- Pull to refresh ---------- */
+
+const pullStatus = $("pull-refresh");
+const PULL_DISTANCE = 76;
+let refreshing;
+
+function finishRefresh() {
+  clearTimeout(refreshing);
+  refreshing = undefined;
+  pullStatus.hidden = true;
+}
+
+function refreshPhone() {
+  if (!net.connected) {
+    net.wake();
+    return toast("Reconnecting…");
+  }
+  pullStatus.textContent = "Refreshing…";
+  pullStatus.hidden = false;
+  limitsSeen = undefined;
+  const waiting = new Set(main ? ["shell", "config", "thread"] : ["shell", "config"]);
+  const timeout = setTimeout(() => {
+    finishRefresh();
+    toast("Refresh timed out. Pull down to try again.");
+  }, 8000);
+  refreshing = timeout;
+  const done = (part) => {
+    if (refreshing !== timeout) return;
+    waiting.delete(part);
+    if (!waiting.size) finishRefresh();
+  };
+  followOverview(done);
+  main?.follow(() => done("thread"));
+}
+
+for (const area of [$("list"), $("talk")]) {
+  let start;
+  let distance = 0;
+  function end() {
+    start = undefined;
+    distance = 0;
+    if (!refreshing) pullStatus.hidden = true;
+  }
+  area.addEventListener("touchstart", (event) => {
+    end();
+    if (refreshing || kind || isPulled || area.scrollTop > 1 || event.touches.length !== 1) return;
+    start = event.touches[0];
+  }, { passive: true });
+  area.addEventListener("touchmove", (event) => {
+    if (!start) return;
+    const finger = event.touches[0];
+    const dy = finger.clientY - start.clientY;
+    const dx = finger.clientX - start.clientX;
+    if (event.touches.length !== 1 || area.scrollTop > 1 || dy < -8 || Math.abs(dx) > Math.max(8, dy)) return end();
+    if (dy < 8 && !distance) return;
+    if (event.cancelable) event.preventDefault();
+    distance = Math.max(0, dy);
+    pullStatus.textContent = distance >= PULL_DISTANCE ? "Release to refresh" : "Pull down to refresh";
+    pullStatus.hidden = false;
+  }, { passive: false });
+  area.addEventListener("touchend", () => {
+    const ready = distance >= PULL_DISTANCE;
+    end();
+    if (ready) refreshPhone();
+  }, { passive: true });
+  area.addEventListener("touchcancel", end, { passive: true });
+}
 
 function offline() {
   if (net.connected || lostAt === undefined) return;
