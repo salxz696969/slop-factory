@@ -165,6 +165,8 @@ pub struct IdeaBox {
     pub text: String,
     fresh: bool,
     problem: bool,
+    /// Opened with its button, so it stays for the next idea. After the keys, Enter leads back to the work.
+    stays: bool,
     /// What is on its way to the server: whether it is from the page of the ideas, and its text.
     pub saving: Option<(bool, String)>,
 }
@@ -887,14 +889,18 @@ impl App {
 
     pub fn open_idea_box(&mut self) {
         (self.idea.open, self.idea.fresh, self.idea.problem) = (true, true, false);
+        self.idea.stays = false;
+        self.load_ideas();
     }
 
-    /// Where the person is, in words, for a note about it.
-    fn idea_place(&self) -> String {
-        match &self.sheet {
-            Some(sheet) => sheet.name().to_lowercase(),
-            None => self.project_id().map(|id| self.project_name(&id)).unwrap_or_default(),
-        }
+    pub fn open_ideas(&mut self) {
+        self.open_idea_box();
+        self.idea.stays = true;
+    }
+
+    /// The project that an idea is for.
+    pub fn idea_place(&self) -> String {
+        self.project_id().map(|id| self.project_name(&id)).unwrap_or_default()
     }
 
     pub fn idea_window(&mut self, ui: &mut Ui) {
@@ -903,29 +909,48 @@ impl App {
         }
         let escape = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let enter = ui.input_mut(take_enter).is_some();
-        let mut close = escape;
-        let modal = egui::Modal::new(egui::Id::unique("idea")).frame(sheet_frame(16));
-        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
-            let height = if self.idea.problem { 240.0 } else { 213.5 };
-            let wide = room::width(ui.ctx(), 512.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
+        let (mut close, mut whole, mut change) = (escape, false, None);
+        let id = egui::Id::unique("idea");
+        // Below its button in the bar.
+        let area = egui::Modal::default_area(id).anchor(egui::Align2::RIGHT_TOP, vec2(-8.0, IDEAS_TOP));
+        let modal = egui::Modal::new(id).frame(sheet_frame(16)).area(area);
+        let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.32)).show(ui.ctx(), |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let wide = room::width(ui.ctx(), 400.0);
+            let most = (ui.ctx().content_rect().height() - IDEAS_TOP - 12.0).min(560.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.0), Sense::hover());
             let painter = ui.painter().clone();
-            let corner = rect.min + vec2(25.0, 25.0);
-            sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, corner, "Write down an idea");
-            let about = "Enter saves it. Shift+Enter makes a new line. Escape closes and keeps the text.";
-            let about = sm(MUTED).wrap(&painter, about, wide - 50.0);
-            painter.galley(corner + vec2(0.0, 35.5), about, MUTED);
-            let field = Rect::from_min_size(corner + vec2(0.0, 91.5), vec2(wide - 50.0, 72.0));
+            sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(16.0, 13.0), "Ideas");
+            let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 9.0, 28.0);
+            let bigger = crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, MUTED);
+            whole = bigger.clicked();
+            let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, MUTED);
+            close |= cross.on_hover_text("Close (Esc)").clicked();
+            let field = Rect::from_min_size(rect.min + vec2(16.0, 45.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
+            let below = field.left_bottom() + vec2(0.0, 7.0);
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";
-                xs(theme::ERROR_TEXT).at(&painter, field.left_bottom() + vec2(0.0, 10.0), words);
+                xs(theme::ERROR_TEXT).within(&painter, below, words, wide - 32.0);
+            } else {
+                let words = format!("Enter saves it in {}", self.idea_place());
+                xs(MUTED).within(&painter, below, &words, wide - 32.0);
             }
-            let cross = Rect::from_min_size(pos2(rect.right() - 41.0, rect.top() + 9.0), vec2(32.0, 32.0));
-            if crate::bar::icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked() {
-                close = true;
-            }
+            theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
+            let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, (most - 148.0).max(40.0)));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
+                let list = egui::ScrollArea::vertical().id_salt("ideas").max_height(below.height());
+                list.auto_shrink([false, true]).show(ui, |ui| {
+                    change = self.idea_list(ui, rect.left() + 16.0, wide - 32.0, true);
+                });
+            });
         });
+        if let Some(change) = change {
+            self.change_idea(change);
+        }
+        if whole {
+            return self.open_idea_page();
+        }
         if enter && !self.idea.text.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(false);
         }
@@ -937,11 +962,11 @@ impl App {
 
     /// The words stay in their field until the server has them.
     pub fn save_idea(&mut self, from_page: bool) {
-        let (text, place) = match from_page {
-            true => (self.pages.new_idea.trim().to_owned(), "activity".to_owned()),
-            false => (self.idea.text.trim().to_owned(), self.idea_place()),
+        let text = match from_page {
+            true => self.pages.new_idea.trim().to_owned(),
+            false => self.idea.text.trim().to_owned(),
         };
-        let body = json!({ "op": "idea.add", "text": text, "where": place });
+        let body = json!({ "op": "idea.add", "text": text, "where": self.idea_place() });
         let sent = self.post_activity(body, |outcome| Some(Answer::Saved(outcome))).is_some();
         self.idea.saving = Some((from_page, text));
         if !sent {
@@ -964,7 +989,7 @@ impl App {
         let field = if from_page { &mut self.pages.new_idea } else { &mut self.idea.text };
         if field.trim() == text {
             field.clear();
-            if !from_page && std::mem::take(&mut self.idea.open) {
+            if !from_page && !self.idea.stays && std::mem::take(&mut self.idea.open) {
                 self.leave_field();
                 self.composer.focus = true;
             }
@@ -972,6 +997,9 @@ impl App {
         self.say(crate::app::SAVED);
     }
 }
+
+/// Where the popup of the ideas begins, below the bar at the top.
+const IDEAS_TOP: f32 = 46.0;
 
 /// Where the menu begins, so that its first screen has room if the window is high enough.
 pub fn top_of(ctx: &egui::Context) -> f32 {
@@ -994,7 +1022,7 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
         .font(sm(TEXT).format().font_id);
     let edit = ui.put(field.shrink2(vec2(12.0, 8.0)), edit);
     if text.is_empty() {
-        sm(MUTED).at(ui.painter(), field.min + vec2(12.0, 7.0), "What should the app do better?");
+        sm(MUTED).at(ui.painter(), field.min + vec2(12.0, 7.0), "Write down an idea");
     }
     theme::focus(ui.painter(), field, 8.0, edit.has_focus());
     if focus {
@@ -1105,6 +1133,15 @@ mod tests {
         app.save_idea(false);
         app.idea_saved(true);
         assert_eq!(app.idea.text, "");
+        // Its button leaves it open for the next one, and the full page takes over what was typed.
+        app.open_ideas();
+        app.idea.text = "third".into();
+        app.save_idea(false);
+        app.idea_saved(true);
+        assert_eq!((app.idea.text.as_str(), app.idea.open), ("", true));
+        app.idea.text = "fourth".into();
+        app.open_idea_page();
+        assert_eq!((app.pages.new_idea.as_str(), app.idea.text.as_str(), app.idea.open), ("fourth", "", false));
     }
 
     fn names(app: &App) -> Vec<String> {

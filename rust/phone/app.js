@@ -68,9 +68,9 @@ const S = {
 S.tab = "input";
 S.open = undefined;
 function keep() {
-  const { project, last, drafts, chips, models } = S;
+  const { project, last, drafts, chips, models, idea } = S;
   try {
-    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models }));
+    localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea }));
   } catch {
     // A private tab keeps nothing, and works without it.
   }
@@ -376,7 +376,7 @@ function home() {
     : "";
   fill(
     $("head"),
-    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-down", 16)}</button><span class="grow"></span>${usage}</div>`,
+    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-down", 16)}</button><span class="grow"></span><button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button>${usage}</div>`,
   );
   const lists = Object.fromEntries(model.GROUPS.map((name) => [name, shell.inGroup(name, only)]));
   const [name, sign_, , empty] = GROUPS[S.tab];
@@ -1139,7 +1139,7 @@ function thead() {
   band($("thead"), project);
   fill(
     $("thead"),
-    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}</div>`,
+    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}<button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button></div>`,
   );
 }
 
@@ -1192,6 +1192,7 @@ function changed() {
     }
     if (isPulled) side?.changed();
     if (["projects", "usage"].includes(kind)) sheet(kind, true);
+    if (kind === "ideas") drawIdeas();
   }, 60);
 }
 
@@ -1302,6 +1303,12 @@ const SHEETS = {
     );
     return `${top_("Where should it work?")}<div class="body">${rows.join("")}</div>`;
   },
+  ideas() {
+    const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
+    const options = [...new Set(list)].map((id) => `<option value="${esc(id)}">${esc(nameOf(id))}</option>`);
+    const bigger = `<button class="sq" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon("maximize-2", 18)}</button>`;
+    return `${top_("Ideas", bigger)}<div class="body"><div class="box" id="ideabox"><textarea rows="1" aria-label="Idea" placeholder="Write down an idea"></textarea><div class="tools"><select aria-label="Project">${options.join("")}</select><span class="grow"></span><button class="send" data-do="keepIdea" aria-label="Save"><i>${icon("arrow-up", 19)}</i></button></div></div><div id="ideas"></div></div>`;
+  },
   menu() {
     const thread = shell.threads.get(S.open) ?? {};
     const archived = model.isArchived(thread);
@@ -1327,6 +1334,8 @@ function sheet(name, again) {
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
+  if (name === "ideas") ideaBox();
+  element.classList.toggle("full", name === "ideas" && wide);
   if (resize) {
     const next = body.offsetHeight;
     if (height !== next)
@@ -1341,7 +1350,7 @@ function sheet(name, again) {
   requestAnimationFrame(() => {
     element.style.transform = "";
     element.classList.add("on");
-    const text = $("newbox")?.querySelector("textarea");
+    const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
     if (text) size(text);
   });
 }
@@ -1367,6 +1376,98 @@ function choose(choice, selector) {
   refresh(forBox);
   sheet("model", true);
   highlight($("sheet").querySelector(selector));
+}
+
+/* ---------- Ideas ---------- */
+
+/** What the owner wants to remember, by project: the same list as in the window. */
+let ideas, ideaFor, savesIdea;
+let wide = false;
+const OTHER = "Other";
+
+async function askIdeas(body) {
+  const answer = await fetch("/api/ideas", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!answer.ok) throw new Error("Your laptop could not do that.");
+  ideas = (await answer.json()).ideas;
+  drawIdeas();
+}
+/** The same for a list that is on the screen already. */
+const tellIdeas = (body, problem) => void askIdeas(body).catch(() => toast(problem));
+
+function ideaBox() {
+  const text = $("ideabox").querySelector("textarea");
+  text.value = S.idea ?? "";
+  const idle = () => $("ideabox").querySelector(".send").classList.toggle("idle", !text.value.trim());
+  text.oninput = () => {
+    S.idea = text.value;
+    keep();
+    size(text);
+    idle();
+  };
+  const place = $("ideabox").querySelector("select");
+  place.value = ideaFor ?? "";
+  place.onchange = () => {
+    ideaFor = place.value;
+    drawIdeas();
+  };
+  idle();
+  drawIdeas();
+}
+
+function drawIdeas() {
+  const element = $("ideas");
+  if (kind !== "ideas" || !element) return;
+  if (!ideas) return patch(element, [["none", '<p class="note">Loading…</p>']]);
+  const groups = new Map();
+  // The newest first, and what is done below the rest.
+  const list = ideas.map((idea, place) => ({ ...idea, place })).reverse();
+  for (const idea of [...list.filter((one) => !one.done), ...list.filter((one) => one.done && wide)]) {
+    const name = idea.project ?? OTHER;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(idea);
+  }
+  const front = nameOf(ideaFor);
+  const order = (name) => (name === front ? 0 : name === OTHER ? 2 : 1);
+  const rows = [];
+  for (const [name, mine] of [...groups].sort(([a], [b]) => order(a) - order(b))) {
+    const id = name === "Home" ? laptop : shell.projects.find((one) => one.title === name)?.id;
+    rows.push([`head ${name}`, `<h4 class="idea-head">${id ? badge(id, 16) : icon("lightbulb", 16)}<span class="cut">${esc(name)}</span></h4>`]);
+    for (const { source, text, done, written, place } of mine) {
+      const time = wide && written ? `<small>${esc(written.split(", in ")[0])}</small>` : "";
+      rows.push([
+        source,
+        `<div class="idea${done ? " done" : ""}"><button class="sq" role="checkbox" aria-checked="${done}" data-finish="${place}" aria-label="Done"><i>${done ? icon("check", 14) : ""}</i></button><p>${esc(text)}${time}</p><button class="sq" data-forget="${place}" aria-label="Delete idea">${icon("trash-2", 16)}</button></div>`,
+      ]);
+    }
+  }
+  if (!rows.length) rows.push(["none", `<p class="note">${ideas.length ? "No open ideas. The full screen has the done ones." : "No ideas yet."}</p>`]);
+  patch(element, rows);
+}
+
+async function keepIdea() {
+  const text = (S.idea ?? "").trim();
+  if (!text || savesIdea) return;
+  savesIdea = true;
+  try {
+    await askIdeas({ op: "idea.add", text, where: nameOf(ideaFor) });
+    // What was typed meanwhile is another idea.
+    if ((S.idea ?? "").trim() !== text) return;
+    delete S.idea;
+    keep();
+    if (!$("ideabox")) return;
+    const field = $("ideabox").querySelector("textarea");
+    field.value = "";
+    field.oninput();
+  } catch {
+    toast("The idea was not saved. Your text is still here, so try again.");
+  } finally {
+    savesIdea = false;
+  }
 }
 
 /* ---------- The btw chat ---------- */
@@ -1527,6 +1628,24 @@ const DO = {
     if (!fresh.project) return toast("Still loading. Try again in a moment.");
     sheet("new");
   },
+  ideas() {
+    // In a thread, an idea is for the project of the thread.
+    const here = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : S.project === "all" ? undefined : S.project;
+    ideaFor = here ?? ideaFor ?? laptop;
+    if (!ideaFor) return toast("Still loading. Try again in a moment.");
+    wide = false;
+    sheet("ideas");
+    askIdeas({ op: "ideas" }).catch(() => {
+      if (kind === "ideas" && !ideas) fill($("ideas"), '<p class="note">Your ideas could not be read. Close this and open it again.</p>');
+    });
+  },
+  wide() {
+    wide = !wide;
+    $("sheet").classList.toggle("full", wide);
+    $("sheet").querySelector('[data-do="wide"]').setAttribute("aria-pressed", wide);
+    drawIdeas();
+  },
+  keepIdea,
   where: () => sheet("where"),
   back,
   menu: () => sheet("menu"),
@@ -1613,6 +1732,18 @@ function settleOnceStopped(id, settle, limit) {
 
 const TAPS = {
   do: (what) => DO[what](),
+  finish(place) {
+    const { source, done } = ideas[place];
+    tellIdeas({ op: "idea.done", source, done: !done }, "The idea was not changed. Try again.");
+    // The small list has only the open ones, so it is gone from there.
+    const next = `- [x]${source.slice(5)}`;
+    if (!done && !wide) toast("Marked as done", () => tellIdeas({ op: "idea.done", source: next, done: false }, "The idea was not changed."));
+  },
+  forget(place) {
+    const { source, text, project } = ideas[place];
+    tellIdeas({ op: "idea.delete", source }, "The idea was not deleted. Try again.");
+    toast("Idea deleted", () => tellIdeas({ op: "idea.add", text, where: project ?? "" }, "The idea was not brought back."));
+  },
   photos: (place) => $(place).querySelector('input[type="file"]').click(),
   retryPhoto(id, button) {
     const { key } = boxes[button.closest(".box").id]();
@@ -1716,7 +1847,8 @@ $("scrim").onclick = () => (kind ? closeAll() : pullTo(false));
 addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     const place = event.target.closest?.(".box")?.id;
-    if (place) send(place);
+    if (place === "ideabox") keepIdea();
+    else if (place) send(place);
   } else if (event.key === "Escape") {
     if (kind) closeAll();
     else if (isPulled) pullTo(false);

@@ -1307,7 +1307,6 @@ mod tests {
             chord(b'K', true, false, false),
             chord(b'5', false, true, false),
             chord(b'J', false, false, false),
-            chord(0x25, false, true, false),
             chord(0x26, true, false, false),
         ] {
             assert!(!press(id, theirs), "{theirs:?}");
@@ -1320,6 +1319,8 @@ mod tests {
             chord(b'4', false, true, true),
             chord(0x27, true, true, false),
             // The app does these itself, because they can be changed, and an equals sign alone does nothing.
+            chord(0x25, false, true, false),
+            chord(0x27, false, true, false),
             chord(b'R', true, false, false),
             chord(0xbb, true, false, true),
             chord(0xbb, true, false, false),

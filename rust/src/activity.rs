@@ -21,8 +21,9 @@ const MOST_BODY: usize = 256 * 1024;
 const MOST_EVENTS: usize = 50_000;
 const LONGEST_IDEA: usize = 10_000;
 
-const INTRO: &str =
-    "# Ideas\n\nIdeas for Slop Factory, written in the app with Alt+N. A tick means it is done.\n";
+const INTRO: &str = "# Ideas\n\nWritten in Slop Factory with Alt+N, each with its project. A tick means it is done.\n";
+/// Older ideas have the page they were written on in the place of a project.
+const PAGES: [&str; 4] = ["activity", "settings", "usage", "t3 code updates"];
 
 /// One writer at a time, so that two windows never mix their lines.
 #[derive(Default)]
@@ -35,11 +36,23 @@ pub fn register(registry: &mut Registry) {
         MethodFilter::POST,
         "/api/activity",
         Some("access:write"),
-        answer,
+        |http| answer(http, is_request),
+    );
+    // A phone is let in without the rights above. It gets the ideas, and never the log.
+    registry.route(
+        MethodFilter::POST,
+        "/api/ideas",
+        Some("orchestration:operate"),
+        |http| answer(http, |asked| is_about_ideas(asked) && is_request(asked)),
     );
 }
 
-async fn answer(http: Http) -> Response {
+fn is_about_ideas(asked: &Value) -> bool {
+    let op = asked["op"].as_str().unwrap_or_default();
+    op == "ideas" || op.starts_with("idea.")
+}
+
+async fn answer(http: Http, may_ask: fn(&Value) -> bool) -> Response {
     // A page on another local port shares the cookie. Asking for JSON makes its browser ask first.
     let kind = http.request.headers().get("content-type");
     if !kind.is_some_and(|kind| kind.as_bytes().starts_with(b"application/json")) {
@@ -49,7 +62,7 @@ async fn answer(http: Http) -> Response {
     let asked = body
         .ok()
         .and_then(|body| serde_json::from_slice(&body).ok());
-    let Some(asked) = asked.filter(is_request) else {
+    let Some(asked) = asked.filter(may_ask) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let now = http.app.db.read(|tx| {
@@ -369,7 +382,10 @@ fn listed(file: &str) -> Vec<Value> {
                 lines.pop();
             }
             let done = !source.starts_with("- [ ]");
-            json!({ "source": source, "text": lines.join("\n"), "done": done, "written": written })
+            let place = written.as_deref().and_then(|written| written.split_once(", in "));
+            let project = place.map(|(_, place)| place).filter(|place| !PAGES.contains(place));
+            let project = project.map(|place| if place == "My laptop" { "Home" } else { place });
+            json!({ "source": source, "text": lines.join("\n"), "done": done, "written": written, "project": project })
         })
         .collect()
 }
@@ -563,6 +579,10 @@ mod tests {
         assert_eq!(ideas[0]["text"], "one\n\nmore");
         assert_eq!(ideas[0]["written"], "2026-01-02 03:04, in My laptop");
         assert_eq!(
+            (&ideas[0]["project"], &ideas[1]["project"]),
+            (&json!("Home"), &Value::Null)
+        );
+        assert_eq!(
             (&ideas[1]["text"], &ideas[1]["done"]),
             (&json!("two\n deeper"), &json!(true))
         );
@@ -599,6 +619,13 @@ mod tests {
             &json!({ "at": "today", "type": "app", "state": "opened" })
         ));
         assert!(!is_request(&json!({ "op": "idea.add", "text": " \n" })));
+        assert!(
+            is_about_ideas(&json!({ "op": "ideas" }))
+                && is_about_ideas(&json!({ "op": "idea.add" }))
+        );
+        assert!(
+            !is_about_ideas(&json!({ "op": "read" })) && !is_about_ideas(&json!({ "op": "clear" }))
+        );
     }
 
     #[test]

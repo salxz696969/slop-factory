@@ -1,7 +1,7 @@
 //! The pages over the window: settings, the activity log with the ideas, and what is not there yet.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, icon_control};
+use crate::bar::icon_control;
 use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::motion;
@@ -135,7 +135,7 @@ impl App {
         let start = start.and_local_timezone(chrono::Local).earliest().unwrap_or(now).with_timezone(&chrono::Utc);
         let since = start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         self.post_activity(json!({ "op": "read", "since": since }), |outcome| Some(Answer::Events(outcome)));
-        self.post_activity(json!({ "op": "ideas" }), |outcome| Some(Answer::Ideas(outcome)));
+        self.load_ideas();
     }
 
     pub fn hear_activity(&mut self) {
@@ -271,57 +271,149 @@ impl App {
         let list = area.with_min_y(field.bottom() + 36.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("ideas").auto_shrink(false).show(&mut inside, |ui| {
-            let ideas = match &self.pages.ideas {
-                None => return,
-                Some(Err(_)) => {
-                    let words = "Your ideas could not be read. Close this page and open it again.";
-                    sm(MUTED).at(ui.painter(), pos2(left, ui.max_rect().top()), words);
-                    return;
-                }
-                Some(Ok(ideas)) if ideas.is_empty() => {
-                    sm(MUTED).at(ui.painter(), pos2(left, ui.max_rect().top()), "No ideas yet.");
-                    return;
-                }
-                Some(Ok(ideas)) => ideas,
-            };
-            // The file has the oldest first, and the person wants to see the newest.
-            let (done, open): (Vec<_>, Vec<_>) = ideas.iter().rev().partition(|idea| idea["done"] == true);
-            let mut y = ui.max_rect().top();
-            let start = y;
-            for (place, idea) in open.iter().chain(done.iter()).enumerate() {
-                if place == open.len() {
-                    xs(MUTED).weight(500.0).at(ui.painter(), pos2(left, y + 12.0), "Done");
-                    y += 36.0;
-                } else if place > 0 {
-                    theme::rule(ui.painter(), left, left + width, y - 13.0, theme::BORDER);
-                }
+            change = self.idea_list(ui, left, width, false);
+        });
+        if let Some(change) = change {
+            self.change_idea(change);
+        }
+    }
+
+    pub fn load_ideas(&self) {
+        self.change_idea(json!({ "op": "ideas" }));
+    }
+
+    pub fn change_idea(&self, change: Value) {
+        self.post_activity(change, |outcome| Some(Answer::Ideas(outcome)));
+    }
+
+    /// The popup on a whole page, with what was typed in it.
+    pub fn open_idea_page(&mut self) {
+        self.idea.open = false;
+        if self.pages.new_idea.trim().is_empty() {
+            self.pages.new_idea = std::mem::take(&mut self.idea.text);
+        }
+        self.pages.ideas_shown = true;
+        self.open_sheet(Sheet::Activity);
+    }
+
+    /// The ideas by project, and what a click changes. The popup is small: it has only the open ones, without their time.
+    pub fn idea_list(&self, ui: &mut Ui, left: f32, width: f32, small: bool) -> Option<Value> {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let room =
+            |ui: &mut Ui, height: f32| ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover()).0;
+        let say = |ui: &mut Ui, words: &str| {
+            let words = sm(MUTED).wrap(ui.painter(), words, width);
+            let space = room(ui, words.size().y + 16.0);
+            ui.painter().galley(pos2(left, space.top()), words, MUTED);
+        };
+        let ideas = match self.pages.ideas.as_ref()? {
+            Ok(ideas) => ideas,
+            Err(_) => {
+                say(ui, "Your ideas could not be read. Close this and open it again.");
+                return None;
+            }
+        };
+        let groups = by_project(ideas, &self.idea_place(), small);
+        if groups.is_empty() {
+            say(ui, if ideas.is_empty() { "No ideas yet." } else { "No open ideas. The full page has the done ones." });
+        }
+        let (mut change, mut place) = (None, 0);
+        for (number, (name, ideas)) in groups.iter().enumerate() {
+            let above = if number == 0 { 0.0 } else { 10.0 };
+            let head = room(ui, above + 32.0);
+            let line = head.top() + above;
+            let sign = Rect::from_min_size(pos2(left + 1.0, line + 3.0), vec2(16.0, 16.0));
+            match self.project_named(name) {
+                Some(project) => self.project_icon(ui, sign, &project),
+                None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 14.0, MUTED),
+            }
+            sm(TEXT).weight(500.0).within(ui.painter(), pos2(left + 28.0, line + 1.0), name, width - 28.0);
+            for idea in ideas {
                 let finished = idea["done"] == true;
                 let color = if finished { MUTED } else { TEXT };
-                let words = sm(color).wrap(ui.painter(), idea["text"].as_str().unwrap_or_default(), width - 70.0);
-                let height = words.size().y.max(20.0) + 44.0;
-                let tick = Rect::from_min_size(pos2(left, y + 1.0), vec2(18.0, 18.0));
+                let words = sm(color).wrap(ui.painter(), idea["text"].as_str().unwrap_or_default(), width - 62.0);
+                let high = words.size().y.max(20.0);
+                let top = room(ui, high + if small { 12.0 } else { 36.0 }).top();
+                let tick = Rect::from_min_size(pos2(left, top + 1.0), vec2(18.0, 18.0));
                 let response = ui.interact(tick.expand(3.0), ui.scope_id().with(("tick", place)), Sense::click());
                 theme::outline(ui.painter(), tick, 4.0, if finished { PRIMARY } else { tint(TEXT, 0.5) });
                 if finished {
                     theme::fill(ui.painter(), tick, 4.0, PRIMARY);
                     icons::CHECK.draw(ui.painter(), tick.center(), 12.0, TEXT);
                 }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let hint = if finished { "Mark as not done" } else { "Mark as done" };
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
                     change = Some(json!({ "op": "idea.done", "source": idea["source"], "done": !finished }));
                 }
-                ui.painter().galley(pos2(left + 30.0, y), words, color);
-                let written = idea["written"].as_str().unwrap_or_default();
-                xs(MUTED).at(ui.painter(), pos2(left + 30.0, y + height - 40.0), written);
-                let bin = Rect::from_min_size(pos2(left + width - 24.0, y - 2.0), vec2(24.0, 24.0));
-                if icon_button(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED).clicked() {
+                ui.painter().galley(pos2(left + 28.0, top), words, color);
+                if !small {
+                    let written = idea["written"].as_str().unwrap_or_default();
+                    let written = written.split_once(", in ").map_or(written, |(time, _)| time);
+                    xs(MUTED).at(ui.painter(), pos2(left + 28.0, top + high + 2.0), written);
+                }
+                let bin = Rect::from_min_size(pos2(left + width - 24.0, top - 2.0), vec2(24.0, 24.0));
+                let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED);
+                if bin.on_hover_text("Delete idea").clicked() {
                     change = Some(json!({ "op": "idea.delete", "source": idea["source"] }));
                 }
-                y += height;
+                place += 1;
             }
-            ui.allocate_rect(Rect::from_min_max(pos2(left, start), pos2(left + width, y + 20.0)), Sense::hover());
-        });
-        if let Some(change) = change {
-            self.post_activity(change, |outcome| Some(Answer::Ideas(outcome)));
         }
+        room(ui, 8.0);
+        change
+    }
+
+    fn project_named(&self, name: &str) -> Option<String> {
+        if name == crate::bar::HOME {
+            return self.laptop.clone();
+        }
+        self.shell.projects.iter().find(|project| project.title == name).map(|project| project.id.clone())
+    }
+}
+
+/// Ideas without a project.
+const OTHER: &str = "Other";
+
+/// The project in front comes first and then the one with the newest idea. In each, the open ones come first.
+fn by_project<'a>(ideas: &'a [Value], front: &str, only_open: bool) -> Vec<(&'a str, Vec<&'a Value>)> {
+    let mut groups: Vec<(&str, Vec<&Value>)> = Vec::new();
+    // The file has the oldest first, and the person wants to see the newest.
+    let (done, open): (Vec<_>, Vec<_>) = ideas.iter().rev().partition(|idea| idea["done"] == true);
+    for idea in open.into_iter().chain(done.into_iter().filter(|_| !only_open)) {
+        let name = idea["project"].as_str().unwrap_or(OTHER);
+        match groups.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, all)) => all.push(idea),
+            None => groups.push((name, vec![idea])),
+        }
+    }
+    groups.sort_by_key(|(name, _)| (*name != front, *name == OTHER));
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ideas_stand_below_their_project() {
+        let idea =
+            |text: &str, project: Option<&str>, done: bool| json!({ "text": text, "project": project, "done": done });
+        let ideas = [
+            idea("1", Some("a"), false),
+            idea("2", Some("b"), true),
+            idea("3", Some("a"), true),
+            idea("4", None, false),
+            idea("5", Some("c"), false),
+            idea("6", Some("a"), false),
+        ];
+        let told = |only_open| -> Vec<String> {
+            let line = |(name, ideas): (&str, Vec<&Value>)| {
+                let texts: Vec<_> = ideas.iter().filter_map(|idea| idea["text"].as_str()).collect();
+                format!("{name} {}", texts.join(""))
+            };
+            by_project(&ideas, "c", only_open).into_iter().map(line).collect()
+        };
+        assert_eq!(told(true), ["c 5", "a 61", "Other 4"]);
+        assert_eq!(told(false), ["c 5", "a 613", "b 2", "Other 4"]);
     }
 }

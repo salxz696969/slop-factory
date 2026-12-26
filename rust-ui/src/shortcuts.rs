@@ -16,10 +16,11 @@ use std::collections::HashMap;
 /// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
 /// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
 /// there always counts. Nor can Ctrl+Enter be chosen there, which the message box has for itself.
-const OF_WEB_APP: [(&str, &[&str]); 7] = [
+const OF_WEB_APP: [(&str, &[&str]); 8] = [
     ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
     ("chat.newWithoutProject", &["ctrl+alt+n"]),
     ("diff.toggle", &["ctrl+d"]),
+    ("preview.refresh", &["ctrl+r"]),
     ("preview.toggle", &["ctrl+shift+j"]),
     ("preview.zoomIn", &["ctrl+=", "ctrl++"]),
     ("rightPanel.toggleMaximized", &["ctrl+alt+e"]),

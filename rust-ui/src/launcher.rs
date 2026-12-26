@@ -101,6 +101,18 @@ impl App {
     /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.
     pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
+        let ideas = square(begin - 32.0, 8.5, 28.0);
+        if self.idea.open {
+            theme::fill(ui.painter(), ideas, 8.0, lit);
+        }
+        let color = if self.idea.open { TEXT } else { MUTED };
+        if icon_control(ui, ideas, "Ideas", icons::LIGHTBULB, 16.0, color)
+            .on_hover_text(self.with_keys("Ideas", "idea.write"))
+            .clicked()
+        {
+            self.log_command("idea.write", None);
+            self.open_ideas();
+        }
         let mut pressed = None;
         for (number, (what, icon, name, command)) in BUTTONS.into_iter().enumerate() {
             let place = square(begin + number as f32 * 32.0, 8.5, 28.0);
@@ -125,7 +137,7 @@ impl App {
         if let Some((what, command)) = pressed {
             self.press_button(what, command);
         }
-        begin
+        ideas.left()
     }
 
     /// The letters, the arrows and Enter, as long as nobody writes and the panel was clicked last.
