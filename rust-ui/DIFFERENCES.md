@@ -45,7 +45,7 @@ Left out: what `trial/REVIEW-rust-only.md` says, what `rust-ui/NOTES.md` names u
 - **Today:** everything stays open: the first answer, then the second message with "Steer" above it, then the answer to it. Before the agent has read it, it says "Steer · waiting to be read".
 - **Rust:** only the last answer stays. The message of the person and the whole first answer are behind "Worked for 5s". The same happens to what is typed to decline an approval.
 - **Where:** `timeline.rs:211-217`: `stays` lacks the messages of the person, and all text before the last answer counts as work.
-- **State:** repaired, by a test and in the window. The message stays, with "Steer" or "Steer · waiting to be read" above it, and so does a real
+- **State:** repaired, by a test and in the window. The message stays, with "Steer" or "Read at the next step" above it, and so does a real
   answer before it (`folds.rs` has the rules of the web app). Work after it folds below it as "Continued for …".
 
 ### S3. Escape in the message box ends the typing

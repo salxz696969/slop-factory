@@ -74,6 +74,7 @@ mod shortcuts;
 mod side;
 mod sidebar;
 mod signin;
+mod spark;
 #[cfg(test)]
 mod specimen;
 mod spend;

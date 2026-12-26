@@ -618,10 +618,26 @@ impl App {
         }
     }
 
-    /// Hands the first message that waits to the agent now.
+    /// Hands the first message that waits to the agent now. Without one, the agent reads at once what it has already.
     pub fn send_first_waiting(&mut self) -> bool {
         let first = self.conversation.queued().first().map(|run| run.id.clone());
-        first.inspect(|run| self.send_waiting(run)).is_some()
+        first.inspect(|run| self.send_waiting(run)).is_some() || self.read_now()
+    }
+
+    /// The run in which a message waits for the next step, when its agent can read that at once.
+    pub fn can_read_now(&self) -> Option<&str> {
+        let run = self.conversation.live_run().filter(|run| run.status == "running")?;
+        let waits = self.conversation.items.iter().any(crate::folds::is_unread);
+        let driver = self.driver_of(&self.conversation.thread.model_selection.instance_id);
+        (waits && driver.as_deref() == Some("claudeAgent")).then_some(run.id.as_str())
+    }
+
+    /// The agent leaves what it does and reads what waits. A command that runs goes on in the background.
+    pub fn read_now(&mut self) -> bool {
+        let Some(run) = self.can_read_now().map(str::to_owned) else { return false };
+        let command = json!({ "type": "run.read-now", "threadId": self.open, "runId": run });
+        self.command("The agent could not read it now", command);
+        true
     }
 
     fn send_waiting(&mut self, run: &str) {

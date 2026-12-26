@@ -83,6 +83,15 @@ impl Agent {
         }
     }
 
+    /// Lets the agent read at once what waits for its next step. `false` when it cannot.
+    async fn read_now(&self) -> bool {
+        match self {
+            Agent::Claude(session) => session.read_now().await,
+            // Codex has no way to leave a command running and go on.
+            Agent::Codex(_) => false,
+        }
+    }
+
     /// `false` when the agent did not confirm that it stopped.
     async fn stop(&self, app: &App) -> bool {
         match self {
