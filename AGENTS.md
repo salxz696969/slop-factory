@@ -7,7 +7,7 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 - **Keep the phone app working.** The official T3 Code phone app connects to this server. Do not change `packages/contracts`, pairing, auth or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it. Remove features from the UI, not from the server.
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).
-- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/marketing` and `apps/docs` stay deleted.
+- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/marketing`, `apps/docs`, `apps/desktop`, `evals`, `infra/relay` and `infra/state-key` stay deleted. `apps/mobile` and `apps/mobile-nitro` stay: the owner wants to work on the phone app later.
 - **Keep GitHub Actions off.** The upstream workflows publish releases and mobile builds.
 - **No full frontend builds** on the owner's laptop. Use the dev server and targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
@@ -137,10 +137,6 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - Proof of a fix is not automatically a permanent test: commit a new test only when it clears the keep bar in [15_testing.md](docs/internals/15_testing.md) (zero new tests is valid, and almost never add a new standalone test file for a single bug fix). Follow [15_testing.md](docs/internals/15_testing.md) for draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
 - Give user-visible frontend changes one integrated pass in a real client: `test-t3-app` for web, `test-t3-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
 
-## Evals
-
-`evals/` checks how real models behave with T3 Code's model-facing text: agent instructions, MCP tool descriptions and schemas, and generated titles. Before changing that text, read [evals/README.md](evals/README.md) and run the evals it names. When fixing a model behavior bug, add a case that fails before the fix.
-
 ## Pull requests
 
 - Never make a PR unless the developer explicitly asks you to do so.
@@ -170,7 +166,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 ## Where code lives
 
 - `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
-- `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/mobile-nitro` is the Nitro UI mobile client that will supersede it; `apps/marketing` is the site.
+- `apps/web` - React/Vite UI. `apps/mobile` is React Native; `apps/mobile-nitro` is the Nitro UI mobile client that will supersede it; `apps/marketing` is the site.
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.
 - `packages/client-runtime` - client connection and domain state shared by web and mobile.

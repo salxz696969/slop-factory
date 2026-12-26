@@ -15,10 +15,8 @@ const TEST_EXCLUDE = [
   "**/.{idea,git,cache,output,temp}/**",
 ];
 
-// Directories whose tests belong to a package's own test config. desktop also
-// owns the kde-snap-shot tests through its `include`.
+// Directories whose tests belong to a package's own test config.
 const TEST_CONFIG_PACKAGES = [
-  "apps/desktop",
   "apps/mobile",
   "apps/mobile-nitro",
   "apps/server",
@@ -37,7 +35,6 @@ const ownedTestProjects = await (async () => {
   const files = isRepoRootTestRun ? await cliTestFiles() : undefined;
   if (!files) return undefined;
   const owner = (file: string) => {
-    if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";
     return TEST_CONFIG_PACKAGES.find((dir) => file.startsWith(`${dir}/`)) ?? "root";
   };
   return new Set(files.map(owner));
@@ -373,11 +370,7 @@ export default defineConfig({
                     extends: true,
                     test: {
                       name: "root",
-                      exclude: [
-                        ...TEST_EXCLUDE,
-                        ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
-                        "native/kde-snap-shot/**",
-                      ],
+                      exclude: [...TEST_EXCLUDE, ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`)],
                     },
                   },
                 ]
@@ -614,7 +607,7 @@ export default defineConfig({
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
+        files: ["apps/web/src/**", "apps/mobile/src/**"],
         // Users still pick their own project icon from the full Lucide set.
         excludeFiles: ["apps/web/src/projectIconOptions.ts"],
         rules: { "t3code/no-sparkles-icon": "error" },
@@ -632,7 +625,7 @@ export default defineConfig({
         rules: { "t3code/no-dom-test-environment": "error" },
       },
       {
-        files: ["packages/client-runtime/src/state/**", "apps/{web,mobile,desktop}/src/**"],
+        files: ["packages/client-runtime/src/state/**", "apps/{web,mobile}/src/**"],
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: false }] },
       },
       {
@@ -741,26 +734,6 @@ export default defineConfig({
                   ],
                   message:
                     "Shared forge definitions load on the server and every client; keep UI and server code out.",
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        // The Worker evaluates everything it imports at startup, under Cloudflare's CPU limit.
-        files: ["infra/relay/src/**"],
-        rules: {
-          "eslint/no-restricted-imports": [
-            "error",
-            {
-              paths: [
-                ...RESTRICTED_IMPORT_PATHS,
-                RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS,
-                {
-                  name: "@t3tools/contracts",
-                  message:
-                    "The full contracts package slows Worker startup; import a subpath such as @t3tools/contracts/relay.",
                 },
               ],
             },
