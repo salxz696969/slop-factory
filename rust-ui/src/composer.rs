@@ -68,6 +68,7 @@ pub struct Composer {
     pub last: String,
     /// Which draft that was. What can be undone belongs to it.
     shown: String,
+    pub recalled: Option<crate::recall::Recalled>,
     pub height: f32,
     /// The thread whose message box and conversation were in the last picture. What changes there from now on moves.
     pub ready: Option<String>,
@@ -259,6 +260,7 @@ impl App {
         if self.conversation.loaded {
             self.stored.end_answers(&key, Some(&holds));
         }
+        self.recall_keys(ui, &holds);
         let mut text = self.stored.draft(&holds).to_owned();
         if text != self.composer.last || holds != self.composer.shown {
             self.set_cursor(ui, text.chars().count());
@@ -668,6 +670,15 @@ impl App {
         Some((self.conversation.messages.get(message)?.clone(), records))
     }
 
+    /// A message that comes back into the box names these by its links.
+    pub fn know_records(&mut self, records: Vec<Value>) {
+        for record in records {
+            if let Some(id) = record["contextId"].as_str().map(str::to_owned) {
+                self.stored.records.entry(id).or_insert(record);
+            }
+        }
+    }
+
     /// What is in the box now waits until the change is done.
     pub fn edit_waiting(&mut self, run: &str) {
         self.composer.focus = true;
@@ -682,11 +693,7 @@ impl App {
                 return self.say("Save the queued message you are changing first, or leave it with the cross.");
             }
         }
-        for record in records {
-            if let Some(id) = record["contextId"].as_str().map(str::to_owned) {
-                self.stored.records.entry(id).or_insert(record);
-            }
-        }
+        self.know_records(records);
         let run = run.to_owned();
         let before = match self.stored.editing.remove(&key) {
             Some(editing) => editing.before,

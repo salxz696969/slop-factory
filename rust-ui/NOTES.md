@@ -99,6 +99,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `windows.rs`       | Several windows                                                                           |
 | `beside.rs`        | Where a side chat stands: right of the main chat, or floating while a view is open        |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                           |
+| `recall.rs`        | Up and Down in the message box: what the person sent before                               |
 | `hands.rs`         | The open and the closed hand of the mouse, for what can be dragged                        |
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge     |
 | `room.rs`          | What gives way in a small window; sizes of lists and dialogs there                        |
@@ -221,6 +222,8 @@ In the conversation and around the message box:
   is simply not drawn any more fades too; saying that it is not there chooses what lies over it, as the box over a strip.
 - `App::settles` is true until a thread was drawn once: what it brings along is there at once.
 - `motion::ahead` is a value that is one picture ahead, for room that a person waits for.
+- **`motion::slide`** moves what was just painted, with its clips, and nothing else. The column of a side chat and the main chat beside it use it (`Slide` in
+  `beside.rs`), so no text is laid out again on the way. Over a web page the floating chat uses it too, before `place_pages` looks for holes, so the hole goes along.
 - **A reply is written out by the window alone** (`writing.rs`, `Document::cut`). It is laid out whole and then cut off, so no word
   jumps to another line. `Item::is_new` says that an entry came as news and not with the thread. While an agent still writes, `settled`
   holds back signs of Markdown whose other end is missing.

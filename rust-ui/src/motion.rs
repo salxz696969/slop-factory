@@ -455,6 +455,41 @@ pub fn press(ui: &Ui, response: &Response, since: usize) {
     }
 }
 
+/// Moves what was painted in this layer since `since`, which is a `mark`, or 0 for all of it. Nothing of it shows outside
+/// of `within`. Places for clicks stay where they are, so this is for what is on its way to them.
+pub fn slide(ctx: &Context, layer: LayerId, since: usize, by: Vec2, within: Rect) {
+    if by == Vec2::ZERO {
+        return;
+    }
+    // Between two pixels letters would get blurred.
+    let scale = ctx.pixels_per_point();
+    let change = TSTransform::from_translation((by * scale).round() / scale);
+    ctx.graphics_mut(|graphics| {
+        let Some(list) = graphics.get_mut(layer) else { return };
+        for place in since..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(place), |it| {
+                it.clip_rect = change.mul_rect(it.clip_rect).intersect(within);
+                it.transform_after_tessellation = change * it.transform_after_tessellation;
+            });
+        }
+    });
+}
+
+/// All that is painted in a layer, to paint it `again` when it is gone.
+pub fn all_of(ctx: &Context, layer: LayerId) -> Vec<ClippedShape> {
+    ctx.graphics(|graphics| graphics.get(layer).map_or(Vec::new(), |list| list.all_entries().cloned().collect()))
+}
+
+pub fn again(ctx: &Context, layer: LayerId, shapes: &[ClippedShape]) {
+    ctx.graphics_mut(|graphics| {
+        let list = graphics.entry(layer);
+        for it in shapes {
+            let place = list.add(it.clip_rect, it.shape.clone());
+            list.mutate_shape(place, |added| added.transform_after_tessellation = it.transform_after_tessellation);
+        }
+    });
+}
+
 /// Another size around a point that stays.
 fn about(origin: Pos2, scale: f32) -> TSTransform {
     TSTransform::new(origin.to_vec2() * (1.0 - scale), scale)

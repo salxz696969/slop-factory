@@ -202,6 +202,7 @@ impl Stored {
             used: self.used.clone(),
             chat_width: self.chat_width,
             side_width: self.side_width,
+            floating: self.floating.for_another(),
             split_changes: self.split_changes,
             change_tree: self.change_tree,
             long_lines: self.long_lines,

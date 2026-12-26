@@ -174,6 +174,15 @@ fn report(command: &str, result: &Value) -> String {
     format!("{start}. Output:\n\n{mark}text\n{output}\n{mark}")
 }
 
+/// The command as it was typed, when a message is such a report.
+pub fn typed_command(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("I ran this command:\n\n")?;
+    let (mark, rest) = rest.split_once("sh\n")?;
+    let is_mark = mark.len() > 2 && mark.chars().all(|letter| letter == '`');
+    let (command, _) = rest.split_once(&format!("\n{mark}\n")).filter(|_| is_mark)?;
+    Some(format!("!{command}"))
+}
+
 /// The body of a plain HTTP answer.
 fn body_of(answer: &[u8]) -> Option<(u16, Vec<u8>)> {
     let end = answer.windows(4).position(|four| four == b"\r\n\r\n")?;
@@ -251,6 +260,12 @@ impl App {
             all.into_iter().filter_map(|one| Some((fit(&one.name[1..], &one.about, &word.query)?, one))).collect();
         all.sort_by_key(|(fit, _)| *fit);
         all.into_iter().map(|(_, one)| one).collect()
+    }
+
+    /// This text comes into the box as a whole, so its last word opens no list, as after Escape.
+    pub fn leave_list_closed(&mut self, text: &str) {
+        (self.menu.closed, self.menu.word) = (word_at(text, text.len()), None);
+        self.menu.choices.clear();
     }
 
     /// Looks at the word before the cursor after each change of the text.
