@@ -105,6 +105,11 @@ pub fn color_in_popup(used: f32) -> Color32 {
 }
 
 pub fn ring(painter: &Painter, center: Pos2, used: f32) {
+    ring_in(painter, center, used, color(used));
+}
+
+/// A ring of which so many percent have this color.
+pub fn ring_in(painter: &Painter, center: Pos2, used: f32, color: Color32) {
     painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(TEXT, 0.15)));
     if used >= 0.5 {
         let steps = 32;
@@ -112,7 +117,7 @@ pub fn ring(painter: &Painter, center: Pos2, used: f32) {
             .map(|step| step as f32 / steps as f32 * used / 100.0 * std::f32::consts::TAU)
             .map(|angle| center + Vec2::angled(angle - std::f32::consts::FRAC_PI_2) * 7.0)
             .collect();
-        painter.line(arc, egui::Stroke::new(2.0, color(used)));
+        painter.line(arc, egui::Stroke::new(2.0, color));
     }
 }
 

@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::clock;
 use crate::composer::{button, take_shortcut};
 use crate::model::Status;
-use crate::theme::{self, MUTED, PRIMARY, TEXT, sm, tint, xs};
+use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Sense, Ui, ViewportCommand, ViewportId, pos2, vec2};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -463,41 +463,45 @@ impl App {
         }
     }
 
-    /// The button at the foot of the thread list: quiet, and blue once there is a new version.
+    /// The button at the foot of the thread list: a quiet arrow, on blue once there is a new version. The words are in its tip.
     pub fn update_button(&mut self, ui: &Ui, left: f32, top: f32) {
         let state = self.update.state();
         if !state.able {
             return;
         }
-        let size = state.offer.as_ref().map(|offer| offer.size.max(1));
-        let words = match (state.stage, size) {
-            _ if state.quick && state.looking => "Looking…".to_owned(),
-            _ if !state.wanted => "Update".to_owned(),
-            (Stage::Loading(done), Some(size)) => format!("{}%", done * 100 / size),
-            _ => "Waiting".to_owned(),
-        };
         if state.wanted || state.quick {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
-        let is_out = state.offer.is_some();
-        let color = if is_out { TEXT } else { MUTED };
-        let words = xs(color).weight(500.0).lay(ui.painter(), &words, 80.0);
-        let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 16.0, 24.0));
+        let rect = crate::bar::square(left, top, 28.0);
         let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
-        let fill = match (is_out, response.hovered()) {
-            (true, true) => theme::PRIMARY_HOVER,
-            (true, false) => PRIMARY,
-            (false, true) => theme::HOVER,
-            (false, false) => Color32::TRANSPARENT,
+        let (fill, color) = match (state.offer.is_some(), response.hovered()) {
+            (true, true) => (theme::PRIMARY_HOVER, TEXT),
+            (true, false) => (PRIMARY, TEXT),
+            (false, true) => (theme::HOVER, TEXT),
+            (false, false) => (Color32::TRANSPARENT, MUTED),
         };
         theme::fill(ui.painter(), rect, 8.0, fill);
-        ui.painter().galley(rect.center() - words.size() / 2.0, words, color);
-        crate::keyboard::ring(ui.painter(), &response, 8.0);
-        let about = match &state.offer {
-            Some(offer) if !state.wanted => format!("Download Slop Factory {} and restart with it", offer.number),
-            Some(offer) => format!("Slop Factory {} is on its way", offer.number),
-            None => format!("This is version {RELEASE}. Look for a newer one and change to it"),
+        let looks = state.quick && state.looking;
+        let about = match (&state.offer, state.stage) {
+            _ if looks => "Looking for a new version…".to_owned(),
+            (Some(offer), Stage::Loading(done)) if state.wanted => {
+                format!("Downloading Slop Factory {}: {}%", offer.number, done * 100 / offer.size.max(1))
+            }
+            (Some(offer), _) if state.wanted => format!("Slop Factory {} opens once no thread works", offer.number),
+            (Some(offer), _) => format!("Update to Slop Factory {}", offer.number),
+            (None, _) => format!("Look for an update. This is version {RELEASE}"),
         };
+        match (&state.offer, state.stage) {
+            (Some(offer), Stage::Loading(done)) if state.wanted => {
+                let share = done as f32 / offer.size.max(1) as f32 * 100.0;
+                crate::limits::ring_in(ui.painter(), rect.center(), share, TEXT);
+            }
+            _ if looks => icons::REFRESH_CW.draw(ui.painter(), rect.center(), 16.0, color),
+            _ => icons::DOWNLOAD.draw(ui.painter(), rect.center(), 16.0, color),
+        }
+        crate::keyboard::ring(ui.painter(), &response, 8.0);
+        let (enabled, name) = (ui.is_enabled(), about.clone());
+        response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
             if state.wanted {
                 self.update.open = true;

@@ -365,12 +365,14 @@ The tests use a bare repo and a small web server. To try the window, map the add
 
 ## Updates of this app
 
-`update.rs` looks at the releases of this repo every five minutes. "Update" is always at the foot of the thread list, and
+`update.rs` looks at the releases of this repo every five minutes. The arrow of the update is always at the foot of the thread list, and
 blue once there is a newer `rust-v<number>`. One click looks, downloads and changes to it. It is also on the settings and in the list of commands.
 Nothing is downloaded before the person asks for it.
 
-- **With each release raise `RELEASE` in `build.rs`** (such as 3.1 or 4) and give the tag `rust-v` with the same number. The file must be called
-  `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.
+- **Each push of code to `main` becomes a release** once the workflow "Build" passed. It counts on from the newest tag `rust-v<number>`; raise
+  `RELEASE` in `build.rs` only for a larger step, such as to 4. GitHub names the SHA-256 of `slop-factory.exe`, and a file with another one is deleted.
+- **To take a release back,** revert its commits on `main`: the app only goes to higher numbers, so the old code comes as the next release.
+  To stop offering it meanwhile, delete the release but keep its tag, or its number would come again.
 - **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version
   (`rust/src/core/recovery.rs`).
 - **The program changes itself once its windows are gone:** it copies the threads to `before-update` beside the data, gives itself
