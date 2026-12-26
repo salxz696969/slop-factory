@@ -36,6 +36,8 @@ pub struct Floating {
     pub button: f32,
     /// It floats only while a view of its thread is open, see `beside.rs`.
     pub lent: Option<Lent>,
+    /// How large the person made it in front of a view. Each one has that size there from then on.
+    pub view_size: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,7 +57,8 @@ pub struct Spot {
 
 impl Default for Floating {
     fn default() -> Self {
-        Floating { thread: None, aside: false, size: [440.0, 520.0], corner: [16.0, 148.0], button: 0.5, lent: None }
+        let (size, corner) = ([440.0, 520.0], [16.0, 148.0]);
+        Floating { thread: None, aside: false, size, corner, button: 0.5, lent: None, view_size: None }
     }
 }
 
@@ -85,11 +88,21 @@ impl Floating {
         }
     }
 
-    fn keep(&mut self, spot: Spot) {
+    fn keep(&mut self, spot: Spot, resized: bool) {
         match &mut self.lent {
-            Some(lent) => lent.spot = Some(spot),
+            Some(lent) => {
+                lent.spot = Some(spot);
+                if resized {
+                    self.view_size = Some(spot.size);
+                }
+            }
             None => (self.size, self.corner) = (spot.size, spot.corner),
         }
+    }
+
+    /// Another window has none yet, and begins with the same sizes.
+    pub fn for_another(&self) -> Self {
+        Floating { size: self.size, corner: self.corner, view_size: self.view_size, ..Floating::default() }
     }
 }
 
@@ -191,6 +204,11 @@ impl App {
 
     /// Draws the panel or its button into this part of the window, in which the views have the place `views`.
     pub fn floating_chat(&mut self, ui: &mut Ui, room: Rect, views: Rect) {
+        self.draw_float(ui, room, views);
+        self.slide_panel(ui.ctx());
+    }
+
+    fn draw_float(&mut self, ui: &mut Ui, room: Rect, views: Rect) {
         if !self.shell.loaded || !self.brought {
             return;
         }
@@ -219,7 +237,9 @@ impl App {
             ui.allocate_rect(place, Sense::hover());
             self.float_panel(ui, place, &id);
             if let Some(to) = self.drag_float(ui, place, room.shrink(EDGE)) {
-                self.stored.floating.keep(Spot::of(to.intersect(room.shrink(EDGE)), room));
+                let to = to.intersect(room.shrink(EDGE));
+                let resized = (to.size() - place.size()).length() > 0.01;
+                self.stored.floating.keep(Spot::of(to, room), resized);
                 ui.ctx().request_repaint();
             }
         });

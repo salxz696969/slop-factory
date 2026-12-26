@@ -5,14 +5,18 @@
 //! `Viewers::beside` names the side chats of a thread that have this place, the newest at the end. Only that one shows,
 //! and its title opens a list with the others. While it floats for a view it stays in that list and is lent to the
 //! floating chat (`Lent`). One that the person made float themselves is not in the list and stays where it is.
+//!
+//! The column comes in from the right edge and goes back there (`Slide`), and the main chat moves along with its edge. All
+//! places are the last ones at once; only what is painted is on its way.
 
 use crate::app::{App, new_id};
 use crate::floating::{Floating, Lent, Spot};
 use crate::log::Area;
+use crate::motion::{self, SLOWER};
 use crate::room::{CHAT, VIEWS};
 use crate::theme::{self, MUTED, TEXT, icons, xs};
 use crate::viewers::View;
-use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Id, LayerId, Order, Rect, Sense, Ui, epaint::ClippedShape, pos2, vec2};
 use serde_json::json;
 
 /// How much of the room beside the thread list the column gets at first.
@@ -22,6 +26,21 @@ const GAP: f32 = 12.0;
 const SIZE: egui::Vec2 = vec2(350.0, 470.0);
 /// The tabs over a view, which the panel leaves free when the window is not too low.
 const TABS: f32 = crate::app::HEADER;
+
+/// How a side chat comes to the screen and goes.
+#[derive(Default)]
+pub struct Slide {
+    /// The thread in the last picture, and whether nothing but a side chat could stand beside it. When that is another one
+    /// now, the column came or went with it and does not move.
+    seen: Option<(Option<String>, bool)>,
+    /// How much of the column is in the window, from 0 to 1.
+    part: f32,
+    at_once: bool,
+    /// The thread and the view that had the panel over them in the last picture.
+    over: Option<(Option<String>, Option<View>)>,
+    /// The panel over a web page as it was painted last.
+    panel: Option<(Rect, Vec<ClippedShape>)>,
+}
 
 fn is_side(view: &View) -> bool {
     matches!(view, View::Side(_))
@@ -109,6 +128,8 @@ impl App {
         let tab = self.viewers.tabs.iter().rfind(|view| is_side(view)).cloned();
         if self.floats().is_some() && is_here {
             self.show_float();
+            // One of the column goes there at once, without a picture in which it floats.
+            self.settle_sides();
         } else if self.has_hidden_column() {
             self.viewers.chat_first = false;
             let front = self.viewers.beside.last().cloned();
@@ -184,10 +205,12 @@ impl App {
 
     /// The panel ends and its chat stands in the column again.
     fn take_back(&mut self) {
-        if self.float.wants_keyboard
-            && let Some(side) = self.floats().map(str::to_owned).and_then(|id| self.sides.get_mut(&id))
-        {
-            side.composer.focus = true;
+        if self.float.wants_keyboard {
+            match self.floats().map(str::to_owned).and_then(|id| self.sides.get_mut(&id)) {
+                Some(side) => side.composer.focus = true,
+                // It takes the keyboard as it is made.
+                None => self.to_box.holds = false,
+            }
         }
         self.forget_float();
     }
@@ -319,20 +342,51 @@ impl App {
         }
     }
 
-    /// Draws the side chat beside the main one, with the edge between the two.
-    pub fn side_column(&mut self, ui: &mut Ui, area: Rect) {
-        let Some(id) = self.column().map(str::to_owned) else { return };
-        self.column_width = area.width();
-        let shown = ui.scope_id().with("side chat beside the chat");
-        let shown = crate::motion::shows(ui.ctx(), shown, true, crate::motion::PAGE);
-        let opacity = ui.opacity();
-        ui.multiply_opacity(shown);
-        self.side_view(ui, area, &id, true);
-        ui.set_opacity(opacity);
-        if self.is_narrow() {
+    /// Notes how far the column is that has this place, or none. Gives how far the main chat is painted from its place.
+    pub fn slide_column(&mut self, ui: &Ui, column: Option<Rect>) -> f32 {
+        let is_alone = !(self.viewers.shown() || self.choosing || self.is_narrow());
+        let seen = Some((self.open.clone(), is_alone));
+        self.slide.at_once = self.slide.seen != seen || !is_alone;
+        self.slide.seen = seen;
+        let goal = f32::from(u8::from(column.is_some()));
+        let id = ui.scope_id().with("side chat slides");
+        self.slide.part = motion::ahead(ui.ctx(), id, goal, SLOWER, self.slide.at_once);
+        // It stays in the middle of the room that the edge of the column leaves it.
+        match column {
+            Some(column) => column.width() / 2.0 * (1.0 - self.slide.part),
+            None => -self.column_width / 2.0 * self.slide.part,
+        }
+    }
+
+    /// Draws the side chat beside the main one, with the edge between the two, or what is left of it in this room.
+    pub fn side_column(&mut self, ui: &mut Ui, column: Option<Rect>, room: Rect) {
+        let id = ui.scope_id().with("side chat beside the chat");
+        let (part, at_once) = (self.slide.part, self.slide.at_once);
+        let since = motion::mark(ui);
+        // The button at the top can have put it away in this picture.
+        let shown = column.zip(self.column().map(str::to_owned));
+        let area = shown.as_ref().map_or(room.with_min_x(room.right() - self.column_width), |(area, _)| *area);
+        let is_moving = part > 0.0 && (part < 1.0 || shown.is_none()) && !at_once;
+        if is_moving {
+            // The main chat is still below it.
+            theme::fill(ui.painter(), area, 0.0, theme::CANVAS);
+            self.shades().paint_band(ui.painter(), area);
+        }
+        if let Some((area, side)) = &shown {
+            self.column_width = area.width();
+            motion::passing(ui, id, (true, at_once), (SLOWER, 0.0), |ui, _| self.side_view(ui, *area, side, true));
+        } else {
+            motion::passing(ui, id, (false, !is_moving), (SLOWER, 0.0), |_, _| {});
+        }
+        if !self.is_narrow() && (shown.is_some() || is_moving) {
+            crate::viewers::border(ui, area, self.shades().band_line);
+        }
+        if is_moving {
+            motion::slide(ui.ctx(), ui.layer_id(), since, vec2(area.width() * (1.0 - part), 0.0), room);
+        }
+        if shown.is_none() || self.is_narrow() {
             return;
         }
-        crate::viewers::border(ui, area, self.shades().band_line);
         let edge = Rect::from_min_max(area.min - vec2(3.0, 0.0), pos2(area.left() + 3.0, area.bottom()));
         let edge = ui.interact(edge, ui.scope_id().with("side chat edge"), Sense::drag());
         if edge.dragged() {
@@ -341,14 +395,41 @@ impl App {
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
+    /// The panel over a web page. That page is a window above all that is drawn here and has a hole for the panel, through
+    /// which nothing half transparent may be seen. So there it comes up from its lower edge instead of fading, and the hole
+    /// goes along with it. Called when the panel is painted, if it is there.
+    pub fn slide_panel(&mut self, ctx: &egui::Context) {
+        let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown() && !self.choosing);
+        let is_page = matches!(front, Some(View::Page(_)));
+        let over = Some((self.open.clone(), front.cloned()));
+        let at_once = !is_page || self.slide.over != over;
+        self.slide.over = over;
+        let layer = LayerId::new(Order::Middle, Id::unique(crate::floating::PANEL));
+        let shapes = motion::all_of(ctx, layer);
+        let there = !shapes.is_empty();
+        let id = Id::unique("floating chat over a page");
+        let part = motion::ahead(ctx, id, f32::from(u8::from(there)), SLOWER, at_once);
+        if there {
+            self.slide.panel = self.float.place.filter(|_| is_page).map(|place| (place, shapes));
+        } else if at_once || part <= 0.0 {
+            self.slide.panel = None;
+        }
+        let Some((place, shapes)) = &self.slide.panel else { return };
+        if !there {
+            motion::again(ctx, layer, shapes);
+        }
+        motion::slide(ctx, layer, 0, vec2(0.0, place.height() * (1.0 - part)), *place);
+    }
+
     /// Where the panel is while it floats only for a view and the person did not move it. It leaves the main chat free.
     pub fn first_spot(&self, room: Rect, views: Rect) -> Rect {
+        let wanted = self.stored.floating.view_size.map_or(SIZE, egui::Vec2::from);
         if !self.viewers.shown() || self.choosing {
             // Its own thread is not on the screen.
-            return Spot { size: SIZE.into(), corner: Floating::default().corner }.place(room);
+            return Spot { size: wanted.into(), corner: Floating::default().corner }.place(room);
         }
         let high = views.height() - GAP - if views.height() > 300.0 { TABS + GAP } else { GAP };
-        let size = SIZE.min(vec2(views.width() - 2.0 * GAP, high)).max(vec2(1.0, 1.0));
+        let size = wanted.min(vec2(views.width() - 2.0 * GAP, high)).max(vec2(1.0, 1.0));
         Rect::from_min_size(views.max - vec2(GAP, GAP) - size, size)
     }
 
@@ -658,6 +739,95 @@ mod tests {
         assert_eq!(app.float.place, Some(first));
         // The place of a chat that the person made float is another one.
         assert_eq!((app.stored.floating.size, app.stored.floating.corner), ([440.0, 520.0], [16.0, 148.0]));
+    }
+
+    /// Where the head of the side chat is painted in the next picture, or nothing when it is not.
+    fn head(app: &mut App, events: Vec<Event>) -> Option<Pos2> {
+        let ctx = app.ctx.clone();
+        let input =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| app.window(ui));
+        output.textures_delta.clear();
+        app.sides.values_mut().for_each(|side| side.page = crate::app::Page::Main);
+        output.shapes.iter().find_map(|it| match &it.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Side chat" => {
+                Some(it.transform_after_tessellation * text.pos)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn it_slides_in_and_out_with_the_edge_and_not_with_its_thread() {
+        let (mut app, mut wire) = window(LARGE);
+        start(&mut app, &mut wire, LARGE);
+        (0..4).for_each(|_| rest(&mut app, LARGE));
+        let place = head(&mut app, Vec::new()).unwrap();
+        let ways = |app: &mut App| (0..20).map(|_| head(app, Vec::new()).map(|at| at.x - place.x)).collect::<Vec<_>>();
+        app.toggle_side();
+        let out = ways(&mut app);
+        let gone = out.iter().position(Option::is_none).expect("it goes");
+        assert!((5..16).contains(&gone), "{out:?}");
+        assert!(out[..gone].is_sorted() && out[gone - 1] > Some(100.0), "{out:?}");
+        assert!(out[gone..].iter().all(Option::is_none), "{out:?}");
+        app.toggle_side();
+        let back = ways(&mut app);
+        assert!(back[0] > Some(100.0) && back.iter().rev().is_sorted() && back[19] == Some(0.0), "{back:?}");
+        // With another thread it is just gone, and just there again.
+        app.go_to_thread("b");
+        assert_eq!(head(&mut app, Vec::new()), None);
+        rest(&mut app, LARGE);
+        app.go_to_thread("a");
+        assert_eq!(head(&mut app, Vec::new()), Some(place));
+    }
+
+    #[test]
+    fn over_a_page_the_hole_goes_along_with_it() {
+        let (mut app, mut wire) = window(LARGE);
+        let tab = app.open_page_tab("https://example.com/", "default");
+        rest(&mut app, LARGE);
+        let page = app.browser.page(&tab).unwrap();
+        start(&mut app, &mut wire, LARGE);
+        (0..4).for_each(|_| rest(&mut app, LARGE));
+        let high = |app: &mut App| {
+            draw(app, LARGE, Vec::new());
+            webview::page(page).unwrap().place.holes.iter().map(|hole| hole.area.height).max().unwrap_or(0)
+        };
+        let whole = high(&mut app);
+        assert_eq!(whole, crate::covers::in_pixels(app.float.place.unwrap(), 1.0).height);
+        app.put_float_aside(&app.ctx.clone());
+        let out: Vec<i32> = (0..20).map(|_| high(&mut app)).collect();
+        assert!(out.iter().rev().is_sorted() && out.iter().any(|it| *it > 50 && *it < whole - 50), "{out:?}");
+        // The button at the edge can lie over the page too.
+        assert!(out[19] < 50, "{out:?}");
+        app.show_float();
+        let back: Vec<i32> = (0..20).map(|_| high(&mut app)).collect();
+        assert!(back.is_sorted() && back[0] < whole / 2 && back[19] == whole, "{back:?}");
+    }
+
+    #[test]
+    fn its_size_in_front_of_a_view_is_remembered() {
+        let (mut app, mut wire) = window(LARGE);
+        start(&mut app, &mut wire, LARGE);
+        app.open_view(View::Changes);
+        rest(&mut app, LARGE);
+        let first = app.float.place.unwrap();
+        let corner = first.min + vec2(1.0, 1.0);
+        drag(&mut app, LARGE, corner, corner - vec2(40.0, 30.0));
+        let larger = Rect::from_min_max(first.min - vec2(40.0, 30.0), first.max);
+        assert_eq!(app.float.place, Some(larger));
+        app.close_view(0);
+        rest(&mut app, LARGE);
+        app.open_view(View::Changes);
+        rest(&mut app, LARGE);
+        assert_eq!(app.float.place, Some(larger));
+        // Also after a restart, and for the next side chat.
+        let written = serde_json::to_string(&app.stored).unwrap();
+        let (mut again, mut wire) = window(LARGE);
+        again.stored = serde_json::from_str(&written).unwrap();
+        again.open_view(View::Changes);
+        start(&mut again, &mut wire, LARGE);
+        assert_eq!(again.float.place, Some(larger));
     }
 
     #[test]

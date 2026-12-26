@@ -454,6 +454,8 @@ pub struct App {
     pub drawn_side: Option<String>,
     /// How wide the side chat beside the main one is in the last picture.
     pub column_width: f32,
+    /// How the side chat comes and goes.
+    pub slide: crate::beside::Slide,
     /// What the conversation lies on.
     pub ground: egui::Color32,
     /// The side chats that are open, by their threads.
@@ -605,6 +607,7 @@ impl App {
             is_side: false,
             fresh_sides: HashSet::new(),
             column_width: 0.0,
+            slide: Default::default(),
             drawn_side: None,
             ground: theme::CANVAS,
             sides: HashMap::new(),
@@ -1590,6 +1593,7 @@ impl App {
         };
         let (chat, column) = if views_shown { (chat, None) } else { self.split_for_column(chat) };
         let views = middle.with_max_x(chat.left());
+        let away = self.slide_column(ui, column);
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
         self.want_project_icons();
@@ -1618,6 +1622,7 @@ impl App {
         } else if chat.width() > 0.0 {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
+            let since = crate::motion::mark(ui);
             if self.open.is_none() {
                 self.timeline.paint_old(ui, content, true);
             } else {
@@ -1629,14 +1634,14 @@ impl App {
                 self.turn_map(ui, chat);
                 self.broken_bar(ui, content);
             }
+            let within = content.with_max_x(middle.right());
+            crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
             if views_shown {
                 viewers::border(ui, chat, shades.band_line);
                 self.chat_edge(ui, chat);
             }
         }
-        if let Some(column) = column {
-            self.side_column(ui, column);
-        }
+        self.side_column(ui, column, middle);
         self.footer(ui, bottom);
         // A quick click is pressed and let go between two pictures.
         let pressed = ui.input(|input| {
