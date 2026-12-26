@@ -17,6 +17,7 @@ mod media;
 mod message_search;
 mod meters;
 mod paths;
+mod phone;
 mod preferences;
 mod pressure;
 mod previews;
@@ -85,6 +86,7 @@ fn modules(
     previews::register(registry);
     activity::register(registry);
     clients::register(registry);
+    phone::register(registry);
     config::register(registry, data_dir);
     files::register(registry);
     search::register(registry);
@@ -296,7 +298,8 @@ async fn pair(http: Http) -> Response {
             json!({ "_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": "invalid_request", "traceId": time::uuid() }).to_string(),
         );
     };
-    let session = match app.auth.pair(&app.db, &headers, code).await {
+    let browser = auth::Newcomer::browser();
+    let session = match app.auth.pair(&app.db, &headers, code, browser).await {
         Ok(Some(session)) => session,
         Ok(None) => return unauthorized(),
         Err(error) => return broken(error),
@@ -443,7 +446,14 @@ async fn socket(
         });
         return json_response(StatusCode::UPGRADE_REQUIRED, body.to_string());
     }
-    let session = match sign_in(&app, &headers).await {
+    let session = match query.get("wsTicket") {
+        Some(ticket) => match app.auth.admitted(&app.db, ticket).await {
+            Ok(session) => session.ok_or_else(unauthorized),
+            Err(error) => Err(broken(error)),
+        },
+        None => sign_in(&app, &headers).await,
+    };
+    let session = match session {
         Ok(session) => session,
         Err(response) => return response,
     };

@@ -304,7 +304,49 @@ const both = (check) => async () => {
 };
 
 const checks = {
-  async sentNowIsReadAtOnce() {
+  async thePhoneAppSignsIn() {
+    const origin = `http://127.0.0.1:${port}`;
+    const post = (path, headers, body) => fetch(origin + path, { method: "POST", headers, body });
+    const json = { "content-type": "application/json", origin, cookie };
+    const link = await post("/api/auth/pairing-token", json, "{}").then((it) => it.json());
+    const type = "urn:ietf:params:oauth:token-type:access_token";
+    const form = new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token: link.credential,
+      subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+      requested_token_type: type,
+      client_label: "My phone",
+      client_device_type: "mobile",
+    });
+    const answer = await post("/oauth/token", {}, form);
+    NodeAssert.equal(answer.status, 200);
+    const token = await answer.json();
+    NodeAssert.equal(token.token_type, "Bearer");
+    NodeAssert.equal(token.issued_token_type, type);
+    // The code is good for one phone.
+    NodeAssert.equal((await post("/oauth/token", {}, form)).status, 401);
+    const bearer = { authorization: `Bearer ${token.access_token}` };
+    // What this server does not know gets a 404, and the app then asks for a plain ticket.
+    const media = await post("/api/auth/websocket-ticket/media", bearer);
+    NodeAssert.equal(media.status, 404);
+    NodeAssert.equal((await post("/api/auth/websocket-ticket/rpc", {})).status, 401);
+    const { ticket } = await post("/api/auth/websocket-ticket/rpc", bearer).then((it) => it.json());
+    const open = (ticket) =>
+      new Promise((resolve) => {
+        const address = `ws://127.0.0.1:${port}/ws?orchestrationProtocol=2&wsTicket=${ticket}`;
+        const socket = new WebSocket(address);
+        socket.onopen = () => (socket.close(), resolve(true));
+        socket.onerror = () => resolve(false);
+      });
+    NodeAssert.equal(await open(ticket), true);
+    NodeAssert.equal(await open(`${ticket}x`), false);
+    NodeAssert.equal(await open(token.access_token), false);
+    const { sessionId } = await fetch(`${origin}/api/auth/session`, { headers: bearer }).then(
+      (it) => it.json(),
+    );
+    await post("/api/auth/clients/revoke", json, JSON.stringify({ sessionId }));
+    NodeAssert.equal(await open(ticket), false, "a phone that was signed out came back");
+  },  async sentNowIsReadAtOnce() {
     const thread = new Thread("claudeAgent");
     await thread.launch("stream 300 50");
     const run = await thread.busy();

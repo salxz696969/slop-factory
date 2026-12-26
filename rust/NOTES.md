@@ -11,6 +11,7 @@
 | `settings.rs`       | Reads `settings.json`; `preferences.rs` changes it and shows it to the app                                      |
 | `shortcuts.rs`      | `keybindings.json`                                                                                              |
 | `clients.rs`        | Pairing links and signed-in devices                                                                             |
+| `phone.rs`          | The sign-in of the T3 Code phone app: a token for a pairing code, and tickets for its socket                    |
 | `activity.rs`       | The activity log and the idea box                                                                               |
 | `core/`             | Threads and agents, see below                                                                                   |
 | `config.rs`         | What the app gets when it opens (`subscribeServerConfig`)                                                       |

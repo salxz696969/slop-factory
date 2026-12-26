@@ -48,6 +48,14 @@ struct Claims {
     plk: Option<serde_json::Value>,
 }
 
+/// Opens one socket for a session, for a phone that cannot send its token with it.
+#[derive(Deserialize)]
+struct Ticket {
+    kind: String,
+    sid: String,
+    exp: f64,
+}
+
 /// What a normal client may do, and what the first one may, as in `packages/contracts`.
 pub const CLIENT_SCOPES: [&str; 16] = [
     "orchestration:read",
@@ -72,7 +80,10 @@ const OWNER_SCOPE: &str = "relay:configure";
 const CODE_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 12;
 const CODE_LIFE_MS: i64 = 5 * 60 * 1000;
-const SESSION_LIFE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const SESSION_LIFE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const TICKET_LIFE_MS: i64 = 5 * 60 * 1000;
+const COOKIE: &str = "browser-session-cookie";
+const BEARER: &str = "bearer-access-token";
 
 /// The scopes older clients know, which answers list apart from the full `permissions`.
 pub fn legacy_scopes(scopes: &[String]) -> Vec<&String> {
@@ -164,6 +175,36 @@ pub struct NewSession {
     pub expires_at: String,
 }
 
+/// How a new client signs in, and what it says about itself.
+pub struct Newcomer {
+    method: &'static str,
+    label: Option<String>,
+    device: Option<String>,
+    os: Option<String>,
+}
+
+impl Newcomer {
+    /// A browser says nothing. Its name for itself tells the rest.
+    pub fn browser() -> Self {
+        Newcomer {
+            method: COOKIE,
+            label: None,
+            device: None,
+            os: None,
+        }
+    }
+
+    pub fn phone(label: Option<String>, device: Option<String>, os: Option<String>) -> Self {
+        let known = |kind: &String| ["desktop", "mobile", "tablet"].contains(&kind.as_str());
+        Newcomer {
+            method: BEARER,
+            label,
+            device: device.filter(known),
+            os,
+        }
+    }
+}
+
 impl Auth {
     pub fn load(data_dir: &Path, trusted_origins: Vec<String>) -> Result<Self, Failure> {
         let key = std::fs::read(data_dir.join("secrets/server-signing-key.bin"))?;
@@ -180,24 +221,53 @@ impl Auth {
         }
     }
 
-    fn claims(&self, token: &str) -> Option<Claims> {
+    /// What a text says that this server signed.
+    fn signed<T: serde::de::DeserializeOwned>(&self, token: &str) -> Option<T> {
         let (payload, signature) = token.split_once('.')?;
         // The decoder rejects padding, stray bits and a second dot, so one tag has one spelling.
         let tag = URL_SAFE_NO_PAD.decode(signature).ok()?;
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).ok()?;
         mac.update(payload.as_bytes());
         mac.verify_slice(&tag).ok()?;
-        let claims: Claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+    }
+
+    fn claims(&self, token: &str) -> Option<Claims> {
+        let claims: Claims = self.signed(token)?;
         let plain = claims.kind == "session"
             && claims.sub != "mcp-client"
             && claims.jkt.is_none()
             && claims.rtc.is_none()
             && claims.plk.is_none()
-            && matches!(
-                claims.method.as_str(),
-                "browser-session-cookie" | "bearer-access-token"
-            );
+            && matches!(claims.method.as_str(), COOKIE | BEARER);
         (plain && claims.exp > now_ms()).then_some(claims)
+    }
+
+    /// A ticket for the socket of this session, and until when it is good.
+    pub fn ticket(&self, session: &Session) -> Result<(String, String), Failure> {
+        let expires = time::now_ms() + TICKET_LIFE_MS;
+        let claims = serde_json::json!({ "kind": "websocket", "sid": session.id, "exp": expires });
+        Ok((sign(&self.key, &claims.to_string())?, time::iso(expires)))
+    }
+
+    fn ticket_session(&self, ticket: &str) -> Option<String> {
+        let ticket: Ticket = self.signed(ticket)?;
+        (ticket.kind == "websocket" && ticket.exp > now_ms()).then_some(ticket.sid)
+    }
+
+    /// The session that a ticket is for, if nobody took it away since.
+    pub async fn admitted(&self, db: &Db, ticket: &str) -> Result<Option<Session>, Failure> {
+        let Some(id) = self.ticket_session(ticket) else {
+            return Ok(None);
+        };
+        let found = active_row(db, id.clone()).await?;
+        Ok(found.map(|(scopes, expires_at)| Session {
+            id,
+            method: BEARER.to_owned(),
+            scopes,
+            expires_at,
+            cookie_name: None,
+        }))
     }
 
     /// A page on another origin can make the browser send the cookie, so the cookie needs this.
@@ -246,9 +316,9 @@ impl Auth {
                 continue;
             };
             let expected = if cookie_name.is_some() {
-                "browser-session-cookie"
+                COOKIE
             } else {
-                "bearer-access-token"
+                BEARER
             };
             if claims.method != expected {
                 continue;
@@ -272,6 +342,7 @@ impl Auth {
         db: &Db,
         headers: &HeaderMap,
         code: &str,
+        newcomer: Newcomer,
     ) -> Result<Option<NewSession>, Failure> {
         if !self.origin_allowed(headers) {
             return Ok(None);
@@ -310,7 +381,7 @@ impl Auth {
             let (id, expires) = (time::uuid(), now + SESSION_LIFE_MS);
             let claims = serde_json::json!({
                 "v": 1, "kind": "session", "sid": id, "sub": subject, "scopes": scopes,
-                "method": "browser-session-cookie", "iat": now, "exp": expires,
+                "method": newcomer.method, "iat": now, "exp": expires,
             });
             if let Some(replaced) = replaced {
                 transaction.execute(
@@ -321,18 +392,21 @@ impl Auth {
             let (device, os, browser) = client(agent.as_deref().unwrap_or_default());
             transaction.execute(
                 "INSERT INTO auth_sessions (session_id, subject, scopes, method, client_ip_address,
-                   client_user_agent, client_device_type, client_os, client_browser, issued_at, expires_at)
-                 VALUES (?1, ?2, ?3, 'browser-session-cookie', '127.0.0.1', ?4, ?5, ?6, ?7, ?8, ?9)",
+                   client_user_agent, client_device_type, client_os, client_browser, issued_at, expires_at,
+                   client_label)
+                 VALUES (?1, ?2, ?3, ?10, '127.0.0.1', ?4, ?5, ?6, ?7, ?8, ?9, ?11)",
                 rusqlite::params![
                     id,
                     subject,
                     serde_json::to_string(&scopes)?,
                     agent,
-                    device,
-                    os,
+                    newcomer.device.as_deref().unwrap_or(device),
+                    newcomer.os.as_deref().or(os),
                     browser,
                     time::iso(now),
                     time::iso(expires),
+                    newcomer.method,
+                    newcomer.label,
                 ],
             )?;
             Ok(Some(NewSession {
@@ -449,6 +523,27 @@ mod tests {
         assert!(auth.claims(&token(&[7; 32], &ticket)).is_none());
         let agent = claims("", later).replace("owner", "mcp-client");
         assert!(auth.claims(&token(&[7; 32], &agent)).is_none());
+    }
+
+    #[test]
+    fn a_ticket_opens_the_socket_and_nothing_else() {
+        let auth = Auth::new(vec![7; 32], vec![]);
+        let session = Session {
+            id: "s".into(),
+            method: BEARER.into(),
+            scopes: vec![],
+            expires_at: String::new(),
+            cookie_name: None,
+        };
+        let (ticket, _) = auth.ticket(&session).unwrap();
+        assert_eq!(auth.ticket_session(&ticket).as_deref(), Some("s"));
+        assert!(auth.claims(&ticket).is_none());
+        let sign_in = token(&[7; 32], &claims("", now_ms() + 60_000.0));
+        assert!(auth.ticket_session(&sign_in).is_none());
+        let old = token(&[7; 32], r#"{"kind":"websocket","sid":"s","exp":1}"#);
+        assert!(auth.ticket_session(&old).is_none());
+        let other = Auth::new(vec![8; 32], vec![]);
+        assert!(other.ticket_session(&ticket).is_none());
     }
 
     #[test]
