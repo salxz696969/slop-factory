@@ -96,6 +96,8 @@ struct State {
     /// Threads that work are stopped for it.
     force: bool,
     closing: bool,
+    /// The person clicked on the button in the thread list, and nothing else has to be asked.
+    quick: bool,
     looking: bool,
     /// When to look again.
     next_look: i64,
@@ -334,6 +336,7 @@ impl App {
         if now >= state.next_look && !state.looking {
             self.look_for_update(false);
         }
+        self.follow_quick();
         if state.closing {
             self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
             return;
@@ -433,27 +436,74 @@ impl App {
         }
     }
 
-    /// The button at the foot of the thread list, once there is a new version.
+    /// One click on the button at the foot of the thread list does everything: looks, downloads and changes.
+    fn update_at_once(&mut self) {
+        {
+            let mut state = lock(&self.update.shared);
+            (state.quick, state.said) = (true, None);
+        }
+        self.follow_quick();
+    }
+
+    /// Goes on with that click once GitHub answered, and says when there is nothing or it did not work.
+    fn follow_quick(&mut self) {
+        let state = self.update.state();
+        if !state.quick || state.looking || state.wanted {
+            return;
+        }
+        if let Some(said) = state.said {
+            lock(&self.update.shared).quick = false;
+            self.say(said);
+        } else if state.offer.is_some() {
+            self.begin_update(false);
+            // Then the person can choose not to wait.
+            self.update.open |= self.working_threads() > 0;
+        } else {
+            self.look_for_update(true);
+        }
+    }
+
+    /// The button at the foot of the thread list: quiet, and blue once there is a new version.
     pub fn update_button(&mut self, ui: &Ui, left: f32, top: f32) {
         let state = self.update.state();
-        let Some(offer) = state.offer.filter(|_| state.able) else { return };
-        let words = match state.stage {
+        if !state.able {
+            return;
+        }
+        let size = state.offer.as_ref().map(|offer| offer.size.max(1));
+        let words = match (state.stage, size) {
+            _ if state.quick && state.looking => "Looking…".to_owned(),
             _ if !state.wanted => "Update".to_owned(),
-            Stage::Loading(done) => format!("{}%", done * 100 / offer.size.max(1)),
+            (Stage::Loading(done), Some(size)) => format!("{}%", done * 100 / size),
             _ => "Waiting".to_owned(),
         };
-        if state.wanted {
+        if state.wanted || state.quick {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
-        let words = xs(TEXT).weight(500.0).lay(ui.painter(), &words, 80.0);
+        let is_out = state.offer.is_some();
+        let color = if is_out { TEXT } else { MUTED };
+        let words = xs(color).weight(500.0).lay(ui.painter(), &words, 80.0);
         let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 16.0, 24.0));
         let response = ui.interact(rect, ui.scope_id().with("update"), Sense::click());
-        theme::fill(ui.painter(), rect, 8.0, if response.hovered() { theme::PRIMARY_HOVER } else { PRIMARY });
-        ui.painter().galley(rect.center() - words.size() / 2.0, words, TEXT);
+        let fill = match (is_out, response.hovered()) {
+            (true, true) => theme::PRIMARY_HOVER,
+            (true, false) => PRIMARY,
+            (false, true) => theme::HOVER,
+            (false, false) => Color32::TRANSPARENT,
+        };
+        theme::fill(ui.painter(), rect, 8.0, fill);
+        ui.painter().galley(rect.center() - words.size() / 2.0, words, color);
         crate::keyboard::ring(ui.painter(), &response, 8.0);
-        let about = format!("Slop Factory {} is out", offer.number);
+        let about = match &state.offer {
+            Some(offer) if !state.wanted => format!("Download Slop Factory {} and restart with it", offer.number),
+            Some(offer) => format!("Slop Factory {} is on its way", offer.number),
+            None => format!("This is version {RELEASE}. Look for a newer one and change to it"),
+        };
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about).clicked() {
-            self.update.open = true;
+            if state.wanted {
+                self.update.open = true;
+            } else {
+                self.update_at_once();
+            }
         }
     }
 
@@ -562,7 +612,10 @@ impl App {
         match pressed {
             Some("Update" | "When they finish") => self.begin_update(false),
             Some("Update now") => self.begin_update(true),
-            Some("Stop") => lock(&self.update.shared).wanted = false,
+            Some("Stop") => {
+                let mut state = lock(&self.update.shared);
+                (state.wanted, state.quick) = (false, false);
+            }
             Some(_) => self.update.open = false,
             None => {}
         }
@@ -667,6 +720,21 @@ mod tests {
         assert!(outcome(&folder).unwrap().ends_with("from before. No room."));
         assert_eq!(outcome(&folder), None);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn one_click_looks_and_says_what_it_found() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let found = |app: &mut App, looking: bool, said: Option<&str>| {
+            let said = said.map(str::to_owned);
+            *lock(&app.update.shared) = State { able: true, quick: true, looking, said, ..State::default() };
+            app.follow_quick();
+            (app.update.state().quick, app.notice.take().map(|(words, _)| words))
+        };
+        assert_eq!(found(&mut app, true, None), (true, None));
+        let newest = "This is the newest version.";
+        assert_eq!(found(&mut app, false, Some(newest)), (false, Some(newest.into())));
+        assert!(!app.update.open);
     }
 
     #[test]

@@ -76,6 +76,21 @@ fn next(level: f32, step: i32) -> Option<f32> {
     }
 }
 
+/// Moves what is below the mouse by so many pixels. With Ctrl it zooms instead, and this gives how many notches.
+fn scroll(ui: &Ui, moved: Vec2) -> f32 {
+    if moved == Vec2::ZERO {
+        return 0.0;
+    }
+    let moved = moved / crate::lens::sight(ui.ctx()).dots;
+    ui.input_mut(|input| {
+        if input.modifiers.command {
+            return moved.y / 100.0;
+        }
+        input.smooth_scroll_delta += if input.modifiers.shift { vec2(moved.x + moved.y, 0.0) } else { moved };
+        0.0
+    })
+}
+
 /// Whether every window still has room for the chat when everything is `growth` times as large.
 fn has_room(ctx: &Context, growth: f32) -> bool {
     let sizes: Vec<Vec2> = ctx.input(|input| {
@@ -98,7 +113,11 @@ impl App {
         }
         // Two fingers on the touchpad are only heard once the window of the system is known.
         #[cfg(windows)]
-        self.browser.find_window(ui);
+        {
+            self.browser.find_window(ui);
+            let step = crate::webview::notch() / ctx.zoom_factor();
+            ctx.options_mut(|options| options.input_options.line_scroll_speed = step);
+        }
         self.zoom_keys(ui);
         self.pinch(ui);
     }
@@ -126,9 +145,14 @@ impl App {
         }
     }
 
-    /// Two fingers on the touchpad. The wheel gets to the lens and to a PDF without this.
+    /// Two fingers on the touchpad scroll and zoom. The wheel gets everywhere without this.
     fn pinch(&mut self, ui: &Ui) {
-        let pinched = self.browser.window().map_or(0.0, crate::webview::pinched);
+        let fingers = self.browser.window().map(crate::webview::fingers).unwrap_or_default();
+        if fingers.busy {
+            ui.ctx().request_repaint();
+        }
+        let moved = vec2(fingers.moved[0] as f32, fingers.moved[1] as f32);
+        let pinched = fingers.turned + crate::lens::notches(fingers.grown) + scroll(ui, moved);
         let pdf = self.front_pdf().filter(|path| self.viewers.is_over_pdf(path));
         crate::lens::follow(ui.ctx(), pdf.is_some(), pinched);
         if let Some(path) = pdf.filter(|_| pinched != 0.0) {

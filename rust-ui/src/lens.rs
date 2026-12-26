@@ -150,7 +150,7 @@ impl View {
             Event::PointerGone => self.pointer = None,
             Event::Zoom(factor) if !self.passes => {
                 if *factor > 0.0 {
-                    self.turn(factor.ln() / STEP.ln());
+                    self.turn(notches(*factor));
                 }
                 return false;
             }
@@ -319,6 +319,11 @@ impl Sight {
     pub fn usual(&self) -> f32 {
         self.dots / self.grown
     }
+}
+
+/// How many notches of the wheel make everything so many times as large.
+pub fn notches(factor: f32) -> f32 {
+    factor.ln() / STEP.ln()
 }
 
 /// Knows the look into each window, and stands between it and egui.

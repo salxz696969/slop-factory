@@ -935,7 +935,10 @@ impl App {
     /// Who turns the wheel while the page goes somewhere wants to stay where it is now.
     fn stop_travel(&mut self, ui: &Ui, area: Rect) {
         let now = motion::soon(ui.ctx());
-        let turns = ui.input(|input| input.events.iter().any(|it| matches!(it, egui::Event::MouseWheel { .. })));
+        let turns = ui.input(|input| {
+            let turned = |it: &egui::Event| matches!(it, egui::Event::MouseWheel { .. });
+            input.smooth_scroll_delta() != egui::Vec2::ZERO || input.events.iter().any(turned)
+        });
         if turns && self.timeline.travels > now && ui.rect_contains_pointer(area) {
             self.timeline.offset -= self.timeline.flow.stop(now);
             // No row has this name, so the offset counts.

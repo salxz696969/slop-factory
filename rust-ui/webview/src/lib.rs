@@ -5,6 +5,7 @@
 //! of the windows.
 
 mod desktop;
+mod fingers;
 mod keyboard;
 pub mod notices;
 pub mod rules;
@@ -15,6 +16,8 @@ mod loader;
 #[cfg(windows)]
 mod owner;
 #[cfg(windows)]
+mod touchpad;
+#[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
 #[cfg(not(windows))]
@@ -23,7 +26,8 @@ mod system;
 
 use std::path::PathBuf;
 
-pub use desktop::animations;
+pub use desktop::{animations, notch};
+pub use fingers::Fingers;
 #[cfg(windows)]
 pub use owner::{Owner, owner};
 pub use system::*;

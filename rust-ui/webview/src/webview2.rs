@@ -4,12 +4,15 @@
 //! what is needed out of it first. A callback names its page by a number that is never used again, so one
 //! that comes after the page was closed finds nothing.
 
+use crate::fingers::Fingers;
 use crate::keyboard::{Holder, Next, compare, must_ask};
+use crate::touchpad::Touchpad;
 use crate::wire::{Action, Area, Chord, Event, Nav, PageId, Place, Profile, State, Window, tell, wake_with};
 use crate::{Setup, loader, rules};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -29,11 +32,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
-    PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND,
-    WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    CreateWindowExW, DM_POINTERHITTEST, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetParent,
+    HWND_TOP, IsChild, IsIconic, PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS,
+    WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
 };
 use windows::core::{BOOL, Error, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
@@ -102,6 +105,8 @@ struct Host {
     watched: HashSet<isize>,
     /// How far two fingers on the touchpad went apart over each window, in notches of a wheel.
     pinched: HashMap<isize, f32>,
+    /// None for a window where Windows cannot tell it.
+    touchpads: HashMap<isize, Option<Rc<Touchpad>>>,
 }
 
 thread_local! {
@@ -706,6 +711,12 @@ unsafe extern "system" fn window_procedure(
         // This click is none into a page.
         mouse_was_down();
     }
+    if message == DM_POINTERHITTEST {
+        if let Some(touchpad) = touchpad(id) {
+            touchpad.contact(word.0 as u32 & 0xffff);
+        }
+        return LRESULT(0);
+    }
     // Two fingers that go apart on the touchpad come as a wheel with Ctrl, but nobody holds that key. The window library
     // only asks for keys that are held, so it would scroll.
     // SAFETY: this only looks a key up.
@@ -721,7 +732,12 @@ unsafe extern "system" fn window_procedure(
         return LRESULT(0);
     }
     if message == WM_NCDESTROY {
-        host(|host| host.watched.remove(&id.0));
+        // It calls back while it goes, so not within `host`.
+        let touchpad = host(|host| {
+            host.watched.remove(&id.0);
+            host.touchpads.remove(&id.0)
+        });
+        drop(touchpad);
         // SAFETY: the same procedure and number as in `watch`.
         unsafe {
             let _ = RemoveWindowSubclass(window, Some(window_procedure), 1);
@@ -742,9 +758,27 @@ unsafe extern "system" fn window_procedure(
 const CTRL_HELD: usize = 0x8;
 
 /// How far two fingers went apart on the touchpad since the last question, in notches of a wheel.
-pub fn pinched(window: Window) -> f32 {
-    let _ = watch(window);
+fn pinched(window: Window) -> f32 {
     host(|host| host.pinched.remove(&window.0)).unwrap_or_default()
+}
+
+fn touchpad(window: Window) -> Option<Rc<Touchpad>> {
+    if let Some(known) = host(|host| host.touchpads.get(&window.0).cloned()) {
+        return known;
+    }
+    let made = Touchpad::new(handle(window)).inspect_err(|error| eprintln!("the touchpad: {error}"));
+    let made = made.ok().map(Rc::new);
+    host(|host| host.touchpads.insert(window.0, made.clone()));
+    made
+}
+
+/// What two fingers did over this window since the last question. To be asked for each picture.
+pub fn fingers(window: Window) -> Fingers {
+    if watch(window).is_err() {
+        return Fingers::default();
+    }
+    let fingers = touchpad(window).map(|touchpad| touchpad.look()).unwrap_or_default();
+    Fingers { turned: pinched(window), ..fingers }
 }
 
 /// The app gets the keyboard, whatever has it in this window.
@@ -929,7 +963,7 @@ pub fn look(window: Window, area: Area) -> Option<(Area, Vec<u8>)> {
         if copied.is_err() || lines != height {
             return None;
         }
-        for dot in dots.chunks_exact_mut(4) {
+        for dot in dots.as_chunks_mut::<4>().0 {
             dot.swap(0, 2);
             dot[3] = 255;
         }
@@ -1449,6 +1483,8 @@ mod tests {
     #[test]
     fn two_fingers_on_the_touchpad_are_no_wheel() {
         let (window, ..) = window_with_page();
+        assert_eq!(fingers(window), Fingers::default());
+        assert!(touchpad(window).is_some(), "Windows can tell what the touchpad does");
         let send = |held: usize, turned: i16| {
             let word = WPARAM(held | usize::from(turned as u16) << 16);
             unsafe { SendMessageW(handle(window), WM_MOUSEWHEEL, Some(word), Some(LPARAM(0))) };

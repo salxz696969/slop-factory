@@ -248,6 +248,9 @@ text gets blurred; the conversation and the file editor do.
 of it: the size of the window in points, all places and `hover_pos` stay as they are. What does not go through egui has to ask `lens::sight`, as the
 web pages do. While it moves, the finished picture of the last size is stretched as a whole
 (`transform_after_tessellation`), or lines and boxes would go to whole pixels each by itself and tremble; when it rests, `pixels_per_point` grows and texts are laid out again.
+**Two fingers on the touchpad scroll as in Chrome** (`webview/src/touchpad.rs`): Windows moves an imagined page with Direct Manipulation, and
+`zoom.rs` gives the same steps in whole pixels to `smooth_scroll_delta`. egui is not told of an event, because it would smooth them again.
+A wheel goes 100 points for three lines, as in Chrome, with the smoothing of egui.
 Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to zero, or the window moves too (`lens::take_rest`).
 
 ## Small windows
@@ -362,8 +365,9 @@ The tests use a bare repo and a small web server. To try the window, map the add
 
 ## Updates of this app
 
-`update.rs` looks at the releases of this repo every five minutes. A newer `rust-v<number>` shows "Update" at the foot of the
-thread list, on the settings and in the list of commands. Nothing is downloaded before the person asks for it.
+`update.rs` looks at the releases of this repo every five minutes. "Update" is always at the foot of the thread list, and
+blue once there is a newer `rust-v<number>`. One click looks, downloads and changes to it. It is also on the settings and in the list of commands.
+Nothing is downloaded before the person asks for it.
 
 - **With each release raise `RELEASE` in `build.rs`** (such as 3.1 or 4) and give the tag `rust-v` with the same number. The file must be called
   `slop-factory.exe`. GitHub names its SHA-256, and a file with another one is deleted.

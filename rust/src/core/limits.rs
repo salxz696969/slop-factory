@@ -104,7 +104,7 @@ fn of_model(name: &str, used: f64) -> Value {
 
 fn share(used: &Value, limit: &Value) -> Option<f64> {
     let (used, limit) = (used.as_f64()?, limit.as_f64()?);
-    (used >= 0.0 && limit > 0.0).then(|| used / limit * 100.0)
+    (used >= 0.0 && limit > 0.0).then_some(used / limit * 100.0)
 }
 
 fn spent(limits: &Value) -> Option<f64> {

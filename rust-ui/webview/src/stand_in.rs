@@ -141,8 +141,8 @@ pub fn who_has_keyboard(_: Window) -> &'static str {
 }
 
 /// No touchpad here.
-pub fn pinched(_: Window) -> f32 {
-    0.0
+pub fn fingers(_: Window) -> crate::Fingers {
+    crate::Fingers::default()
 }
 
 pub fn window_being_drawn() -> Option<Window> {

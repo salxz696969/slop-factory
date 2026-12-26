@@ -1024,7 +1024,7 @@ impl App {
                     let high = match row {
                         review::Row::One(line) => rows_of(line),
                         review::Row::Pair(before, after) => {
-                            let rows = |line: Option<usize>| line.map_or(1, &rows_of);
+                            let rows = |line: Option<usize>| line.map_or(1, rows_of);
                             rows(before).max(rows(after))
                         }
                     };

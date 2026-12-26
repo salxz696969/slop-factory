@@ -11,6 +11,23 @@ pub fn animations() -> bool {
     asked.is_err() || on.as_bool()
 }
 
+/// How far one notch of the wheel goes, in points: as in Chrome, where a line is a third of 100.
+#[cfg(windows)]
+pub fn notch() -> f32 {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETWHEELSCROLLLINES, SystemParametersInfoW};
+    let mut lines = 3_u32;
+    let place = std::ptr::from_mut(&mut lines).cast();
+    // SAFETY: this question writes one number to the place it is given, and leaves it when it fails.
+    let _ = unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(place), Default::default()) };
+    // The largest number means a whole page.
+    lines.min(20) as f32 * 100.0 / 3.0
+}
+
+#[cfg(not(windows))]
+pub fn notch() -> f32 {
+    100.0
+}
+
 #[cfg(not(windows))]
 pub fn animations() -> bool {
     true
