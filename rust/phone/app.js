@@ -574,7 +574,6 @@ function dock() {
   const { open } = main;
   const request = open.request();
   const isQuestion = request?.kind === "user_input";
-  $("pull").style.display = isQuestion ? "none" : "";
   let html = "";
   if (isQuestion) html = questionCard(open, request);
   else if (request) {
