@@ -1,0 +1,4 @@
+slop-factory.exe for Windows (x86_64), version 3.2
+
+SHA-256: 0b5393246737749c44aef51dda12c532ea7dd86678fe0e11d62df5b0469b4d3c
+Commit:  15ea3c73273d3feb288c148df2fc45f873213e01 of cloud/tip-card
