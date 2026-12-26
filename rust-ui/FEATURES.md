@@ -545,10 +545,14 @@ To try on the laptop: a real web page below the bar while the window is made lar
 
 ## Programs
 
-The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
+A program says in its properties in Explorer which version it is (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is version 3 for the release: all of the below, the five parts of the bottom bar, and the clean-up of `main`, made from
+The last one is version 3.1, the release `rust-v3.1`: the one below with the black bottom bar, the right processor percentage and the button for Archive, made from
+`376499691aaec219850e256b467dce58c35ffc5d` of `main`, SHA-256 `a029b01ab7d0bea3d4b836207235aa7a8860442a49fad2bdcd1b46548b89e6cf`. It is on `cloud/rust-v3.1-build`.
+It was opened on the laptop with a copy of the threads: the processor said what Windows says, and the button stood on the row under the mouse. Version 3 itself was never released.
+
+The one before is version 3: all of the below, the five parts of the bottom bar, and the clean-up of `main`, made from
 `27269b15ff18b92b68357cc86aeec56b956a6baa` of `cloud/rust-v3-release`, SHA-256
 `51d526503caf41bf6b70c28969e952d232ec0a11ae47ac4508efe9fa3165ec7e`. It is on `cloud/rust-v3-release-build`. In Wine text was typed, the window was made smaller,
 had the same size after two more starts and was closed each time with the button of the system. There a `pdh.dll` said that no counter exists: GPU and disk were left out, and nothing crashed.
