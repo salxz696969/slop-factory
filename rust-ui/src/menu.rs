@@ -365,8 +365,8 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(panel));
         ui.set_clip_rect(panel);
         let painter = ui.painter().clone();
-        theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::PANEL);
-        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::LINE);
+        theme::fill(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::POPUP);
+        theme::outline(&painter, panel.with_max_y(panel.bottom() + 16.0), 16.0, theme::POPUP_LINE);
         ui.interact(panel, ui.scope_id().with("menu panel"), Sense::click());
         if shown == 0 {
             let words = match (self.menu.loading, word.kind) {
@@ -390,14 +390,13 @@ impl App {
             if response.hovered() && ui.input(|input| input.pointer.is_moving()) {
                 self.menu.place = place;
             }
-            if place == self.menu.place {
-                theme::fill(&painter, row, 8.0, tint(TEXT, 0.08));
-            }
+            let lit = place == self.menu.place;
+            theme::row(&painter, row, 8.0, lit);
             let at = row.min + vec2(8.0, 6.0);
             match word.kind {
-                Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, MUTED),
+                Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, theme::row_icon(lit)),
                 Kind::Path => crate::file_icons::draw(&painter, at, 16.0, &choice.name),
-                Kind::Skill => icons::PUZZLE.at(&painter, at, 16.0, MUTED),
+                Kind::Skill => icons::PUZZLE.at(&painter, at, 16.0, theme::row_icon(lit)),
                 // The slash says enough.
                 Kind::Command => {}
             }
@@ -406,7 +405,7 @@ impl App {
             let look = xs(tint(TEXT, faint)).weight(500.0);
             let name = look.within(&painter, row.min + vec2(left, 6.0), &choice.name, row.width() * 0.45);
             let after = left + 8.0 + name;
-            let about = xs(tint(MUTED, faint));
+            let about = xs(tint(theme::row_small(lit), faint));
             about.within(&painter, row.min + vec2(after, 6.0), &choice.about, row.width() - 8.0 - after);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(place);

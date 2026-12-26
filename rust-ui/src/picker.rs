@@ -2,7 +2,7 @@
 //! they stand there. That order is only for the eye: which account takes over from which is in `order.rs`.
 
 use crate::app::App;
-use crate::limits::{Reading, color};
+use crate::limits::{Reading, color_in_popup};
 use crate::model::ModelSelection;
 use crate::motion::{self, FOLD};
 use crate::order::slot_at;
@@ -178,14 +178,16 @@ impl App {
         }
 
         let mut painter = ui.painter().clone();
+        let lit = !look.held && (look.chosen || response.hovered());
         if look.held {
-            theme::float_in(&painter, row, 6.0, theme::CONTROL, theme::BORDER);
-        } else if look.chosen || response.hovered() {
-            theme::fill(&painter, row, 6.0, tint(TEXT, if look.chosen { 0.09 } else { 0.05 }));
+            theme::float_in(&painter, row, 8.0, theme::POPUP_CONTROL, theme::POPUP_LINE);
+        } else {
+            theme::row(&painter, row, 8.0, lit);
         }
         if response.has_focus() {
-            theme::outline(&painter, row, 6.0, theme::FOCUS);
+            theme::outline(&painter, row, 8.0, theme::PRIMARY);
         }
+        let small = theme::row_small(lit);
         if look.sorts {
             let color = tint(MUTED, if response.hovered() || look.held { 1.0 } else { 0.45 });
             icons::GRIP_VERTICAL.draw(&painter, pos2(row.left() + 14.0, row.center().y), 14.0, color);
@@ -196,12 +198,12 @@ impl App {
         let left = row.left() + if look.sorts { 32.0 } else { 12.0 };
         let mut end = row.right() - 12.0;
         if look.chosen {
-            icons::CHECK.at(&painter, pos2(end - 14.0, row.top() + 11.0), 14.0, TEXT);
+            icons::CHECK.at(&painter, pos2(end - 14.0, row.top() + 11.0), 14.0, theme::POPUP_ROW_ICON);
             end -= 22.0;
         }
         let plan = self.config.provider(id).and_then(|provider| provider["auth"]["label"].as_str()).unwrap_or_default();
         let plan = plan.trim_end_matches(" Subscription").trim_start_matches("Claude ").trim_start_matches("ChatGPT ");
-        let plan = xs(MUTED).lay(&painter, plan, 90.0);
+        let plan = xs(small).lay(&painter, plan, 90.0);
         end -= plan.size().x;
         painter.galley(pos2(end, row.top() + 10.0), plan, MUTED);
         sm(TEXT).within(&painter, pos2(left, row.top() + 8.0), &name, end - 8.0 - left);
@@ -210,14 +212,14 @@ impl App {
         let line = Rect::from_min_max(pos2(left, row.top() + 32.0), pos2(row.right() - 12.0, row.top() + 48.0));
         let full = readings.iter().rev().find(|reading| reading.used >= 100.0);
         if !has_model {
-            xs(MUTED).within(&painter, line.min, "This account does not have this model.", line.width());
+            xs(small).within(&painter, line.min, "This account does not have this model.", line.width());
         } else if let Some(full) = full {
             let words = full.left.as_ref().map_or("Used up".to_owned(), |left| format!("Used up, resets in {left}"));
             xs(theme::ERROR_TEXT).within(&painter, line.min, &words, line.width());
         } else if readings.is_empty() {
-            xs(MUTED).within(&painter, line.min, &self.no_limits(id), line.width());
+            xs(small).within(&painter, line.min, &self.no_limits(id), line.width());
         } else {
-            bars(&painter, line, &readings);
+            bars(&painter, line, &readings, small);
         }
 
         let by_key = !response.clicked_by(PointerButton::Primary);
@@ -240,19 +242,19 @@ impl App {
 }
 
 /// How much of each limit is used, beside each other.
-fn bars(painter: &egui::Painter, line: Rect, readings: &[Reading]) {
+fn bars(painter: &egui::Painter, line: Rect, readings: &[Reading], small: egui::Color32) {
     const GAP: f32 = 14.0;
     let count = readings.len() as f32;
     let wide = (line.width() - GAP * (count - 1.0)) / count;
     for (place, reading) in readings.iter().enumerate() {
         let left = line.left() + place as f32 * (wide + GAP);
-        let from = left + xs(MUTED).within(painter, pos2(left, line.top()), reading.short(), wide * 0.4) + 6.0;
+        let from = left + xs(small).within(painter, pos2(left, line.top()), reading.short(), wide * 0.4) + 6.0;
         let number = xs(TEXT).weight(500.0).lay(painter, &format!("{:.0}%", reading.used), 40.0);
         painter.galley(pos2(left + wide - number.size().x, line.top()), number, TEXT);
         let track = Rect::from_min_max(pos2(from, line.top() + 6.0), pos2(left + wide - 34.0, line.top() + 10.0));
         theme::fill(painter, track, 2.0, tint(TEXT, 0.12));
         let used = track.with_max_x(track.left() + track.width() * reading.used / 100.0);
-        theme::fill(painter, used, 2.0, color(reading.used));
+        theme::fill(painter, used, 2.0, color_in_popup(reading.used));
     }
 }
 

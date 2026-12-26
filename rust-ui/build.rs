@@ -1,4 +1,4 @@
-//! Puts the logo, the name and the number of the release (`rust-v2`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v3`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;

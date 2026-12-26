@@ -122,29 +122,29 @@ impl Part {
         }
     }
 
-    /// The icon, and the color that a line shares with its part of the bar.
+    /// The icon, and the shade that a line shares with its part of the bar.
     fn look(&self, place: usize) -> (Look, Color32) {
         use Look::{Drawing, Sign};
-        // Programs without a look of their own take these in turn, so that neighbors differ.
-        const OTHERS: [Color32; 4] = [rgb(0xff2056), rgb(0x7c86ff), rgb(0x7ccf00), rgb(0xe12afb)];
-        match (self.kind, self.name.to_lowercase().as_str()) {
+        // Parts of the bar take these in turn, so that neighbors differ.
+        const SHADES: [Color32; 4] = [theme::INFO_TEXT, rgb(0x8c91aa), theme::POPUP_ROW_SMALL, rgb(0x3d7fc4)];
+        let look = match (self.kind, self.name.to_lowercase().as_str()) {
             (Kind::Agent, name) => {
                 let driver = if name == "claude" { "claudeAgent" } else { name };
-                let (icon, color) = brand(driver).unwrap_or((icons::BOT, TEXT));
-                (Sign(icon), color)
+                Sign(brand(driver).map_or(icons::BOT, |(icon, _)| icon))
             }
-            (Kind::Server, _) => (Sign(icons::SERVER), rgb(0x8e51ff)),
-            (Kind::Terminal, _) => (Sign(icons::SQUARE_TERMINAL), rgb(0x00bba7)),
-            (Kind::Chrome, _) => (Drawing(CHROME), rgb(0x2b7fff)),
-            (Kind::Rest, _) => (Drawing(WINDOWS), rgb(0x00bcff)),
-            (_, "memory compression") => (Sign(icons::FOLD_VERTICAL), rgb(0xfe9a00)),
-            (_, "msmpeng") => (Sign(icons::SHIELD_CHECK), rgb(0x00bc7d)),
-            (_, "svchost") => (Sign(icons::COG), rgb(0x90a1b9)),
-            (_, "taskmgr") => (Sign(icons::ACTIVITY), rgb(0xf6339a)),
-            (_, "explorer") => (Drawing(EXPLORER), rgb(0xfdc700)),
-            (_, "code") => (Drawing(VS_CODE), rgb(0x00a6f4)),
-            _ => (Sign(icons::APP_WINDOW), OTHERS[place % OTHERS.len()]),
-        }
+            (Kind::Server, _) => return (Sign(icons::SERVER), theme::PRIMARY),
+            (Kind::Terminal, _) => Sign(icons::SQUARE_TERMINAL),
+            (Kind::Chrome, _) => Drawing(CHROME),
+            (Kind::Rest, _) => return (Drawing(WINDOWS), rgb(0x8c91aa)),
+            (_, "memory compression") => Sign(icons::FOLD_VERTICAL),
+            (_, "msmpeng") => Sign(icons::SHIELD_CHECK),
+            (_, "svchost") => Sign(icons::COG),
+            (_, "taskmgr") => Sign(icons::ACTIVITY),
+            (_, "explorer") => Drawing(EXPLORER),
+            (_, "code") => Drawing(VS_CODE),
+            _ => Sign(icons::APP_WINDOW),
+        };
+        (look, SHADES[place % SHADES.len()])
     }
 }
 
@@ -216,7 +216,7 @@ impl App {
         let wide = big.at(ui.painter(), head.min, &gigabytes(used));
         xs(MUTED).at(ui.painter(), head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
         let full = (used / total * 100.0).round() >= 90.0;
-        let tone = if full { theme::ERROR_TEXT } else { theme::SUCCESS };
+        let tone = if full { theme::ERROR_TEXT } else { theme::INFO_TEXT };
         let free = format!("{} GB free", gigabytes(total - used));
         let free = xs(tone).weight(500.0).lay(ui.painter(), &free, 140.0);
         ui.painter().galley(pos2(head.right() - free.size().x, head.top() + 9.0), free, tone);

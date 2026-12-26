@@ -546,7 +546,7 @@ impl App {
         let height = 43.0 + (lines.len() + 1) as f32 * 22.0;
         let most = ui.ctx().content_rect().bottom() - height - 8.0;
         let card = Rect::from_min_size(pos2(row.right() + 4.0, row.top().min(most)), vec2(width, height));
-        theme::float(&painter, card, 6.0);
+        theme::float(&painter, card, 12.0);
         painter.galley(card.min + vec2(13.0, 12.0), title, TEXT);
         let mut line = card.top() + 36.0;
         for (icon, words) in lines {

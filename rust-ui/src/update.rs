@@ -450,7 +450,7 @@ impl App {
         let words = xs(MUTED).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
         let bottom = top + 48.0 + words.size().y;
         painter.galley(pos2(left + 17.0, top + 35.0), words, MUTED);
-        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::PANEL));
+        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
         let rect = Rect::from_min_size(pos2(left + width - 90.0, (top + bottom) / 2.0 - 14.0), vec2(74.0, 28.0));
         if state.offer.is_some() {
             if button(ui, rect, "Update", "update the app", true).clicked() {
@@ -506,7 +506,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             pressed = Some("Later");
         }
-        let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(theme::PANEL, 16));
+        let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
         modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();

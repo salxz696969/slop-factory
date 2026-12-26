@@ -297,13 +297,18 @@ fn draw_card(ui: &mut Ui) {
     let top = if below + size.y <= screen.bottom() { below } else { over.row.top() - 4.0 - size.y };
     let left = over.row.left().min(screen.right() - size.x).max(screen.left());
     let place = Rect::from_min_size(pos2(left, top.max(screen.top())).round(), size);
-    theme::float(&painter, place, 10.0);
+    theme::float(&painter, place, 12.0);
     ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
     painter.galley(place.min + vec2(12.0, 10.0), text, over.color);
     let line = place.bottom() - 34.0;
     let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button.size().x + 34.0, 26.0));
     let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK);
-    theme::fill(&painter, part, 7.0, crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER));
+    theme::fill(
+        &painter,
+        part,
+        7.0,
+        crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
+    );
     icons::COPY.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
     painter.galley(part.min + vec2(26.0, 5.0), button, TEXT);
     painter.galley(pos2(part.right() + 10.0, line + 5.0), state, tint(MUTED, 0.9));

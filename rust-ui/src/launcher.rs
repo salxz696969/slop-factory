@@ -68,8 +68,10 @@ impl App {
 
     /// Whether a button of the bar is on: what it opens is on the screen.
     fn is_open_now(&self, what: Opens) -> bool {
-        if what == Opens::Terminal {
-            return self.terminals.shown;
+        match what {
+            Opens::Terminal => return self.terminals.shown,
+            Opens::Side => return self.shows_side(),
+            _ => {}
         }
         let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
         front.is_some_and(|view| match view {
@@ -82,6 +84,9 @@ impl App {
 
     /// Opens it, or puts it away when it is on the screen. The tabs beside the chat stay for the next time.
     fn press_button(&mut self, what: Opens, command: &str) {
+        if what == Opens::Side {
+            return self.toggle_side();
+        }
         if what != Opens::Terminal && self.is_open_now(what) {
             if !command.is_empty() {
                 self.log_command(command, None);
@@ -90,11 +95,7 @@ impl App {
             self.composer.focus = true;
             return;
         }
-        let side = self.viewers.tabs.iter().rfind(|view| matches!(view, View::Side(_))).cloned();
-        match side.filter(|_| what == Opens::Side) {
-            Some(side) => self.open_view(side),
-            None => self.open_surface(what),
-        }
+        self.open_surface(what);
     }
 
     /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.

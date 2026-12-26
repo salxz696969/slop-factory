@@ -166,7 +166,12 @@ pub fn begin_at(ui: &Ui, button: &Response) {
 /// A line around the button that Enter presses.
 pub fn ring(painter: &Painter, button: &Response, round: f32) {
     if button.has_focus() {
-        theme::outline(painter, button.rect.expand(2.0), round + 2.0, theme::FOCUS);
+        theme::outline(
+            painter,
+            button.rect.expand(2.0),
+            round + 2.0,
+            if theme::pops(painter) { theme::PRIMARY } else { theme::FOCUS },
+        );
     }
 }
 

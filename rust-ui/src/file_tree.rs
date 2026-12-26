@@ -221,7 +221,9 @@ impl App {
         if let Some(path) = first.map(|entry| entry.path.clone()) {
             return self.glance_at(path);
         }
-        theme::focus(&painter, field, 8.0, edit.has_focus());
+        if edit.has_focus() {
+            theme::outline(&painter, field, 8.0, theme::FOCUS);
+        }
         if self.viewers.search.is_empty() {
             sm(MUTED).size(13.0, 20.0).at(&painter, field.min + vec2(9.0, 4.0), "Search files");
         }

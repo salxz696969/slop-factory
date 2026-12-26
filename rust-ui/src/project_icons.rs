@@ -212,12 +212,17 @@ impl App {
 
     /// The picture of a project, or a laptop for work anywhere on the computer.
     pub fn project_icon(&self, ui: &Ui, rect: Rect, project: &str) {
+        self.project_icon_in(ui, rect, project, MUTED);
+    }
+
+    /// The same in a popup, where a project has no color of its own and its icon is as light as the others there.
+    pub fn project_icon_in(&self, ui: &Ui, rect: Rect, project: &str, light: Color32) {
         if self.is_laptop(project) {
-            icons::LAPTOP.draw(ui.painter(), rect.center(), rect.width(), MUTED);
+            icons::LAPTOP.draw(ui.painter(), rect.center(), rect.width(), light);
             return;
         }
         let Some(project) = self.shell.project(project) else { return };
-        let color = crate::bar::identity(project).0;
+        let color = if theme::pops(ui.painter()) { light } else { crate::bar::identity(project).0 };
         if let Some((kind, what)) = chosen(project) {
             draw(ui, rect, kind, &what, color);
             return;
@@ -351,7 +356,7 @@ fn title_of(name: &str) -> String {
 }
 
 fn field(ui: &mut Ui, rect: Rect, name: &str, text: &mut String, hint: &str, left: f32) -> bool {
-    theme::fill(ui.painter(), rect, 8.0, theme::CONTROL);
+    theme::fill(ui.painter(), rect, 8.0, theme::POPUP_FIELD);
     let edit = egui::TextEdit::singleline(text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
     let place = rect.with_min_x(rect.left() + left).shrink2(vec2(0.0, 6.0));
     let edit = ui.put(place, edit.id(field_id(ui, name)).font(sm(TEXT).format().font_id));
@@ -372,9 +377,7 @@ fn grid<'a>(ui: &mut Ui, names: &[&'a str], on: &str, paint: impl Fn(&Ui, Rect, 
             let place = square(space.left() + 2.0 + column as f32 * 38.36, space.top(), 36.0);
             let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
             let is_on = *name == on;
-            if is_on || response.hovered() {
-                theme::fill(ui.painter(), place, 6.0, if is_on { theme::ACTIVE } else { theme::HOVER });
-            }
+            theme::row(ui.painter(), place, 6.0, is_on || response.hovered());
             paint(ui, place, name, is_on || response.hovered());
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(*name);
@@ -420,9 +423,9 @@ impl Picker {
         }
         y += 72.0;
         let card = Rect::from_min_size(pos2(left, y), vec2(width, 70.0));
-        theme::fill(&painter, card, 12.0, theme::CONTROL);
+        theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
         let tile = square(left + 13.0, y + 13.0, 44.0);
-        theme::fill(&painter, tile, 8.0, theme::SHEET);
+        theme::fill(&painter, tile, 8.0, theme::POPUP);
         let color = color_named(self.color).0;
         let (kind, what, about) = match self.mode {
             0 => ("lucide", self.name.clone(), title_of(&self.name)),
@@ -436,14 +439,14 @@ impl Picker {
         y += 86.0;
 
         let bar = Rect::from_min_size(pos2(left, y), vec2(width, 28.0));
-        theme::fill(&painter, bar, 8.0, theme::CONTROL);
+        theme::fill(&painter, bar, 8.0, theme::POPUP_CONTROL);
         for (place, name) in ["Icons", "Emoji", "Monogram"].into_iter().enumerate() {
             let part = square(left + 2.0 + place as f32 * (width / 3.0 - 0.7), y + 2.0, 24.0)
                 .with_max_x(left + place as f32 * (width / 3.0 - 0.7) + (width / 3.0 - 0.7));
             let response = ui.interact(part, ui.scope_id().with(name), Sense::click());
             let on = self.mode == place;
             if on {
-                theme::fill(&painter, part, 6.0, theme::ACTIVE);
+                theme::fill(&painter, part, 6.0, theme::POPUP_ACTIVE);
             }
             let color = if on || response.hovered() { TEXT } else { MUTED };
             let words = sm(color).weight(500.0).lay(&painter, name, 150.0);

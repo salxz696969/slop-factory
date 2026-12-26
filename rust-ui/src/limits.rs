@@ -95,6 +95,15 @@ pub fn color(used: f32) -> Color32 {
     Color32::from_rgb(part(0), part(1), part(2))
 }
 
+/// The same in a popup, which is blue until it is a warning and then an error.
+pub fn color_in_popup(used: f32) -> Color32 {
+    match used {
+        used if used >= 100.0 => theme::ERROR_TEXT,
+        used if used >= 80.0 => theme::WARNING_TEXT,
+        _ => theme::PRIMARY,
+    }
+}
+
 pub fn ring(painter: &Painter, center: Pos2, used: f32) {
     painter.circle_stroke(center, 7.0, egui::Stroke::new(2.0, tint(TEXT, 0.15)));
     if used >= 0.5 {
@@ -280,7 +289,7 @@ impl App {
             theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
             let id = Id::unique(("used", &one.id, place));
             let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
-            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color(part));
+            theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
             if let Some(left) = &reading.left {
                 xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
             }

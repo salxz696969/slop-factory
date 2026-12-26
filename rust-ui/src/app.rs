@@ -448,6 +448,15 @@ pub struct App {
     pub is_guest: bool,
     /// This state draws only a side chat inside the window of another one.
     pub is_side: bool,
+    /// Side chats that were started here and that the list of threads does not know yet.
+    pub fresh_sides: HashSet<String>,
+    /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
+    /// comes with the next picture.
+    pub drawn_side: Option<String>,
+    /// How wide the side chat beside the main one is in the last picture.
+    pub column_width: f32,
+    /// What the conversation lies on.
+    pub ground: egui::Color32,
     /// The side chats that are open, by their threads.
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
@@ -598,6 +607,10 @@ impl App {
             closed: false,
             is_guest: false,
             is_side: false,
+            fresh_sides: HashSet::new(),
+            column_width: 0.0,
+            drawn_side: None,
+            ground: theme::CANVAS,
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
@@ -1134,11 +1147,8 @@ impl App {
 
     /// Each thread has views of its own, as in the web app. The pictures are loaded again.
     fn put_views_away(&mut self, next: Option<&str>) {
-        let stored = |next: &str| {
-            let (tabs, active) = self.stored.views.get(next).cloned()?;
-            Some(Viewers::with(tabs, active))
-        };
-        let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| stored(next))).unwrap_or_default();
+        let views = next.and_then(|next| self.other_viewers.remove(next).or_else(|| self.stored.viewers_of(next)));
+        let views = views.unwrap_or_default();
         self.save_edits();
         let floating = self.floats().map(str::to_owned);
         self.put_sides_away(|id| floating.as_deref() == Some(id));
@@ -1180,11 +1190,8 @@ impl App {
         if self.open.as_deref() == Some(thread) {
             return &mut self.viewers;
         }
-        let stored = &self.stored.views;
-        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| {
-            let (tabs, active) = stored.get(thread).cloned().unwrap_or_default();
-            Viewers::with(tabs, active)
-        })
+        let stored = &self.stored;
+        self.other_viewers.entry(thread.to_owned()).or_insert_with(|| stored.viewers_of(thread).unwrap_or_default())
     }
 
     pub fn has_viewers_of(&self, thread: &str) -> bool {
@@ -1215,9 +1222,15 @@ impl App {
             } else {
                 self.stored.views.remove(open);
             }
+            if self.viewers.beside.is_empty() {
+                self.stored.beside.remove(open);
+            } else {
+                self.stored.beside.insert(open.clone(), self.viewers.beside.clone());
+            }
         }
         if self.shell.loaded {
             self.stored.views.retain(|thread, _| self.shell.threads.contains_key(thread));
+            self.stored.beside.retain(|thread, _| self.shell.threads.contains_key(thread));
             self.other_viewers.retain(|thread, _| self.shell.threads.contains_key(thread));
         }
         if self.conversation.loaded
@@ -1378,7 +1391,7 @@ impl App {
         let left = if saved { 36.0 } else { 16.0 };
         painter.galley(rect.min + egui::vec2(left, 10.0), text, theme::TEXT);
         if saved {
-            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::SUCCESS);
+            theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
             let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
             above.set_clip_rect(rect);
             let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
@@ -1565,6 +1578,8 @@ impl App {
         self.watch_keyboard(ui);
         self.terminal_keys(ui);
         self.keys(ui);
+        self.drawn_side = None;
+        self.settle_sides();
         self.measure_room(area.width());
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
@@ -1585,6 +1600,7 @@ impl App {
         } else {
             middle
         };
+        let (chat, column) = if views_shown { (chat, None) } else { self.split_for_column(chat) };
         let views = middle.with_max_x(chat.left());
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
@@ -1627,6 +1643,9 @@ impl App {
                 self.chat_edge(ui, chat);
             }
         }
+        if let Some(column) = column {
+            self.side_column(ui, column);
+        }
         self.footer(ui, bottom);
         // A quick click is pressed and let go between two pictures.
         let pressed = ui.input(|input| {
@@ -1636,7 +1655,9 @@ impl App {
             })
         });
         let over = Rect::from_min_max(rest.min, pos2(rest.left() + SIDEBAR, rest.bottom()));
-        if pressed.is_some_and(|at| self.is_over_float(at) || self.is_over_list(at, over)) {
+        if pressed.is_some_and(|at| {
+            self.is_over_float(at) || self.is_over_list(at, over) || column.is_some_and(|it| it.contains(at))
+        }) {
             self.area = Area::Chat;
         } else if let Some(at) = pressed {
             if terminals && strip.contains(at) {
@@ -1653,7 +1674,7 @@ impl App {
         if chat.width() > 0.0 && !self.choosing {
             self.agent_note(ui, content);
         }
-        self.floating_chat(ui, rest.with_max_y(bottom.top()));
+        self.floating_chat(ui, rest.with_max_y(bottom.top()), views);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         self.show_notice(ui, content);
@@ -1671,11 +1692,8 @@ impl App {
         self.rewind_window(ui);
         crate::copied::show(ui);
         self.follow_thread_links(ui.ctx());
-        let front = self.viewers.tabs.get(self.viewers.active).cloned();
-        let floating = self.floats().map(str::to_owned);
-        self.put_sides_away(|id| {
-            floating.as_deref() == Some(id) || matches!(&front, Some(View::Side(shown)) if shown == id)
-        });
+        let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();
+        self.put_sides_away(|id| kept.iter().any(|kept| kept == id));
         crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);

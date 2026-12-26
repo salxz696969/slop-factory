@@ -8,7 +8,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 14    | Heads of the thread groups                   | Done                                            |
 | 2     | One button for usage in the bottom bar       | Done                                            |
 | 3     | The bottom bar follows the chosen model      | Done                                            |
-| 10    | A gray for side chats                        | Done                                            |
+| 10    | A gray for side chats                        | Replaced in version 3, see below                |
 | 7     | Project tabs, "Home"                         | Done                                            |
 | 8     | The + button                                 | Done                                            |
 | 1, 16 | Saved resets, accounts dragged into order    | Done, merged (group Accounts)                   |
@@ -16,7 +16,7 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 4, 12 | Size of the context window, tips             | Done, merged (group Context)                    |
 | 17,18 | Replies written out, nothing in a chat snaps | Done, merged (group Motion)                     |
 | 13    | T3 Code updates                              | Done, merged (group Updates)                    |
-| 21    | Quieter grays                                | Done                                            |
+| 21    | Quieter grays                                | Done; popups changed in version 3               |
 | 19    | Zoom like a website                          | Done                                            |
 | 20    | Copying by selecting, a card for links       | Done                                            |
 | 9     | Small windows                                | Done                                            |
@@ -259,23 +259,23 @@ To try on the laptop, because the cloud has no WebView2:
 
 ### Point 6: Alt+F and the floating chat
 
-A side chat in a small panel over the window (`src/floating.rs`), in the gray of the side chats. **Alt+F**, the command `floatingChat.toggle`,
+A side chat in a small panel over the window (`src/floating.rs`). **Alt+F**, the command `floatingChat.toggle`,
 starts one from the open thread, brings it back, goes into it, and from there puts it aside. It can be changed in `keybindings.json`,
 works in pages and terminals, and is in the command palette.
 
 - It stays while the person goes to other threads, projects and the page of a new thread. Its head moves it, its edges and corners
   resize it, and it never leaves the window: in a small one it gets smaller and is as large as before afterwards.
 - Put aside with Alt+F or the line in its head, it is a small button at the right edge, which can be dragged up and down. A dot there
-  says that it works (blue), needs an answer (yellow), has a new reply (green) or failed (red). A click brings it back.
+  says that it works (light blue), needs an answer (white), has a new reply (blue) or failed (red). A click brings it back.
 - Its reply goes on meanwhile, and its draft, place and size are there after a restart, also after the program was ended by force.
 - A side chat beside the thread has a button that lets it float, and the panel has one that puts it beside the chat.
 - Its layers move like menus (`loose` in `motion.rs`), and pages of the browser get holes for them.
 
 Choices:
 
-- One for each window. When another side chat is made to float, the one before stands beside the chat.
+- One for each window. When another side chat is made to float, the one before goes back to the side chats of its thread.
 - It begins with what the open thread knows, as side chats do, so without an open thread it says that one is needed.
-- The cross closes it. Ctrl+Shift+T opens it again beside the chat, and one in which nothing was written is deleted.
+- The cross closes it. Ctrl+Shift+T opens it again, and one in which nothing was written is deleted.
 - Alt+C puts it aside only when it lies over the message box of the main chat. At first it lies above it.
 - Escape in a side chat, floating or not, stopped the reply of the main chat. Now it stops only the reply of that side chat.
 - After a restart the keyboard is in the main chat. A window that closes leaves its floating chat to the first one, put aside, unless
@@ -451,9 +451,40 @@ five times, and what is at the mouse stays there. Nothing gets another place. Be
 To try on the laptop: two fingers over the chat, and how fast that is (`STEP` in `lens.rs`); a web page beside the chat while the chat is magnified, which only
 WebView2 can show; a menu and a dialog over that page; a side chat; a window on a screen with another scaling.
 
+## Popups in black, gray and blue, and the place of a side chat
+
+**Popups.** Everything that floats has the same dark panel with a thin light line, and the chosen row is blue. NOTES.md says which color is for what. Choices:
+
+- Threads in the command palette say in white that they wait for the person, in blue that they work and in red that they failed. Amber
+  and green there were the colors of the thread groups.
+- Limits are blue, amber from 80 percent on, and red when they are used up. The ring in the bottom bar is no popup and stays as it was.
+- The list behind "RAM" shows its programs in shades of blue and gray. The lines of the cost page keep the colors of the agents.
+- The find bars and "Scroll to end" count as floating.
+
+**Side chats** (`/btw`, `/side`, the launcher) have the ground of the main chat. What the person wrote there has a blue line around it instead of a blue ground.
+
+- With nothing else open a side chat is a column right of the main chat, at first 42 percent of the room. Its edge can be dragged, and Ctrl+Alt+Left and Right move it.
+- While a browser page, a file, the changes or another view is open, it floats left of the main chat over that view. It changes by itself when the first view opens
+  and when the last one closes or all are hidden. Moved or resized, it stays there until it goes back into the column.
+- With Alt+F or its button while no view is open it floats as before and stays floating.
+- The button at the top right brings a side chat and puts it away without closing it: then it is the small button at the right edge, as with Alt+F.
+- **More than one:** the newest shows. The others stay in a list that opens with a click on the name in its head, which has an arrow then; the chosen one comes to the front.
+  Closing the one in front shows the one before it.
+- When a view opens while another side chat floats that the person put there, that one keeps the panel, and the one of the column is a tab among the views until they
+  close. One that is only a button gives the panel up and goes to the list.
+- "Show beside the chat" on the panel makes it a tab when a view is open, and else the column. A side chat that is the only tab left goes to the column.
+- Without room for both, below 580 points, it has the place of the chat. Alt+C or the button in its head brings the main chat back, and the button at the right of
+  the heading the side chat.
+- Ctrl+W closes the column when no view is open, and Ctrl+Shift+T opens it again. That did not work for tabs with a side chat before.
+- In a very narrow side chat the options of a question show no keys, because their names were cut off. Alt with the number still works.
+
+Looked at with stand-ins at 1600x1000, 1000x700, 640x480 and 480x320, and at 150 percent.
+
+To try on the laptop: a side chat over a real web page, also while it is moved; opening and closing a page while typing in the side chat; 120 percent text size.
+
 ## Programs
 
-The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
+The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
 The last one is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`. It is on `cloud/rust-v2-build`,

@@ -598,7 +598,7 @@ impl App {
                         let (row, response) = ui.allocate_exact_size(vec2(wide, command.height()), Sense::click());
                         let chosen = number == self.palette.place;
                         if chosen {
-                            theme::fill(ui.painter(), row, 8.0, tint(TEXT, 0.08));
+                            theme::row(ui.painter(), row, 8.0, true);
                             if down || up {
                                 let edge = if number == 0 { 40.0 } else { 24.0 };
                                 ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
@@ -608,7 +608,7 @@ impl App {
                             self.palette.place = number;
                         }
                         if ui.is_rect_visible(row) {
-                            self.command_line(ui, row, command);
+                            self.command_line(ui, row, command, chosen);
                         }
                         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (chosen && enter) {
                             run = Some(command.run.clone());
@@ -644,14 +644,14 @@ impl App {
     }
 
     /// One entry with its icon, its second line, and its keys or time at the right.
-    fn command_line(&self, ui: &Ui, row: Rect, command: &Command) {
+    fn command_line(&self, ui: &Ui, row: Rect, command: &Command, lit: bool) {
         let painter = ui.painter();
         let sign = Rect::from_min_size(row.min + vec2(8.0, 8.0), vec2(16.0, 16.0));
         match &command.sign {
-            Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, MUTED),
-            Sign::Project(id) => self.project_icon(ui, sign, id),
+            Sign::Icon(icon) => icon.at(painter, sign.min, 16.0, theme::row_icon(lit)),
+            Sign::Project(id) => self.project_icon_in(ui, sign, id, theme::row_icon(lit)),
         }
-        let dim = MUTED;
+        let dim = theme::row_small(lit);
         let top = if matches!(command.below, Below::Nothing) { 6.0 } else { 7.0 };
         let mut left = row.left() + 32.0;
         let mut right = row.right() - 8.0;
@@ -681,7 +681,7 @@ impl App {
         }
         for key in command.keys.split('+').filter(|key| !key.is_empty()).rev() {
             let width = (xs(MUTED).weight(500.0).lay(painter, key, 80.0).size().x + 8.0).max(20.0);
-            key_cap(ui, pos2(right - width, row.top() + 6.0), key, MUTED);
+            key_cap(ui, pos2(right - width, row.top() + 6.0), key, dim);
             right -= width + 4.0;
         }
         let at = pos2(left, row.top() + top);
@@ -701,13 +701,13 @@ impl App {
                 xs(TEXT).weight(600.0).within(painter, below + vec2(end, 0.0), name, right - below.x - end);
             }
             Below::Hit(hit) => self.hit_line(ui, below, right - below.x, hit),
-            Below::Thread => drop(thread.map(|thread| self.about_thread(ui, below, right, thread))),
+            Below::Thread => drop(thread.map(|thread| self.about_thread(ui, below, right, thread, lit))),
         }
     }
 
     /// The project of a thread, its branch and its agent, on one line.
-    fn about_thread(&self, ui: &Ui, at: egui::Pos2, right: f32, thread: &Thread) {
-        let (painter, dim) = (ui.painter(), MUTED);
+    fn about_thread(&self, ui: &Ui, at: egui::Pos2, right: f32, thread: &Thread, lit: bool) {
+        let (painter, dim) = (ui.painter(), theme::row_small(lit));
         let mut x = at.x;
         let word = |x: &mut f32, words: &str, most: f32| {
             *x += xs(dim).within(painter, pos2(*x, at.y), words, most.min(right - *x).max(0.0)) + 4.0;
@@ -913,12 +913,12 @@ impl App {
 }
 
 pub fn sheet_frame(radius: u8) -> egui::Frame {
-    theme::frame(theme::PANEL, radius)
+    theme::frame(radius)
 }
 
 /// The field for an idea, which is the same in the box and on the page.
 pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
-    theme::fill(ui.painter(), field, 8.0, theme::CONTROL);
+    theme::fill(ui.painter(), field, 8.0, theme::POPUP_FIELD);
     let edit = egui::TextEdit::multiline(text)
         .id(field_id(ui, "idea"))
         .frame(egui::Frame::NONE)
@@ -939,8 +939,10 @@ pub fn idea_field(ui: &mut Ui, field: Rect, text: &mut String, focus: bool) {
 pub fn key_cap(ui: &Ui, at: egui::Pos2, key: &str, color: Color32) -> f32 {
     let words = xs(color).weight(500.0).lay(ui.painter(), key, 80.0);
     let cap = Rect::from_min_size(at, vec2((words.size().x + 8.0).max(20.0), 20.0));
-    theme::fill(ui.painter(), cap, 4.0, tint(TEXT, 0.07));
-    ui.painter().galley(cap.center() - words.size() / 2.0, words, MUTED);
+    let ground = if theme::pops(ui.painter()) { theme::POPUP_CONTROL } else { tint(TEXT, 0.07) };
+    theme::fill(ui.painter(), cap, 4.0, ground);
+    let color = if color == theme::POPUP_ROW_SMALL { color } else { MUTED };
+    ui.painter().galley_with_override_text_color(cap.center() - words.size() / 2.0, words, color);
     cap.right()
 }
 
@@ -963,25 +965,25 @@ pub fn foot(ui: &Ui, rect: Rect, back: &str, enter: &str, escape: &str) {
 
 /// The word for what a thread is doing, for a list of all threads, with its color.
 fn state_of(thread: &Thread) -> Option<(&'static str, Color32)> {
-    let blue = tint(rgb(0x74d4ff), 0.8);
     Some(match thread.status() {
-        Status::Approval => ("Pending Approval", tint(rgb(0xffd230), 0.9)),
-        Status::Input => ("Awaiting Input", tint(rgb(0xa3b3ff), 0.9)),
-        Status::Action => ("Needs you", tint(rgb(0xa3b3ff), 0.9)),
-        Status::Request => ("Guest Request", theme::WARNING),
-        Status::Working => ("Working", blue),
-        Status::Preparing => ("Connecting", blue),
+        // Blue is for work that goes on, white for what waits for the person: a popup has no color of a thread group.
+        Status::Approval => ("Pending Approval", TEXT),
+        Status::Input => ("Awaiting Input", TEXT),
+        Status::Action => ("Needs you", TEXT),
+        Status::Request => ("Guest Request", TEXT),
+        Status::Working => ("Working", theme::INFO_TEXT),
+        Status::Preparing => ("Connecting", theme::INFO_TEXT),
         Status::Waiting => ("Waiting", MUTED),
         Status::Checking => ("Checking", MUTED),
-        Status::Failed | Status::Limited => ("Failed", tint(rgb(0xffa2a2), 0.9)),
-        Status::Stopped => ("Stopped", theme::WARNING),
-        Status::Asks => ("Asks you", tint(rgb(0xa3b3ff), 0.9)),
-        Status::Unfinished => ("Not finished", theme::WARNING),
-        Status::Unchecked => ("Not checked", theme::WARNING),
+        Status::Failed | Status::Limited => ("Failed", theme::ERROR_TEXT),
+        Status::Stopped => ("Stopped", TEXT),
+        Status::Asks => ("Asks you", TEXT),
+        Status::Unfinished => ("Not finished", TEXT),
+        Status::Unchecked => ("Not checked", TEXT),
         Status::Ready if thread.interaction_mode == "plan" && thread.has_actionable_proposed_plan => {
-            ("Plan Ready", tint(rgb(0xc4b4ff), 0.9))
+            ("Plan Ready", TEXT)
         }
-        Status::Ready if thread.is_unread() => ("Completed", tint(rgb(0x5ee9b5), 0.9)),
+        Status::Ready if thread.is_unread() => ("Completed", theme::POPUP_ROW_SMALL),
         Status::Ready => return None,
     })
 }

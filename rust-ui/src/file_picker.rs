@@ -5,7 +5,7 @@ use crate::file_icons;
 use crate::keyboard::{field_id, list_keys};
 use crate::palette::{SCRIM, foot, sheet_frame};
 use crate::room;
-use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, Type, icons, sm, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, text::LayoutJob, vec2};
 use serde_json::{Value, json};
@@ -50,7 +50,8 @@ fn marked_text(path: &str, from: usize, found: &HashSet<usize>, look: Type, widt
         let look = match (found.is_empty(), found.contains(&place)) {
             (true, _) => look,
             (_, true) => Type { color: TEXT, ..look }.weight(600.0),
-            _ => Type { color: MUTED, ..look },
+            // Small words are lighter in a row that is lit, and names step back behind their found letters.
+            _ => Type { color: if look.color == TEXT { MUTED } else { look.color }, ..look },
         };
         job.append(letter.encode_utf8(&mut [0; 4]), 0.0, look.format());
     }
@@ -160,7 +161,7 @@ impl App {
                         picker.marked = place;
                     }
                     if place == picker.marked {
-                        theme::fill(ui.painter(), row, 8.0, tint(TEXT, 0.08));
+                        theme::row(ui.painter(), row, 8.0, true);
                         if moved {
                             let edge = if place == 0 { 40.0 } else { 24.0 };
                             ui.scroll_to_rect(row.expand2(vec2(0.0, edge)), None);
@@ -174,7 +175,7 @@ impl App {
                         let after = row.left() + 38.0 + name.size().x;
                         ui.painter().galley(row.min + vec2(32.0, 6.0), name, TEXT);
                         let room = (row.right() - 8.0 - after).max(20.0);
-                        let whole = marked_text(path, 0, &found, xs(MUTED), room);
+                        let whole = marked_text(path, 0, &found, xs(theme::row_small(place == picker.marked)), room);
                         let whole = ui.painter().layout_job(whole);
                         ui.painter().galley(pos2(after, row.top() + 8.0), whole, MUTED);
                     }

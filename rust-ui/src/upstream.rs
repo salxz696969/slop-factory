@@ -8,7 +8,7 @@ use crate::composer::button;
 use crate::log::Answer;
 use crate::motion;
 use crate::pages::Sheet;
-use crate::theme::{self, LINK, MUTED, PRIMARY, SUCCESS, TEXT, WARNING, icons, sm, xs};
+use crate::theme::{self, INFO_TEXT, LINK, MUTED, PRIMARY, TEXT, icons, sm, xs};
 use eframe::egui::{self, Id, Rect, Sense, Ui, pos2, vec2};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -258,10 +258,10 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
     let (color, words) = match stage {
         Stage::Open | Stage::Dismissed => (MUTED, ""),
         Stage::Queued => (PRIMARY, "In the queue"),
-        Stage::Working => (WARNING, "Being rewritten"),
-        Stage::Ready => (SUCCESS, "Ready to try. Nothing is installed until you decide about a new version."),
+        Stage::Working => (INFO_TEXT, "Being rewritten"),
+        Stage::Ready => (INFO_TEXT, "Ready to try. Nothing is installed until you decide about a new version."),
         Stage::Failed => (theme::ERROR, "Did not work"),
-        Stage::Taken => (SUCCESS, "In this app"),
+        Stage::Taken => (INFO_TEXT, "In this app"),
     };
     if !words.is_empty() {
         let words = match note {
@@ -300,7 +300,7 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
     }
     let bottom = if row.next > row.left { row.top + Flow::LINE + 12.0 } else { y + 8.0 };
     let whole = place.with_max_y(bottom);
-    painter.set(frame, egui::epaint::RectShape::filled(whole, 12.0, theme::PANEL));
+    painter.set(frame, egui::epaint::RectShape::filled(whole, 12.0, theme::POPUP_CARD));
     whole.height()
 }
 
@@ -405,7 +405,7 @@ impl App {
         let words = xs(MUTED).size(12.0, 18.0).wrap(painter, words, width - 120.0);
         let bottom = top + 48.0 + words.size().y;
         painter.galley(pos2(left + 17.0, top + 35.0), words, MUTED);
-        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::PANEL));
+        painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
         let middle = (top + bottom) / 2.0;
         let rect = Rect::from_min_size(pos2(left + width - 80.0, middle - 14.0), vec2(64.0, 28.0));
         if button(ui, rect, "Open", "open T3 Code updates", false).clicked() {

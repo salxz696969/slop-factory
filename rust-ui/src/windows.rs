@@ -323,7 +323,7 @@ impl App {
             for (id, title) in &choices {
                 let (space, response) = ui.allocate_exact_size(vec2(wide, 42.0), Sense::click());
                 let row = space.with_max_y(space.bottom() - 6.0);
-                theme::fill(ui.painter(), row, 8.0, theme::control(response.hovered()));
+                theme::fill(ui.painter(), row, 8.0, theme::control(ui.painter(), response.hovered()));
                 crate::keyboard::ring(ui.painter(), &response, 8.0);
                 self.project_icon(ui, crate::bar::square(row.left() + 12.0, row.top() + 8.0, 20.0), id);
                 sm(TEXT).weight(500.0).within(ui.painter(), row.min + vec2(40.0, 8.0), title, wide - 54.0);

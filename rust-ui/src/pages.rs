@@ -61,13 +61,13 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Opt
     let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
     let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
     let whole = Rect::from_min_size(pos2(right - width, top), vec2(width, 28.0));
-    theme::fill(painter, whole, 8.0, theme::CONTROL);
+    theme::fill(painter, whole, 8.0, theme::POPUP_CONTROL);
     let mut left = whole.left() + 2.0;
     let mut chosen = None;
     for (place, words) in words.into_iter().enumerate() {
         let rect = Rect::from_min_size(pos2(left, top + 2.0), vec2(words.size().x + 22.0, 24.0));
         if place == on {
-            theme::fill(painter, rect, 6.0, theme::ACTIVE);
+            theme::fill(painter, rect, 6.0, theme::POPUP_ACTIVE);
         }
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let color = if place == on || response.hovered() { TEXT } else { MUTED };
@@ -93,7 +93,7 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let goal = f32::from(u8::from(on));
     let color = motion::toward(ui.ctx(), response.id.with("color"), goal, motion::SLOWER);
     let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
-    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::ACTIVE, PRIMARY, color));
+    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::POPUP_ACTIVE, PRIMARY, color));
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
     ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -184,7 +184,7 @@ impl App {
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
         let size = sheet_size(window.size());
-        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(theme::SHEET, 16));
+        let modal = egui::Modal::new(egui::Id::unique("sheet")).frame(theme::frame(16));
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter().clone();

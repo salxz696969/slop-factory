@@ -96,7 +96,7 @@ impl App {
         model: ModelSelection,
         floats: bool,
     ) {
-        let id = new_id();
+        let id = self.new_side_id();
         let command = json!({
             "type": "thread.fork", "commandId": new_id(), "createdBy": "user", "creationSource": "web",
             "sourceThreadId": parent, "targetThreadId": id, "sourcePoint": { "type": "latest_stable" },
@@ -124,11 +124,11 @@ impl App {
         if floats {
             self.float_side(id);
         } else if self.open.as_deref() == Some(parent) {
-            self.open_view(View::Side(id.to_owned()));
+            self.place_side(id);
         }
     }
 
-    /// The state of a side chat, made when it comes to the screen. `keep_side` puts it back.
+    /// The state of a side chat, made when it comes to the screen. Who draws it puts it back into `sides`.
     pub fn take_side(&mut self, ui: &Ui, id: &str) -> Box<App> {
         let side = self.sides.remove(id).unwrap_or_else(|| {
             let mut side = App::with(&self.ctx, self.stored.for_another(None), self.address.clone());
@@ -150,16 +150,11 @@ impl App {
         title.unwrap_or_else(|| "Side chat".into())
     }
 
-    /// Puts it back after its picture. One that closes and in which nothing was asked or typed leaves nothing behind.
-    pub fn keep_side(&mut self, id: &str, side: Box<App>, closes: bool) {
-        let unused = closes
-            && side.conversation.loaded
-            && side.conversation.runs.is_empty()
-            && !(side.has_text() || side.has_files() || side.waits());
-        self.sides.insert(id.to_owned(), side);
-        if unused {
-            self.command("The side chat was not deleted", json!({ "type": "thread.delete", "threadId": id }));
-        }
+    /// Nothing was asked or typed in it, so it leaves nothing behind when it is closed.
+    pub fn is_unused(&self) -> bool {
+        self.conversation.loaded
+            && self.conversation.runs.is_empty()
+            && !(self.has_text() || self.has_files() || self.waits())
     }
 
     /// Says below the head where it comes from, in the middle of a line. Gives where the chat begins.
@@ -179,24 +174,35 @@ impl App {
     /// The side chat in its part of the window, with its own heading.
     pub fn side_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
         let mut side = self.take_side(ui, id);
+        self.drawn_side = Some(id.to_owned());
         let painter = ui.painter().clone();
-        theme::fill(&painter, area, 0.0, theme::SIDE);
+        side.ground = theme::CANVAS;
+        theme::fill(&painter, area, 0.0, side.ground);
         let head = area.with_max_y(area.top() + 36.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
         let title = side.side_title();
         let line = head.top() + 10.0;
-        xs(TEXT).weight(500.0).within(&painter, pos2(head.left() + 12.0, line), &title, head.width() - 198.0);
+        let narrow = self.is_narrow();
+        let taken = if narrow { 226.0 } else { 198.0 };
+        self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
-        let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED).clicked();
+        let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
+        let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again").clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
         let delete = delete.on_hover_text("Delete side chat").clicked();
         let floats = icon_button(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
         let floats = floats.on_hover_text("Let it float over the window").clicked();
+        // Without room for both, this is the way back with the mouse.
+        let main = narrow
+            && icon_button(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
+                .on_hover_text("Show the main chat (Alt+C)")
+                .clicked();
+        let add_end = if narrow { 120.0 } else { 92.0 };
         let ready = !side.conversation.runs.is_empty();
         let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).size(12.0, 16.0).weight(500.0);
         let words = words.lay(&painter, "Add to chat", 90.0);
         let add = Rect::from_min_size(
-            pos2(head.right() - 92.0 - words.size().x - 16.0, head.top() + 6.0),
+            pos2(head.right() - add_end - words.size().x - 16.0, head.top() + 6.0),
             vec2(words.size().x + 16.0, 24.0),
         );
         let response = ui.interact(add, ui.scope_id().with("add to chat"), Sense::click());
@@ -215,18 +221,23 @@ impl App {
         let top = self.side_origin(&painter, head, &side);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(top)).id_salt(("side", id)));
         side.chat_only(&mut inside);
-        self.keep_side(id, side, done);
+        self.sides.insert(id.to_owned(), side);
         if delete {
             self.question = Some(Question::DeleteThread { id: id.to_owned(), title });
         }
         if floats {
             self.float_side(id);
         }
+        if main {
+            self.uncover_chat();
+            self.composer.focus = true;
+        }
         if done {
-            self.close_side(id);
+            self.end_side(id);
         }
     }
 
+    /// Takes its tab away from the views.
     pub fn close_side(&mut self, id: &str) {
         if let Some(place) = self.viewers.tabs.iter().position(|tab| *tab == View::Side(id.to_owned())) {
             self.close_view(place);

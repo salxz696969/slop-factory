@@ -349,7 +349,7 @@ impl Picture<'_> {
     fn ground(&self, ui: &Ui, response: &Response, item: &Item, place: Rect) {
         let held = self.is_held(item);
         let is_box = matches!(item, Item::Group(_));
-        let (round, color) = if is_box { (12.0, theme::PANEL) } else { (8.0, theme::CONTROL) };
+        let (round, color) = if is_box { (12.0, theme::POPUP_CARD) } else { (8.0, theme::POPUP_CONTROL) };
         let lifted = motion::shows(ui.ctx(), response.id.with("lifted"), held, COLORS);
         if lifted > 0.0 {
             let shadow = theme::SHADOW.as_shape(place, round);
@@ -359,11 +359,11 @@ impl Picture<'_> {
         }
         let is_dark = !is_box && self.page == Page::Usage;
         if is_dark {
-            theme::fill(ui.painter(), place, round, theme::SHEET);
+            theme::fill(ui.painter(), place, round, theme::POPUP);
         }
         let shown = if is_box { 1.0 } else { lifted };
         theme::fill(ui.painter(), place, round, tint(color, shown));
-        theme::outline(ui.painter(), place, round, tint(theme::LINE, lifted));
+        theme::outline(ui.painter(), place, round, tint(theme::POPUP_LINE, lifted));
         let lit = motion::lit(ui, response, response.hovered() || held);
         // With less a dark one would get the color of the box.
         let light = if is_dark { 0.09 - 0.05 * lifted } else { 0.04 };

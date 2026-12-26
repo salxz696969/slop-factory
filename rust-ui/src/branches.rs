@@ -1,7 +1,7 @@
 //! Choosing a branch: for the folder of a new thread, and to compare changes with.
 
 use crate::app::{App, Topic};
-use crate::bar::{menu_item, menu_words};
+use crate::bar::{menu_choice, menu_words};
 use crate::keyboard::{field_id, list_keys};
 use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::title_menu;
@@ -49,7 +49,7 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     let rect = Rect::from_min_size(pos2(left, top), vec2(words.size().x + 32.0, 24.0));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     if look.color == TEXT {
-        theme::fill(painter, rect, 8.0, theme::control(response.hovered()));
+        theme::fill(painter, rect, 8.0, theme::control(painter, response.hovered()));
     } else if response.hovered() {
         theme::fill(painter, rect, 8.0, theme::HOVER);
     }
@@ -180,10 +180,11 @@ impl App {
                 let icon = if chosen == Some(branch.name.as_str()) { icons::CHECK } else { icons::GIT_BRANCH };
                 if ui.is_rect_visible(row) {
                     let word = if branch.current { "current" } else { "" };
-                    let word = xs(MUTED).lay(ui.painter(), word, 60.0);
+                    let word = xs(theme::row_small(marked)).lay(ui.painter(), word, 60.0);
                     let place = row.with_max_x(row.right() - word.size().x);
-                    menu_words(ui, row, None, "", marked);
-                    menu_words(ui, place, Some(icon), &branch.name, false);
+                    theme::row(ui.painter(), row, 8.0, marked);
+                    icon.at(ui.painter(), row.min + vec2(8.0, 7.0), 16.0, theme::row_icon(marked));
+                    menu_words(ui, place, None, &branch.name, false);
                     ui.painter().galley(pos2(place.right() - 8.0, row.top() + 7.0), word, MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (marked && enter) {
@@ -229,18 +230,18 @@ impl App {
             crate::bar::menu_label(ui, "Workspace");
             let icon = |on: bool| Some(if on { icons::CHECK } else { icons::FOLDER });
             if beside {
-                let worktree = menu_item(ui, icon(true), "Current worktree");
+                let worktree = menu_choice(ui, icon(true), "Current worktree", true);
                 self.mark_chosen(&worktree, true);
             }
             let is_usual = chosen.is_none() && !beside;
-            let checkout = menu_item(ui, icon(is_usual), "Current checkout");
+            let checkout = menu_choice(ui, icon(is_usual), "Current checkout", is_usual);
             self.mark_chosen(&checkout, is_usual);
             if checkout.clicked() {
                 self.composer.folders.remove(&key);
                 self.composer.worktrees.remove(&key);
                 self.composer.focus = true;
             }
-            let worktree = menu_item(ui, icon(chosen.is_some()), "New worktree");
+            let worktree = menu_choice(ui, icon(chosen.is_some()), "New worktree", chosen.is_some());
             self.mark_chosen(&worktree, chosen.is_some());
             if worktree.clicked()
                 && let Some(branch) = self.usual_branch()
@@ -388,7 +389,8 @@ impl App {
                 None => response,
             };
             egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                let automatic = menu_item(ui, base.is_none().then_some(icons::CHECK), "Automatic").clicked();
+                let automatic =
+                    menu_choice(ui, base.is_none().then_some(icons::CHECK), "Automatic", base.is_none()).clicked();
                 let other = self.branch_list(ui, base.as_deref());
                 if automatic {
                     ui.close();

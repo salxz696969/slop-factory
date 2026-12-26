@@ -94,6 +94,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `title_bar.rs`     | The buttons of the window in the bar with the tabs; `webview/src/frame.rs` is its other half |
 | `title_menu.rs`    | Menus of the title and of a project tab                                                      |
 | `windows.rs`       | Several windows                                                                              |
+| `beside.rs`        | Where a side chat stands: right of the main chat, or floating while a view is open           |
 | `side.rs`          | Side chats, and the commands `/side`, `/btw`, `/fork`, `/model`                              |
 | `hands.rs`         | The open and the closed hand of the mouse, for what can be dragged                           |
 | `floating.rs`      | The floating chat: a side chat in a panel over the window, and its button at the edge        |
@@ -171,15 +172,23 @@ Positions, sizes and colors were read out of the running web app at 1440 x 900 w
 `getBoundingClientRect` and `getComputedStyle`, not guessed from the class names. Do the same for each
 new screen, then put both screenshots side by side.
 
-## Quiet grays, and a thin light line around what floats
+## What floats, and what does not
 
-What floats over the window is gray (`PANEL`) with a line of 1 in white at 10% around it (`LINE`): menus, lists, dialogs, the command
-palette, notices, hover cards, the floating chat. What one reads stays close to the color of the page and has no line (`CODE`): code,
-commands with their output, a comment on a changed line. `LOW` is for the find bar and "Scroll to end", `SHEET` for the large pages,
-`CONTROL` for buttons and fields, `ACTIVE` for the chosen part of one. Nothing is black with a border.
+Everything that floats over the window has one look, in black, gray and blue: menus and their second menus, lists, the command palette, search,
+dialogs, sheets, notices, hints, hover cards, the find bars, "Scroll to end" and the button of the floating chat. Its colors begin with `POPUP`
+in `theme.rs`: the panel (`POPUP`) with a line of white at 12% (`POPUP_LINE`), fields (`POPUP_FIELD`), buttons and key labels (`POPUP_CONTROL`), and
+cards on a sheet (`POPUP_CARD`). `theme::frame` and `theme::float` draw the panel, `theme::focus` the blue line of 1.5 around a field that has the
+keyboard, and `theme::row` a row that is under the mouse, chosen with the keyboard or chosen in a list: `POPUP_ROW`, with `theme::row_icon` for its icon and
+`theme::row_small` for its keys and small words. Menus and lists have a radius of 12, dialogs and sheets 16.
 
-Use `theme::float` for what lies over other things and `theme::frame` for popups; both draw the line. Any other border says something:
-keyboard, error, warning, chosen. A new pair of text and gray belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
+Red is for deleting and errors, amber for warnings. A project and a thread group have no color of their own there, so `project_icon` is gray in a popup;
+only what shows or chooses a color shows it. `color_in_popup` is the scale of the limits there.
+
+What stands in the window keeps `PANEL`, `CONTROL`, `ACTIVE`, `HOVER` and `CODE`: the message box, code, commands, cards in a conversation, tabs, views. A
+part that is drawn in both, such as `button` or `key_cap`, asks `theme::pops`, which looks at the layer of its painter. The floating chat is a chat and no
+popup: its layer is `Order::Middle`, below them.
+
+A new pair of text and ground belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
 
 ## Motion
 
@@ -508,8 +517,16 @@ the others, which are deferred viewports of egui. egui ends the program with the
 one is closed it takes over the state of another. A side chat is an `App` too (`is_side`), which another one
 draws in a part of itself through `chat_only`; it must not take global keys, files or the log.
 
-One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. Its state stays in
-`sides` when the thread changes and while it is put aside, unlike the others, which `put_sides_away` closes.
+**Where a side chat stands** is in `beside.rs`. `Viewers::beside` names the side chats of a thread, the newest at the end, and `Stored::beside` keeps them. Only
+the last one shows: with nothing else open as a column right of the main chat (`split_for_column`, its width is `Stored::side_width`), and while a view is open
+in the floating panel, left of the main chat (`first_spot`). `settle_sides` moves it at the begin of each picture. Its state in `sides` and the id of its message box stay
+the same, so draft, scroll place and keyboard do too. `drawn_side` keeps it from being drawn twice in the picture in which it moves.
+
+One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. `Floating::lent` says that it only floats for a view and
+goes back by itself; without it the person made it float, and it stays. Its state stays in `sides` when the thread changes and while it is put aside, unlike the
+others, which `put_sides_away` closes. As a tab among the views a side chat is still `View::Side`; when only such tabs are left they go to the column.
+
+A message of the person has no ground in a side chat but a blue line (`message_ground`, `message_line` in `timeline.rs`). `App::ground` is what the conversation lies on.
 
 ## The night of 25 December
 

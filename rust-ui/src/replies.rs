@@ -188,7 +188,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(None);
         }
-        let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(theme::frame(theme::PANEL, 16));
+        let modal = egui::Modal::new(egui::Id::unique("rewind")).frame(theme::frame(16));
         let shown = modal.backdrop_color(tint(rgb(0x09090d), 0.64)).show(ui.ctx(), |ui| {
             let wide = crate::room::width(ui.ctx(), 510.0);
             let painter = ui.painter().clone();
@@ -209,7 +209,7 @@ impl App {
             }
             let files = line(225.5, 124.4);
             let color = if with_files { theme::ERROR_TEXT } else { MUTED };
-            theme::fill(&painter, files, 8.0, theme::CONTROL);
+            theme::fill(&painter, files, 8.0, theme::POPUP_CONTROL);
             let words = sm(color).weight(500.0).lay(&painter, "Revert files too", 124.0);
             painter.galley(files.center() - words.size() / 2.0, words, color);
             let response = ui.interact(files, ui.scope_id().with("files too"), Sense::click());
@@ -284,7 +284,9 @@ impl App {
     /// The first words of the answered reply, at the top of a message. A click goes to that reply.
     pub fn quote(&mut self, ui: &mut Ui, place: Rect, label: &str, of: usize) {
         let painter = ui.painter().clone();
-        theme::fill(&painter, place, 8.0, tint(Color32::BLACK, 0.35));
+        // A side chat has nothing blue below it, on which black could be seen.
+        let ground = if self.is_side { tint(TEXT, 0.07) } else { tint(Color32::BLACK, 0.35) };
+        theme::fill(&painter, place, 8.0, ground);
         let response = ui.interact(place, ui.scope_id().with(("quote", of)), Sense::click());
         let color = crate::motion::near(ui, &response, MUTED, TEXT);
         sm(color).within(&painter, place.min + vec2(10.0, 6.0), label, place.width() - 20.0);

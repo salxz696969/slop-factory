@@ -243,7 +243,7 @@ impl App {
             "composerEmpty" => self.is_box_empty(ui.ctx()),
             "turnRunning" => self.ui_busy(),
             "draftThreadRoute" => self.open.is_none(),
-            "rightPanelOpen" => self.viewers.shown(),
+            "rightPanelOpen" => self.viewers.shown() || self.column().is_some(),
             "previewFocus" => self.is_in_browser(),
             "previewOpen" => self.front_page().is_some(),
             "usagePageOpen" => self.sheet == Some(Sheet::Usage),
@@ -313,14 +313,12 @@ impl App {
             "rightPanel.toggle" if self.viewers.shown() => self.close_views(),
             "rightPanel.toggle" => self.viewers.show_empty_or_again(),
             "rightPanel.toggleMaximized" if self.viewers.shown() => self.toggle_full_views(),
-            "rightPanel.close" if self.viewers.shown() => self.close_view(self.viewers.active),
-            "view.reopenClosed" => match self.viewers.closed.pop() {
-                Some(view) => {
-                    self.to_box.holds = false;
-                    self.open_view(view);
-                }
-                None => return false,
-            },
+            "rightPanel.close" if self.viewers.shown() => self.close_tab_of_view(self.viewers.active),
+            "rightPanel.close" if self.column().is_some() => {
+                let id = self.column().unwrap_or_default().to_owned();
+                self.end_side(&id);
+            }
+            "view.reopenClosed" => return self.reopen_closed(),
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
             "preview.toggle" => self.toggle_view(View::Browser),

@@ -1180,7 +1180,7 @@ mod tests {
         draw_with(&mut app, 1.0, Vec::new());
         let holes = page(id).unwrap().place.holes;
         assert_eq!(holes.len(), 1, "in the picture after the click: {holes:?}");
-        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 8, "{holes:?}");
+        assert!(holes[0].area.width > 200 && holes[0].area.height > 150 && holes[0].radius == 12, "{holes:?}");
         // A click into the page closes the menu.
         say(id, Event::Focus);
         draw(&mut app);

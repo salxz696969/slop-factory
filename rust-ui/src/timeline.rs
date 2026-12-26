@@ -902,8 +902,7 @@ impl App {
         });
         self.timeline.offset = shown.state.clamped_offset().y;
         self.timeline.flow.scrolled(self.timeline.offset - offset);
-        let ground = if self.is_side { theme::SIDE } else { theme::CANVAS };
-        fade_below_heading(ui.painter(), area, ground);
+        fade_below_heading(ui.painter(), area, self.ground);
         if self.conversation.loaded {
             self.timeline.placed = true;
             self.keep_place(&rows, &sizes, area);
@@ -1173,8 +1172,8 @@ impl App {
         let size = vec2(words.size().x + 32.0, 24.0);
         let place = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.bottom() - 42.0), size);
         let response = ui.interact(place, ui.scope_id().with("to the end"), Sense::click());
-        let fill = motion::near(ui, &response, theme::LOW, theme::PANEL);
-        theme::float_in(ui.painter(), place, 12.0, fill, theme::LINE);
+        let fill = motion::near(ui, &response, theme::POPUP, theme::POPUP_CONTROL);
+        theme::float_in(ui.painter(), place, 12.0, fill, theme::POPUP_LINE);
         icons::CHEVRON_DOWN.at(ui.painter(), place.min + vec2(6.0, 5.0), 14.0, MUTED);
         ui.painter().galley(place.min + vec2(24.0, 4.0), words, TEXT);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1497,7 +1496,8 @@ impl App {
             let name = file["name"].as_str().unwrap_or("Attachment");
             if file["type"] != "image" {
                 let painter = ui.painter();
-                theme::fill(painter, place, 12.0, theme::MESSAGE);
+                self.message_ground(painter, place, 12.0);
+                self.message_line(painter, place, 12.0);
                 crate::file_icons::draw(painter, place.min + vec2(12.0, 12.0), 16.0, name);
                 let size = file["fullSizeBytes"].as_u64().or(file["sizeBytes"].as_u64()).unwrap_or(0);
                 let size = xs(rgb(0xb3cae0)).lay(painter, &crate::attach::size_name(size), 90.0);
@@ -1832,6 +1832,19 @@ impl App {
         response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
+    /// A message of the person is blue in the main chat. In a side chat it is only a blue line, which tells the two apart.
+    fn message_ground(&self, painter: &egui::Painter, place: Rect, radius: f32) {
+        if !self.is_side {
+            theme::fill(painter, place, radius, theme::MESSAGE);
+        }
+    }
+
+    fn message_line(&self, painter: &egui::Painter, place: Rect, radius: f32) {
+        if self.is_side {
+            theme::outline_of(painter, place, radius, 1.5, tint(theme::PRIMARY, 0.7));
+        }
+    }
+
     fn person(&mut self, ui: &mut Ui, item: usize, rect: Rect) {
         let rect = rect.with_min_y(rect.top() + self.delivery_label(ui, item, rect));
         if let Some((bottom, copied)) = self.shell_block(ui, item, rect) {
@@ -1856,7 +1869,9 @@ impl App {
             Rect::from_min_size(pos2(rect.right() - width, rect.top() + media), vec2(width, height + quoted + 24.0));
         let silent = media > 0.0 && entry.text.trim().is_empty();
         let bubble = if silent { bubble.with_max_y(bubble.top() - 4.0) } else { bubble };
-        theme::fill(&painter, bubble, 16.0, if silent { Color32::TRANSPARENT } else { theme::MESSAGE });
+        if !silent {
+            self.message_ground(&painter, bubble, 16.0);
+        }
         let corner = bubble.min + vec2(12.0, 12.0 + quoted);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bubble));
         let text = if long && !opened { height - 20.0 } else { height };
@@ -1869,17 +1884,22 @@ impl App {
         }
         if long && !opened {
             // The last lines go over into the color of the bubble, so that the cut is no surprise.
+            let ground = if self.is_side { self.ground } else { theme::MESSAGE };
             let end = bubble.top() + text + quoted + 14.0;
             let fade = Rect::from_min_max(pos2(bubble.left(), end - 28.0), pos2(bubble.right(), end));
             let mut mesh = egui::Mesh::default();
             for (corner, share) in
                 [(fade.left_top(), 0.0), (fade.right_top(), 0.0), (fade.left_bottom(), 1.0), (fade.right_bottom(), 1.0)]
             {
-                mesh.colored_vertex(corner, tint(theme::MESSAGE, share));
+                mesh.colored_vertex(corner, tint(ground, share));
             }
             mesh.add_triangle(0, 1, 2);
             mesh.add_triangle(1, 2, 3);
             painter.add(mesh);
+        }
+        // Over the end that fades, or the line would have a gap there.
+        if !silent {
+            self.message_line(&painter, bubble, 16.0);
         }
         if long {
             let words = if opened { "Show less" } else { "Show full message" };

@@ -357,11 +357,15 @@ impl App {
     pub fn header(&mut self, ui: &mut Ui, area: Rect) {
         let Some(project) = self.project_id() else { return };
         // Without room beside the chat this brings the views back.
-        if self.is_narrow() && !self.viewers.shown() && !self.viewers.tabs.is_empty() && !self.is_side {
+        let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
+        if self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side {
             let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
             if icon_button(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED).clicked() {
                 self.log_command("rightPanel.toggle", None);
-                self.viewers.show_empty_or_again();
+                self.viewers.chat_first = false;
+                if views {
+                    self.viewers.show_empty_or_again();
+                }
             }
         }
         let left = area.left();
@@ -454,21 +458,24 @@ pub fn menu_label(ui: &mut Ui, text: &str) {
 
 /// One line of a menu. Without an icon its place stays empty for a picture.
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str) -> Response {
+    menu_choice(ui, icon, text, false)
+}
+
+/// The same for one of several of which one is chosen.
+pub fn menu_choice(ui: &mut Ui, icon: Option<Icon>, text: &str, chosen: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let response = crate::keyboard::line(ui, response);
     crate::keyboard::named(ui, &response, text);
-    let lit = response.hovered();
+    let lit = chosen || response.hovered();
     menu_words(ui, rect, icon, text, lit);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// What stands in a line of a menu.
 pub fn menu_words(ui: &Ui, rect: Rect, icon: Option<Icon>, text: &str, lit: bool) {
-    if lit {
-        theme::fill(ui.painter(), rect, 6.0, theme::HOVER);
-    }
+    theme::row(ui.painter(), rect, 8.0, lit);
     if let Some(icon) = icon {
-        icon.at(ui.painter(), rect.min + vec2(8.0, 7.0), 16.0, MUTED);
+        icon.at(ui.painter(), rect.min + vec2(8.0, 7.0), 16.0, theme::row_icon(lit));
     }
     sm(TEXT).within(ui.painter(), rect.min + vec2(32.0, 5.0), text, rect.width() - 40.0);
 }

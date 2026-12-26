@@ -5,7 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::log::Area;
 use crate::model::Status;
-use crate::theme::{self, MUTED, TEXT, icons, xs};
+use crate::theme::{self, MUTED, TEXT, icons};
 use crate::viewers::View;
 use eframe::egui::{self, Context, CursorIcon, Id, Order, Rect, Response, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -34,17 +34,34 @@ pub struct Floating {
     pub corner: [f32; 2],
     /// Where the button is at the right edge, from 0 at the top to 1.
     pub button: f32,
+    /// It floats only while a view of its thread is open, see `beside.rs`.
+    pub lent: Option<Lent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lent {
+    /// The thread it belongs to.
+    pub home: String,
+    /// Where the person moved it, for as long as it floats.
+    pub spot: Option<Spot>,
+}
+
+/// A size, and the way to the right and the lower edge of the room.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub size: [f32; 2],
+    pub corner: [f32; 2],
 }
 
 impl Default for Floating {
     fn default() -> Self {
-        Floating { thread: None, aside: false, size: [440.0, 520.0], corner: [16.0, 148.0], button: 0.5 }
+        Floating { thread: None, aside: false, size: [440.0, 520.0], corner: [16.0, 148.0], button: 0.5, lent: None }
     }
 }
 
-impl Floating {
+impl Spot {
     /// Where the panel is in this room. When there is little, it gets smaller and never leaves it.
-    fn place(&self, room: Rect) -> Rect {
+    pub fn place(&self, room: Rect) -> Rect {
         let room = room.shrink(EDGE);
         let most = room.size().max(vec2(1.0, 1.0));
         let size = vec2(self.size[0], self.size[1]).max(LEAST).min(most);
@@ -53,10 +70,26 @@ impl Floating {
         Rect::from_min_size(min, size)
     }
 
-    fn keep(&mut self, place: Rect, room: Rect) {
+    fn of(place: Rect, room: Rect) -> Self {
         let room = room.shrink(EDGE);
-        self.size = place.size().into();
-        self.corner = (room.max - place.max).max(vec2(0.0, 0.0)).into();
+        Spot { size: place.size().into(), corner: (room.max - place.max).max(vec2(0.0, 0.0)).into() }
+    }
+}
+
+impl Floating {
+    /// Where the person has the panel, or nothing while it is at the first place in front of a view.
+    fn spot(&self) -> Option<Spot> {
+        match &self.lent {
+            Some(lent) => lent.spot,
+            None => Some(Spot { size: self.size, corner: self.corner }),
+        }
+    }
+
+    fn keep(&mut self, spot: Spot) {
+        match &mut self.lent {
+            Some(lent) => lent.spot = Some(spot),
+            None => (self.size, self.corner) = (spot.size, spot.corner),
+        }
     }
 }
 
@@ -66,9 +99,7 @@ pub struct Float {
     /// The panel in the last picture.
     pub place: Option<Rect>,
     /// Its message box gets the keyboard as soon as it is there.
-    wants_keyboard: bool,
-    /// The list of threads knew it, so when it is gone from there it was deleted.
-    known: bool,
+    pub wants_keyboard: bool,
     /// The panel or the button as they were when the mouse took hold of them.
     held: Option<Rect>,
     /// When it came to the screen, until it is known that it does no harm.
@@ -123,43 +154,51 @@ impl App {
         self.ctx.request_repaint();
     }
 
-    /// Lets this side chat float. One that floated before stands beside the chat again.
+    /// Lets this side chat float where the person wants it. One that floated before goes back to its thread. While a view is
+    /// open the panel has the place in front of it, and goes from there by itself.
     pub fn float_side(&mut self, id: &str) {
-        let before = self.stored.floating.thread.take().filter(|before| before != id);
-        self.close_side(id);
-        if let Some(before) = before {
-            self.open_view(View::Side(before));
+        if self.viewers.shown() && !self.viewers.is_launcher() {
+            self.place_side(id);
+        } else {
+            self.withdraw_side(id);
+            if let Some(before) = self.floats().map(str::to_owned) {
+                let was_lent = self.stored.floating.lent.is_some();
+                self.forget_float();
+                if !was_lent {
+                    self.put_behind(&before);
+                }
+            }
+            self.stored.floating.thread = Some(id.to_owned());
         }
-        self.stored.floating.thread = Some(id.to_owned());
-        self.float.known = false;
         self.show_float();
     }
 
-    fn forget_float(&mut self) {
+    pub fn forget_float(&mut self) {
         self.stored.floating.thread = None;
         self.stored.floating.aside = false;
+        self.stored.floating.lent = None;
         self.float = Float::default();
     }
 
     /// It is gone when its thread was deleted, here or on another device, or when it stands beside the chat.
     fn settle_float(&mut self) {
         let Some(id) = self.stored.floating.thread.clone() else { return };
-        let there = self.shell.threads.get(&id).is_some_and(|thread| thread.deleted_at.is_none());
-        let is_new = !self.float.known && self.float.wants_keyboard;
-        self.float.known |= there;
         let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
-        if (!there && !is_new) || front == Some(&View::Side(id)) {
+        if !self.is_there(&id) || front == Some(&View::Side(id)) {
             self.forget_float();
         }
     }
 
-    /// Draws the panel or its button into this part of the window.
-    pub fn floating_chat(&mut self, ui: &mut Ui, room: Rect) {
+    /// Draws the panel or its button into this part of the window, in which the views have the place `views`.
+    pub fn floating_chat(&mut self, ui: &mut Ui, room: Rect, views: Rect) {
         if !self.shell.loaded || !self.brought {
             return;
         }
         self.settle_float();
         let Some(id) = self.stored.floating.thread.clone() else { return };
+        if self.drawn_side.as_ref() == Some(&id) {
+            return ui.ctx().request_repaint();
+        }
         if self.stored.floating.aside {
             self.float.place = None;
             if let Some(side) = self.sides.get_mut(&id) {
@@ -169,7 +208,10 @@ impl App {
             return self.float_button(ui, room, &id);
         }
         self.note_float_opened(&id);
-        let place = self.stored.floating.place(room);
+        let place = match self.stored.floating.spot() {
+            Some(spot) => spot.place(room),
+            None => self.first_spot(room, views),
+        };
         self.float.place = Some(place);
         let area = egui::Area::new(Id::unique(PANEL)).order(Order::Middle).fixed_pos(place.min);
         area.constrain(false).movable(false).fade_in(false).sense(Sense::click_and_drag()).show(ui.ctx(), |ui| {
@@ -177,7 +219,7 @@ impl App {
             ui.allocate_rect(place, Sense::hover());
             self.float_panel(ui, place, &id);
             if let Some(to) = self.drag_float(ui, place, room.shrink(EDGE)) {
-                self.stored.floating.keep(to.intersect(room.shrink(EDGE)), room);
+                self.stored.floating.keep(Spot::of(to.intersect(room.shrink(EDGE)), room));
                 ui.ctx().request_repaint();
             }
         });
@@ -200,17 +242,18 @@ impl App {
             // At the start of the program the keyboard is for the main chat.
             side.composer.focus = false;
         }
-        if self.float.known && std::mem::take(&mut self.float.wants_keyboard) {
+        if self.shell.threads.contains_key(id) && std::mem::take(&mut self.float.wants_keyboard) {
             side.composer.focus = true;
         }
+        side.ground = theme::FLOATING;
         let painter = ui.painter().clone();
-        theme::float_in(&painter, place, RADIUS, theme::SIDE, theme::LINE);
+        theme::float_in(&painter, place, RADIUS, theme::FLOATING, theme::FLOATING_LINE);
         let head = place.with_max_y(place.top() + HEAD);
         let button = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
         let title = side.side_title();
         icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, MUTED);
         let line = pos2(head.left() + 34.0, head.top() + 10.0);
-        xs(TEXT).weight(500.0).within(&painter, line, &title, head.width() - 34.0 - 100.0);
+        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
         let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
         let beside = beside.on_hover_text("Show beside the chat").clicked();
@@ -218,26 +261,20 @@ impl App {
         let keys = self.shortcuts.label(COMMAND);
         let aside = aside.on_hover_text(format!("Put aside ({keys})")).clicked();
         let done = icon_button(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
-        let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again, beside the chat").clicked();
+        let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again").clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.
         let inner = Rect::from_min_max(pos2(place.left() + 2.0, top), place.max - vec2(2.0, 8.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("side", id)));
         side.chat_only(&mut inside);
-        self.keep_side(id, side, done);
+        self.sides.insert(id.to_owned(), side);
         if beside {
-            self.forget_float();
-            self.open_view(View::Side(id.to_owned()));
+            self.show_beside(id);
         } else if aside {
             self.log_command(COMMAND, None);
             self.put_float_aside(ui.ctx());
         } else if done {
-            if self.has_keyboard_in_float(ui.ctx()) {
-                self.leave_field();
-                self.composer.focus = true;
-            }
-            self.forget_float();
-            self.viewers.closed.push(View::Side(id.to_owned()));
+            self.end_side(id);
         }
     }
 
@@ -307,11 +344,11 @@ impl App {
         let top = room.top() + EDGE + way * self.stored.floating.button.clamp(0.0, 1.0);
         let place = Rect::from_min_size(pos2(room.right() - size.x, top), size);
         let state = self.shell.threads.get(id).and_then(|thread| match thread.status() {
-            Status::Approval | Status::Input | Status::Action => Some((theme::WARNING, "Needs your input")),
+            Status::Approval | Status::Input | Status::Action => Some((TEXT, "Needs your input")),
             Status::Working | Status::Preparing | Status::Waiting => Some((theme::INFO_TEXT, "Working")),
             Status::Limited => Some((theme::ERROR_TEXT, "Failed")),
             Status::Failed if thread.is_unread() => Some((theme::ERROR_TEXT, "Failed")),
-            _ if thread.is_unread() => Some((theme::SUCCESS, "New reply")),
+            _ if thread.is_unread() => Some((theme::PRIMARY, "New reply")),
             _ => None,
         });
         let area = egui::Area::new(Id::unique(BUTTON)).order(Order::Middle).fixed_pos(place.min);
@@ -321,8 +358,8 @@ impl App {
             let near = crate::motion::lit(ui, &response, response.hovered());
             let painter = ui.painter().clone();
             let round = egui::CornerRadius { nw: 12, sw: 12, ..egui::CornerRadius::ZERO };
-            painter.rect_filled(place, round, crate::motion::blend(theme::PANEL, theme::CONTROL_HOVER, near));
-            painter.rect_stroke(place, round, egui::Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
+            painter.rect_filled(place, round, crate::motion::blend(theme::POPUP, theme::POPUP_CONTROL_HOVER, near));
+            painter.rect_stroke(place, round, egui::Stroke::new(1.0, theme::POPUP_LINE), egui::StrokeKind::Inside);
             let color = crate::motion::blend(MUTED, TEXT, near);
             icons::MESSAGES_SQUARE.draw(&painter, place.center(), 18.0, color);
             if let Some((color, _)) = state {
@@ -355,6 +392,7 @@ impl App {
         if self.floats().is_none() && other.floats().is_some() {
             self.stored.floating = std::mem::take(&mut other.stored.floating);
             self.stored.floating.aside = true;
+            self.stored.floating.lent = None;
         }
     }
 
@@ -597,7 +635,7 @@ mod tests {
         write(&mut app, "words");
         let place = app.float.place.unwrap();
         click(&mut app, pos2(place.right() - 76.0, place.top() + 18.0));
-        assert!(app.floats().is_none() && app.viewers.tabs == [View::Side(id.clone())]);
+        assert!(app.floats().is_none() && app.column() == Some(&id));
         assert_eq!(draft(&app, &id), "words");
         app.float_side(&id);
         rest(&mut app);
