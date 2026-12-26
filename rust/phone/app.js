@@ -3,6 +3,7 @@ import { ICONS } from "./icons.js";
 import { LOST, Net } from "./net.js";
 import { esc, markdown, plain } from "./words.js";
 import * as model from "./model.js";
+import { ReplyReveal } from "./writing.js";
 
 const $ = (id) => document.getElementById(id);
 const { at } = model;
@@ -411,6 +412,9 @@ class Talk {
     /** Messages that were sent and that the server has not shown yet. */
     this.pending = [];
     this.words = new Map();
+    this.instant = new WeakSet();
+    this.reveals = new Map();
+    this.motion = matchMedia("(prefers-reduced-motion: reduce)");
     this.stick = true;
     element.rows = undefined;
     element.innerHTML = "";
@@ -434,6 +438,9 @@ class Talk {
         if (!this.open.apply(change)) return this.follow();
         if (change.kind === "snapshot") {
           this.preview = undefined;
+          for (const reveal of this.reveals.values()) reveal.finish();
+          this.reveals.clear();
+          for (const item of this.open.items) this.instant.add(item);
           recentTalks.delete(this.id);
           recentTalks.set(this.id, change);
           if (recentTalks.size > 6) recentTalks.delete(recentTalks.keys().next().value);
@@ -449,6 +456,8 @@ class Talk {
     this.closed = true;
     clearTimeout(this.timer);
     this.arrival?.cancel();
+    cancelAnimationFrame(this.frame);
+    this.reveals.clear();
     this.end?.();
     this.element.onscroll = null;
   }
@@ -481,7 +490,12 @@ class Talk {
       if (this.closed || this.open.history !== cursor) return;
       const { element } = this;
       const before = element.scrollHeight - element.scrollTop;
+      const first = this.open.items[0];
       this.open.addOlder(page);
+      for (const item of this.open.items) {
+        if (item === first) break;
+        this.instant.add(item);
+      }
       this.stick = false;
       this.paint();
       element.scrollTop = element.scrollHeight - before;
@@ -507,7 +521,8 @@ class Talk {
     const { items } = open;
     const root = shell.project(open.thread?.projectId)?.workspaceRoot;
     const accent = isClaude(open.thread?.modelSelection?.instanceId) ? "var(--claude)" : "var(--info)";
-    const rows = model.rows(open, this.opened).map((row) => [row.key, this.html(row, items, root, accent)]);
+    const visible = model.rows(open, this.opened);
+    const rows = visible.map((row) => [row.key, this.html(row, items, root, accent)]);
     this.pending = this.pending.filter(
       ({ id }) => !items.some((item) => item.messageId === id) && ![...open.runs.values()].some((run) => run.userMessageId === id),
     );
@@ -519,10 +534,20 @@ class Talk {
       else if (this !== main)
         rows.push(["hint", '<p class="hint">Ask about this thread without disturbing the agent.</p>']);
     }
+    const before = element.rows;
+    const heights = new Map();
+    if (!this.motion.matches && this.ready && !this.preview) {
+      for (const [key, html] of rows) {
+        const old = before?.get(key);
+        if (old && old.html !== html && !this.reveals.has(key) && old.node.classList.contains("ai"))
+          heights.set(key, old.node.getBoundingClientRect().height);
+      }
+    }
     patch(element, rows);
+    this.reveal(visible, items, before, heights);
     if (open.loaded && !this.ready) {
       this.ready = true;
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      if (!this.motion.matches)
         this.arrival = element.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: 100,
           easing: "cubic-bezier(0.4, 0, 0.2, 1)",
@@ -532,6 +557,39 @@ class Talk {
     tick();
     this.painted();
   }
+
+  reveal(rows, items, before, heights) {
+    const now = performance.now() / 1000;
+    const next = new Map();
+    for (const { key, kind, place } of rows) {
+      if (kind !== "text") continue;
+      const node = this.element.rows.get(key)?.node;
+      if (!node) continue;
+      const active = this.reveals.get(key);
+      const old = before?.get(key)?.node;
+      if (node === old) {
+        if (active) next.set(key, active);
+      } else if (!this.motion.matches && this.ready && !this.preview && !this.instant.has(items[place])) {
+        const baseline = active ?? (old && { text: old.textContent, height: heights.get(key) });
+        const reveal = new ReplyReveal(node, baseline, now);
+        if (reveal.parts.length) next.set(key, reveal);
+      }
+      this.instant.add(items[place]);
+    }
+    this.reveals = next;
+    if (next.size && this.frame === undefined) this.frame = requestAnimationFrame(this.animate);
+  }
+
+  animate = (time) => {
+    this.frame = undefined;
+    for (const [key, reveal] of this.reveals) {
+      if (this.motion.matches) reveal.finish();
+      else if (reveal.frame(time / 1000)) continue;
+      this.reveals.delete(key);
+    }
+    if (this.stick) this.element.scrollTop = this.element.scrollHeight;
+    if (this.reveals.size) this.frame = requestAnimationFrame(this.animate);
+  };
 
   html(row, items, root, accent) {
     const item = items[row.place];
