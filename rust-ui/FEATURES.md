@@ -544,7 +544,11 @@ To try on the laptop: a real web page below the bar while the window is made lar
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is version 3, made from `087a17b2` of `cloud/rust-v3`, SHA-256 `d32fb30ad2130ac498c3ee8f8e607a09ff9be46db2322d5a01ceb9f9b85f79eb`. It is on
+The last one is version 3 with the short command menu and the shortcuts in the settings, made from `127207d8` of `cloud/rust-v3-menu`, SHA-256
+`96add30fa5727018a32352deed76e6f8174c5d1077b8b056bf8ed611ca1ac1f3`. It is on `cloud/rust-v3-menu-build`. In Wine a message was typed, and keys were typed in the
+settings with the file of the web app: its 75 entries stayed, and the new keys worked at once.
+
+The one before is version 3 too, made from `087a17b2` of `cloud/rust-v3`, SHA-256 `d32fb30ad2130ac498c3ee8f8e607a09ff9be46db2322d5a01ceb9f9b85f79eb`. It is on
 `cloud/rust-v3-build`. In Wine a message was typed, the window was made large and small with its own buttons, and the Update button changed the program to a made-up version 4.
 With `--status-port` an update goes back to the old version, because the old program still has that port; nobody uses that option but measuring programs.
 

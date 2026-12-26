@@ -271,6 +271,10 @@ mod windows_tests {
 
     #[test]
     #[ignore = "started by the test above"]
+    #[expect(
+        clippy::zombie_processes,
+        reason = "what is left behind is what the test above looks at"
+    )]
     fn helper() {
         let Ok(mark) = std::env::var("SLOP_TEST_MARK") else {
             return;
