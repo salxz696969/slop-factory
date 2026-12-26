@@ -105,7 +105,7 @@ Left as it is: at 480x320 with a terminal and a question open, only the title of
 3. Two fingers on the touchpad over the chat: the window comes closer (see "Pinch to zoom") and does not scroll. Windows sends this as a wheel with Ctrl that nobody holds, and
    `window_procedure` in `webview2.rs` catches it. It was only tried with such messages made by a test.
 4. The zoom with a web page open: Ctrl++ in the page changes only the page, and after a zoom of the window the page stands in its place.
-5. Select words in a reply, in code and in a side chat, several times one after another, and paste. Rest the mouse on a link and paste.
+5. Select words in a reply, in code and in a side chat, several times one after another, and paste. Rest the mouse on a link, click Copy, and paste.
 6. Make the window small with a web page open: the page takes the whole width, Alt+C brings the chat back, and Ctrl+B shows the list over the page.
 
 ## Group Motion: points 17 and 18

@@ -1,7 +1,7 @@
-//! Copying without a key: text that is selected with the mouse, and the address of a link on which the mouse rests.
+//! Copying selected text and link addresses.
 //! The card at a link shows the whole address, because the words of a link can say anything.
 
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
 use eframe::egui::{
     self, Color32, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId,
     pos2, vec2,
@@ -200,7 +200,7 @@ pub fn show(ui: &mut Ui) {
         )
     });
     let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-    let copies = of(&ctx, |window| {
+    of(&ctx, |window| {
         let now = window.now.take().zip(pointer);
         if escape || scrolls {
             window.card = None;
@@ -226,7 +226,6 @@ pub fn show(ui: &mut Ui) {
         };
         let is_card =
             |window: &Window, over: &Over| window.card.as_ref().is_some_and(|card| card.over.link == over.link);
-        let mut copies = None;
         if let Some(visit) = &window.visit
             && visit.came
             && !visit.pressed
@@ -237,8 +236,7 @@ pub fn show(ui: &mut Ui) {
                 ctx.request_repaint_after_secs(left as f32);
             } else {
                 let over = visit.over.clone();
-                copies = Some(what(&over.address));
-                window.card = Some(Card { over, copied: true, place: Rect::NOTHING, near: time });
+                window.card = Some(Card { over, copied: false, place: Rect::NOTHING, near: time });
             }
         }
         if let Some(card) = &mut window.card {
@@ -262,11 +260,7 @@ pub fn show(ui: &mut Ui) {
                 ctx.request_repaint_after_secs((card.near + STAYS - time) as f32 + 0.01);
             }
         }
-        copies
     });
-    if let Some(text) = copies {
-        ctx.copy_text(text);
-    }
     draw_card(ui);
     draw_note(ui, time);
 }
@@ -281,9 +275,9 @@ fn draw_card(ui: &mut Ui) {
     let mut ui = above(ui, CARD);
     let ui = &mut ui;
     let painter = ui.painter().clone();
-    let button = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
-    let state = xs(MUTED).lay(&painter, if copied { "Copied" } else { "" }, 80.0);
-    let foot = button.size().x + 38.0 + 10.0 + state.size().x;
+    let copy = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
+    let done = xs(TEXT).weight(500.0).lay(&painter, "Copied", 60.0);
+    let button_width = copy.size().x.max(done.size().x) + 34.0;
     let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(over.color).size(13.0, 18.0).format());
     job.wrap = egui::text::TextWrapping {
         max_width: (WIDEST - 24.0).min(screen.width() - 24.0).max(60.0),
@@ -292,7 +286,7 @@ fn draw_card(ui: &mut Ui) {
         overflow_character: Some('…'),
     };
     let text = painter.layout_job(job);
-    let size = vec2(text.size().x.max(foot) + 24.0, text.size().y + 50.0);
+    let size = vec2(text.size().x.max(button_width) + 24.0, text.size().y + 50.0);
     let below = over.row.bottom() + 4.0;
     let top = if below + size.y <= screen.bottom() { below } else { over.row.top() - 4.0 - size.y };
     let left = over.row.left().min(screen.right() - size.x).max(screen.left());
@@ -301,23 +295,24 @@ fn draw_card(ui: &mut Ui) {
     ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
     painter.galley(place.min + vec2(12.0, 10.0), text, over.color);
     let line = place.bottom() - 34.0;
-    let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button.size().x + 34.0, 26.0));
-    let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK);
+    let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button_width, 26.0));
+    let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let clicked = response.clicked();
+    let copied = copied || clicked;
     theme::fill(
         &painter,
         part,
         7.0,
         crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
     );
-    icons::COPY.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
-    painter.galley(part.min + vec2(26.0, 5.0), button, TEXT);
-    painter.galley(pos2(part.right() + 10.0, line + 5.0), state, tint(MUTED, 0.9));
-    crate::keyboard::named(ui, &response, "Copy the address");
-    let clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    let icon = if copied { icons::CHECK } else { icons::COPY };
+    icon.at(&painter, part.min + vec2(8.0, 6.0), 14.0, MUTED);
+    painter.galley(part.min + vec2(26.0, 5.0), if copied { done } else { copy }, TEXT);
+    crate::keyboard::named(ui, &response, if copied { "Copied" } else { "Copy the address" });
     of(&ctx, |window| {
         if let Some(card) = &mut window.card {
             card.place = place;
-            card.copied |= clicked;
+            card.copied = copied;
         }
     });
     if clicked {
@@ -454,7 +449,7 @@ mod tests {
     const FIRST: &str = "https://example.com/a/long/path?with=words";
 
     #[test]
-    fn a_mouse_that_rests_on_a_link_copies_it_once_and_shows_the_card() {
+    fn a_link_card_copies_only_when_clicked_and_updates_its_button() {
         for zoom in [1.0, 1.5] {
             let mut page = Page::new(zoom);
             let link = page.place("first link");
@@ -462,12 +457,10 @@ mod tests {
             page.to(0.05, link);
             page.wait(0.15);
             assert!(page.copied.is_empty() && !page.says(FIRST));
-            page.wait(0.15);
-            assert_eq!(page.copied, [FIRST]);
-            page.wait(1.0);
-            assert_eq!(page.copied, [FIRST]);
-            assert!(page.says(FIRST) && page.says("Copied"));
-            // The way into the card does not close it, and its button copies again.
+            page.wait(1.15);
+            assert!(page.copied.is_empty());
+            assert!(page.says(FIRST) && page.says("Copy") && !page.says("Copied"));
+            // The way into the card keeps it open.
             let copy = page.place("Copy");
             for step in 1..=10 {
                 page.to(0.05, link.lerp(copy, step as f32 / 10.0));
@@ -476,14 +469,16 @@ mod tests {
             assert!(page.says(FIRST));
             page.button(copy, true);
             page.button(copy, false);
-            assert_eq!(page.copied, [FIRST, FIRST]);
+            assert_eq!(page.copied, [FIRST]);
+            assert!(page.says("Copied") && !page.says("Copy"));
             page.to(0.05, pos2(500.0, 450.0));
             page.wait(0.5);
             assert!(!page.says(FIRST));
-            // Another visit copies again.
+            // A new visit starts with the Copy button.
             page.to(0.05, link);
             page.wait(0.7);
-            assert_eq!(page.copied.len(), 3);
+            assert_eq!(page.copied, [FIRST]);
+            assert!(page.says("Copy") && !page.says("Copied"));
         }
     }
 
@@ -543,14 +538,14 @@ mod tests {
         // A hand that moves again means it.
         page.to(0.05, link + vec2(8.0, 0.0));
         page.wait(0.7);
-        assert_eq!(page.copied.len(), 1);
+        assert!(page.copied.is_empty() && page.says(FIRST));
         page.to(0.05, pos2(500.0, 450.0));
         page.wait(0.5);
         page.to(0.05, link);
         page.button(link, true);
         page.button(link, false);
         page.wait(1.0);
-        assert_eq!(page.copied, [FIRST]);
+        assert!(page.copied.is_empty());
     }
 
     #[test]
@@ -560,6 +555,10 @@ mod tests {
         assert!(end.y > start.y + 10.0);
         page.to(0.05, end);
         page.wait(0.7);
+        let copy = page.place("Copy");
+        page.to(0.05, copy);
+        page.button(copy, true);
+        page.button(copy, false);
         assert_eq!(page.copied, ["https://example.com/two"]);
         // Right of the last word is no link.
         page.to(0.05, pos2(500.0, 450.0));
@@ -569,6 +568,10 @@ mod tests {
         assert_eq!(page.copied.len(), 1);
         page.to(0.05, page.place("main.rs"));
         page.wait(0.7);
+        let copy = page.place("Copy");
+        page.to(0.05, copy);
+        page.button(copy, true);
+        page.button(copy, false);
         assert_eq!(page.copied.last().unwrap(), "src/main.rs");
     }
 
