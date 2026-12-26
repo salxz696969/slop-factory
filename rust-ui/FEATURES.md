@@ -546,9 +546,9 @@ To try on the laptop: a real web page below the bar while the window is made lar
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is the final version 3, with the bars in the color of the project, the wide tip and the title bar of Windows, made from `346771fc` of
-`cloud/rust-v3-bars`, SHA-256 `f26e7101335044399c4ce45297f49ae676ce97d033784f3703d5c6d07b8db670`. It is on `cloud/rust-v3-final-build`. In Wine a message was typed, the window was
-dragged larger, maximized and restored with the buttons of the system, and had the same size after three starts; a second window opened.
+The last one is the released version 3, `rust-v3`, with all of the above and the cleaned-up `main`, made from `7b2b5495`, SHA-256
+`a07c53b42a3a4df3dbd1ce6c4d62d1523d7de0e18869f6e0a88969d379c25737`. In Wine a message was typed, the command menu opened, and after a restart the window had the
+same size and the unsent text was there. A build from `346771fc` that was planned before it was never published.
 
 The one before is version 3 with the short command menu and the shortcuts in the settings, made from `127207d8` of `cloud/rust-v3-menu`, SHA-256
 `96add30fa5727018a32352deed76e6f8174c5d1077b8b056bf8ed611ca1ac1f3`. It is on `cloud/rust-v3-menu-build`. In Wine a message was typed, and keys were typed in the
