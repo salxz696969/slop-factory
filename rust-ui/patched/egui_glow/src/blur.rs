@@ -3,6 +3,7 @@
 
 #![expect(unsafe_code)]
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use glow::HasContext as _;
@@ -14,6 +15,14 @@ const SMALLER: u32 = 4;
 pub(crate) const WIDTH: f32 = 4.0;
 /// The picture of a dialog that is gone goes with the next painting after this time.
 const KEPT: Duration = Duration::from_secs(2);
+
+/// Counts how often the window showed another part of itself.
+static LOOK: AtomicU64 = AtomicU64::new(0);
+
+/// The window shows another part of itself or a larger one, so pictures of it have to be taken again.
+pub fn look_again() {
+    LOOK.fetch_add(1, Ordering::Relaxed);
+}
 
 /// The texture that shows what is behind. Another dialog needs another key.
 pub fn behind(key: u64) -> egui::TextureId {
@@ -28,6 +37,7 @@ struct Picture {
     id: egui::TextureId,
     /// The size of the window it shows.
     window: [u32; 2],
+    look: u64,
     texture: glow::Texture,
     used: Instant,
 }
@@ -104,9 +114,10 @@ impl Blur {
     /// Makes sure that the picture is there. Gives whether it changed the state of OpenGL.
     /// `width` is the blur in pixels, as CSS counts it.
     pub(crate) fn take(&mut self, gl: &glow::Context, id: egui::TextureId, window: [u32; 2], width: f32) -> bool {
+        let look = LOOK.load(Ordering::Relaxed);
         if let Some(it) = self.pictures.iter_mut().find(|it| it.id == id) {
             it.used = Instant::now();
-            if it.window == window {
+            if it.window == window && it.look == look {
                 return false;
             }
         }
@@ -174,7 +185,7 @@ impl Blur {
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.delete_texture(first);
             gl.delete_texture(second);
-            self.pictures.push(Picture { id, window, texture: last, used: Instant::now() });
+            self.pictures.push(Picture { id, window, look, texture: last, used: Instant::now() });
         }
         true
     }

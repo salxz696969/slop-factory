@@ -38,6 +38,7 @@ mod highlight;
 mod inside;
 mod keyboard;
 mod launcher;
+mod lens;
 mod light;
 mod limited;
 mod limits;

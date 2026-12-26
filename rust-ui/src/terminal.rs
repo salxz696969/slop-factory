@@ -685,7 +685,7 @@ impl App {
         let gives = mouse::wants(terminal.parser.screen(), modifiers);
         if response.hovered() {
             // A turn of the wheel comes in small parts, which are counted until they are whole lines.
-            terminal.turned += ui.input(|input| input.smooth_scroll_delta().y);
+            terminal.turned += ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
             let (lines, up) = ((terminal.turned / LINE).abs() as usize, terminal.turned > 0.0);
             terminal.turned %= LINE;
             if lines > 0 && gives {

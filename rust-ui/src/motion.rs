@@ -18,6 +18,11 @@ pub fn follow_system() {
     STILL.store(!slop_factory_webview::animations(), Ordering::Relaxed);
 }
 
+/// The person wants no motion on this computer.
+pub fn is_off() -> bool {
+    STILL.load(Ordering::Relaxed)
+}
+
 /// `cubic-bezier` of CSS.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Curve(f32, f32, f32, f32);

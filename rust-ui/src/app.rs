@@ -1676,6 +1676,7 @@ impl App {
         self.put_sides_away(|id| {
             floating.as_deref() == Some(id) || matches!(&front, Some(View::Side(shown)) if shown == id)
         });
+        crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);
         self.tell_title_bar(ui, top);

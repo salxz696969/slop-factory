@@ -87,8 +87,7 @@ pub fn set_smallest(window: Window, width: i32, height: i32) {
     });
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn smallest(window: Window) -> Option<(i32, i32)> {
+pub fn smallest(window: Window) -> Option<(i32, i32)> {
     let smallest = BARS.with_borrow(|bars| bars.get(&window.0).map(|known| known.smallest));
     smallest.filter(|smallest| *smallest != (0, 0))
 }

@@ -68,6 +68,8 @@ struct Page {
     waiting_focus: bool,
     asked: Option<Asked>,
     place: Place,
+    /// Its own scale while it is drawn larger, to go back to.
+    usual: Option<f64>,
     state: State,
     /// The navigation that counts. An older one can still report its end.
     navigation: u64,
@@ -208,6 +210,7 @@ fn open_page(window: Window, url: &str, profile: Profile, zoom: f64, asked: Opti
         waiting_focus: false,
         asked,
         place: Place::default(),
+        usual: None,
         state: state.clone(),
         navigation: 0,
         downloads: HashMap::new(),
@@ -945,12 +948,43 @@ fn arrange(id: PageId) -> Result<()> {
         if let Some(live) = &live {
             // Hidden tabs stop drawing. A covered one goes on, so that it is back at once.
             live.controller.SetIsVisible(place.shown && !IsIconic(handle(window)).as_bool())?;
+            blame("a larger page", grow(id, live, place.grown));
             live.controller.SetBounds(RECT { left: 0, top: 0, right: width, bottom: height })?;
         }
         // The shape belongs to the system from here on.
         SetWindowRgn(frame, shape(&place, width, height), true);
         SetWindowPos(frame, Some(HWND_TOP), place.area.x, place.area.y, width, height, SWP_NOACTIVATE | seen)
     }
+}
+
+/// Draws a page larger as a screen with more pixels would: its lines stay as they are.
+///
+/// # Safety
+/// Only on the thread that made the page.
+unsafe fn grow(id: PageId, live: &Live, grown: u32) -> Result<()> {
+    let grown = f64::from(grown.max(1000)) / 1000.0;
+    let usual = with(id, |page| page.usual).flatten();
+    if grown == 1.0 && usual.is_none() {
+        return Ok(());
+    }
+    unsafe {
+        let controller = live.controller.cast::<ICoreWebView2Controller3>()?;
+        let usual = match usual {
+            Some(usual) => usual,
+            None => {
+                let mut scale = 1.0;
+                controller.RasterizationScale(&mut scale)?;
+                controller.SetShouldDetectMonitorScaleChanges(false)?;
+                scale
+            }
+        };
+        with(id, |page| page.usual = (grown != 1.0).then_some(usual));
+        controller.SetRasterizationScale(usual * grown)?;
+        if grown == 1.0 {
+            controller.SetShouldDetectMonitorScaleChanges(true)?;
+        }
+    }
+    Ok(())
 }
 
 /// Closes a page. After the last one nothing of WebView2 runs any more.
@@ -1332,6 +1366,7 @@ mod tests {
             waiting_focus: false,
             asked: None,
             place: Place { shown: true, ..Place::default() },
+            usual: None,
             state,
             navigation: 0,
             downloads: HashMap::new(),

@@ -122,6 +122,11 @@ impl Pdf {
         self.draw(ui, area);
     }
 
+    /// Two fingers on the touchpad over it, in notches of a wheel.
+    pub fn pinch(&mut self, notches: f32) {
+        self.zoom = (self.zoom * 1.25_f32.powf(notches)).clamp(0.25, 5.0);
+    }
+
     /// One step of Chrome larger or smaller, or as wide as its place with 0.
     pub fn step(&mut self, step: i32) {
         let steps = crate::browser::ZOOM.map(|step| step as f32);

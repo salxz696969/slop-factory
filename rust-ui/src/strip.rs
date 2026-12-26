@@ -1,6 +1,6 @@
 //! A row of tabs that scrolls sideways when there are more than fit.
 
-use eframe::egui::{Id, Rect, Ui};
+use eframe::egui::{Id, Rect, Ui, Vec2};
 
 pub struct Strip {
     id: Id,
@@ -58,6 +58,10 @@ impl Strip {
         }
         let most = (right - shown - self.room.width()).max(0.0);
         self.offset = self.offset.clamp(0.0, most);
+        if most > 0.0 && ui.rect_contains_pointer(self.room) {
+            // The wheel is used up here and moves nothing else.
+            ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+        }
         if self.offset != offset {
             ui.request_repaint();
         }

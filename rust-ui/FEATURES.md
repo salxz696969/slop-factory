@@ -26,14 +26,14 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 
 All of them can be changed in `keybindings.json` and stand in the command palette.
 
-| Keys                           | Command                             | What                                                                                                  |
-| ------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Ctrl+R                         | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again                          |
-| Ctrl+O                         | `project.folder`                    | Open a folder                                                                                         |
-| Ctrl+Shift+W                   | `project.close`                     | Close the project tab in front                                                                        |
-| Alt+C                          | `chat.focus`                        | The keyboard goes to the message box of the main chat                                                 |
-| Alt+F                          | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                                                  |
-| Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before. Also Ctrl with the wheel and two fingers on the touchpad |
+| Keys                           | Command                             | What                                                                         |
+| ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------- |
+| Ctrl+R                         | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again |
+| Ctrl+O                         | `project.folder`                    | Open a folder                                                                |
+| Ctrl+Shift+W                   | `project.close`                     | Close the project tab in front                                               |
+| Alt+C                          | `chat.focus`                        | The keyboard goes to the message box of the main chat                        |
+| Alt+F                          | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                         |
+| Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before                                  |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
 Settings page, Alt+Up and Alt+Down move it.
@@ -102,7 +102,7 @@ Left as it is: at 480x320 with a terminal and a question open, only the title of
 
 1. Close, move and scroll project tabs with the mouse, also with more tabs than fit.
 2. Ctrl+O: the dialog begins beside the folder of the project. Choose a folder that is a project, and a new one. This dialog was not seen here.
-3. Two fingers on the touchpad over the chat: the window zooms and does not scroll. Windows sends this as a wheel with Ctrl that nobody holds, and
+3. Two fingers on the touchpad over the chat: the window comes closer (see "Pinch to zoom") and does not scroll. Windows sends this as a wheel with Ctrl that nobody holds, and
    `window_procedure` in `webview2.rs` catches it. It was only tried with such messages made by a test.
 4. The zoom with a web page open: Ctrl++ in the page changes only the page, and after a zoom of the window the page stands in its place.
 5. Select words in a reply, in code and in a side chat, several times one after another, and paste. Rest the mouse on a link and paste.
@@ -438,6 +438,18 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 
 - **The title bar is the bar with the tabs**, as in Chrome: one bar of the usual height with larger buttons to minimize, maximize and close, in
   place of the thin one of Windows. The free part moves the window, and a double click there makes it large.
+
+## Pinch to zoom
+
+Written on the laptop without Rust on 26 December 2026. Two fingers on the touchpad, or Ctrl with the wheel, magnify the window as in Chrome: smoothly, up to
+five times, and what is at the mouse stays there. Nothing gets another place. Before this both took a step of the zoom of the keys.
+
+- Two fingers or the wheel scroll what is under the mouse, and at its end, or where nothing scrolls, they move the window. Shift with the wheel moves it sideways.
+- Two fingers together, Ctrl with the wheel down, or Ctrl+0 go back. It is never smaller than the window; Ctrl+- still makes everything smaller.
+- The caret comes into view when one types. A PDF and a web page under the mouse zoom by themselves. Each window has its own, and a new start has none.
+
+To try on the laptop: two fingers over the chat, and how fast that is (`STEP` in `lens.rs`); a web page beside the chat while the chat is magnified, which only
+WebView2 can show; a menu and a dialog over that page; a side chat; a window on a screen with another scaling.
 
 ## Programs
 

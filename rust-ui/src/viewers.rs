@@ -129,6 +129,12 @@ impl Viewers {
         self.pdfs.get(path).is_some_and(|pdf| pdf.hovered)
     }
 
+    pub fn pinch_pdf(&mut self, path: &str, notches: f32) {
+        if let Some(pdf) = self.pdfs.get_mut(path) {
+            pdf.pinch(notches);
+        }
+    }
+
     pub fn zoom_pdf(&mut self, path: &str, step: i32) {
         if let Some(pdf) = self.pdfs.get_mut(path) {
             pdf.step(step);

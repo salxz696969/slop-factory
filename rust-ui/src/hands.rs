@@ -38,7 +38,7 @@ pub fn show(ctx: &Context) {
         _ => return ctx.set_cursor_image(None),
     };
     // As large as the other pointers of Windows, which do not follow the zoom of the app.
-    let side = (SIDE * ctx.native_pixels_per_point().unwrap_or(1.0)).round().clamp(16.0, 128.0) as u16;
+    let side = (SIDE * crate::lens::sight(ctx).usual() / ctx.zoom_factor()).round().clamp(16.0, 128.0) as u16;
     let id = Id::unique(("hand", name, side));
     let known: Option<Option<CustomCursorImage>> = ctx.data(|data| data.get_temp(id));
     // The same picture each time, because it is known by its place in memory.

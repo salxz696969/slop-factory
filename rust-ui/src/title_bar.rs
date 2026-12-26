@@ -125,8 +125,9 @@ impl App {
         // A click beside an open menu closes it, also in the bar.
         let menu = egui::Popup::is_any_open(ui.ctx()).then_some(area);
         let taken = self.bar_taken.iter().copied().chain(menu).chain(over.iter().map(|(place, _)| *place));
-        let scale = ui.ctx().pixels_per_point();
-        let in_pixels = |place: Rect| covers::in_pixels(place, scale);
+        // Under a closer look the bar is larger, and a part of it or all is beside the window.
+        let sight = crate::lens::sight(ui.ctx());
+        let in_pixels = |place: Rect| covers::in_pixels(place.translate(-sight.corner), sight.dots);
         // Nobody can want a button that is not seen.
         let seen = |place: Rect| !over.iter().any(|(cover, _)| cover.contains(place.center()));
         let buttons = places(area).into_iter().filter(|(_, place)| seen(*place));
@@ -136,7 +137,7 @@ impl App {
             buttons: buttons.map(|(button, place)| (button, in_pixels(place))).collect(),
         };
         webview::set_title_bar(window, bar);
-        let least = zoom::SMALLEST * scale;
+        let least = zoom::SMALLEST * sight.usual();
         webview::set_smallest(window, least.x.round() as i32, least.y.round() as i32);
     }
 
@@ -192,6 +193,25 @@ mod tests {
         // In a small window the buttons are narrower and still there.
         drawn(&mut app, window, 480.0, Vec::new());
         assert_eq!([373, 409, 445].map(|x| spot(window, x, 22)), [minimize, maximize, close]);
+    }
+
+    #[test]
+    fn the_buttons_are_where_a_closer_look_shows_them() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        crate::lens::begin(&app.ctx);
+        let window = Window(4713);
+        webview::begin_title_bar(window);
+        let at = egui::Event::PointerMoved(pos2(1200.0, 0.0));
+        let modifiers = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
+        let (unit, phase) = (egui::MouseWheelUnit::Line, egui::TouchPhase::Move);
+        let source = egui::MouseWheelSource::Unknown;
+        let wheel = egui::Event::MouseWheel { unit, delta: vec2(0.0, 30.0), phase, modifiers, source };
+        drawn(&mut app, window, 1200.0, vec![at, wheel]);
+        (0..60).for_each(|_| drawn(&mut app, window, 1200.0, Vec::new()));
+        // Five times as large, and the corner at the right stays.
+        assert_eq!([600, 800, 1100].map(|x| spot(window, x, 100)), ALL.map(Spot::Button));
+        assert_eq!(webview::smallest(window), Some((480, 320)), "a closer look does not make the window larger");
     }
 
     #[test]

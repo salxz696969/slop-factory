@@ -184,9 +184,10 @@ fn what(address: &str) -> String {
 /// Copies what the mouse rests on and draws the card and the note. Called once for each picture, after all texts.
 pub fn show(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
+    let glides = crate::lens::glides(&ctx);
     let (time, pointer, moved, scrolls, pressed, down, released) = ctx.input(|input| {
-        let moved = input.events.iter().any(|event| matches!(event, egui::Event::PointerMoved(_)));
-        let scrolls = input.smooth_scroll_delta() != egui::Vec2::ZERO || input.zoom_delta() != 1.0;
+        let moved = !glides && input.events.iter().any(|event| matches!(event, egui::Event::PointerMoved(_)));
+        let scrolls = glides || input.smooth_scroll_delta() != egui::Vec2::ZERO || input.zoom_delta() != 1.0;
         let pointer = &input.pointer;
         (
             input.time,

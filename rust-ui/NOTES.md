@@ -65,6 +65,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `activity.rs`      | The activity page                                                                            |
 | `light.rs`         | The light over the words of what runs now                                                    |
 | `spark.rs`         | The star, the words and the colors of work                                                   |
+| `lens.rs`          | A closer look with two fingers or Ctrl and the wheel, and moving around in it                |
 | `limits.rs`        | Rings and the usage page                                                                     |
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`                   |
 | `log.rs`           | What goes into the activity log                                                              |
@@ -207,6 +208,11 @@ In the conversation and around the message box:
 `zoom.rs` has the size of all windows: the text size of Windows times one of Chrome's steps. egui's own keys for this are off, because they
 forget the text size. Whoever keeps a `Galley` for longer than one picture has to lay it out again when `pixels_per_point` changes, or its
 text gets blurred; the conversation and the file editor do.
+
+`lens.rs` is the other zoom: two fingers, or Ctrl with the wheel. It is a plugin of egui between the window and the app, so nothing in the app knows
+of it: the size of the window in points, all places and `hover_pos` stay as they are. What does not go through egui has to ask `lens::sight`, as the
+web pages do. While it moves, the letters of the last size are stretched; when it rests, `pixels_per_point` grows and texts are laid out again.
+Whoever uses the wheel without a `ScrollArea` must set `smooth_scroll_delta` to zero, or the window moves too (`lens::take_rest`).
 
 ## Small windows
 
