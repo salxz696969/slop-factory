@@ -177,16 +177,14 @@ impl App {
         let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
         ui.painter().circle_filled(pos2(33.0, foot + 10.5), 3.0, tint(theme::PRIMARY, news));
 
-        // The words for taking something back need this place for some seconds.
-        if self.undo.list(self.now).is_empty() {
-            self.update_button(ui, 82.0, foot + 5.5);
-        }
-
         let mut end = area.right() - 9.0;
         if self.pressure_warning(ui, end, foot + 5.5) {
             end -= 32.0;
         }
-        self.undo_line(ui, Rect::from_min_max(pos2(78.0, foot + 7.5), pos2(end, foot + 31.5)));
+        // The button for taking something back has the place of the update for some seconds.
+        if !self.undo_button(ui, Rect::from_min_max(pos2(82.0, foot + 5.5), pos2(end, foot + 33.5))) {
+            self.update_button(ui, 82.0, foot + 5.5);
+        }
 
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
@@ -198,46 +196,52 @@ impl App {
         });
     }
 
-    /// Says for some seconds that a thread went to Archive, and how it comes back.
-    fn undo_line(&mut self, ui: &mut Ui, line: Rect) {
+    /// Takes back for some seconds what went to Archive or was discarded. Gives whether it still shows.
+    fn undo_button(&mut self, ui: &Ui, place: Rect) -> bool {
         let done = self.undo.list(self.now);
-        let share = motion::shows(ui.ctx(), ui.scope_id().with("undo words"), !done.is_empty(), motion::NOTE);
-        let note = egui::Id::unique("undo words").with(ui.ctx().viewport_id());
-        let Some(word) = done.first().map(Done::word) else {
-            // The last words stay until they have faded, without a click in them.
-            if let Some((words, undo)) = ui.data(|data| data.get_temp::<(String, String)>(note)).filter(|_| share > 0.0)
-            {
-                let look = |color| xs(tint(color, share)).size(11.0, 16.0);
-                let undo = look(TEXT).lay(ui.painter(), &undo, line.width());
-                let words = look(MUTED).lay(ui.painter(), &words, line.width());
-                let at = pos2(line.right() - undo.size().x, line.top() + 4.0);
-                ui.painter().galley(at - vec2(4.0 + words.size().x, 0.0), words, MUTED);
-                ui.painter().galley(at, undo, TEXT);
-            }
-            return;
-        };
-        let words = match (done.len(), word) {
-            (1, "done") => "Done,".to_owned(),
-            (1, _) => "Discarded,".to_owned(),
-            (count, "done") => format!("{count} done,"),
-            (count, _) => format!("Discarded {count},"),
-        };
-        // It goes away without a movement of the mouse.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-        let look = xs(tint(MUTED, share)).size(11.0, 16.0);
-        let keys = self.shortcuts.label("thread.undo");
-        let undo = if keys.is_empty() { "Undo".to_owned() } else { format!("{keys} to undo") };
-        ui.data_mut(|data| data.insert_temp(note, (words.clone(), undo.clone())));
-        let button = xs(tint(TEXT, share)).size(11.0, 16.0).lay(ui.painter(), &undo, line.width());
-        let rect = Rect::from_min_size(pos2(line.right() - button.size().x, line.top() + 4.0), button.size());
-        let words = look.lay(ui.painter(), &words, line.width());
-        let at = pos2(rect.left() - 4.0 - words.size().x, rect.top());
-        ui.painter().galley(at, words, MUTED);
-        ui.painter().galley(rect.min, button, TEXT);
-        let response = ui.interact(rect, ui.scope_id().with("undo"), Sense::click());
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.undo_last();
+        let (count, word) = (done.len(), done.first().map(Done::word));
+        let share = motion::shows(ui.ctx(), ui.scope_id().with("undo shows"), word.is_some(), motion::NOTE);
+        let last = egui::Id::unique("undo words").with(ui.ctx().viewport_id());
+        if word.is_some() {
+            let words = if count == 1 { "Undo".to_owned() } else { format!("Undo {count}") };
+            ui.data_mut(|data| data.insert_temp(last, words));
+            // It goes away without a movement of the mouse.
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        } else if share <= 0.0 {
+            return false;
         }
+        // The last words stay until they have faded, without a click in them.
+        let words = ui.data(|data| data.get_temp::<String>(last)).unwrap_or_default();
+        let words = xs(tint(TEXT, share)).weight(500.0).lay(ui.painter(), &words, place.width() - 38.0);
+        let keys = self.shortcuts.label("thread.undo");
+        let keys = xs(tint(MUTED, share)).size(11.0, 16.0).lay(ui.painter(), &keys, 80.0);
+        let bare = 28.0 + words.size().x + 10.0;
+        let full = bare + 8.0 + keys.size().x;
+        let has_keys = keys.size().x > 0.0 && full <= place.width();
+        let rect = Rect::from_min_size(place.min, vec2(if has_keys { full } else { bare }, place.height()));
+
+        let since = motion::mark(ui);
+        let sense = if word.is_some() { Sense::click() } else { Sense::hover() };
+        let response = ui.interact(rect, ui.scope_id().with("undo"), sense);
+        let near = motion::lit(ui, &response, response.hovered());
+        theme::fill(ui.painter(), rect, 8.0, tint(TEXT, (0.07 + 0.05 * near) * share));
+        icons::UNDO_2.draw(ui.painter(), pos2(rect.left() + 15.0, rect.center().y), 14.0, tint(ICON, share));
+        let top = rect.center().y - 8.0;
+        let after = rect.left() + 28.0 + words.size().x + 8.0;
+        ui.painter().galley(pos2(rect.left() + 28.0, top), words, TEXT);
+        if has_keys {
+            ui.painter().galley(pos2(after, top), keys, MUTED);
+        }
+        motion::press(ui, &response, since);
+        if let Some(word) = word {
+            crate::keyboard::ring(ui.painter(), &response, 8.0);
+            let (enabled, name) = (ui.is_enabled(), format!("Undo: {count} {word}"));
+            response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.undo_last();
+            }
+        }
+        true
     }
 
     fn groups(&mut self, ui: &mut Ui, project: &str) {
