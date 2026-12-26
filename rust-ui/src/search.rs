@@ -169,7 +169,7 @@ impl App {
     /// The field over the list, or its name while it is not used.
     pub fn search_field(&mut self, ui: &mut Ui, area: Rect, project: &str) {
         let top = area.top() + 10.0;
-        let field = Rect::from_min_size(pos2(8.0, top), vec2(179.0, 32.0));
+        let field = Rect::from_min_size(pos2(8.0, top), vec2(203.0, 32.0));
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
@@ -187,7 +187,7 @@ impl App {
         let ground = self.shades().on;
         theme::fill(ui.painter(), field, 6.0, ground);
         icons::SEARCH.at(ui.painter(), icon, 16.0, theme::readable(ICON, ground, theme::FOR_ICONS));
-        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(115.0, 20.0));
+        let place = Rect::from_min_size(pos2(40.0, top + 6.0), vec2(139.0, 20.0));
         let edit = egui::TextEdit::singleline(&mut self.search.text).frame(egui::Frame::NONE);
         let edit = edit.id(field_id(ui, "search"));
         let edit = ui.put(place, edit.margin(egui::Margin::ZERO).font(sm(TEXT).weight(500.0).format().font_id));
@@ -203,7 +203,7 @@ impl App {
         if edit.changed() {
             self.search.place = 0;
         }
-        let shut = square(159.0, top + 6.0, 20.0);
+        let shut = square(183.0, top + 6.0, 20.0);
         let cleared =
             !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));

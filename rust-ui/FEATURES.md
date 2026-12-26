@@ -34,9 +34,18 @@ All of them can be changed in the settings and stand in the command menu. Newer 
 | Alt+C                  | `chat.focus`                        | The keyboard goes to the message box of the main chat                        |
 | Alt+F                  | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                         |
 | Ctrl++, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before                                  |
+| Ctrl+E                 | `threadSearch.focus`                | Search in the list of threads                                                |
+| F2                     | `thread.rename`                     | Rename the open thread                                                       |
+| Ctrl+,                 | `settings.open`                     | Settings                                                                     |
+| Alt+Left, Alt+Right    | `preview.back`, `preview.forward`   | In a page of the browser: back, forward                                      |
+| F5                     | `preview.refresh`                   | In a page of the browser: load it again, as Ctrl+R                           |
+| Ctrl+F5, Ctrl+Shift+R  | `preview.hardReload`                | In a page of the browser: load it without what is kept                       |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
 Settings page, Alt+Up and Alt+Down move it.
+
+Everything that can be clicked says on hover what it does, with the first of its keys as they are set now. A button that acts on one row,
+such as the cross of a tab, only names keys while that row is the one in front, because the keys act on that one.
 
 ## Where the groups met
 
