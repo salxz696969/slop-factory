@@ -96,8 +96,6 @@ fn divider(ui: &mut Ui) {
 /// Something that can be taken back for some seconds.
 pub enum Done {
     Settled(String),
-    /// It went to Archive because the person had read it.
-    Read(String),
     /// What was in the box of this thread.
     Discarded(String, Box<Unsent>),
 }
@@ -105,7 +103,7 @@ pub enum Done {
 impl Done {
     pub fn word(&self) -> &'static str {
         match self {
-            Done::Settled(_) | Done::Read(_) => "done",
+            Done::Settled(_) => "done",
             Done::Discarded(..) => "discarded",
         }
     }
@@ -134,7 +132,7 @@ impl Undo {
     }
 
     pub fn forget(&mut self, id: &str) {
-        self.done.retain(|done| !matches!(done, Done::Settled(known) | Done::Read(known) if known == id));
+        self.done.retain(|done| !matches!(done, Done::Settled(known) if known == id));
     }
 
     fn take(&mut self) -> Vec<Done> {
@@ -450,7 +448,6 @@ impl App {
                 Done::Settled(id) => {
                     self.set_settled(&id, false);
                 }
-                Done::Read(id) => self.mark_unread(&id),
                 Done::Discarded(id, unsent) => self.put_back(&id, *unsent),
             }
         }
@@ -538,8 +535,7 @@ impl App {
     pub fn neighbour(&self, step: isize) -> Option<String> {
         let project = self.project_id()?;
         let open = self.open_thread();
-        // One that went to Archive while the person read it is followed by the first that is done.
-        let group = open.filter(|it| it.settled_at.is_some() || !it.is_archived()).map_or(Group::Done, Thread::group);
+        let group = open.map_or(Group::Done, Thread::group);
         let threads = self.shell.in_group(&project, group);
         let place = threads.iter().position(|thread| Some(&thread.id) == self.open.as_ref());
         let count = threads.len() as isize;

@@ -1,10 +1,7 @@
-//! When a reply counts as read. One that is done goes to Archive then, so a glance or a wrong key is not enough: the
-//! thread has to be on the screen for some seconds while somebody is there.
+//! When a reply counts as read. The thread has to be on the screen for some seconds while somebody is there.
 
-use crate::actions::Done;
 use crate::app::App;
-use crate::log::Area;
-use crate::model::{Group, Status, Thread};
+use crate::model::{Status, Thread};
 use serde_json::json;
 use std::time::Duration;
 
@@ -67,7 +64,7 @@ impl App {
     /// Tells the server that the person has read the open thread up to its last reply.
     pub fn visit(&mut self) {
         let Some(thread) = self.open_thread().filter(|thread| thread.is_unread()) else { return };
-        let (id, was_done) = (thread.id.clone(), thread.group() == Group::Done);
+        let id = thread.id.clone();
         let seen = self.now.max(thread.latest_run_completed_at.unwrap_or(0));
         let at = chrono::DateTime::from_timestamp_millis(seen).unwrap_or_default();
         let at = at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -75,11 +72,6 @@ impl App {
         self.command("The thread was not marked as read", visit);
         let Some(thread) = self.shell.threads.get_mut(&id) else { return };
         thread.last_visited_at = Some(seen);
-        if was_done && thread.is_archived() && !self.is_side {
-            self.undo.add(Done::Read(id), self.now);
-            // Nobody pressed a key for this, so Ctrl+Z stays with words that are being written.
-            self.undo.has_key = self.area == Area::Chat && !self.has_text();
-        }
     }
 
     /// Puts a thread back among those that the person has not read, also out of Archive.
@@ -103,7 +95,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake::{Wire, window};
-    use crate::model::Ending;
+    use crate::model::{Ending, Group};
 
     /// The agent of `a` ends its reply, and it did what was asked.
     fn ends(app: &mut App) {
@@ -125,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn a_done_thread_is_read_after_ten_seconds_and_can_come_back() {
+    fn a_done_thread_is_read_after_ten_seconds_and_stays_in_recently_done() {
         let (mut app, mut wire) = window();
         app.show_thread("b");
         ends(&mut app);
@@ -139,16 +131,18 @@ mod tests {
         assert_eq!(after(&mut app, 1, false), Group::Done);
         assert_eq!(after(&mut app, READ_AFTER - 1, true), Group::Done);
         assert!(!was_told(&mut wire, "thread.visit"));
-        assert_eq!(after(&mut app, 1, false), Group::Archive);
-        assert!(was_told(&mut wire, "thread.visit") && app.undo.has_key);
+        assert_eq!(after(&mut app, 1, false), Group::Done);
+        assert!(was_told(&mut wire, "thread.visit") && !app.undo.has_key);
+        assert!(!app.shell.threads["a"].is_unread());
 
-        assert!(app.undo_last() && was_told(&mut wire, "thread.mark-unread"));
+        app.mark_unread("a");
+        assert!(was_told(&mut wire, "thread.mark-unread"));
         assert_eq!(after(&mut app, 0, true), Group::Done);
         assert_eq!(after(&mut app, 10 * READ_AFTER, true), Group::Done, "it stays until it is opened again");
         app.show_thread("b");
         app.show_thread("a");
         after(&mut app, 0, false);
-        assert_eq!(after(&mut app, READ_AFTER, false), Group::Archive);
+        assert_eq!(after(&mut app, READ_AFTER, false), Group::Done);
     }
 
     #[test]
@@ -164,7 +158,8 @@ mod tests {
         assert_eq!(after(&mut app, READ_AFTER, true), Group::Done, "an answer is being written");
         app.stored.set_draft("a", String::new());
         after(&mut app, 0, true);
-        assert_eq!(after(&mut app, READ_AFTER, true), Group::Archive);
+        assert_eq!(after(&mut app, READ_AFTER, true), Group::Done);
+        assert!(!app.shell.threads["a"].is_unread());
     }
 
     #[test]
