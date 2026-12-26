@@ -144,7 +144,7 @@ impl App {
             }
         }
         let mut retry = false;
-        let shown = egui::Modal::new(egui::Id::new("connect iphone")).frame(sheet_frame(16)).show(ui, |ui| {
+        let shown = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16)).show(ui, |ui| {
             ui.set_width(294.0);
             ui.heading("Connect iPhone");
             ui.add_space(8.0);
