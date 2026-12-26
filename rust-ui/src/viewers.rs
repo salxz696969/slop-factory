@@ -1,6 +1,6 @@
 //! What opens beside a conversation: the files of the project and its changes.
 
-use crate::app::{App, Topic};
+use crate::app::{App, HEADER, Topic};
 use crate::bar::{icon_button, square, tab_cross};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
@@ -629,7 +629,8 @@ impl App {
     pub fn view_panel(&mut self, ui: &mut Ui, area: Rect) {
         self.settle_folder();
         let painter = ui.painter().clone();
-        theme::fill(&painter, area, 0.0, theme::CANVAS);
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        let shades = self.shades();
         let top = area.top() + 14.0;
         let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
         let strip = Strip::begin(ui, "views", room);
@@ -650,14 +651,15 @@ impl App {
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
-                theme::fill(&painter, tab, 6.0, if on { theme::CONTROL } else { theme::HOVER });
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::HOVER });
             }
             if on {
                 front = Some((place, tab));
             }
             let color = if on || near { TEXT } else { MUTED };
             if let View::File(path) = &view {
-                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
+                let ground = if on { shades.front } else { shades.band };
+                file_icons::draw_on(&painter, tab.min + vec2(6.0, 6.0), 12.0, path, ground);
             } else if let View::Page(id) = &view {
                 self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
@@ -735,7 +737,7 @@ impl App {
                 28.0,
             );
             if on {
-                theme::fill(&painter, place, 8.0, theme::CONTROL);
+                theme::fill(&painter, place, 8.0, shades.on);
             }
             if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
                 if icon == icons::PANEL_RIGHT {
@@ -747,7 +749,7 @@ impl App {
                 self.toggle_full_views();
             }
         }
-        let body = area.with_min_y(area.top() + 52.0);
+        let body = area.with_min_y(area.top() + HEADER);
         match self.viewers.tabs.get(self.viewers.active).cloned() {
             Some(View::Files) if crate::file_tree::has_tree_room(body) => {
                 let rest = self.tree_beside(ui, body, None);
@@ -759,7 +761,7 @@ impl App {
                 let body = self.tree_beside(ui, body, Some(&path));
                 self.file_view(ui, body, &path);
             }
-            Some(View::Side(thread)) => self.side_view(ui, body, &thread),
+            Some(View::Side(thread)) => self.side_view(ui, body, &thread, false),
             Some(View::Page(id)) => self.page_view(ui, body, &id),
             Some(View::Browser) => {}
             None => self.launcher(ui, body),
@@ -1252,9 +1254,11 @@ pub fn draw_picture(ui: &Ui, area: Rect, picture: Option<&Picture>) {
     }
 }
 
-/// The line between a view and the chat.
-pub fn border(ui: &Ui, area: Rect) {
-    ui.painter().rect_filled(area.with_max_x(area.left() + 1.0), 0.0, BORDER);
+/// The line between a view and the chat. In the second bar it has the color of the line there.
+pub fn border(ui: &Ui, area: Rect, in_band: Color32) {
+    let (band, rest) = area.with_max_x(area.left() + 1.0).split_top_bottom_at_y(area.top() + HEADER);
+    theme::fill(ui.painter(), band, 0.0, in_band);
+    theme::fill(ui.painter(), rest, 0.0, BORDER);
 }
 
 #[cfg(test)]

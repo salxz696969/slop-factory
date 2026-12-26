@@ -92,7 +92,6 @@ mod text_size;
 mod theme;
 mod timeline;
 mod tips;
-mod title_bar;
 mod title_menu;
 mod to_box;
 mod update;
@@ -272,8 +271,6 @@ fn main() -> std::process::ExitCode {
     let level = zoom::known(stored.zoom);
     let (size, full) = options.size.map_or(last, |size| (size, false));
     let scale = options.text_scale.unwrap_or_else(text_size::scale);
-    // The app draws the title bar itself, and the window library makes room for one of Windows.
-    let size = [size[0], size[1] - webview::caption_height() / (scale * level)];
     let folders = match &options.server {
         Server::Inside { data_dir, .. } => Some((data_dir.clone(), options.state_dir.clone())),
         Server::At(_) => None,
@@ -286,9 +283,7 @@ fn main() -> std::process::ExitCode {
                 zoom::begin(&context.egui_ctx, scale, level);
                 let status =
                     status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
-                let app = app::App::new(&context.egui_ctx, options, status);
-                app.browser.take_window();
-                Ok(Box::new(windows::Windows::new(app)))
+                Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
             }),
         )
     };

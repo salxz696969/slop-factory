@@ -120,9 +120,14 @@ impl App {
     /// whose cross was.
     pub fn terminal_list(&self, ui: &mut Ui, area: Rect, groups: &[Group], active: &str) -> (Option<Wish>, Click) {
         theme::fill(ui.painter(), area.with_max_x(area.left() + 1.0), 0.0, theme::EDGE);
-        let wish = buttons(ui, area.right(), area.top() + 1.0, false);
+        // The list has the tabs of the terminals, so its head and its open one look like those of the second bar.
+        let shades = self.shades();
+        let head = Rect::from_min_max(area.min + vec2(1.0, 0.0), pos2(area.right(), area.top() + 24.0));
+        theme::fill(ui.painter(), head, 0.0, shades.band);
+        theme::rule(ui.painter(), head.left(), head.right(), head.bottom() - 1.0, shades.band_line);
+        let wish = buttons(ui, area.right() - 2.0, area.top() + 1.0, false);
         let mut click = Click::None;
-        let inner = Rect::from_min_max(area.min + vec2(5.0, 23.0), area.max - vec2(5.0, 1.0));
+        let inner = Rect::from_min_max(area.min + vec2(5.0, 24.0), area.max - vec2(5.0, 1.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         let named = groups.len() > 1 || groups.iter().any(|group| group.ids.len() > 1);
         egui::ScrollArea::vertical().id_salt("terminals").auto_shrink(false).show(&mut inside, |ui| {
@@ -154,7 +159,8 @@ impl App {
                     let row = space.with_max_y(space.bottom() - 2.0);
                     let (on, near) = (id == active, ui.rect_contains_pointer(row));
                     if on || near {
-                        theme::fill(ui.painter(), row, 6.0, tint(theme::HOVER, if on { 1.0 } else { 0.6 }));
+                        let color = if on { shades.front } else { tint(theme::HOVER, 0.6) };
+                        theme::fill(ui.painter(), row, 8.0, color);
                     }
                     let color = if on || near { TEXT } else { MUTED };
                     let label = name_of(&self.terminals, id);

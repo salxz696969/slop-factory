@@ -1,10 +1,10 @@
 //! The strip along the top with a tab for each project, the heading above a thread, and the
 //! strip along the bottom.
 
-use crate::app::App;
+use crate::app::{App, HEADER};
 use crate::model::Project;
 use crate::strip::Strip;
-use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, sm, tint, xs};
+use crate::theme::{self, CANVAS, Icon, MUTED, TEXT, icons, mix, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 /// The room beside the lights of the bottom bar. Above and below them it is the same, as `FOOTER` is higher than they are.
@@ -61,6 +61,59 @@ pub fn front_fill(color: Color32) -> Color32 {
     mix(color, 0.45, CANVAS)
 }
 
+/// The grounds of the bars, which all have the color of the project. `App::shades` gives them, so that they always agree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shades {
+    /// The strip with the project tabs, the line below it, and its open tab.
+    pub strip: Color32,
+    pub strip_line: Color32,
+    pub strip_front: Color32,
+    /// The second bar and the bottom bar, and their line.
+    pub band: Color32,
+    pub band_line: Color32,
+    /// The open tab of the second bar, and a button there that is on.
+    pub front: Color32,
+    pub on: Color32,
+}
+
+impl Shades {
+    /// Home and a new tab have no color. There the strip is black and the others are gray.
+    pub const GRAY: Self = Shades {
+        strip: theme::SIDEBAR,
+        strip_line: theme::BORDER,
+        strip_front: theme::CONTROL,
+        band: rgb(0x222226),
+        band_line: rgb(0x38383d),
+        front: rgb(0x45454b),
+        on: rgb(0x3a3a3f),
+    };
+
+    pub fn of(color: Color32) -> Self {
+        Shades {
+            strip: mix(color, 0.24, CANVAS),
+            strip_line: front_fill(color),
+            strip_front: front_fill(color),
+            band: mix(color, 0.16, CANVAS),
+            band_line: mix(color, 0.35, CANVAS),
+            front: front_fill(color),
+            on: mix(color, 0.32, CANVAS),
+        }
+    }
+
+    /// The second bar, at the top of `area`.
+    pub fn paint_band(&self, painter: &egui::Painter, area: Rect) {
+        let band = area.with_max_y(area.top() + HEADER);
+        theme::fill(painter, band, 0.0, self.band);
+        theme::rule(painter, band.left(), band.right(), band.bottom() - 1.0, self.band_line);
+    }
+
+    /// The bottom bar.
+    pub fn paint_foot(&self, painter: &egui::Painter, area: Rect) {
+        theme::fill(painter, area, 0.0, self.band);
+        theme::rule(painter, area.left(), area.right(), area.top(), self.band_line);
+    }
+}
+
 /// The color and the two letters a project without an icon gets from its name.
 pub fn identity(project: &Project) -> (Color32, String) {
     let seed = project.title.trim().to_lowercase();
@@ -96,16 +149,16 @@ impl App {
         self.shell.project(project).map(|project| project.title.clone()).unwrap_or_default()
     }
 
+    /// The grounds of all bars, by the project in front. A new tab covers it until it has a project of its own.
+    pub fn shades(&self) -> Shades {
+        let shown = self.stored.active.as_deref().filter(|_| !self.choosing);
+        let project = shown.and_then(|id| self.shell.project(id));
+        project.map_or(Shades::GRAY, |project| Shades::of(self.project_color(project)))
+    }
+
     pub fn project_bar(&mut self, ui: &mut Ui, area: Rect) {
-        // A new tab covers the active one until it has a project.
         let choosing = self.choosing;
-        let shown = self.stored.active.as_deref().filter(|_| !choosing);
-        let color = shown.and_then(|id| self.shell.project(id)).map(|it| self.project_color(it));
-        let (fill, line) = match color {
-            Some(color) => (mix(color, 0.24, CANVAS), front_fill(color)),
-            None => (theme::SIDEBAR, theme::BORDER),
-        };
-        let front_color = color.map_or(theme::CONTROL, front_fill);
+        let Shades { strip: fill, strip_line: line, strip_front: front_color, .. } = self.shades();
         theme::fill(ui.painter(), area, 0.0, fill);
         theme::rule(ui.painter(), area.left(), area.right(), area.bottom() - 1.0, line);
 
@@ -119,11 +172,9 @@ impl App {
             self.log_command("sidebar.toggle", None);
             self.toggle_list();
         }
-        let (window_buttons, hold) = self.window_buttons(ui, area);
-        let bar = area.with_max_x(window_buttons);
         // A new tab covers the thread, and has nothing to open beside it.
-        let end = if choosing { bar.right() } else { self.surface_buttons(ui, bar, front_color) };
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0 - hold, area.bottom() - 1.0));
+        let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
@@ -198,9 +249,6 @@ impl App {
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
         let menu = egui::Popup::menu(&plus.on_hover_text("Open a project")).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
-        // All else in the bar moves the window.
-        let taken = |from: f32, to: f32| Rect::from_min_max(pos2(from, 8.5), pos2(to, 37.0));
-        self.bar_taken = vec![taken(10.0, 38.0), taken(room.left(), left + 28.0), taken(end, bar.right())];
     }
 
     /// The tab that is moved with the mouse: its number and where it begins. The others change their order as
@@ -397,18 +445,18 @@ impl App {
         self.thread_title(ui, pos2(x, line), area.right() - x - 60.0);
     }
 
-    /// The light of each button has as much room beside it as above and below.
+    /// What stands in the bottom bar, right of the thread list. The light of each button has as much room beside it as above and below.
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = &ui.painter().clone();
-        theme::fill(painter, area, 0.0, theme::SURFACE);
-        theme::rule(painter, area.left(), area.right(), area.top(), theme::BORDER);
         let line = area.top() + 11.5;
         let mut end = area.left();
         if self.host.total > 0.0 {
             let used = self.host.total - self.host.free;
             let share = (used / self.host.total) as f32;
             let full = (share * 100.0).round() >= 90.0;
-            let (bar, number) = if full { (theme::ERROR, theme::ERROR_TEXT) } else { (theme::SUCCESS, TEXT) };
+            let lit = self.shades().band.blend(theme::HOVER);
+            let red = theme::readable(theme::ERROR, lit, theme::FOR_ICONS);
+            let (bar, number) = if full { (red, theme::ERROR_TEXT) } else { (theme::SUCCESS, TEXT) };
             let mut x = area.left() + BESIDE + 8.0;
             let behind = painter.add(egui::Shape::Noop);
             let middle = Icon::settled(painter, pos2(x + 8.0, line + 8.0), 16.0);
@@ -640,6 +688,97 @@ mod tests {
             drawn(&mut app, &mut time, Vec::new());
             let wanted = if escapes { ["p", "q", "r", "s"] } else { ["q", "r", "p", "s"] };
             assert_eq!((app.stored.tabs.as_slice(), app.tab_drag.is_none()), (&wanted.map(str::to_owned)[..], true));
+        }
+    }
+
+    #[test]
+    fn words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart() {
+        use theme::{FOR_ICONS, FOR_WORDS, contrast, readable};
+        let colors = theme::PROJECT_COLORS.map(|(name, color, _)| (name, Shades::of(color)));
+        for (name, shades) in colors.into_iter().chain([("no project", Shades::GRAY)]) {
+            let near = |ground: Color32| ground.blend(theme::HOVER);
+            let mut pairs = vec![(TEXT, shades.front), (TEXT, near(shades.front)), (TEXT, shades.on)];
+            pairs.push((readable(MUTED, shades.on, FOR_WORDS), shades.on));
+            for ground in [shades.band, near(shades.band)] {
+                pairs.extend([TEXT, MUTED, theme::ERROR_TEXT].map(|color| (color, ground)));
+            }
+            for (color, ground) in pairs {
+                let found = contrast(color, ground);
+                assert!(found >= FOR_WORDS, "{name}: words {color:?} on {ground:?}: {found}");
+            }
+            let dim = |ground: Color32| ground.blend(tint(TEXT, 0.6));
+            let mut signs = vec![(dim(shades.front), shades.front), (dim(shades.band), shades.band)];
+            signs.push((shades.on.blend(tint(TEXT, 0.8)), shades.on));
+            signs.push((readable(theme::ICON, shades.on, FOR_ICONS), shades.on));
+            for ground in [shades.band, near(shades.band)] {
+                signs.extend([theme::ICON, theme::SUCCESS, theme::WARNING_TEXT].map(|color| (color, ground)));
+                signs.extend([0.0, 50.0, 100.0].map(|used| (crate::limits::color(used), ground)));
+                signs.push((readable(theme::ERROR, near(shades.band), FOR_ICONS), ground));
+            }
+            for (color, ground) in signs {
+                let found = contrast(color, ground);
+                assert!(found >= FOR_ICONS, "{name}: a sign {color:?} on {ground:?}: {found}");
+            }
+            for (one, other) in [(shades.strip, shades.band), (shades.band, CANVAS), (shades.band_line, shades.band)] {
+                assert!(contrast(one, other) > 1.14, "{name}: {one:?} beside {other:?}");
+            }
+        }
+    }
+
+    /// The filled places of a picture of the window, without the round corners.
+    fn fills(app: &mut App, size: Vec2) -> Vec<(Rect, Color32)> {
+        let ctx = app.ctx.clone();
+        let mut found = Vec::new();
+        for step in 0..6 {
+            let screen_rect = Some(Rect::from_min_size(egui::Pos2::ZERO, size));
+            let time = Some(ctx.input(|input| input.time) + if step == 0 { 1.0 } else { 0.3 });
+            let mut output =
+                ctx.run_ui(egui::RawInput { screen_rect, time, ..Default::default() }, |ui| app.window(ui));
+            output.textures_delta.clear();
+            let shapes = output.shapes.into_iter().filter_map(|it| match it.shape {
+                egui::Shape::Rect(shape) => Some((shape.rect, shape.fill)),
+                _ => None,
+            });
+            found = shapes.collect();
+        }
+        found
+    }
+
+    #[test]
+    fn the_open_view_has_the_color_of_the_open_project_and_the_band_is_as_wide_as_the_window() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let size = vec2(1200.0, 800.0);
+        app.open_view(crate::viewers::View::File("a.rs".into()));
+        for project in [Some("p"), Some("q"), None] {
+            if project == Some("q") {
+                app.show_project(Some("q".into()));
+                app.open_view(crate::viewers::View::File("a.rs".into()));
+            } else if project.is_none() {
+                app.show_project(None);
+            }
+            let shades = app.shades();
+            let fills = fills(&mut app, size);
+            let band = Rect::from_min_size(pos2(0.0, crate::app::BAR), vec2(1200.0, HEADER));
+            let foot = Rect::from_min_max(pos2(0.0, 800.0 - crate::app::FOOTER), size.to_pos2());
+            assert!(fills.contains(&(band, shades.band)) && fills.contains(&(foot, shades.band)), "{project:?}");
+            let line = Rect::from_min_max(pos2(0.0, band.bottom() - 1.0), band.max);
+            assert!(fills.contains(&(line, shades.band_line)));
+            assert!(fills.contains(&(Rect::from_min_size(foot.min, vec2(1200.0, 1.0)), shades.band_line)));
+            let Some(project) = project else {
+                assert_eq!(shades, Shades::GRAY);
+                continue;
+            };
+            let color = front_fill(app.project_color(app.shell.project(project).unwrap()));
+            let within = |place: Rect| {
+                fills
+                    .iter()
+                    .filter(|(it, fill)| place.contains_rect(*it) && *fill == color && it.height() > 20.0)
+                    .count()
+            };
+            let strip = band.translate(vec2(0.0, -crate::app::BAR)).with_max_y(crate::app::BAR);
+            assert!(within(strip) >= 1, "the open project");
+            assert_eq!(within(band), 1, "the open file");
         }
     }
 

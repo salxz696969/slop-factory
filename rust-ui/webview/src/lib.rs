@@ -8,11 +8,8 @@ mod desktop;
 mod keyboard;
 pub mod notices;
 pub mod rules;
-mod title_bar;
 mod wire;
 
-#[cfg(windows)]
-mod frame;
 #[cfg(windows)]
 mod loader;
 #[cfg(windows)]
@@ -28,13 +25,8 @@ use std::path::PathBuf;
 
 pub use desktop::animations;
 #[cfg(windows)]
-pub use frame::{caption_height, is_in_front, take_title_bar, takes_title_bar};
-#[cfg(windows)]
 pub use owner::{Owner, owner};
 pub use system::*;
-pub use title_bar::{
-    Button, Mouse, Spot, TitleBar, begin_title_bar, set_smallest, set_title_bar, smallest, spot, title_bar,
-};
 pub use wire::*;
 
 /// What all pages have in common.

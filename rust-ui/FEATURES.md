@@ -436,9 +436,6 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
   that are green, red, or blink while something runs. It stands below the work, where the news is. With the highest efforts the word has all colors of the rainbow.
   Code among the words of a reply is lavender. Nothing moves when Windows has its animations switched off or nobody sees the window.
 
-- **The title bar is the bar with the tabs**, as in Chrome: one bar of the usual height with larger buttons to minimize, maximize and close, in
-  place of the thin one of Windows. The free part moves the window, and a double click there makes it large.
-
 ## Pinch to zoom
 
 Written on the laptop without Rust on 26 December 2026. Two fingers on the touchpad, or Ctrl with the wheel, magnify the window as in Chrome: smoothly, up to
@@ -488,7 +485,6 @@ Version 3 is `cloud/rust-v3`: the branches above, and those for notifications, d
 each of these. What came out when they were put together:
 
 - **Side chat and the button at the top right:** the button puts a side chat of the column away as Alt+F does with a floating one, and brings it back.
-- **Title bar and pinch to zoom:** Windows is told where the buttons are under a closer look, and that does not make the window larger. The hand of the mouse keeps its size too.
 - **Notifications and thread groups:** a reply is only called finished once the server knows that it is. One that asks or is not finished says so.
 - **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
   command palette, as all that waits for the person.

@@ -1,7 +1,7 @@
 //! The list of threads in its four groups. Each group is a panel in its own color.
 
 use crate::actions::{Done, Renaming};
-use crate::app::App;
+use crate::app::{App, FOOTER, HEADER};
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
@@ -141,42 +141,47 @@ impl App {
     }
 
     pub fn sidebar(&mut self, ui: &mut Ui, area: Rect) {
-        theme::fill(ui.painter(), area, 0.0, theme::SIDEBAR);
-        let edge = Rect::from_min_max(pos2(area.right() - 1.0, area.top()), area.max);
-        ui.painter().rect_filled(edge, 0.0, tint(TEXT, 0.08));
+        let (band, foot) = (area.top() + HEADER, area.bottom() - FOOTER);
+        let list = Rect::from_min_max(pos2(area.left(), band), pos2(area.right() - 1.0, foot));
+        let shades = self.shades();
+        theme::fill(ui.painter(), list, 0.0, theme::SIDEBAR);
+        // Over the chat it covers what is below it, and beside it this is the same once more.
+        shades.paint_band(ui.painter(), area);
+        shades.paint_foot(ui.painter(), area.with_min_y(foot));
+        let edge = |from: f32, to: f32| Rect::from_min_max(pos2(area.right() - 1.0, from), pos2(area.right(), to));
+        theme::fill(ui.painter(), edge(area.top(), band), 0.0, shades.band_line);
+        theme::fill(ui.painter(), edge(band, foot), 0.0, theme::SIDEBAR.blend(tint(TEXT, 0.08)));
         let Some(project) = self.project_id() else { return };
 
         let top = area.top();
         self.search_field(ui, area, &project);
-        self.project_icon(ui, square(197.0, top + 16.0, 16.0), &project);
-        if icon_button(ui, square(219.0, top + 10.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
+        self.project_icon(ui, square(197.0, top + 18.0, 16.0), &project);
+        if icon_button(ui, square(219.0, top + 12.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
             self.log_command("chat.new", None);
             self.show_draft();
         }
 
-        let foot = area.bottom() - 48.0;
         for (left, sheet, icon) in [(10.0, Sheet::Settings, icons::SETTINGS), (46.0, Sheet::Activity, icons::ACTIVITY)]
         {
-            if icon_button(ui, square(left, foot + 10.0, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
+            if icon_button(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
                 self.open_sheet(sheet);
             }
         }
         // A release of T3 Code was reviewed. The settings lead to its page.
         let news = motion::shows(ui.ctx(), ui.scope_id().with("news"), self.has_upstream_news(), motion::NOTE);
-        ui.painter().circle_filled(pos2(33.0, foot + 15.0), 3.0, tint(theme::PRIMARY, news));
+        ui.painter().circle_filled(pos2(33.0, foot + 10.5), 3.0, tint(theme::PRIMARY, news));
 
         // The words for taking something back need this place for some seconds.
         if self.undo.list(self.now).is_empty() {
-            self.update_button(ui, 84.0, foot + 12.0);
+            self.update_button(ui, 84.0, foot + 7.5);
         }
 
         let mut end = area.right() - 9.0;
-        if self.pressure_warning(ui, end, foot + 10.0) {
+        if self.pressure_warning(ui, end, foot + 5.5) {
             end -= 32.0;
         }
-        self.undo_line(ui, Rect::from_min_max(pos2(78.0, foot + 12.0), pos2(end, foot + 36.0)));
+        self.undo_line(ui, Rect::from_min_max(pos2(78.0, foot + 7.5), pos2(end, foot + 31.5)));
 
-        let list = Rect::from_min_max(pos2(area.left(), top + 42.0), pos2(area.right() - 1.0, foot));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt(("threads", &project)).auto_shrink(false).show(&mut inside, |ui| {
             ui.add_space(6.0);

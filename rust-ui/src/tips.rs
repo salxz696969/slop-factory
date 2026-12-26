@@ -317,8 +317,8 @@ impl App {
         // Without room for the reason there is none.
         let reason = xs(color(REASON, 1.0)).lay(&painter, &format!("— {}", tip.reason), 600.0);
         let reason = Some(reason).filter(|words| !tip.reason.is_empty() && after + GAP + words.size().x <= most);
-        let end = after + reason.as_ref().map_or(0.0, |words| GAP + words.size().x);
-        let pill = Rect::from_min_max(pos2(frame.left(), top), pos2(end + GAP + ROUND + 4.0, top + PILL));
+        // As wide as the box, with the cross at its end.
+        let pill = Rect::from_min_max(pos2(frame.left(), top), pos2(frame.right(), top + PILL));
         let middle = pill.center().y;
         let cross = Rect::from_center_size(pos2(pill.right() - 4.0 - ROUND / 2.0, middle), Vec2::splat(ROUND));
         // It never takes the keyboard, not even with Tab.
@@ -442,6 +442,37 @@ mod tests {
     }
 
     #[test]
+    fn it_is_as_wide_as_the_message_box_and_above_it() {
+        for (size, view, new) in [
+            (SIZE, false, false),
+            (SIZE, true, false),
+            (SIZE, false, true),
+            (vec2(1000.0, 700.0), true, false),
+            (vec2(700.0, 620.0), false, true),
+            (vec2(500.0, 620.0), false, false),
+        ] {
+            let (mut app, _wire) = with_tip();
+            if view {
+                app.open_view(View::Files);
+            }
+            if new {
+                app.show_draft();
+            }
+            (0..12).for_each(|_| drop(draw_in(&mut app, size, Vec::new())));
+            let shapes = draw_in(&mut app, size, Vec::new());
+            let pills = shapes.iter().filter_map(|shape| match shape {
+                Shape::Rect(it) if it.fill == GROUND => Some(it.rect),
+                _ => None,
+            });
+            let pills: Vec<Rect> = pills.collect();
+            let place = app.composer.place.unwrap();
+            assert_eq!(pills.len(), 1, "{size} {view} {new}");
+            assert_eq!((pills[0].left(), pills[0].right()), (place.left(), place.right()), "{size} {view} {new}");
+            assert_eq!((pills[0].height(), pills[0].bottom()), (PILL, place.top() - GAP));
+        }
+    }
+
+    #[test]
     fn what_is_often_done_with_the_mouse_gives_a_tip_with_the_present_keys() {
         let (mut app, _wire) = with_tip();
         let shapes = draw(&mut app);
@@ -485,9 +516,9 @@ mod tests {
             Shape::Text(text) if text.galley.text().starts_with("— 14 times") => Some(text.visual_bounding_rect()),
             _ => None,
         });
-        // The cross stands after the last words.
-        let reason = reason.unwrap();
-        click(&mut app, pos2(reason.right() + 18.0, reason.center().y));
+        // The cross stands at the end of the box.
+        let end = app.composer.place.unwrap().right();
+        click(&mut app, pos2(end - 4.0 - ROUND / 2.0, reason.unwrap().center().y));
         assert_eq!(shown(&app), None);
         let again = Shared::read(&folder);
         std::fs::remove_dir_all(&folder).unwrap();

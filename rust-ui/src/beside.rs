@@ -21,7 +21,7 @@ const SHARE: f32 = 0.42;
 const GAP: f32 = 12.0;
 const SIZE: egui::Vec2 = vec2(350.0, 470.0);
 /// The tabs over a view, which the panel leaves free when the window is not too low.
-const TABS: f32 = 52.0;
+const TABS: f32 = crate::app::HEADER;
 
 fn is_side(view: &View) -> bool {
     matches!(view, View::Side(_))
@@ -327,12 +327,12 @@ impl App {
         let shown = crate::motion::shows(ui.ctx(), shown, true, crate::motion::PAGE);
         let opacity = ui.opacity();
         ui.multiply_opacity(shown);
-        self.side_view(ui, area, &id);
+        self.side_view(ui, area, &id, true);
         ui.set_opacity(opacity);
         if self.is_narrow() {
             return;
         }
-        crate::viewers::border(ui, area);
+        crate::viewers::border(ui, area, self.shades().band_line);
         let edge = Rect::from_min_max(area.min - vec2(3.0, 0.0), pos2(area.left() + 3.0, area.bottom()));
         let edge = ui.interact(edge, ui.scope_id().with("side chat edge"), Sense::drag());
         if edge.dragged() {

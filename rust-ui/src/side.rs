@@ -2,7 +2,7 @@
 //! of its own that began as a copy, shown by a second state of the window that draws only its chat.
 
 use crate::actions::Question;
-use crate::app::{App, Page, Topic, new_id};
+use crate::app::{App, HEADER, Page, Topic, new_id};
 use crate::bar::{icon_button, square};
 use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
@@ -171,21 +171,25 @@ impl App {
         head.bottom() + 32.0
     }
 
-    /// The side chat in its part of the window, with its own heading.
-    pub fn side_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
+    /// The side chat in its part of the window, with its own heading. In a column that is a part of the second bar, and
+    /// among the views it stands below their tabs.
+    pub fn side_view(&mut self, ui: &mut Ui, area: Rect, id: &str, in_band: bool) {
         let mut side = self.take_side(ui, id);
         self.drawn_side = Some(id.to_owned());
         let painter = ui.painter().clone();
         side.ground = theme::CANVAS;
-        theme::fill(&painter, area, 0.0, side.ground);
-        let head = area.with_max_y(area.top() + 36.0);
-        theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
+        let head = area.with_max_y(area.top() + if in_band { HEADER } else { 36.0 });
+        theme::fill(&painter, area.with_min_y(head.bottom()), 0.0, side.ground);
+        if !in_band {
+            theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
+        }
         let title = side.side_title();
-        let line = head.top() + 10.0;
+        let top = head.center().y - 12.0;
+        let line = top + 4.0;
         let narrow = self.is_narrow();
         let taken = if narrow { 226.0 } else { 198.0 };
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
-        let place = |right: f32| square(head.right() - right, head.top() + 6.0, 24.0);
+        let place = |right: f32| square(head.right() - right, top, 24.0);
         let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
         let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again").clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
@@ -202,7 +206,7 @@ impl App {
         let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).size(12.0, 16.0).weight(500.0);
         let words = words.lay(&painter, "Add to chat", 90.0);
         let add = Rect::from_min_size(
-            pos2(head.right() - add_end - words.size().x - 16.0, head.top() + 6.0),
+            pos2(head.right() - add_end - words.size().x - 16.0, top),
             vec2(words.size().x + 16.0, 24.0),
         );
         let response = ui.interact(add, ui.scope_id().with("add to chat"), Sense::click());

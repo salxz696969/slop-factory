@@ -94,11 +94,11 @@ impl App {
         self.stored.zoom = Some(level(&ctx));
         if self.zoom.told != level(&ctx) {
             self.zoom.told = level(&ctx);
-            // With a title bar of our own this would make the window larger; `tell_title_bar` says it then.
-            if !crate::webview::takes_title_bar() {
-                ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
-            }
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SMALLEST));
         }
+        // Two fingers on the touchpad are only heard once the window of the system is known.
+        #[cfg(windows)]
+        self.browser.find_window(ui);
         self.zoom_keys(ui);
         self.pinch(ui);
     }

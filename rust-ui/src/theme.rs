@@ -140,6 +140,29 @@ pub fn mix(color: Color32, part: f32, rest: Color32) -> Color32 {
     Color32::from_rgb(channel(color.r(), rest.r()), channel(color.g(), rest.g()), channel(color.b(), rest.b()))
 }
 
+/// How well a color can be read on another, as WCAG counts it.
+pub fn contrast(color: Color32, below: Color32) -> f32 {
+    let light = |color: Color32| {
+        let part = |channel: u8| {
+            let share = f32::from(channel) / 255.0;
+            if share <= 0.04045 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b()) + 0.05
+    };
+    let (one, other) = (light(color), light(below));
+    one.max(other) / one.min(other)
+}
+
+/// What a word and an icon need.
+pub const FOR_WORDS: f32 = 4.5;
+pub const FOR_ICONS: f32 = 3.0;
+
+/// The color, or a lighter one when it could not be read on this ground.
+pub fn readable(color: Color32, below: Color32, least: f32) -> Color32 {
+    let lighter = (0..=20).map(|step| mix(Color32::WHITE, step as f32 / 20.0, color));
+    lighter.into_iter().find(|color| contrast(*color, below) >= least).unwrap_or(Color32::WHITE)
+}
+
 /// The colors a project can have, in the order that picks one from its name.
 pub const PROJECT_COLORS: [(&str, Color32, Color32); 18] = [
     ("gray", rgb(0x99a1af), rgb(0x6a7282)),
@@ -619,19 +642,6 @@ mod tests {
         assert_eq!(mix(rgb(0xa684ff), 0.24, CANVAS), rgb(0x2f2747));
         assert_eq!(mix(rgb(0xa684ff), 0.45, CANVAS), rgb(0x50417a));
         assert_eq!(tint(TEXT, 0.5).a(), 128);
-    }
-
-    /// How well a text can be read, as WCAG counts it.
-    fn contrast(text: Color32, below: Color32) -> f32 {
-        let light = |color: Color32| {
-            let part = |channel: u8| {
-                let share = f32::from(channel) / 255.0;
-                if share <= 0.04045 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * part(color.r()) + 0.7152 * part(color.g()) + 0.0722 * part(color.b()) + 0.05
-        };
-        let (one, other) = (light(text), light(below));
-        one.max(other) / one.min(other)
     }
 
     #[test]
