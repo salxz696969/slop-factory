@@ -96,7 +96,7 @@ fn modules(
     assets::register(registry, data_dir)?;
     attachments::register(registry);
     preferences::register(registry, config);
-    shortcuts::register(config);
+    shortcuts::register(registry, config);
     secrets::register(registry, config);
     core::register(registry, config);
     usage::register(registry);

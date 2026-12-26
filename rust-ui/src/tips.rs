@@ -5,7 +5,6 @@ use crate::app::App;
 use crate::composer::PLACE_FOR_TIP;
 use crate::log::Answer;
 use crate::theme::{self, icons, rgb, tint, xs};
-use crate::viewers::View;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,13 +149,9 @@ fn mark(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 impl App {
-    /// The keys of a command as the person has them now. Some stand in no list and never change.
+    /// The keys of a command as the person has them now.
     pub fn keys_for(&self, command: &str) -> String {
-        match command {
-            "idea.write" => "Alt+N".into(),
-            "layout.files" => "Alt+3".into(),
-            _ => self.shortcuts.label(command),
-        }
+        self.shortcuts.label(command)
     }
 
     /// The room that the line has above the message box, also while it is empty, so that nothing jumps.
@@ -263,21 +258,8 @@ impl App {
         let Some(known) = find(command) else { return };
         let keys = self.keys_for(command);
         self.log_command("tip.open", None);
-        if known.harmless {
-            let done = match command {
-                "idea.write" => {
-                    self.open_idea_box();
-                    true
-                }
-                "layout.files" => {
-                    self.toggle_view(View::Files);
-                    true
-                }
-                _ => self.run_command(ui, command),
-            };
-            if done {
-                return;
-            }
+        if known.harmless && self.run_command(ui, command) {
+            return;
         }
         self.composer.focus = true;
         self.say(match command {

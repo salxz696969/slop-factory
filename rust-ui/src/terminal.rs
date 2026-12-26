@@ -583,7 +583,7 @@ impl App {
         }
         let (wish, click) = match list {
             Some(list) => self.terminal_list(ui, list, &groups, &active),
-            None => (panes::toolbar(ui, area), Click::None),
+            None => (panes::toolbar(self, ui, area), Click::None),
         };
         match click {
             Click::Show(id) => (self.terminals.active, self.terminals.focus) = (id, true),

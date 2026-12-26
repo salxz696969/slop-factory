@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::bar::{icon_button, tab_cross};
 use crate::terminal::name_of;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, tint, xs};
-use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 const MOST: usize = 4;
@@ -73,20 +73,26 @@ pub fn parts(area: Rect, count: usize, stacked: bool) -> Vec<Rect> {
     (0..count).map(|place| Rect::from_min_size(area.min + step * place as f32, size)).collect()
 }
 
-const BUTTONS: [(&str, Icon, Wish); 5] = [
-    ("Split Terminal Horizontally (Ctrl+D)", icons::SQUARE_SPLIT_HORIZONTAL, Wish::Split { stacked: false }),
-    ("Split Terminal Vertically (Ctrl+Shift+D)", icons::SQUARE_SPLIT_VERTICAL, Wish::Split { stacked: true }),
-    ("New Terminal (Ctrl+N)", icons::PLUS, Wish::New),
-    ("Close Terminal (Ctrl+W)", icons::TRASH_2, Wish::Close),
-    ("Hide Terminal (Ctrl+J)", icons::X, Wish::Hide),
+/// The buttons, with the commands whose keys do the same.
+const BUTTONS: [(&str, Icon, Wish, &str); 5] = [
+    ("Split Terminal Horizontally", icons::SQUARE_SPLIT_HORIZONTAL, Wish::Split { stacked: false }, "terminal.split"),
+    (
+        "Split Terminal Vertically",
+        icons::SQUARE_SPLIT_VERTICAL,
+        Wish::Split { stacked: true },
+        "terminal.splitVertical",
+    ),
+    ("New Terminal", icons::PLUS, Wish::New, "terminal.new"),
+    ("Close Terminal", icons::TRASH_2, Wish::Close, "terminal.close"),
+    ("Hide Terminal", icons::X, Wish::Hide, "terminal.toggle"),
 ];
 
-fn buttons(ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
+fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
     let mut wish = None;
-    for (place, (name, icon, it)) in BUTTONS.into_iter().enumerate() {
+    for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;
         let rect = Rect::from_min_size(pos2(left, top), vec2(21.0, 21.0));
-        if icon_button(ui, rect, name, icon, 13.0, TEXT).on_hover_text(name).clicked() {
+        if icon_button(ui, rect, name, icon, 13.0, TEXT).on_hover_text(app.with_keys(name, command)).clicked() {
             wish = Some(it);
         }
         if lines && place > 0 {
@@ -98,12 +104,12 @@ fn buttons(ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish> {
 }
 
 /// The buttons over the only terminal.
-pub fn toolbar(ui: &Ui, area: Rect) -> Option<Wish> {
+pub fn toolbar(app: &App, ui: &Ui, area: Rect) -> Option<Wish> {
     let bar = Rect::from_min_size(pos2(area.right() - 119.0, area.top() + 9.0), vec2(111.0, 23.0));
     // The gray of the terminal is behind them, so that no words of it run through.
     theme::fill(ui.painter(), bar, 6.0, theme::SURFACE);
     theme::outline(ui.painter(), bar, 6.0, theme::EDGE);
-    buttons(ui, bar.right(), bar.top() + 1.0, true)
+    buttons(app, ui, bar.right(), bar.top() + 1.0, true)
 }
 
 /// The list takes its room from the terminals once there is more than one.
@@ -120,7 +126,7 @@ impl App {
     /// whose cross was.
     pub fn terminal_list(&self, ui: &mut Ui, area: Rect, groups: &[Group], active: &str) -> (Option<Wish>, Click) {
         theme::fill(ui.painter(), area.with_max_x(area.left() + 1.0), 0.0, theme::EDGE);
-        let wish = buttons(ui, area.right(), area.top() + 1.0, false);
+        let wish = buttons(self, ui, area.right(), area.top() + 1.0, false);
         let mut click = Click::None;
         let inner = Rect::from_min_max(area.min + vec2(5.0, 23.0), area.max - vec2(5.0, 1.0));
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner));
@@ -174,32 +180,12 @@ impl App {
         (wish, click)
     }
 
-    /// The keys that mean something else while a terminal has the keyboard.
-    pub fn terminal_keys(&mut self, ui: &Ui) {
-        if !self.terminals.shown || !self.terminals.has_keyboard {
-            return;
+    /// What a key or the command menu wants from the terminals, which happens when they are drawn.
+    pub fn wish_for_terminal(&mut self, wish: Wish) -> bool {
+        if self.terminals.shown {
+            self.terminals.wish = Some(wish);
         }
-        let ctrl = Modifiers::CTRL;
-        let keys = [
-            (ctrl | Modifiers::SHIFT, Key::D, Wish::Split { stacked: true }),
-            (ctrl, Key::D, Wish::Split { stacked: false }),
-            (ctrl, Key::N, Wish::New),
-            (ctrl, Key::W, Wish::Close),
-            (ctrl | Modifiers::ALT, Key::OpenBracket, Wish::Step(-1)),
-            (ctrl | Modifiers::ALT, Key::CloseBracket, Wish::Step(1)),
-        ];
-        let wish = ui.input_mut(|input| {
-            keys.into_iter().find_map(|(modifiers, key, wish)| {
-                let hit = |event: &egui::Event| {
-                    matches!(event, egui::Event::Key { key: it, pressed: true, modifiers: held, .. }
-                        if *it == key && held.ctrl && held.shift == modifiers.shift && held.alt == modifiers.alt)
-                };
-                let count = input.events.len();
-                input.events.retain(|event| !hit(event));
-                (input.events.len() != count).then_some(wish)
-            })
-        });
-        self.terminals.wish = self.terminals.wish.or(wish);
+        self.terminals.shown
     }
 }
 
@@ -213,6 +199,7 @@ pub enum Click {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Modifiers;
 
     fn group(ids: &[&str], stacked: bool) -> Group {
         Group { ids: ids.iter().map(|id| (*id).to_owned()).collect(), stacked }

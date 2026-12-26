@@ -62,7 +62,7 @@ impl App {
 
     /// Where Ctrl+Tab goes, without the open thread. Groups that the person closed are left out, and so is Archive, but
     /// not when the thread before is there: a look is enough to move it.
-    fn threads_to_switch(&self, project: &str) -> Vec<String> {
+    pub fn threads_to_switch(&self, project: &str) -> Vec<String> {
         let is_open = |id: &String| Some(id) == self.open.as_ref();
         let is_here = |id: &&String| {
             let known = self.shell.threads.get(*id);

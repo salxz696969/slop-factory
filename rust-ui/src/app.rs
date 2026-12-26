@@ -136,6 +136,8 @@ pub enum Topic {
         thread: String,
         title: String,
     },
+    /// Commands that get other keys, with what was typed in their boxes.
+    Shortcuts(Vec<(&'static str, String)>),
     /// Nobody needs to know how this ended.
     Quiet,
     /// A new thread, with the text of its first message.
@@ -340,13 +342,17 @@ impl Visited {
 
     /// The next thread that way which is still there.
     pub fn step(&mut self, back: bool, there: impl Fn(&str) -> bool) -> Option<String> {
+        self.place = self.next(back, there)?;
+        Some(self.threads[self.place].clone())
+    }
+
+    /// Where that thread stands.
+    pub fn next(&self, back: bool, there: impl Fn(&str) -> bool) -> Option<usize> {
         let mut place = self.place;
         loop {
             place = if back { place.checked_sub(1)? } else { place + 1 };
-            let thread = self.threads.get(place)?;
-            if there(thread) {
-                self.place = place;
-                return Some(thread.clone());
+            if there(self.threads.get(place)?) {
+                return Some(place);
             }
         }
     }
@@ -461,6 +467,7 @@ pub struct App {
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
     pub pages: Pages,
+    pub shortcut_page: crate::shortcut_page::ShortcutPage,
     pub upstream: crate::upstream::Upstream,
     pub update: crate::update::Updates,
     pub palette: Palette,
@@ -614,6 +621,7 @@ impl App {
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),
+            shortcut_page: Default::default(),
             upstream: Default::default(),
             update: Default::default(),
             palette: Palette::default(),
@@ -929,7 +937,7 @@ impl App {
                 let config = &mut value["config"];
                 self.config.settings = config["settings"].take();
                 self.keep_order();
-                self.shortcuts.learn(&config["keybindings"]);
+                self.learn_shortcuts(config);
                 let environment = config["environment"]["environmentId"].as_str().unwrap_or_default();
                 self.config.environment = environment.to_owned();
                 self.config.machine = config["environment"]["label"].as_str().unwrap_or_default().to_owned();
@@ -945,7 +953,7 @@ impl App {
                 self.keep_order();
             }
             Some("hostPressureUpdated") => self.config.pressure = Some(value["payload"].take()),
-            Some("keybindingsUpdated") => self.shortcuts.learn(&value["payload"]["keybindings"]),
+            Some("keybindingsUpdated") => self.learn_shortcuts(&value["payload"]),
             Some("providerStatuses" | "providersUpdated") => {
                 if let Value::Array(providers) = value["payload"]["providers"].take() {
                     self.config.providers = providers;
@@ -1029,6 +1037,7 @@ impl App {
             (Some(Topic::Reset(id)), outcome) => self.hear_reset(&id, outcome),
             (Some(Topic::Contents(number)), outcome) => self.hear_contents(number, outcome),
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
+            (Some(Topic::Shortcuts(asked)), outcome) => self.shortcuts_saved(asked, outcome),
             (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),
             (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
@@ -1576,7 +1585,6 @@ impl App {
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);
         self.watch_keyboard(ui);
-        self.terminal_keys(ui);
         self.keys(ui);
         self.drawn_side = None;
         self.settle_sides();

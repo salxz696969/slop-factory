@@ -107,6 +107,9 @@ impl App {
 
     /// The place of the key among what happened, and how it is called.
     fn find_box_key(&self, ui: &Ui) -> Option<(usize, String)> {
+        if self.writes_shortcut() {
+            return None;
+        }
         let pressed: Vec<_> = ui.input(|input| {
             let keys = input.events.iter().enumerate().filter_map(|(place, event)| match event {
                 Event::Key { key, physical_key, pressed: true, modifiers, .. } => {

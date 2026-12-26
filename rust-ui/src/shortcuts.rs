@@ -1,155 +1,122 @@
-//! The keys that do something everywhere in a window. The usual ones are those of the web app
-//! (`packages/shared/src/keybindings.ts`), and the person's own from `keybindings.json` take their place.
+//! The keys that do something everywhere in a window. The usual ones stand in the table of `commands.rs`, and the person's
+//! own from `keybindings.json` take their place.
 
 use crate::app::App;
+use crate::commands::{ACTIONS, FIRST, find};
 use crate::composer::take_events;
+use crate::keys::{Chord, names, read};
 use crate::log::Area;
 use crate::pages::Sheet;
+use crate::panes::Wish;
 use crate::viewers::View;
 use eframe::egui::{self, Event, Key, Modifiers, Ui};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
-const USUAL: [(&str, &str, &str); 60] = [
-    ("ctrl+b", "sidebar.toggle", ""),
-    ("ctrl+[", "navigation.back", "!terminalFocus"),
-    ("ctrl+]", "navigation.forward", "!terminalFocus"),
-    ("ctrl+j", "terminal.toggle", ""),
-    ("ctrl+alt+b", "rightPanel.toggle", ""),
-    ("ctrl+alt+e", "rightPanel.toggleMaximized", ""),
-    ("ctrl+w", "rightPanel.close", "!terminalFocus"),
-    ("ctrl+shift+t", "view.reopenClosed", ""),
-    ("ctrl+d", "diff.toggle", "!terminalFocus"),
-    ("ctrl+shift+j", "preview.toggle", ""),
-    ("ctrl+shift+p", "commandPalette.toggle", "!terminalFocus"),
-    ("ctrl+p", "filePicker.toggle", "!terminalFocus"),
-    ("ctrl+shift+f", "projectSearch.toggle", "!terminalFocus"),
-    ("ctrl+u", "usage.open", "!terminalFocus"),
-    ("escape", "thread.stop", "!terminalFocus && composerEmpty"),
-    ("ctrl+shift+enter", "thread.steerQueuedMessage", "!terminalFocus"),
-    ("alt+arrowup", "thread.editQueuedMessage", "composerFocus"),
-    ("ctrl+n", "chat.new", "!terminalFocus"),
-    ("ctrl+shift+o", "chat.new", "!terminalFocus"),
-    ("ctrl+alt+n", "chat.newWithoutProject", "!terminalFocus"),
-    ("ctrl+f", "chat.find", "!terminalFocus && !previewFocus"),
-    ("ctrl+f", "preview.find", "previewFocus"),
-    ("ctrl+l", "preview.focusUrl", "previewFocus"),
-    ("ctrl+r", "preview.refresh", "previewFocus"),
-    ("ctrl+=", "preview.zoomIn", "previewFocus"),
-    ("ctrl++", "preview.zoomIn", "previewFocus"),
-    ("ctrl+shift++", "preview.zoomIn", "previewFocus"),
-    ("ctrl+-", "preview.zoomOut", "previewFocus"),
-    ("ctrl+0", "preview.resetZoom", "previewFocus"),
-    ("ctrl+shift+m", "modelPicker.toggle", "!terminalFocus"),
-    ("ctrl+shift+e", "composer.effort", "!terminalFocus"),
-    ("ctrl+shift+,", "composer.decreaseEffort", "!terminalFocus"),
-    ("ctrl+shift+.", "composer.increaseEffort", "!terminalFocus"),
-    ("ctrl+shift+a", "composer.mode", "!terminalFocus"),
-    ("ctrl+shift+x", "composer.workspace", "!terminalFocus"),
-    ("ctrl+shift+g", "composer.branch", "!terminalFocus"),
-    ("ctrl+tab", "thread.next", ""),
-    ("ctrl+shift+tab", "thread.previous", ""),
-    ("ctrl+shift+c", "thread.copyReference", "!terminalFocus"),
-    ("ctrl+shift+s", "thread.settle", "!terminalFocus"),
-    ("ctrl+z", "thread.undo", "!terminalFocus && !editableFocus"),
-    ("ctrl+alt+p", "thread.pin", "!terminalFocus"),
-    ("c", "usage.cost", "usagePageOpen"),
-    ("t", "usage.tokens", "usagePageOpen"),
-    ("l", "usage.limits", "usagePageOpen"),
-    ("ctrl+shift+1", "usage.period.day", "usagePageOpen"),
-    ("ctrl+shift+2", "usage.period.week", "usagePageOpen"),
-    ("ctrl+shift+3", "usage.period.month", "usagePageOpen"),
-    ("ctrl+shift+4", "usage.period.quarter", "usagePageOpen"),
-    // Not in the list of the web app, which has them beside it.
-    ("ctrl+shift+n", "window.new", ""),
-    ("alt+c", crate::to_box::COMMAND, ""),
-    ("alt+f", crate::floating::COMMAND, ""),
-    ("ctrl+=", crate::zoom::IN, "!previewFocus"),
-    ("ctrl++", crate::zoom::IN, "!previewFocus"),
-    ("ctrl+shift++", crate::zoom::IN, "!previewFocus"),
-    ("ctrl+-", crate::zoom::OUT, "!previewFocus"),
-    ("ctrl+0", crate::zoom::RESET, "!previewFocus"),
-    // As VS Code opens what was open before, and a folder.
-    ("ctrl+r", "project.existing", "!terminalFocus && !previewFocus"),
-    ("ctrl+o", "project.folder", "!terminalFocus"),
-    ("ctrl+shift+w", "project.close", ""),
+/// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
+/// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
+/// there always counts.
+const OF_WEB_APP: [(&str, &[&str]); 6] = [
+    ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
+    ("chat.newWithoutProject", &["ctrl+alt+n"]),
+    ("diff.toggle", &["ctrl+d"]),
+    ("preview.toggle", &["ctrl+shift+j"]),
+    ("preview.zoomIn", &["ctrl+=", "ctrl++"]),
+    ("rightPanel.toggleMaximized", &["ctrl+alt+e"]),
 ];
+
+/// The condition of an entry that takes all keys from its command. The web app knows it too.
+const NEVER: &str = "false";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Rule {
-    key: String,
-    modifiers: Modifiers,
+    chord: Chord,
     command: String,
     /// The condition in the form in which the server sends it, or nothing.
     when: Value,
+    /// Written with "mod", as the web app does it.
+    is_mod: bool,
+    is_own: bool,
 }
 
-pub struct Shortcuts(Vec<Rule>);
+/// Keys that two actions have in the same place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clash {
+    pub keys: String,
+    pub other: &'static str,
+    /// This action gets the keys, and not the other one.
+    pub wins: bool,
+}
+
+/// What an entry of the file says for one key of a command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub key: String,
+    pub when: String,
+}
+
+pub struct Shortcuts {
+    rules: Vec<Rule>,
+    /// What is asked for in each picture, worked out when the rules change.
+    labels: HashMap<String, Vec<String>>,
+    clashes: HashMap<String, Vec<Clash>>,
+}
 
 impl Default for Shortcuts {
     fn default() -> Self {
-        Self(USUAL.iter().map(|usual| usual_rule(*usual)).collect())
+        Self::of(usual_rules().collect())
     }
 }
 
-fn usual_rule((keys, command, when): (&str, &str, &str)) -> Rule {
-    // The last key can be the plus itself.
-    let (parts, key) = match keys.strip_suffix("++") {
-        Some(parts) => (parts, "+"),
-        None => keys.rsplit_once('+').unwrap_or(("", keys)),
-    };
-    let key = key.to_owned();
-    let held = |name| parts.split('+').any(|part| part == name);
-    let modifiers =
-        Modifiers { ctrl: held("ctrl"), shift: held("shift"), alt: held("alt"), command: held("ctrl"), mac_cmd: false };
+/// A condition as the server sends it, from the few signs that the table uses.
+fn condition(text: &str) -> Value {
     let one = |name: &str| match name.strip_prefix('!') {
         Some(name) => json!({ "type": "not", "node": { "type": "identifier", "name": name } }),
         None => json!({ "type": "identifier", "name": name }),
     };
     let both = |left, right| json!({ "type": "and", "left": left, "right": right });
-    let when = when.split(" && ").filter(|name| !name.is_empty()).map(one).reduce(both);
-    Rule { key, modifiers, command: command.to_owned(), when: when.unwrap_or_default() }
+    text.split(" && ").filter(|name| !name.is_empty()).map(one).reduce(both).unwrap_or_default()
+}
+
+/// The words of such a condition, for the file.
+fn words_of(when: &Value) -> String {
+    let part = |name: &str| words_of(&when[name]);
+    match when["type"].as_str() {
+        Some("identifier") => when["name"].as_str().unwrap_or_default().to_owned(),
+        Some("not") if when["node"]["type"] == "identifier" => format!("!{}", part("node")),
+        Some("not") => format!("!({})", part("node")),
+        Some(kind) => {
+            let side = |name: &str| match when[name]["type"].as_str() {
+                Some("and" | "or") if when[name]["type"] != kind => format!("({})", part(name)),
+                _ => part(name),
+            };
+            format!("{} {} {}", side("left"), if kind == "and" { "&&" } else { "||" }, side("right"))
+        }
+        None => String::new(),
+    }
+}
+
+fn usual_rules() -> impl Iterator<Item = Rule> {
+    let rule = |id: &str, keys: &str, when: &str| Rule {
+        chord: read(keys).ok().and_then(|mut all| all.pop()).expect("the table has keys that can be read"),
+        command: id.to_owned(),
+        when: condition(when),
+        is_mod: false,
+        is_own: false,
+    };
+    ACTIONS.iter().flat_map(move |action| action.keys.iter().map(move |(keys, when)| rule(action.id, keys, when)))
 }
 
 fn own_rule(rule: &Value) -> Option<Rule> {
     let shortcut = &rule["shortcut"];
     let held = |name: &str| shortcut[name] == true;
-    let ctrl = held("ctrlKey") || held("modKey");
     // The Windows key belongs to Windows.
     (!held("metaKey")).then_some(())?;
-    Some(Rule {
-        key: shortcut["key"].as_str()?.to_owned(),
-        modifiers: Modifiers { ctrl, shift: held("shiftKey"), alt: held("altKey"), command: ctrl, mac_cmd: false },
-        command: rule["command"].as_str()?.to_owned(),
-        when: rule["whenAst"].clone(),
-    })
-}
-
-/// The names under which a key can stand in a rule. A key with another letter than in the United
-/// States is only known by that letter; signs and digits are also known by their place.
-fn names(key: Key, place: Option<Key>) -> Vec<String> {
-    let name = |key: Key| match key {
-        Key::ArrowUp => "arrowup".to_owned(),
-        Key::ArrowDown => "arrowdown".to_owned(),
-        Key::ArrowLeft => "arrowleft".to_owned(),
-        Key::ArrowRight => "arrowright".to_owned(),
-        Key::Space => " ".to_owned(),
-        Key::Minus => "-".to_owned(),
-        key => key.symbol_or_name().to_lowercase(),
-    };
-    let mut names = vec![name(key)];
-    let is_letter = names[0].chars().all(char::is_alphabetic);
-    if let Some(place) = place.map(name).filter(|place| !is_letter && place.chars().count() == 1 && *place != names[0])
-        && !place.chars().all(char::is_alphabetic)
-    {
-        names.push(place);
-    }
-    names
-}
-
-/// Keys that are held with another one also come alone.
-fn is_held(key: Key) -> bool {
-    use Key::*;
-    matches!(key, ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight)
+    let held = [held("ctrlKey") || held("modKey"), held("shiftKey"), held("altKey")];
+    // What another app does with a key says nothing about this one.
+    let command = rule["command"].as_str().filter(|command| find(command).is_some())?.to_owned();
+    let (chord, when) = (Chord::new(shortcut["key"].as_str()?, held), rule["whenAst"].clone());
+    Some(Rule { chord, command, when, is_mod: shortcut["modKey"] == true, is_own: true })
 }
 
 fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
@@ -163,22 +130,149 @@ fn holds(when: &Value, is: &impl Fn(&str) -> bool) -> bool {
     }
 }
 
+/// What is always so, or never.
+fn constant(name: &str) -> Option<bool> {
+    match name {
+        "true" | "isDesktop" => Some(true),
+        "isMac" => Some(cfg!(target_os = "macos")),
+        NEVER => Some(false),
+        _ => None,
+    }
+}
+
+/// The place where a rule works: the fewest things that must be so. Nothing when it never works.
+fn place_of(when: &Value) -> Option<Vec<&str>> {
+    fn collect<'a>(when: &'a Value, all: &mut Vec<&'a str>) {
+        if let Some(name) = when["name"].as_str().filter(|name| constant(name).is_none() && !all.contains(name)) {
+            all.push(name);
+        }
+        ["node", "left", "right"].iter().filter_map(|part| when.get(part)).for_each(|part| collect(part, all));
+    }
+    let mut names = Vec::new();
+    collect(when, &mut names);
+    names.truncate(8);
+    let mut masks: Vec<u32> = (0..1 << names.len()).collect();
+    masks.sort_by_key(|mask| mask.count_ones());
+    masks.into_iter().find_map(|mask| {
+        let there: Vec<&str> =
+            names.iter().enumerate().filter(|(place, _)| mask & (1 << place) != 0).map(|(_, name)| *name).collect();
+        holds(when, &|name| is_in(&there, name)).then_some(there)
+    })
+}
+
+fn is_in(place: &[&str], name: &str) -> bool {
+    constant(name).unwrap_or_else(|| place.contains(&name))
+}
+
+/// Where the keys of a command work when that is not everywhere, in words.
+fn place_name(when: &Value) -> &'static str {
+    let place = place_of(when).unwrap_or_default();
+    let is = |name: &str| place.contains(&name);
+    match () {
+        () if is("usagePageOpen") => "on the usage page",
+        () if is("previewFocus") => "in a page of the browser",
+        () if is("terminalFocus") => "in the terminal",
+        () if is("composerFocus") => "in the message box",
+        () if is("composerEmpty") => "with an empty message box",
+        () => "",
+    }
+}
+
+fn is_usage(command: &str) -> bool {
+    command.starts_with("usage.")
+}
+
+impl Rule {
+    fn works(&self) -> bool {
+        place_of(&self.when).is_some()
+    }
+
+    fn has(&self, chord: &Chord) -> bool {
+        self.chord.usual() == chord.usual()
+    }
+
+    /// Whether there is a place where both rules work.
+    fn meets(&self, other: &Rule) -> bool {
+        let (Some(own), Some(theirs)) = (place_of(&self.when), place_of(&other.when)) else { return false };
+        // Over the usage page only its own keys work.
+        let on_usage = |place: &[&str]| place.contains(&"usagePageOpen");
+        if on_usage(&own) != on_usage(&theirs) && !(is_usage(&self.command) && is_usage(&other.command)) {
+            return false;
+        }
+        holds(&other.when, &|name| is_in(&own, name)) || holds(&self.when, &|name| is_in(&theirs, name))
+    }
+}
+
 impl Shortcuts {
+    fn of(rules: Vec<Rule>) -> Self {
+        let mut all = Self { rules, labels: HashMap::new(), clashes: HashMap::new() };
+        for action in ACTIONS {
+            let labels = all.find_labels(action.id);
+            let clashes = all.find_clashes(action.id);
+            all.labels.insert(action.id.to_owned(), labels);
+            if !clashes.is_empty() {
+                all.clashes.insert(action.id.to_owned(), clashes);
+            }
+        }
+        all
+    }
+
     /// Takes the rules of the server. Commands that are in them lose their usual keys.
     pub fn learn(&mut self, rules: &Value) {
-        let own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
-        let mut all = Self::default().0;
+        let mut own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
+        let from_web = |rule: &Rule| {
+            let known = OF_WEB_APP.iter().find(|(command, _)| *command == rule.command);
+            rule.is_mod && known.is_some_and(|(_, keys)| keys.contains(&&*rule.chord.text()))
+        };
+        let chosen: Vec<String> = own.iter().filter(|rule| !from_web(rule)).map(|rule| rule.command.clone()).collect();
+        own.retain(|rule| chosen.contains(&rule.command));
+        let mut all: Vec<Rule> = usual_rules().collect();
         all.retain(|usual| own.iter().all(|rule| rule.command != usual.command));
         all.extend(own);
-        self.0 = all;
+        *self = Self::of(all);
     }
 
     /// The command of a key. Later rules win, so the person's own come first.
     fn find(&self, names: &[String], modifiers: Modifiers, is: &impl Fn(&str) -> bool) -> Option<&Rule> {
-        let same =
-            |held: Modifiers| (held.ctrl, held.shift, held.alt) == (modifiers.ctrl, modifiers.shift, modifiers.alt);
-        let fits = |rule: &&Rule| same(rule.modifiers) && names.contains(&rule.key) && holds(&rule.when, is);
-        self.0.iter().rev().find(fits)
+        let fits = |rule: &&Rule| rule.chord.is_pressed(names, modifiers) && holds(&rule.when, is);
+        self.rules.iter().rev().find(fits)
+    }
+
+    fn rules_of<'a>(&'a self, command: &'a str) -> impl Iterator<Item = &'a Rule> {
+        self.rules.iter().filter(move |rule| rule.command == command && rule.works())
+    }
+
+    /// The keys that run a command in its place. Keys that another action takes there are left out.
+    fn find_labels(&self, command: &str) -> Vec<String> {
+        let runs = |rule: &&Rule| {
+            let place = place_of(&rule.when).unwrap_or_default();
+            let fits = |other: &&Rule| other.has(&rule.chord) && holds(&other.when, &|name| is_in(&place, name));
+            self.rules.iter().rev().find(fits).is_some_and(|first| first.command == command)
+        };
+        let mut labels: Vec<String> = Vec::new();
+        for label in self.rules_of(command).filter(runs).map(|rule| rule.chord.usual().label()) {
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        labels
+    }
+
+    fn find_clashes(&self, command: &str) -> Vec<Clash> {
+        let mut all: Vec<Clash> = Vec::new();
+        for (place, rule) in self.rules.iter().enumerate().filter(|(_, rule)| rule.command == command) {
+            for (other, its) in self.rules.iter().enumerate() {
+                if its.command == command || !its.has(&rule.chord) || !rule.meets(its) {
+                    continue;
+                }
+                let Some(name) = crate::commands::name_of(&its.command) else { continue };
+                let clash = Clash { keys: rule.chord.usual().label(), other: name, wins: place > other };
+                if !all.contains(&clash) {
+                    all.push(clash);
+                }
+            }
+        }
+        all
     }
 
     /// How a key is called when it is one of this command now.
@@ -190,46 +284,115 @@ impl Shortcuts {
         modifiers: Modifiers,
         is: &impl Fn(&str) -> bool,
     ) -> Option<String> {
-        self.find(&names(key, place), modifiers, is).filter(|rule| rule.command == command).map(Rule::label)
+        let rule = self.find(&names(key, place), modifiers, is).filter(|rule| rule.command == command);
+        rule.map(|rule| rule.chord.usual().label())
     }
 
     /// The keys of these commands, for those who have to know them before they are pressed.
     pub fn keys_of(&self, commands: &[&str]) -> Vec<(Key, Modifiers)> {
-        let rules = self.0.iter().filter(|rule| commands.contains(&&*rule.command));
+        let rules = self.rules.iter().filter(|rule| commands.contains(&&*rule.command) && rule.works());
         let of = |rule: &Rule| {
-            let modifiers = rule.modifiers;
-            Key::ALL.iter().filter(|key| names(**key, None).contains(&rule.key)).map(|key| (*key, modifiers)).collect()
+            let chord = rule.chord.usual();
+            let modifiers = chord.modifiers;
+            chord.keys().map(|key| (key, modifiers)).collect::<Vec<_>>()
         };
-        rules.flat_map(|rule| -> Vec<_> { of(rule) }).collect()
+        rules.flat_map(of).collect()
     }
 
     /// The command of a key where only these conditions hold.
     pub fn command_of(&self, key: Key, modifiers: Modifiers, holding: &[&str]) -> Option<String> {
-        self.find(&names(key, Some(key)), modifiers, &|name| holding.contains(&name)).map(|rule| rule.command.clone())
+        self.find(&names(key, Some(key)), modifiers, &|name| is_in(holding, name)).map(|rule| rule.command.clone())
     }
 
-    /// The keys of a command as a person reads them, as in "Ctrl+Shift+S".
+    /// The keys of a command as a person reads them, as in "Ctrl+Shift+S". Nothing when it has none that work.
     pub fn label(&self, command: &str) -> String {
-        self.0.iter().find(|rule| rule.command == command).map(Rule::label).unwrap_or_default()
+        self.labels(command).first().cloned().unwrap_or_default()
+    }
+
+    pub fn labels(&self, command: &str) -> &[String] {
+        self.labels.get(command).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    // --- For the page of the settings ---
+
+    /// All keys that a command was given, also those that another action takes.
+    pub fn chords(&self, command: &str) -> Vec<Chord> {
+        let mut all: Vec<Chord> = Vec::new();
+        for rule in self.rules_of(command) {
+            let chord = rule.chord.usual();
+            if !all.contains(&chord) {
+                all.push(chord);
+            }
+        }
+        all
+    }
+
+    pub fn clashes(&self, command: &str) -> &[Clash] {
+        self.clashes.get(command).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Whether a command has other keys than the usual ones.
+    pub fn is_changed(&self, command: &str) -> bool {
+        let is_own = self.rules.iter().any(|rule| rule.is_own && rule.command == command);
+        is_own && !is_same(&self.chords(command), &usual_chords(command))
+    }
+
+    /// Where the keys of a command work, when that is not everywhere.
+    pub fn place(&self, command: &str) -> &'static str {
+        let action = find(command);
+        // The usual keys say it best: Alt+Shift+4 works in more places than Ctrl+D.
+        let usual = action.map_or("", |action| action.keys.last().map_or(action.part.when(), |(_, when)| when));
+        place_name(&condition(usual))
+    }
+
+    /// Whether a letter alone can be a shortcut of this command.
+    pub fn is_alone(&self, command: &str) -> bool {
+        self.place(command) == "on the usage page"
+    }
+
+    /// The entries for the file that give a command these keys. None when they are the usual ones, because then no entry
+    /// is needed. A key that the command had keeps its condition, and a new one gets that of the first.
+    pub fn entries(&self, command: &str, chords: &[Chord]) -> Vec<Entry> {
+        let usual = usual_chords(command);
+        if is_same(chords, &usual) {
+            return Vec::new();
+        }
+        if chords.is_empty() {
+            let key = usual.first().map_or_else(|| "f24".to_owned(), Chord::text);
+            return vec![Entry { key, when: NEVER.into() }];
+        }
+        let usual: Vec<Rule> = usual_rules().filter(|rule| rule.command == command).collect();
+        let known: Vec<&Rule> = self.rules_of(command).chain(&usual).collect();
+        let when = |chord: &Chord| {
+            let same = known.iter().find(|rule| rule.has(chord)).or(known.first());
+            same.map_or_else(
+                || find(command).map_or("", |action| action.part.when()).into(),
+                |rule| words_of(&rule.when),
+            )
+        };
+        chords.iter().map(|chord| Entry { key: chord.text(), when: when(chord) }).collect()
     }
 }
 
-impl Rule {
-    fn label(&self) -> String {
-        let held = [(self.modifiers.ctrl, "Ctrl+"), (self.modifiers.alt, "Alt+"), (self.modifiers.shift, "Shift+")];
-        let mut text: String = held.iter().filter(|(held, _)| *held).map(|(_, name)| *name).collect();
-        let key = match &*self.key {
-            "escape" => "esc",
-            " " => "space",
-            key => key.trim_start_matches("arrow"),
-        };
-        let mut letters = key.chars();
-        if let Some(first) = letters.next() {
-            text.extend(first.to_uppercase());
-            text.push_str(letters.as_str());
-        }
-        text
-    }
+fn is_same(some: &[Chord], others: &[Chord]) -> bool {
+    let within = |some: &[Chord], others: &[Chord]| {
+        some.iter().all(|chord| others.iter().any(|other| other.usual() == chord.usual()))
+    };
+    within(some, others) && within(others, some)
+}
+
+pub fn usual_chords(command: &str) -> Vec<Chord> {
+    usual_rules().filter(|rule| rule.command == command).map(|rule| rule.chord).collect()
+}
+
+/// Keys that are held with another one also come alone.
+fn is_held(key: Key) -> bool {
+    use Key::*;
+    matches!(key, ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight)
+}
+
+fn is_digit(key: Key, place: Option<Key>) -> bool {
+    names(key, place).iter().any(|name| matches!(name.as_bytes(), [digit] if (b'1'..=b'9').contains(digit)))
 }
 
 impl App {
@@ -247,20 +410,28 @@ impl App {
             "previewFocus" => self.is_in_browser(),
             "previewOpen" => self.front_page().is_some(),
             "usagePageOpen" => self.sheet == Some(Sheet::Usage),
-            "isDesktop" | "true" => true,
-            "isMac" => cfg!(target_os = "macos"),
-            _ => false,
+            "otherFieldFocus" => self.is_in_other_field(ui),
+            _ => constant(name).unwrap_or(false),
         }
     }
 
     /// The command of a key as things are now, and its keys as a person reads them.
     pub fn command_for(&self, ui: &Ui, key: Key, place: Option<Key>, modifiers: Modifiers) -> Option<(String, String)> {
         let rule = self.shortcuts.find(&names(key, place), modifiers, &|name| self.holds_now(ui, name, false))?;
-        Some((rule.command.clone(), rule.label()))
+        Some((rule.command.clone(), rule.chord.usual().label()))
+    }
+
+    /// Words with the keys of a command behind them, as hovers have them. Without keys only the words.
+    pub fn with_keys(&self, words: &str, command: &str) -> String {
+        match self.shortcuts.label(command) {
+            keys if keys.is_empty() => words.to_owned(),
+            keys => format!("{words} ({keys})"),
+        }
     }
 
     /// Runs the commands of the keys that were pressed since the last picture.
     pub fn run_shortcuts(&mut self, ui: &Ui) {
+        let asks = self.sheet.is_none() && self.asks_question();
         let pressed: Vec<(Key, Option<Key>, Modifiers)> = ui.input(|input| {
             let keys = input.events.iter().filter_map(|event| match event {
                 Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
@@ -281,14 +452,23 @@ impl App {
             if !(modifiers.ctrl || modifiers.alt) && elsewhere {
                 continue;
             }
+            // While a question is open these keys choose its answers.
+            if asks && modifiers.alt && !modifiers.ctrl && !modifiers.shift && is_digit(key, place) {
+                continue;
+            }
             let Some(rule) = self.shortcuts.find(&names(key, place), modifiers, &is) else { continue };
-            let (command, label) = (rule.command.clone(), rule.label());
-            let on_page = command.starts_with("usage.");
+            let (command, label) = (rule.command.clone(), rule.chord.usual().label());
+            let on_page = is_usage(&command) || command == "idea.write";
             if (self.sheet.is_none() || on_page) && self.run_command(ui, &command) {
                 ui.input_mut(|input| take_events(input, key));
                 self.log_command(&command, Some(&label));
             }
         }
+    }
+
+    /// An agent waits for one of several answers.
+    pub fn asks_question(&self) -> bool {
+        self.conversation.open_request().is_some_and(|request| request.kind == "user_input")
     }
 
     /// Does what the command says. Gives whether there is such a command, and something for it to do.
@@ -297,6 +477,15 @@ impl App {
         let in_chat = ["chat.find", "modelPicker.toggle"].contains(&command) || command.starts_with("composer.");
         if in_chat && self.views_cover_chat() {
             self.uncover_chat();
+        }
+        if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
+            let Some(project) = self.project_id() else { return false };
+            let first = self.shell.in_group(&project, *group).first().map(|thread| thread.id.clone());
+            match first {
+                Some(first) => self.show_thread(&first),
+                None => self.say(format!("No threads in {}.", group.name())),
+            }
+            return true;
         }
         match command {
             crate::to_box::COMMAND => self.go_to_box(ui.ctx()),
@@ -321,6 +510,24 @@ impl App {
             "view.reopenClosed" => return self.reopen_closed(),
             "diff.toggle" if !self.has_git() && !self.viewers.tabs.contains(&View::Changes) => {}
             "diff.toggle" => self.toggle_view(View::Changes),
+            "layout.files" => self.toggle_view(View::Files),
+            "layout.chat" => {
+                self.uncover_chat();
+                self.composer.focus = true;
+            }
+            "layout.chatWider" => self.widen_chat(40.0),
+            "layout.chatNarrower" => self.widen_chat(-40.0),
+            "layout.terminalTaller" | "layout.terminalShorter" => {
+                let step = if command == "layout.terminalTaller" { 40.0 } else { -40.0 };
+                self.terminals.height = (self.terminals.height + step).clamp(80.0, 700.0);
+            }
+            "side.toggle" => self.toggle_side(),
+            "terminal.new" => return self.wish_for_terminal(Wish::New),
+            "terminal.split" => return self.wish_for_terminal(Wish::Split { stacked: false }),
+            "terminal.splitVertical" => return self.wish_for_terminal(Wish::Split { stacked: true }),
+            "terminal.close" => return self.wish_for_terminal(Wish::Close),
+            "terminal.previous" => return self.wish_for_terminal(Wish::Step(-1)),
+            "terminal.next" => return self.wish_for_terminal(Wish::Step(1)),
             "preview.toggle" => self.toggle_view(View::Browser),
             preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" => self.open_palette(),
@@ -337,6 +544,11 @@ impl App {
                 self.open_sheet(Sheet::Usage);
             }
             "usage.period.day" | "usage.period.week" | "usage.period.month" | "usage.period.quarter" => {
+                if self.sheet != Some(Sheet::Usage) {
+                    // The limits have no period, so from elsewhere the costs show it.
+                    self.stored.usage_tab = self.stored.usage_tab.max(1);
+                    self.open_sheet(Sheet::Usage);
+                }
                 self.stored.usage_days = match command {
                     "usage.period.day" => 1,
                     "usage.period.week" => 7,
@@ -387,6 +599,43 @@ impl App {
                 let command = json!({ "type": "thread.metadata.update", "threadId": thread, "regenerateTitle": true });
                 self.command("The thread was not changed", command);
             }
+            "thread.copyId" | "thread.copyBranch" | "thread.copyPath" => {
+                let Some(text) = self.text_to_copy(command) else { return false };
+                ui.copy_text(text);
+            }
+            "thread.newBeside" => {
+                let Some(thread) = self.open_thread().cloned() else { return false };
+                self.draft_beside(&thread);
+            }
+            "thread.rename" if self.open.is_some() => self.rename_open(),
+            "thread.move" => {
+                let Some(thread) = self.open_thread().filter(|it| it.can_move()) else { return false };
+                let thread = thread.id.clone();
+                self.choose_project_for(&thread);
+            }
+            "thread.restart" => {
+                let Some(thread) = self.open.clone() else { return false };
+                self.restart_agent(&thread);
+            }
+            "thread.delete" => {
+                let Some(thread) = self.open_thread() else { return false };
+                let (id, title) = (thread.id.clone(), thread.title.clone());
+                self.question = Some(crate::actions::Question::DeleteThread { id, title });
+            }
+            "composer.attach" => self.choose_files(),
+            "file.save" => return self.save_front_file(),
+            "chat.newIn" => self.choose_project_for_new(),
+            "project.new" if !self.config.new_projects.is_empty() => self.open_new_project(),
+            "project.add" => self.open_add_project(),
+            "tab.new" => self.new_tab(),
+            "project.next" => self.step_tab(1),
+            "project.previous" => self.step_tab(-1),
+            "idea.write" => self.open_idea_box(),
+            "activity.open" => self.open_sheet(Sheet::Activity),
+            "settings.open" => self.open_sheet(Sheet::Settings),
+            "shortcuts.open" => self.open_shortcut_page(),
+            "upstream.open" => self.open_sheet(Sheet::Upstream),
+            "update.open" if self.update.is_able() => self.open_update(),
             "window.new" => self.open_window(None),
             zoom if zoom.starts_with("zoom.") => self.zoom_by(ui.ctx(), crate::zoom::step_of(zoom), None),
             "tips.toggle" => self.toggle_tips(),
@@ -515,24 +764,146 @@ mod tests {
     fn own_keys_take_the_place_of_the_usual_ones() {
         let mut all = Shortcuts::default();
         assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
-        assert_eq!(command(&all, Key::D, Modifiers::CTRL, &["terminalFocus"]), None);
+        assert_eq!(command(&all, Key::D, Modifiers::CTRL, &["terminalFocus"]), Some("terminal.split"));
         let shortcut = json!({ "key": "m", "modKey": true, "ctrlKey": false, "shiftKey": false, "altKey": false, "metaKey": false });
         let when = json!({ "type": "not", "node": { "type": "identifier", "name": "terminalFocus" } });
         all.learn(&json!([{ "command": "sidebar.toggle", "shortcut": shortcut, "whenAst": when }]));
         assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), None);
         assert_eq!(command(&all, Key::M, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
         assert_eq!(command(&all, Key::M, Modifiers::CTRL, &["terminalFocus"]), None);
-        assert_eq!(command(&all, Key::N, Modifiers::CTRL, &[]), Some("chat.new"));
+        assert_eq!(command(&all, Key::O, Modifiers::CTRL, &[]), Some("project.folder"));
         assert_eq!(all.label("sidebar.toggle"), "Ctrl+M");
         assert_eq!(all.label("thread.settle"), "Ctrl+Shift+S");
     }
 
+    /// A rule as the server sends it.
+    fn rule(command: &str, keys: &str, when: &str) -> Value {
+        let is_mod = keys.contains("mod+");
+        let chord = read(keys).unwrap().remove(0);
+        let Modifiers { ctrl, shift, alt, .. } = chord.modifiers;
+        let shortcut = json!({ "key": chord.key, "modKey": is_mod, "ctrlKey": ctrl && !is_mod, "shiftKey": shift, "altKey": alt, "metaKey": false });
+        let mut rule = json!({ "command": command, "shortcut": shortcut });
+        if !when.is_empty() {
+            rule["whenAst"] = condition(when);
+        }
+        rule
+    }
+
+    fn with(rules: &[Value]) -> Shortcuts {
+        let mut all = Shortcuts::default();
+        all.learn(&json!(rules));
+        all
+    }
+
     #[test]
-    fn signs_are_found_by_their_place_and_letters_are_not() {
-        assert_eq!(names(Key::Exclamationmark, Some(Key::Num1)), ["!", "1"]);
-        assert_eq!(names(Key::A, Some(Key::Q)), ["a"]);
-        assert_eq!(names(Key::ArrowUp, Some(Key::ArrowUp)), ["arrowup"]);
-        assert_eq!(names(Key::Minus, Some(Key::Minus)), ["-"]);
+    fn the_usual_keys_do_not_take_each_other_away() {
+        let all = Shortcuts::default();
+        for action in ACTIONS {
+            assert_eq!(all.clashes(action.id), [], "{}", action.id);
+            assert_eq!(all.labels(action.id).len(), action.keys.len(), "{}", action.id);
+            assert!(!all.is_changed(action.id));
+        }
+        let label = |command| all.label(command);
+        assert_eq!(
+            (label("chat.new"), label("chat.newWithoutProject")),
+            ("Ctrl+Shift+O".into(), "Ctrl+Shift+N".into())
+        );
+        assert_eq!((label("window.new"), label("layout.files")), ("Ctrl+Alt+N".into(), "Alt+Shift+3".into()));
+        assert_eq!((label("thread.first.input"), label("idea.write")), ("Alt+2".into(), "Alt+N".into()));
+        assert_eq!(all.labels("diff.toggle"), ["Ctrl+D", "Alt+Shift+4"]);
+        assert_eq!(command(&all, Key::Equals, Modifiers::CTRL, &[]), None);
+        assert_eq!(command(&all, Key::Equals, Modifiers::CTRL, &["previewFocus"]), None);
+        let both = Modifiers::CTRL | Modifiers::SHIFT;
+        let plus = |is: &[&str]| all.find(&names(Key::Plus, Some(Key::Equals)), both, &|it| is.contains(&it)).unwrap();
+        assert_eq!((&*plus(&[]).command, &*plus(&["previewFocus"]).command), (crate::zoom::IN, "preview.zoomIn"));
+    }
+
+    #[test]
+    fn a_rule_for_a_command_that_is_not_here_takes_no_key() {
+        let all = with(&[rule("theme.select", "ctrl+b", ""), rule("composer.stash", "mod+shift+s", "!terminalFocus")]);
+        assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
+        assert_eq!(all.label("thread.settle"), "Ctrl+Shift+S");
+        assert_eq!(all.clashes("sidebar.toggle"), []);
+    }
+
+    #[test]
+    fn keys_that_another_action_took_are_not_shown() {
+        let all = with(&[rule("chat.find", "ctrl+b", ""), rule("terminal.new", "ctrl+j", "terminalFocus")]);
+        assert_eq!((all.label("sidebar.toggle"), all.label("chat.find")), (String::new(), "Ctrl+B".into()));
+        let clash = |keys: &str, other, wins| Clash { keys: keys.into(), other, wins };
+        assert_eq!(all.clashes("chat.find"), [clash("Ctrl+B", "Show or hide the thread list", true)]);
+        assert_eq!(all.clashes("sidebar.toggle"), [clash("Ctrl+B", "Find in thread", false)]);
+        // In the terminal another action has them, and everywhere else they still work.
+        assert_eq!(all.label("terminal.toggle"), "Ctrl+J");
+        assert_eq!(all.clashes("terminal.toggle"), [clash("Ctrl+J", "New terminal", false)]);
+        // Two actions in different places can have the same keys.
+        let all = with(&[rule("chat.new", "ctrl+n", "!terminalFocus")]);
+        assert_eq!((all.clashes("chat.new"), all.label("terminal.new")), (&[][..], "Ctrl+N".into()));
+    }
+
+    #[test]
+    fn a_command_can_have_no_keys() {
+        let mut all = Shortcuts::default();
+        let none = all.entries("sidebar.toggle", &[]);
+        assert_eq!(none, [Entry { key: "ctrl+b".into(), when: "false".into() }]);
+        all.learn(&json!([rule("sidebar.toggle", "ctrl+b", "false")]));
+        assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), None);
+        assert_eq!((all.label("sidebar.toggle"), all.chords("sidebar.toggle").len()), (String::new(), 0));
+        assert!(all.is_changed("sidebar.toggle"));
+        assert_eq!(all.keys_of(&["sidebar.toggle"]), []);
+        // Another action can have the keys then, without a word about it.
+        all.learn(&json!([rule("sidebar.toggle", "ctrl+b", "false"), rule("chat.find", "ctrl+b", "")]));
+        assert_eq!((all.clashes("chat.find"), all.label("chat.find")), (&[][..], "Ctrl+B".into()));
+        // The usual keys need no entry, and neither do none for an action that has none.
+        assert_eq!(all.entries("sidebar.toggle", &read("ctrl+b").unwrap()), []);
+        assert_eq!(all.entries("thread.delete", &[]), []);
+    }
+
+    #[test]
+    fn new_keys_keep_the_condition_of_their_command() {
+        let all = Shortcuts::default();
+        let entry = |key: &str, when: &str| Entry { key: key.into(), when: when.into() };
+        let typed = read("alt+shift+4, ctrl+shift+d, ctrl++").unwrap();
+        let wanted = [entry("alt+shift+4", ""), entry("ctrl+shift+d", HERE), entry("ctrl++", HERE)];
+        assert_eq!(all.entries("diff.toggle", &typed), wanted);
+        assert_eq!(all.entries("preview.hardReload", &read("ctrl+f5").unwrap()), [entry("ctrl+f5", "previewFocus")]);
+        assert_eq!(all.entries("thread.delete", &read("alt+d").unwrap()), [entry("alt+d", HERE)]);
+        let own = "rightPanelOpen && !(terminalFocus || isMac)";
+        let mut mine = rule("diff.toggle", "alt+g", "");
+        mine["whenAst"] = json!({ "type": "and", "left": condition("rightPanelOpen"), "right": { "type": "not", "node": {
+            "type": "or", "left": condition("terminalFocus"), "right": condition("isMac") } } });
+        let all = with(&[mine]);
+        assert_eq!(all.entries("diff.toggle", &read("alt+h").unwrap()), [entry("alt+h", own)]);
+        // What it lost gets its usual condition back.
+        assert_eq!(all.entries("diff.toggle", &read("alt+shift+4, alt+h").unwrap())[0], entry("alt+shift+4", ""));
+        let all = with(&[rule("sidebar.toggle", "ctrl+b", "false")]);
+        assert_eq!(all.entries("sidebar.toggle", &read("alt+b").unwrap()), [entry("alt+b", "")]);
+    }
+
+    const HERE: &str = "!terminalFocus";
+
+    #[test]
+    fn what_the_web_app_wrote_is_no_choice_of_the_person() {
+        let web = [
+            rule("chat.new", "mod+n", HERE),
+            rule("chat.new", "mod+shift+o", HERE),
+            rule("chat.newWithoutProject", "mod+alt+n", HERE),
+            rule("preview.toggle", "mod+shift+j", ""),
+            rule("diff.toggle", "mod+d", HERE),
+            rule("sidebar.toggle", "mod+b", ""),
+        ];
+        let all = with(&web);
+        assert_eq!(
+            (all.labels("chat.new"), all.label("window.new")),
+            (&["Ctrl+Shift+O".to_owned()][..], "Ctrl+Alt+N".into())
+        );
+        assert_eq!(all.labels("diff.toggle").len(), 2);
+        assert_eq!(ACTIONS.iter().filter(|action| all.is_changed(action.id)).count(), 0);
+        // With a key of one's own beside them they all count, and so does what the settings wrote.
+        let all = with(&[web[0].clone(), rule("chat.new", "mod+alt+m", HERE)]);
+        assert_eq!(all.labels("chat.new"), ["Ctrl+N", "Ctrl+Alt+M"]);
+        let all = with(&[rule("chat.new", "ctrl+n", HERE)]);
+        assert!(all.is_changed("chat.new"));
     }
 
     #[test]

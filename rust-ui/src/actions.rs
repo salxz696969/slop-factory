@@ -7,7 +7,6 @@ use crate::keyboard::field_id;
 use crate::log::Area;
 use crate::model::{Group, Status, Thread};
 use crate::theme::{self, BORDER, ERROR_TEXT, MUTED, TEXT, icons, sm, tint, xs};
-use crate::viewers::View;
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -35,6 +34,7 @@ pub enum Question {
         title: String,
     },
     DeleteLog,
+    PutShortcutsBack,
     /// A thread that goes on in another project, and the name of that.
     MoveThread {
         id: String,
@@ -127,6 +127,10 @@ impl Undo {
         }
         self.done.push(done);
         (self.since, self.has_key) = (now, true);
+    }
+
+    pub fn has_any(&self, now: i64) -> bool {
+        !self.done.is_empty() && now - self.since <= UNDO_TIME
     }
 
     pub fn forget(&mut self, id: &str) {
@@ -302,6 +306,11 @@ impl App {
                 "This removes every month, not only what is shown here. Your ideas stay.",
                 "Confirm",
             ),
+            Question::PutShortcutsBack => (
+                "Put all shortcuts back?".to_owned(),
+                "Every action gets its usual keys again. The keys that you chose are forgotten.",
+                "Put back",
+            ),
             Question::MoveThread { title, .. } => (
                 format!("Move thread to \"{title}\"?"),
                 "The conversation stays with the thread. Files stay in their current folder.",
@@ -376,6 +385,7 @@ impl App {
             Some(Question::DeleteThread { id, .. }) => self.delete_thread(&id),
             Some(Question::RemoveProject { id, .. }) => self.remove_project(&id),
             Some(Question::DeleteLog) => self.delete_log(),
+            Some(Question::PutShortcutsBack) => self.put_all_back(),
             Some(Question::MoveThread { id, project, title }) => self.move_thread(id, &project, title),
             Some(Question::SignOut { id, .. }) => self.sign_out(&id),
             Some(Question::RemoveAccount { id, removes, .. }) => self.remove_account(&id, removes),
@@ -493,7 +503,7 @@ impl App {
         if ui.memory(|memory| memory.focused().is_some()) || !self.box_takes_words(ui) {
             return;
         }
-        let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
+        let asks = self.asks_question();
         let writes = ui.input(|input| {
             let is_word = |event: &egui::Event| match event {
                 // Numbers choose the answers of a question.
@@ -537,7 +547,7 @@ impl App {
         threads.get(next as usize).map(|thread| thread.id.clone())
     }
 
-    fn step_tab(&mut self, step: isize) {
+    pub fn step_tab(&mut self, step: isize) {
         let mut tabs: Vec<Option<String>> = vec![None];
         tabs.extend(self.stored.tabs.iter().cloned().map(Some));
         let place = tabs.iter().position(|tab| *tab == self.stored.active).unwrap_or(0) as isize;
@@ -568,26 +578,8 @@ impl App {
             || self.idea.open
             || self.new_project.is_some()
             || self.icon_picker.is_some();
-        if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered {
-            return;
-        }
-        let (ctrl, shift, alt) = (Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT);
-        let pressed = |modifiers: Modifiers, key: Key| {
-            // An exact match, because Ctrl+S must not answer to Ctrl+Shift+S.
-            let exact = |held: Modifiers| {
-                held.ctrl == modifiers.ctrl && held.shift == modifiers.shift && held.alt == modifiers.alt
-            };
-            let there = ui.input(|input| {
-                let hit = |event: &egui::Event| {
-                    matches!(event, egui::Event::Key { key: it, pressed: true, modifiers, .. } if *it == key && exact(*modifiers))
-                };
-                input.events.iter().any(hit)
-            });
-            there && ui.input_mut(|input| take_shortcut(input, modifiers, key) || there)
-        };
-        if pressed(alt, Key::N) {
-            self.log_command("idea.write", Some("Alt+N"));
-            self.open_idea_box();
+        let writes = self.writes_shortcut();
+        if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered || writes {
             return;
         }
         self.run_shortcuts(ui);
@@ -596,66 +588,15 @@ impl App {
         }
         self.launcher_keys(ui);
         self.catch_words(ui);
-        for (key, view) in [(Key::Num2, View::Browser), (Key::Num3, View::Files), (Key::Num4, View::Changes)] {
-            // While a question is open these keys choose its answers.
-            let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
-            let missing = view == View::Changes && !self.has_git() && !self.viewers.tabs.contains(&view);
-            if !asks && pressed(alt, key) && !missing {
-                let (name, keys) = match view {
-                    View::Browser => ("preview.toggle", "Alt+2"),
-                    View::Files => ("layout.files", "Alt+3"),
-                    _ => ("diff.toggle", "Alt+4"),
-                };
-                self.log_command(name, Some(keys));
-                self.toggle_view(view);
-            }
-        }
-        if pressed(alt, Key::Num0) && self.viewers.shown() {
-            self.log_command("rightPanel.toggleMaximized", Some("Alt+0"));
-            self.toggle_full_views();
-        }
-        if pressed(alt, Key::Num1) && self.conversation.open_request().is_none() {
-            self.uncover_chat();
-            self.composer.focus = true;
-        }
-        for (key, step) in [(Key::ArrowLeft, 40.0), (Key::ArrowRight, -40.0)] {
-            if pressed(ctrl | alt, key) {
-                if self.column().is_some() {
-                    self.widen_column(self.column_width, step);
-                } else {
-                    let width = self.stored.chat_width.unwrap_or(420.0) + step;
-                    self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
-                }
-            }
-        }
-        for (key, step) in [(Key::ArrowUp, 40.0), (Key::ArrowDown, -40.0)] {
-            if pressed(ctrl | alt, key) {
-                self.terminals.height = (self.terminals.height + step).clamp(80.0, 700.0);
-            }
-        }
-        if pressed(ctrl, Key::T) {
-            self.new_tab();
-        }
-        let groups = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
-        for (group, key) in Group::ALL.into_iter().zip(groups) {
-            let shifted = [Key::Exclamationmark, Key::Num2, Key::Num3, Key::Num4];
-            let other = shifted[Group::ALL.iter().position(|it| *it == group).unwrap_or(0)];
-            if (pressed(alt | shift, key) || pressed(alt | shift, other))
-                && let Some(project) = self.project_id()
-            {
-                let first = self.shell.in_group(&project, group).first().map(|thread| thread.id.clone());
-                match first {
-                    Some(first) => self.show_thread(&first),
-                    None => self.say(format!("No threads in {}.", group.name())),
-                }
-            }
-        }
-        // Words in the box keep Ctrl with the arrows for moving by word.
-        let empty = !self.has_text();
-        for (step, key) in [(1, Key::ArrowRight), (-1, Key::ArrowLeft)] {
-            if empty && pressed(ctrl, key) {
-                self.step_tab(step);
-            }
+    }
+
+    /// The chat wider or narrower, or the side chat beside it.
+    pub fn widen_chat(&mut self, step: f32) {
+        if self.column().is_some() {
+            self.widen_column(self.column_width, step);
+        } else {
+            let width = self.stored.chat_width.unwrap_or(420.0) + step;
+            self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
         }
     }
 }

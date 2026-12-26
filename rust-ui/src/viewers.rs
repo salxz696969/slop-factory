@@ -328,7 +328,7 @@ impl App {
         }
     }
 
-    /// Alt+3: the files with their tree, where the person was last, or puts them away when they are on the screen.
+    /// The key of the files: the files with their tree, where the person was last, or puts them away when they are on the screen.
     fn toggle_files(&mut self) {
         let is_file = |view: &View| matches!(view, View::Files | View::File(_));
         if self.viewers.shown() && self.viewers.tabs.get(self.viewers.active).is_some_and(is_file) {

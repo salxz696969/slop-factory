@@ -1387,7 +1387,8 @@ impl App {
             let color = motion::near(ui, &response, self.accent().0, TEXT);
             painter.galley_with_override_text_color(place.min, text, color);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-            let hint = "Claude reads it now. A running command goes on in the background.  Ctrl+Shift+Enter";
+            let hint = "Claude reads it now. A running command goes on in the background.";
+            let hint = self.with_keys(hint, "thread.steerQueuedMessage");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
                 self.log_command("thread.steerQueuedMessage", None);
                 self.read_now();

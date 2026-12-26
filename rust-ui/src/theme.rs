@@ -502,6 +502,7 @@ pub mod icons {
         CODE_XML '\u{e206}'
         FILE_SEARCH '\u{e0cb}'
         HASH '\u{e0ef}'
+        KEYBOARD '\u{e284}'
         FOLDER_GIT_2 '\u{e40a}'
         DOWNLOAD '\u{e0b2}'
         VOLUME_2 '\u{e1ab}'

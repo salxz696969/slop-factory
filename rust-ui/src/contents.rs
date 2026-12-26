@@ -228,7 +228,7 @@ impl App {
             contents.place = (contents.place.min(count - 1) + step) % count;
         }
         let sheet = room::width(ui.ctx(), 574.0);
-        let top = room::list_top(ui.ctx());
+        let top = crate::palette::top_of(ui.ctx());
         let high =
             egui::Modal::default_area(egui::Id::unique("palette")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
         let modal = egui::Modal::new(egui::Id::unique("palette")).frame(sheet_frame(12)).area(high);
