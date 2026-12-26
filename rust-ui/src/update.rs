@@ -520,7 +520,7 @@ impl App {
             let size = text.size() + vec2(32.0, 20.0);
             let max_left = (bounds.right() - size.x).max(bounds.left());
             let left = (rect.center().x - size.x / 2.0).clamp(bounds.left(), max_left);
-            let notice = Rect::from_min_size(pos2(left, rect.top() - size.y - 6.0), size);
+            let notice = Rect::from_min_size(pos2(left, rect.top() - size.y - 20.0), size);
             theme::float(&painter, notice, 12.0);
             painter.galley(notice.min + vec2(16.0, 10.0), text, TEXT);
         } else {
