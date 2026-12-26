@@ -124,7 +124,7 @@ Slop Factory keeps a copy of each report on your machine. See them with `t3 feed
 
 ## Agent activity for mobile notifications
 
-**Settings → Sharing & access → Publish agent activity** sends project and thread titles, model names, and turn status to the T3 Connect relay for [mobile notifications and live activities](./mobile-notifications.md). This is not telemetry, and the telemetry level does not change it. Turn it off on the host if you don't want it.
+**Settings → Sharing & access → Publish agent activity** sends project and thread titles, model names, and turn status to the T3 Connect relay for mobile notifications and live activities. This is not telemetry, and the telemetry level does not change it. Turn it off on the host if you don't want it.
 
 ## Export diagnostics to your own OpenTelemetry receiver
 

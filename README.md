@@ -15,12 +15,11 @@ A personal control panel for coding agents such as Claude Code and Codex. Agents
 ## What differs from the original
 
 - The name, logo and icons, in the app and its translations.
-- The original web app, server, desktop app and websites are removed. The Rust app replaces them.
-- The source of the phone app is still here, but it has no server to talk to yet.
+- The original web app, server, desktop app, phone apps and websites are removed. The Rust app replaces them.
 - The app no longer asks for a GitHub star.
 - Issue triage points to this repository.
 
-A few T3 names remain on purpose: T3 Connect and T3 Chat are real services, the phone app in the stores is still called T3 Code, and internal names such as `@t3tools/*`, `T3CODE_*` and `~/.t3` are kept so that the phone app and updates from the original keep working.
+A few T3 names remain on purpose: T3 Connect and T3 Chat are real services, the phone app in the stores is still called T3 Code, and internal names such as `T3CODE_*` and `~/.t3` are kept.
 
 ## License
 

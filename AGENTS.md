@@ -4,10 +4,10 @@ Slop Factory is the owner's personal fork of T3 Code. The rules in this section 
 
 - **This app is tailored to one person, its owner.** Build what the owner asks for, not what a general audience might want. When the owner has no use for something, remove it instead of adding a switch: they change the source when they want something different. Choices so far: dark only, no light mode; one short Settings page; a permanent "Home" tab first on the left ("My laptop" in the web app), for general questions and work anywhere on the laptop, with every project in its own tab, which can be moved and closed; four thread groups in the order Recently done, Needs my input, Working and a gray Archive, closed at each start, which threads enter after the owner has read a done one for 10 seconds, with Ctrl+Shift+S or after a week; only what is really done is under Recently done, and what stopped, failed, asks or is not finished needs their input; Ctrl+Tab lights the rows of the list without a window of its own, first the thread that was open before and then down the list; each group is a panel in its own color that brightens while its thread is open, with the open thread brightest and hover in the same color: only Archive is gray. Do not bring removed things back, including during an upstream update. The owner has asked for four of them again, in a minimal form: the in-app browser, the file viewer, the terminal at the bottom, and diffs for review.
 - **Push every change without asking.** The owner wants the GitHub repo to always match the working app. After each finished, working change, commit to `main` and push to `origin` yourself. Several agents share this checkout, so stage only your own files by name. Never push to `upstream`.
-- **The phone app comes later.** `apps/mobile` and `apps/mobile-nitro` stay, with the packages they need. The old server they talked to is deleted, so they do not work now. The owner will connect them to the Rust server later. The official T3 Code phone app cannot connect either: the Rust server only listens on this computer. Do not change `packages/contracts` or `ORCHESTRATION_PROTOCOL_VERSION` unless the owner asks for it.
+- **There is no phone app.** The two phone apps and all TypeScript packages were deleted on 26 December 2026; commit `60dd8dd8` is the last one that has them. The owner plans a web page of their own for the phone, served by the Rust server. The official T3 Code phone app cannot connect: the Rust server only listens on this computer.
 - **Keep internal names.** Package names (`@t3tools/*`), `~/.t3`, `T3CODE_*` variables and component names stay as they are, so upstream updates merge cleanly. Only visible text and artwork say Slop Factory.
 - **The repo is public.** Never commit secrets, personal details or T3 logos. Commit with the GitHub no-reply email that this checkout is set to use. See [TRADEMARK.md](TRADEMARK.md).
-- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/web`, `apps/server`, `apps/desktop`, `apps/marketing`, `apps/docs`, `evals`, `infra/relay` and `infra/state-key` stay deleted.
+- **After an upstream update, check for new T3 names and logos** in visible text and artwork. Keep names of real T3 services (T3 Connect, T3 Chat, the T3 Code phone app, T3 Code for GitHub). `apps/web`, `apps/server`, `apps/desktop`, `apps/marketing`, `apps/docs`, `apps/mobile`, `apps/mobile-nitro`, `packages`, `native`, `infra`, `evals`, `patches` and `oxlint-plugin-t3code` stay deleted.
 - **Keep GitHub Actions off.** The upstream workflows publish releases and mobile builds.
 - **No full frontend builds** on the owner's laptop. Use targeted tests.
 - **Skip upstream-only process:** PR descriptions, all-client parity and translations are not required for personal changes.
@@ -41,13 +41,13 @@ This repo starts from a snapshot, so it shares no Git history with upstream. The
 
 `UPSTREAM_BASE=6eb265d416aad12790a8886fd9fcfa55c7eee30e`
 
-To update, fetch the new commit with `git fetch --depth 1 upstream <commit or tag>`, fetch the base commit the same way if it is missing, then run `git merge-tree --write-tree --merge-base=<UPSTREAM_BASE> HEAD FETCH_HEAD`. Resolve conflicts, commit the result and change `UPSTREAM_BASE`. Compare `ORCHESTRATION_PROTOCOL_VERSION` before and after, because the phone app must match it.
+To update, fetch the new commit with `git fetch --depth 1 upstream <commit or tag>`, fetch the base commit the same way if it is missing, then run `git merge-tree --write-tree --merge-base=<UPSTREAM_BASE> HEAD FETCH_HEAD`. Resolve conflicts, commit the result and change `UPSTREAM_BASE`.
 
 ---
 
 # T3 Code
 
-> This is the guide of the original project. `apps/web`, `apps/server`, `apps/desktop` and their dev servers, scenarios and scripts are deleted here, so skip what it says about them. It still helps with the phone apps and `packages/`.
+> This is the guide of the original project. Everything it describes is deleted here: `apps`, `packages`, their dev servers, checks, scripts and several of the docs it links to. Read it only to understand T3 Code itself. For this app, read [rust-ui/NOTES.md](rust-ui/NOTES.md) and [rust/NOTES.md](rust/NOTES.md).
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
