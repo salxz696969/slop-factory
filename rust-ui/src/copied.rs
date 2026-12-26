@@ -1,9 +1,10 @@
 //! Copying without a key: text that is selected with the mouse, and the address of a link on which the mouse rests.
 //! The card at a link shows the whole address, because the words of a link can say anything.
 
-use crate::theme::{self, LINK, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{
-    self, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId, pos2, vec2,
+    self, Color32, Context, FullOutput, Id, LayerId, Order, OutputCommand, Plugin, Pos2, Rect, Sense, Ui, ViewportId,
+    pos2, vec2,
 };
 use std::collections::HashMap;
 
@@ -25,6 +26,8 @@ const MOST_ROWS: usize = 12;
 struct Over {
     link: (Id, usize),
     address: String,
+    /// The one of its sign and words.
+    color: Color32,
     row: Rect,
 }
 
@@ -164,8 +167,8 @@ pub fn begin(ctx: &Context) {
 }
 
 /// Says that the mouse is on this link. Called while the text of it is drawn.
-pub fn over_link(ui: &Ui, link: (Id, usize), address: &str, row: Rect) {
-    let over = Over { link, address: address.to_owned(), row: row.intersect(ui.clip_rect()) };
+pub fn over_link(ui: &Ui, link: (Id, usize), address: &str, color: Color32, row: Rect) {
+    let over = Over { link, address: address.to_owned(), color, row: row.intersect(ui.clip_rect()) };
     of(ui.ctx(), |window| window.now = Some(over));
 }
 
@@ -280,7 +283,7 @@ fn draw_card(ui: &mut Ui) {
     let button = xs(TEXT).weight(500.0).lay(&painter, "Copy", 60.0);
     let state = xs(MUTED).lay(&painter, if copied { "Copied" } else { "" }, 80.0);
     let foot = button.size().x + 38.0 + 10.0 + state.size().x;
-    let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(LINK).size(13.0, 18.0).format());
+    let mut job = egui::text::LayoutJob::single_section(over.address.clone(), sm(over.color).size(13.0, 18.0).format());
     job.wrap = egui::text::TextWrapping {
         max_width: (WIDEST - 24.0).min(screen.width() - 24.0).max(60.0),
         max_rows: MOST_ROWS,
@@ -295,7 +298,7 @@ fn draw_card(ui: &mut Ui) {
     let place = Rect::from_min_size(pos2(left, top.max(screen.top())).round(), size);
     theme::float(&painter, place, 10.0);
     ui.interact(place, Id::unique(CARD), Sense::click_and_drag());
-    painter.galley(place.min + vec2(12.0, 10.0), text, LINK);
+    painter.galley(place.min + vec2(12.0, 10.0), text, over.color);
     let line = place.bottom() - 34.0;
     let part = Rect::from_min_size(pos2(place.left() + 8.0, line), vec2(button.size().x + 34.0, 26.0));
     let response = ui.interact(part, Id::unique("copy link"), Sense::CLICK);
@@ -355,6 +358,7 @@ mod tests {
     struct Page {
         ctx: Context,
         document: Document,
+        source: &'static str,
         down: f32,
         time: f64,
         copied: Vec<String>,
@@ -370,7 +374,17 @@ mod tests {
             ctx.set_zoom_factor(zoom);
             let (document, field) = (Document::default(), "words in a field".to_owned());
             let cursor = egui::CursorIcon::Default;
-            let mut page = Page { ctx, document, down: 0.0, time: 1.0, copied: vec![], shapes: vec![], field, cursor };
+            let mut page = Page {
+                ctx,
+                document,
+                source: TEXT,
+                down: 0.0,
+                time: 1.0,
+                copied: vec![],
+                shapes: vec![],
+                field,
+                cursor,
+            };
             page.draw(0.1, vec![]);
             page.draw(0.1, vec![]);
             page
@@ -380,10 +394,10 @@ mod tests {
             self.time += after;
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0)));
             let input = RawInput { screen_rect, time: Some(self.time), events, ..RawInput::default() };
-            let Page { ctx, document, down, field, .. } = self;
+            let Page { ctx, document, source, down, field, .. } = self;
             let mut output = ctx.run_ui(input, |ui| {
                 begin(ui.ctx());
-                document.update(ui.painter(), TEXT, 300.0);
+                document.update(ui.painter(), source, 300.0);
                 document.show(ui, pos2(20.0, 100.0 + *down), Id::unique("text"));
                 let place = Rect::from_min_size(pos2(20.0, 500.0), vec2(300.0, 30.0));
                 ui.put(place, egui::TextEdit::singleline(field));
@@ -464,6 +478,29 @@ mod tests {
             page.to(0.05, link);
             page.wait(0.7);
             assert_eq!(page.copied.len(), 3);
+        }
+    }
+
+    #[test]
+    fn the_card_has_the_color_of_its_link() {
+        for (source, words, address, color) in [
+            ("see [words](https://a.b/c) x", "words", "https://a.b/c", theme::LINK_WEB),
+            ("see [words](src/a.rs) x", "words", "src/a.rs", theme::LINK_FILE),
+            ("see `src/a.rs:3` x", "src/a.rs:3", "src/a.rs:3", theme::LINK_FILE),
+            ("see ![words](a.png) x", "words", "a.png", theme::LINK_PICTURE),
+            ("ä see ![words](https://a.b/c.png) x", "words", "https://a.b/c.png", theme::LINK_PICTURE),
+        ] {
+            let mut page = Page::new(1.0);
+            page.source = source;
+            page.draw(0.05, vec![]);
+            page.draw(0.05, vec![]);
+            page.to(0.05, page.place(words));
+            page.wait(0.7);
+            let card = page.shapes.iter().find_map(|it| match &it.shape {
+                egui::Shape::Text(text) if text.galley.text() == address => Some(&text.galley.job.sections[0]),
+                _ => None,
+            });
+            assert_eq!(card.map(|section| section.format.color), Some(color), "{source}");
         }
     }
 

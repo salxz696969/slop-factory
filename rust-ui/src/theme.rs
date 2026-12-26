@@ -60,6 +60,18 @@ pub const GRAY: Color32 = rgb(0xa1a1a1);
 pub const ERROR: Color32 = rgb(0xdb4b4b);
 pub const ERROR_TEXT: Color32 = rgb(0xff8587);
 pub const LINK: Color32 = rgb(0x7aa2f7);
+/// The links in a conversation, a color for each place they lead to. `links::look_of` chooses.
+pub const LINK_WEB: Color32 = rgb(0x50a2ff);
+pub const LINK_HERE: Color32 = rgb(0x4ade80);
+pub const LINK_FILE: Color32 = rgb(0xffb454);
+pub const LINK_PICTURE: Color32 = rgb(0xff8ad8);
+pub const LINK_MAIL: Color32 = rgb(0xc4a1ff);
+pub const LINK_THREAD: Color32 = rgb(0x52dfd7);
+
+/// A color of a link on the blue of a message of the person.
+pub fn on_message(link: Color32) -> Color32 {
+    crate::motion::blend(link, Color32::WHITE, 0.4)
+}
 
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -588,6 +600,16 @@ mod tests {
             pairs.extend([TEXT, MUTED, LINK, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
             pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
         }
+        let links = [LINK_WEB, LINK_HERE, LINK_FILE, LINK_PICTURE, LINK_MAIL, LINK_THREAD];
+        // The card at a link lies on a panel, and names of files stand on the light gray of code.
+        for below in [CANVAS, over(CANVAS), SIDE, over(SIDE), PANEL] {
+            pairs.extend(links.map(|text| (text, below)));
+        }
+        let in_code = |below: Color32| below.blend(tint(TEXT, 0.1));
+        pairs.push((LINK_FILE, in_code(CANVAS)));
+        pairs.push((on_message(LINK_FILE), in_code(MESSAGE)));
+        pairs.extend(links.map(|text| (on_message(text), MESSAGE)));
+        pairs.push((on_message(MUTED), MESSAGE));
         for below in [FIELD, LOW, over(LOW)] {
             pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, below)));
         }
