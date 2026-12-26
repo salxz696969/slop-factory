@@ -491,6 +491,17 @@ each of these. What came out when they were put together:
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
 
+## Bars in the color of the project, a wide tip, and the title bar of Windows
+
+- **The second bar and the bottom bar have the color of the project**, darker than the strip with the project tabs. They go over the whole window, also above and
+  below the thread list. The open file, page or view has the same color as the open project. Home and a new tab are gray. LOOK.md has the shades.
+- A side chat in its column has its head in that bar. Floating side chats, popups, settings and the usage page keep their own look.
+- The terminals have no row of tabs but a list at the right, once there are two. Its head and the open terminal in it have the same colors.
+- **The tip is as wide as the message box.** All of it can be clicked, and the cross is at the right end.
+- **The window has the title bar of Windows**, as in version 2. An earlier try for version 3 drew its own, which the owner did not want.
+
+To try on the laptop: a real web page below the bar while the window is made larger and smaller, and the colors on the real screen.
+
 ## Programs
 
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the

@@ -189,6 +189,18 @@ popup: its layer is `Order::Middle`, below them.
 
 A new pair of text and ground belongs in the test `text_can_be_read_on_every_gray` (at least 4.5 to 1).
 
+## The bars in the color of the project
+
+`Shades` in `bar.rs` has every ground of the bars, and `App::shades` gives those of the project in front. Do not write such a number elsewhere.
+
+- The strip with the project tabs is `strip`. The second bar (Search, the tabs of the views, the title of the thread, the head of a side chat in its
+  column) and the bottom bar are both `band` with the line `band_line`. The window paints them once over its whole width before anything else, so
+  **what stands in them paints no ground of its own**. Only the thread list paints its part again, because it can lie over the chat.
+- `front` is the open tab, `on` a button that is on. Home and a new tab have `Shades::GRAY`.
+- A new color for words or icons there belongs in the test `words_and_icons_can_be_read_on_every_bar_and_each_bar_stands_apart`. What does not reach
+  4.5 or 3 to 1 goes through `theme::readable`, which makes it lighter only there; icons of files do so with `file_icons::draw_on`.
+- What is inside a view begins below the bar and stays black, with gray buttons.
+
 ## Motion
 
 `motion.rs` holds every time and curve, taken from the web app, and `rows.rs` the rows of the thread list. A value (`toward`,
