@@ -169,6 +169,7 @@ impl App {
         self.follow_access();
         self.follow_sign_in();
         self.link_window(ui);
+        self.phone_window(ui);
         self.new_account_window(ui);
         let Some(sheet) = self.sheet else { return };
         // Escape closes only the menu that is open over the page.
