@@ -1,7 +1,7 @@
 //! The order of the accounts: where chats go on when an account has nothing left. As `AccountPriorityRow.tsx`.
 
 use crate::app::App;
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_control, square};
 use crate::composer::button;
 use crate::model::ModelSelection;
 use crate::motion;
@@ -115,7 +115,7 @@ impl App {
         if one.choice.is_some() {
             let spot = square(right_top.x - 24.0, right_top.y, 24.0);
             let words = format!("Take {} out of the order", self.config.account_name(&one.id));
-            let cross = icon_button(ui, spot, &format!("{words} ({})", one.key), icons::X, 14.0, MUTED);
+            let cross = icon_control(ui, spot, &format!("{words} ({})", one.key), icons::X, 14.0, MUTED);
             if cross.on_hover_text(words).clicked() {
                 drawn.act = Some(Act::Remove);
             }

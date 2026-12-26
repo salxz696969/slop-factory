@@ -63,19 +63,20 @@ pub enum Question {
 
 /// A line of a context menu that also has keys.
 fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
+    let hint = crate::shortcuts::key_hint(text, keys);
     let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
     let line = choice_of(ui, text, TEXT, keys.size().x + 12.0);
     let small = theme::row_small(line.hovered());
     let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
     ui.painter().galley_with_override_text_color(at, keys, small);
-    response
+    response.on_hover_text(hint)
 }
 
 /// A line of a context menu, with words only.
 fn choice(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let line = choice_of(ui, text, color, 0.0);
-    crate::keyboard::line(ui, line)
+    crate::keyboard::line(ui, line).on_hover_text(text)
 }
 
 /// `end` is the room that something at its end needs.
@@ -156,6 +157,7 @@ impl App {
         let is_open = self.open.as_deref() == Some(id);
         let keys = |command: &str| if is_open { self.shortcuts.label(command) } else { String::new() };
         let (pin, settle) = (keys("thread.pin"), keys("thread.settle"));
+        let (rename, copy) = (keys("thread.rename"), keys("thread.copyReference"));
         let settled = thread.is_archived();
         let words = if settled { "Take out of Archive" } else { "Move to Archive" };
         let end = xs(MUTED).lay(ui.painter(), &settle, 100.0).size().x;
@@ -190,7 +192,7 @@ impl App {
             self.choose_project_for(id);
         }
         divider(ui);
-        if choice(ui, "Copy link", TEXT).clicked() {
+        if choice_with_keys(ui, "Copy link", &copy).clicked() {
             ui.copy_text(self.thread_link(id));
         }
         let more = choice_of(ui, "Copy other", TEXT, 22.0);

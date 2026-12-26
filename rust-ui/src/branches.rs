@@ -55,7 +55,7 @@ pub fn chooser(ui: &Ui, left: f32, top: f32, look: Type, name: &str, id: &str, m
     }
     painter.galley(rect.min + vec2(8.0, 12.0 - words.size().y / 2.0), words, look.color);
     icons::CHEVRON_DOWN.at(painter, pos2(rect.right() - 20.0, rect.top() + 5.0), 14.0, theme::tint(look.color, 0.7));
-    (response.on_hover_cursor(egui::CursorIcon::PointingHand), rect.right())
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name), rect.right())
 }
 
 /// A button below the box: an icon and words that light up under the pointer. Gives its right end too.
@@ -224,6 +224,7 @@ impl App {
         if !has_branches {
             return;
         }
+        let response = response.on_hover_text(self.with_keys("Choose workspace", "composer.workspace"));
         self.open_menu(&response, "workspace");
         egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_START).show(|ui| {
             ui.set_width(210.0);
@@ -264,6 +265,7 @@ impl App {
         }
         let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
         let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        let response = response.on_hover_text(self.with_keys("Choose branch", "composer.branch"));
         self.open_menu(&response, "branch");
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)

@@ -2,7 +2,7 @@
 //! projects, can be moved and resized, and is put aside into a button at the right edge, where it goes on.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::log::Area;
 use crate::model::Status;
 use crate::theme::{self, MUTED, TEXT, icons};
@@ -276,10 +276,10 @@ impl App {
         self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
         let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
-        let beside = beside.on_hover_text("Show beside the chat").clicked();
-        let aside = icon_button(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
+        let beside = beside.clicked();
+        let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
         let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();
-        let done = icon_button(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
+        let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
         let done = done.on_hover_text(self.closed_hint()).clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.

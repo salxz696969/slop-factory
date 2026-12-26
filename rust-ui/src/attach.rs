@@ -2,7 +2,7 @@
 //! sent, a picture that was pasted lies in a folder of this program, so that it is there after a restart.
 
 use crate::app::{App, Topic, new_id};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::client;
 use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
@@ -664,7 +664,7 @@ impl App {
                     State::Broken(why) => {
                         theme::fill(&painter, tile, 8.0, tint(Color32::BLACK, 0.6));
                         let retry = square(x + 20.0, y + 20.0, 24.0);
-                        let retry = icon_button(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::WARNING);
+                        let retry = icon_control(ui, retry, "Send again", icons::REFRESH_CW, 14.0, theme::WARNING);
                         if retry.on_hover_text(why).clicked() {
                             again = Some(file.key.clone());
                         }

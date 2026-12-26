@@ -497,7 +497,7 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
         Part::Run { at, command } => {
             let rect = Rect::from_min_size(corner + *at, Vec2::splat(24.0));
             let run = crate::bar::icon_button(ui, rect, "Run in terminal", icons::PLAY, 12.0, MUTED);
-            if run.on_hover_text("Run in terminal").clicked() {
+            if run.clicked() {
                 ui.data_mut(|data| data.insert_temp(clicked_command(), command.clone()));
             }
         }
@@ -518,7 +518,7 @@ fn show_part(ui: &mut Ui, part: &Part, corner: Pos2, id: egui::Id) {
             let color = if *on { TEXT } else { MUTED };
             let button = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
             let button = crate::bar::icon_button(&button, rect, name, icons::TEXT_WRAP, 12.0, color);
-            if button.on_hover_text(name).clicked() {
+            if button.clicked() {
                 ui.data_mut(|data| {
                     let all = data.get_temp_mut_or_default::<Unwrapped>(unwrapped());
                     if !all.codes.remove(code) {

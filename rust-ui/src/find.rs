@@ -1,7 +1,7 @@
 //! Finding words in the open thread: the bar, which place comes to the screen, and the marks behind the words.
 
 use crate::app::App;
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_control, square};
 use crate::composer::take_shortcut;
 use crate::keyboard::{field_id, pressed_in};
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, xs};
@@ -282,12 +282,15 @@ impl App {
         let words = xs(MUTED).lay(&painter, &count, 80.0);
         painter.galley(pos2(bar.right() - 92.0 - words.size().x, bar.top() + 11.0), words, MUTED);
         let mut shut = close;
-        for (left, name, icon, by) in [
-            (84.0, "Before", icons::CHEVRON_UP, -1),
-            (58.0, "Next", icons::CHEVRON_DOWN, 1),
-            (32.0, "Close", icons::X, 0),
+        for (left, name, icon, by, hint) in [
+            (84.0, "Previous match", icons::CHEVRON_UP, -1, "Previous match (Shift+Enter)"),
+            (58.0, "Next match", icons::CHEVRON_DOWN, 1, "Next match (Enter)"),
+            (32.0, "Close find", icons::X, 0, "Close find (Esc)"),
         ] {
-            if icon_button(&ui, square(bar.right() - left, bar.top() + 7.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+            if icon_control(&ui, square(bar.right() - left, bar.top() + 7.0, 24.0), name, icon, 14.0, MUTED)
+                .on_hover_text(hint)
+                .clicked()
+            {
                 step = by;
                 shut |= by == 0;
             }

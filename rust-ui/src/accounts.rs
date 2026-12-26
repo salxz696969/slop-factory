@@ -112,8 +112,7 @@ impl App {
         let title = pos2(left + 15.0, area.top() + 22.0);
         let end = title.x + sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, title, "Providers");
         let plus = square(end + 4.0, title.y, 24.0);
-        let mut adds =
-            icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, MUTED).on_hover_text("Add provider").clicked();
+        let mut adds = icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, MUTED).clicked();
         let checked = self.config.providers.iter().filter_map(|it| clock::parse(it["checkedAt"].as_str()?)).max();
         let words = match checked.map(|at| clock::ago(at, self.now)).as_deref() {
             None => "Check again".to_owned(),
@@ -253,7 +252,7 @@ impl App {
             } else {
                 (icons::UNDO_2, format!("Reset the settings of {name}"))
             };
-            if icon_button(ui, place, &words, icon, 14.0, MUTED).on_hover_text(&words).clicked() {
+            if icon_button(ui, place, &words, icon, 14.0, MUTED).clicked() {
                 self.question =
                     Some(crate::actions::Question::RemoveAccount { id: id.clone(), title: name.clone(), removes });
             }

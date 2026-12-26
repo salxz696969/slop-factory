@@ -125,7 +125,7 @@ impl App {
             if on {
                 theme::fill(ui.painter(), place, 6.0, theme::CONTROL);
             }
-            icon_button(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).on_hover_text(name).clicked()
+            icon_button(ui, place, name, icon, 14.0, if on { TEXT } else { MUTED }).clicked()
         };
         let shown = !self.stored.tree_hidden;
         let name = if shown { "Hide file explorer" } else { "Show file explorer" };
@@ -188,7 +188,7 @@ impl App {
                 false => (icons::CHEVRONS_UP_DOWN, "Expand all folders"),
             };
             let place = square(end - 24.0, area.top() + 2.0, 24.0);
-            if icon_button(ui, place, name, icon, 14.0, MUTED).on_hover_text(name).clicked() {
+            if icon_button(ui, place, name, icon, 14.0, MUTED).clicked() {
                 self.viewers.expand_all = !open;
                 match open {
                     true => self.viewers.open_folders.clear(),
@@ -199,7 +199,7 @@ impl App {
         }
         let refresh = square(end - 24.0, area.top() + 2.0, 24.0);
         let name = "Read the files again";
-        if icon_button(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).on_hover_text(name).clicked() {
+        if icon_button(ui, refresh, name, icons::REFRESH_CW, 14.0, MUTED).clicked() {
             self.refresh_views();
         }
         let folder = self.view_folder();

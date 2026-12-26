@@ -2,7 +2,7 @@
 //! beside the chat shows while nothing is open in it, each with a letter as its key.
 
 use crate::app::App;
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_control, square};
 use crate::log::Area;
 use crate::palette::key_cap;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, sm, tint};
@@ -33,7 +33,7 @@ const BUTTONS: [(Opens, Icon, &str, &str); 5] = [
     (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),
-    (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", ""),
+    (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "side.toggle"),
 ];
 
 impl App {
@@ -116,10 +116,9 @@ impl App {
                 response.on_hover_text(format!("{name}\n{why}"));
                 continue;
             }
-            let keys = self.keys_for(command);
-            let hint = if keys.is_empty() { name.to_owned() } else { format!("{name} ({keys})") };
+            let hint = self.with_keys(name, command);
             let color = if on { TEXT } else { MUTED };
-            if icon_button(ui, place, name, icon, 16.0, color).on_hover_text(hint).clicked() {
+            if icon_control(ui, place, name, icon, 16.0, color).on_hover_text(hint).clicked() {
                 pressed = Some((what, command));
             }
         }
@@ -189,7 +188,13 @@ impl App {
             key_cap(ui, pos2(row.right() - 30.0, row.top() + 6.0), key, color);
             match missing {
                 Some(why) => drop(response.on_hover_text(why)),
-                None if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() => chosen = Some(what),
+                None if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(crate::shortcuts::key_hint(name, key))
+                    .clicked() =>
+                {
+                    chosen = Some(what)
+                }
                 None => {}
             }
         }

@@ -3,7 +3,7 @@
 
 use crate::actions::Question;
 use crate::app::{App, HEADER, Page, Topic, new_id};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
@@ -198,15 +198,15 @@ impl App {
         let taken = if narrow { 226.0 } else { 198.0 };
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, top, 24.0);
-        let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
+        let done = icon_control(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
         let done = done.on_hover_text(self.closed_hint()).clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
-        let delete = delete.on_hover_text("Delete side chat").clicked();
-        let floats = icon_button(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
+        let delete = delete.clicked();
+        let floats = icon_control(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
         let floats = floats.on_hover_text("Let it float over the window").clicked();
         // Without room for both, this is the way back with the mouse.
         let main = narrow
-            && icon_button(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
+            && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
                 .on_hover_text(self.with_keys("Show the main chat", crate::to_box::COMMAND))
                 .clicked();
         let add_end = if narrow { 120.0 } else { 92.0 };

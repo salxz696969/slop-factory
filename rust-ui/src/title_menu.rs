@@ -30,10 +30,11 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
         _ => (tint(MUTED, 0.8), TEXT),
     };
     icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
+    let hint = crate::shortcuts::key_hint(text, keys);
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 120.0);
     sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
 }
 
 /// A line of a menu to choose from, with something small at its end.
@@ -46,7 +47,7 @@ pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let detail = xs(theme::row_small(lit)).lay(ui.painter(), detail, 120.0);
     sm(TEXT).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, MUTED);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
 }
 
 /// A line that opens another menu beside this one.
@@ -83,13 +84,13 @@ impl App {
         }
         ui.painter().galley(at, words, TEXT);
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Thread menu");
     }
 
     fn title_menu(&mut self, ui: &mut Ui) {
         let Some(thread) = self.open_thread().cloned() else { return };
         ui.set_width(240.7);
-        if line(ui, icons::TEXT_SEARCH, "Find in thread", "", false) {
+        if line(ui, icons::TEXT_SEARCH, "Find in thread", &self.shortcuts.label("chat.find"), false) {
             self.log_command("chat.find", None);
             self.open_find();
         }
@@ -110,7 +111,7 @@ impl App {
             self.settle_open();
         }
         divider(ui);
-        if line(ui, icons::PENCIL, "Rename thread", "", false) {
+        if line(ui, icons::PENCIL, "Rename thread", &self.shortcuts.label("thread.rename"), false) {
             self.show_list();
             self.rename_open();
         }
@@ -122,7 +123,7 @@ impl App {
             self.mark_unread(&thread.id);
         }
         divider(ui);
-        if line(ui, icons::MESSAGE_SQUARE, "Copy link", "", false) {
+        if line(ui, icons::MESSAGE_SQUARE, "Copy link", &self.shortcuts.label("thread.copyReference"), false) {
             self.log_command("thread.copyReference", None);
             ui.copy_text(self.thread_link(&thread.id));
         }

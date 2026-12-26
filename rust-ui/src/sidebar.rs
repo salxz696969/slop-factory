@@ -2,7 +2,7 @@
 
 use crate::actions::{Done, Renaming};
 use crate::app::{App, FOOTER, HEADER};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
@@ -154,15 +154,22 @@ impl App {
 
         let top = area.top();
         self.search_field(ui, area, &project);
-        self.project_icon(ui, square(197.0, top + 18.0, 16.0), &project);
-        if icon_button(ui, square(219.0, top + 12.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON).clicked() {
+        if icon_control(ui, square(219.0, top + 12.0, 28.0), "New thread", icons::SQUARE_PEN, 16.0, ICON)
+            .on_hover_text(self.with_keys("New thread", "chat.new"))
+            .clicked()
+        {
             self.log_command("chat.new", None);
             self.show_draft();
         }
 
-        for (left, sheet, icon) in [(10.0, Sheet::Settings, icons::SETTINGS), (46.0, Sheet::Activity, icons::ACTIVITY)]
-        {
-            if icon_button(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, ICON).clicked() {
+        for (left, sheet, icon, command) in [
+            (10.0, Sheet::Settings, icons::SETTINGS, "settings.open"),
+            (46.0, Sheet::Activity, icons::ACTIVITY, "activity.open"),
+        ] {
+            if icon_control(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, ICON)
+                .on_hover_text(self.with_keys(sheet.name(), command))
+                .clicked()
+            {
                 self.open_sheet(sheet);
             }
         }
@@ -361,7 +368,9 @@ impl App {
             let name = format!("{}, {state}", group.name());
             egui::WidgetInfo::selected(egui::Role::Button, enabled, open_now, name)
         });
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let verb = if part.closed { "Expand" } else { "Collapse" };
+        let hint = format!("{verb} {}", group.name());
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.turn_group(group);
         }
 
@@ -468,7 +477,8 @@ impl App {
                 if icon == icons::PIN {
                     let spot = Rect::from_center_size(rect.min + vec2(left + 6.0, 18.0), vec2(16.0, 16.0));
                     let spot = ui.interact(spot, ui.scope_id().with(("unpin", &thread.id)), Sense::click());
-                    if spot.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Unpin").clicked() {
+                    let hint = if open { self.with_keys("Unpin", "thread.pin") } else { "Unpin".to_owned() };
+                    if spot.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
                         let command = json!({ "type": "thread.unpin", "threadId": thread.id });
                         self.command("The thread was not unpinned", command);
                     }
@@ -482,9 +492,11 @@ impl App {
         let mut on_button = false;
         if archives && !renames {
             let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
-            let button = icon_button(ui, place, "Move to Archive", icons::ARCHIVE, 14.0, MUTED);
+            let name = "Move to Archive";
+            let hint = if open { self.with_keys(name, "thread.settle") } else { name.to_owned() };
+            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, MUTED).on_hover_text(hint);
             on_button = button.hovered();
-            if button.on_hover_text("Move to Archive").clicked() {
+            if button.clicked() {
                 self.log_command("thread.settle", None);
                 self.set_settled(&thread.id, true);
             }

@@ -225,7 +225,9 @@ impl App {
         if !open {
             self.composer.own_size.clear();
         }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name);
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(self.with_keys(&name, "composer.context"));
         rect.left()
     }
 

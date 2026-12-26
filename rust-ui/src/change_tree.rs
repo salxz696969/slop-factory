@@ -99,7 +99,7 @@ impl App {
                 false => ("Expand all folders", icons::CHEVRONS_UP_DOWN),
             };
             let fold = square(area.right() - 32.0, area.top() + 9.0, 24.0);
-            if icon_button(ui, fold, name, icon, 14.0, MUTED).on_hover_text(name).clicked() {
+            if icon_button(ui, fold, name, icon, 14.0, MUTED).clicked() {
                 *closed = if open { every } else { BTreeSet::new() };
             }
         }

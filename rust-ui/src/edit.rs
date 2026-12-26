@@ -2,7 +2,7 @@
 //! could not be written stays, also over a restart.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_control, square};
 use crate::client;
 use crate::highlight;
 use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
@@ -271,7 +271,7 @@ impl App {
         let changed = edit.is_changed();
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
         let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
-        let wanted = icon_button(ui, save, "Save file", icons::SAVE, 14.0, color)
+        let wanted = icon_control(ui, save, "Save file", icons::SAVE, 14.0, color)
             .on_hover_text(self.with_keys("Save", "file.save"))
             .clicked();
         if changed {

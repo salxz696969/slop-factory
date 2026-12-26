@@ -490,7 +490,7 @@ impl App {
         if let Some(address) = address_of(&release.url) {
             let rect = Rect::from_min_size(pos2(end, y), vec2(24.0, 24.0));
             let words = format!("Open {} on GitHub", release.version);
-            let link = crate::bar::icon_button(ui, rect, &words, icons::EXTERNAL_LINK, 14.0, MUTED);
+            let link = crate::bar::icon_control(ui, rect, &words, icons::EXTERNAL_LINK, 14.0, MUTED);
             if link.on_hover_text(&address).clicked() {
                 open(ui, address);
             }

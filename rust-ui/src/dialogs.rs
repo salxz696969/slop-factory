@@ -710,6 +710,7 @@ fn how_far(clone: &Value) -> String {
 fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) -> bool {
     let painter = ui.painter();
     let fade = |color: Color32| if enabled { color } else { tint(color, 0.5) };
+    let hint = crate::shortcuts::key_hint(words, keys);
     let words = xs(fade(TEXT)).weight(500.0).lay(painter, words, 140.0);
     let keys = xs(fade(MUTED)).weight(500.0).lay(painter, keys, 90.0);
     let width = words.size().x + keys.size().x + 24.0;
@@ -723,7 +724,7 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     theme::fill(painter, cap, 4.0, tint(Color32::BLACK, 0.2));
     painter.galley(pos2(place.left() + 7.0, place.top() + 4.0), words, TEXT);
     painter.galley(pos2(cap.left() + 5.0, place.top() + 4.0), keys, MUTED);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
 }
 
 #[cfg(test)]

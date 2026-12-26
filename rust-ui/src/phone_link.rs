@@ -162,15 +162,15 @@ impl App {
                 }
                 PhoneLink::Ready(_) => {
                     ui.label("This code expired.");
-                    retry = ui.button("New QR code").clicked();
+                    retry = ui.button("New QR code").on_hover_text("New QR code").clicked();
                 }
                 PhoneLink::Failed(problem) => {
                     ui.label(problem.as_str());
-                    retry = ui.button("Try again").clicked();
+                    retry = ui.button("Try again").on_hover_text("Try again").clicked();
                 }
             }
             ui.add_space(8.0);
-            ui.button("Close").clicked()
+            ui.button("Close").on_hover_text("Close").clicked()
         });
         if shown.inner || shown.should_close() {
             self.machine.phone = None;

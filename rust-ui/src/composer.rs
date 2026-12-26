@@ -1,7 +1,7 @@
 //! The message box, with everything that is sent from it, and the page for a new thread.
 
 use crate::app::{App, Asked, Topic, new_id};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::{field_id, line as menu_line, list_keys};
 use crate::model::{ModelSelection, Request, Thread};
@@ -373,7 +373,10 @@ impl App {
         }
         let bottom = frame.bottom();
         let clip = square(left + 9.0, bottom - if question.is_some() { 37.0 } else { 41.0 }, 28.0);
-        if icon_button(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED).clicked() {
+        if icon_control(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED)
+            .on_hover_text(self.with_keys("Attach files", "composer.attach"))
+            .clicked()
+        {
             self.choose_files();
         }
 
@@ -389,7 +392,8 @@ impl App {
             } else {
                 let place = square(right - 37.0, bottom - 37.0, 28.0);
                 let motion = (crate::motion::COLORS, 0.0);
-                let stop = |ui: &mut Ui, _| stop_button(ui, place);
+                let hint = self.with_keys("Stop reply with an empty message box", "thread.stop");
+                let stop = |ui: &mut Ui, _| stop_button(ui, place, &hint);
                 if crate::motion::passing(ui, id.with("small stop"), (true, settles), motion, stop).1 == Some(true) {
                     self.log_command("thread.stop", None);
                     self.stop();
@@ -405,7 +409,12 @@ impl App {
                 let words = sm(tint(TEXT, shown)).weight(500.0).lay(ui.painter(), "Submit", 80.0);
                 ui.painter().galley(submit.center() - words.size() / 2.0, words, TEXT);
             });
-            if ready && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if ready
+                && response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Submit answer (Enter)")
+                    .clicked()
+            {
                 self.send(false);
                 return taken;
             }
@@ -421,8 +430,9 @@ impl App {
             };
             let on = what != Round::Send || (!empty && self.connected);
             let motion = (crate::motion::COLORS, 0.0);
+            let stop_hint = self.with_keys("Stop reply", "thread.stop");
             let (_, clicked) = crate::motion::passing(ui, id.with("round"), (true, settles), motion, |ui, _| {
-                round_button(ui, round, what, on, settles)
+                round_button(ui, round, what, on, settles, &stop_hint)
             });
             let clicked = clicked == Some(true);
             match what {
@@ -1066,7 +1076,7 @@ impl App {
         let mut right = panel.right() - 19.0;
         if self.can_dismiss(request) {
             let cross = square(right - 24.0, panel.top() + 9.0, 24.0);
-            let cross = icon_button(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
+            let cross = icon_control(ui, cross, "Dismiss the question", icons::X, 14.0, MUTED);
             if cross.on_hover_text("Dismiss question without answering").clicked() {
                 let dismiss =
                     json!({ "type": "thread.user-input.dismiss", "threadId": self.open, "requestId": request.id });
@@ -1166,7 +1176,9 @@ impl App {
                     let by_key = number.get(place).is_some_and(|key| {
                         ui.input_mut(|input| !input.modifiers.shift && take_shortcut(input, Modifiers::ALT, *key))
                     });
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
+                    let hint = if has_keys && place < 9 { format!("{label} (Alt+{})", place + 1) } else { label };
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() || by_key
+                    {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
                         let picked = answers.picked.entry(id.clone()).or_default();
                         if !many {
@@ -1318,7 +1330,8 @@ impl App {
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let hint = self.with_keys("Choose the model", "modelPicker.toggle");
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.log_command("modelPicker.toggle", None);
         }
         rect.left() - 10.0 + 9.9
@@ -1942,7 +1955,7 @@ impl App {
         icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
         let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
         painter.galley(at, words, look.color);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about)
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(self.with_keys(about, "composer.mode"))
     }
 
     /// The four kinds of access. Gives whether one was chosen.
@@ -2105,14 +2118,28 @@ impl App {
                 painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
                 let line = top + 45.0;
                 let thread = self.open.clone();
-                if icon_button(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
+                if icon_control(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
+                    .on_hover_text("Remove waiting message")
                     .clicked()
                 {
                     let command = json!({ "type": "queued-run.cancel", "threadId": thread, "runId": run });
                     self.command("The message was not removed", command);
                 }
-                if icon_button(ui, square(right - 54.0, line, 24.0), &format!("Edit {run}"), icons::PENCIL, 14.0, MUTED)
-                    .clicked()
+                let edit_hint = if place + 1 == queued.len() {
+                    self.with_keys("Edit waiting message with an empty message box", "thread.editQueuedMessage")
+                } else {
+                    "Edit waiting message".to_owned()
+                };
+                if icon_control(
+                    ui,
+                    square(right - 54.0, line, 24.0),
+                    &format!("Edit {run}"),
+                    icons::PENCIL,
+                    14.0,
+                    MUTED,
+                )
+                .on_hover_text(edit_hint)
+                .clicked()
                 {
                     if place + 1 == queued.len() {
                         self.log_command("thread.editQueuedMessage", None);
@@ -2135,7 +2162,14 @@ impl App {
                     let end = crate::palette::key_cap(ui, pos2(send.left() + 86.0, key_top), "Ctrl", MUTED);
                     crate::palette::key_cap(ui, pos2(end + 2.0, key_top), "↵", MUTED);
                 }
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let hint = if place == 0 {
+                    let keys = self.shortcuts.label("thread.steerQueuedMessage");
+                    let hint = crate::shortcuts::key_hint("Send waiting message now", &keys);
+                    format!("{hint}\nCtrl+Enter also works in an empty message box")
+                } else {
+                    "Send waiting message now".to_owned()
+                };
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
                     if place == 0 {
                         self.log_command("thread.steerQueuedMessage", None);
                     }
@@ -2288,12 +2322,12 @@ fn soft_triangle(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
 }
 
 /// The circle stays while its sign goes over into another one. Gives whether it was clicked.
-fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool) -> bool {
+fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool, stop_hint: &str) -> bool {
     use crate::motion;
     let (name, about) = match what {
-        Round::Send => ("send", None),
-        Round::Stop => ("stop", Some("Stop")),
-        Round::GoOn => ("go on", Some("Resume")),
+        Round::Send => ("send", "Send message (Enter)"),
+        Round::Stop => ("stop", stop_hint),
+        Round::GoOn => ("go on", "Resume (Enter)"),
     };
     let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
     let id = ui.scope_id().with("round button");
@@ -2318,16 +2352,16 @@ fn round_button(ui: &Ui, rect: Rect, what: Round, on: bool, settles: bool) -> bo
         return false;
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    about.map_or(response.clone(), |about| response.on_hover_text(about)).clicked()
+    response.on_hover_text(about).clicked()
 }
 
-fn stop_button(ui: &Ui, rect: Rect) -> bool {
+fn stop_button(ui: &Ui, rect: Rect, hint: &str) -> bool {
     let response = ui.interact(rect, ui.scope_id().with("stop"), Sense::click());
     let near = crate::motion::lit(ui, &response, response.hovered());
     let fill = crate::motion::blend(PRIMARY, theme::PRIMARY_HOVER, near);
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, fill);
     theme::fill(ui.painter(), Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), 2.0, TEXT);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop").clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
 }
 
 /// A button with words: blue for the main one, gray for the others.
@@ -2342,7 +2376,8 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     painter.galley(rect.center() - words.size() / 2.0, words, TEXT);
     crate::keyboard::ring(painter, &response, 8.0);
     crate::motion::press(ui, &response, since);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let hint = if text.is_empty() { name } else { text };
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint)
 }
 
 #[cfg(test)]

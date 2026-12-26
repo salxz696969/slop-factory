@@ -398,7 +398,7 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 41] = [
+const OVER_PAGE: [&str; 44] = [
     "idea.write",
     "layout.chat",
     "layout.files",
@@ -414,6 +414,9 @@ const OVER_PAGE: [&str; 41] = [
     "thread.first.archive",
     "tab.new",
     "settings.open",
+    "threadSearch.focus",
+    "preview.back",
+    "preview.forward",
     "preview.refresh",
     "preview.hardReload",
     "preview.zoomIn",
@@ -535,7 +538,7 @@ fn chords(key: Key, modifiers: Modifiers) -> impl Iterator<Item = Chord> {
 
 /// Keys after which the page still has the keyboard: they only change what is around it, or how large it is.
 fn stays_in_page(chord: Chord, command: Option<&str>) -> bool {
-    const AROUND: [&str; 11] = [
+    const AROUND: [&str; 14] = [
         "sidebar.toggle",
         "rightPanel.toggleMaximized",
         "layout.chatWider",
@@ -546,6 +549,9 @@ fn stays_in_page(chord: Chord, command: Option<&str>) -> bool {
         "preview.zoomOut",
         "preview.resetZoom",
         "preview.refresh",
+        "preview.hardReload",
+        "preview.back",
+        "preview.forward",
         "thread.copyReference",
     ];
     command.map_or(OF_WEBVIEW.contains(&chord), |command| AROUND.contains(&command))
@@ -900,6 +906,8 @@ impl App {
     pub fn page_command(&mut self, command: &str) -> bool {
         let Some(tab) = self.front_page().map(str::to_owned) else { return false };
         match command {
+            "preview.back" => self.act_on_page(&tab, Action::Back),
+            "preview.forward" => self.act_on_page(&tab, Action::Forward),
             "preview.refresh" => self.act_on_page(&tab, Action::Reload),
             "preview.hardReload" => self.act_on_page(&tab, Action::HardReload),
             "preview.focusUrl" => {

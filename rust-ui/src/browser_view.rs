@@ -3,7 +3,7 @@
 
 use crate::addresses;
 use crate::app::App;
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::browser::{DEFAULT, INCOGNITO, Tab};
 use crate::composer::{button, take_shortcut};
 use crate::covers;
@@ -53,12 +53,13 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Option<&TextureHandle>, co
 }
 
 /// A button that does nothing and is dim while there is nothing to do.
-fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool) -> bool {
+fn small_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, on: bool, hint: &str) -> bool {
     if !on {
         icon.draw(ui.painter(), rect.center(), 14.0, tint(TEXT, 0.4));
+        ui.interact(rect, ui.scope_id().with(("disabled browser button", name)), Sense::hover()).on_hover_text(hint);
         return false;
     }
-    icon_button(ui, rect, name, icon, 14.0, TEXT).on_hover_text(name).clicked()
+    icon_control(ui, rect, name, icon, 14.0, TEXT).on_hover_text(hint).clicked()
 }
 
 fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
@@ -69,9 +70,11 @@ fn line(ui: &mut Ui, text: &str, keys: &str, on: bool) -> bool {
     theme::row(ui.painter(), rect, 8.0, lit);
     let color = if on { TEXT } else { tint(TEXT, 0.64) };
     sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0);
+    let hint = crate::shortcuts::key_hint(text, keys);
     let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 100.0);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
     let clicked = response.clicked();
+    let response = response.on_hover_text(hint);
     if on {
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -159,14 +162,22 @@ impl App {
         let (url, profile) = (tab.url.clone(), tab.profile.clone());
         let top = row.top() + 2.0;
         let at = |place: f32| square(row.left() + 8.0 + place * 26.0, top, 24.0);
-        if small_button(ui, at(0.0), "Back", icons::ARROW_LEFT, back) {
+        if small_button(ui, at(0.0), "Back", icons::ARROW_LEFT, back, &self.with_keys("Back", "preview.back")) {
             self.act_on_page(id, Action::Back);
         }
-        if small_button(ui, at(1.0), "Forward", icons::ARROW_RIGHT, forward) {
+        if small_button(
+            ui,
+            at(1.0),
+            "Forward",
+            icons::ARROW_RIGHT,
+            forward,
+            &self.with_keys("Forward", "preview.forward"),
+        ) {
             self.act_on_page(id, Action::Forward);
         }
         let (name, icon) = if loading { ("Stop", icons::X) } else { ("Refresh", icons::REFRESH_CW) };
-        if small_button(ui, at(2.0), name, icon, live) {
+        let hint = if loading { name.to_owned() } else { self.with_keys(name, "preview.refresh") };
+        if small_button(ui, at(2.0), name, icon, live, &hint) {
             if !loading {
                 self.log_command("preview.refresh", None);
             }
@@ -220,6 +231,8 @@ impl App {
         if text.is_empty() {
             sm(MUTED).within(ui.painter(), inside.min, "Search or enter URL", inside.width());
         }
+        let hint = self.with_keys("Search or enter URL", "preview.focusUrl");
+        let edit = edit.on_hover_text(hint);
         if std::mem::take(&mut self.browser.to_address) {
             edit.request_focus();
             self.area = Area::View;
@@ -245,7 +258,7 @@ impl App {
         }
         if shows_link {
             let place = square(field.right() - 28.0, field.top() + 2.0, 24.0);
-            if small_button(ui, place, "Open in system browser", icons::EXTERNAL_LINK, true) {
+            if small_button(ui, place, "Open in system browser", icons::EXTERNAL_LINK, true, "Open in system browser") {
                 ui.open_url(egui::OpenUrl::new_tab(url));
             }
         }
@@ -270,7 +283,7 @@ impl App {
             self.log_command("preview.find", None);
             done = self.page_command("preview.find");
         }
-        if line(ui, "Hard reload", "", live) {
+        if line(ui, "Hard reload", &self.shortcuts.label("preview.hardReload"), live) {
             done = self.page_command("preview.hardReload");
         }
         divider(ui);
@@ -287,7 +300,7 @@ impl App {
             if name != "Reset zoom" {
                 theme::fill(ui.painter(), place, 8.0, CONTROL);
             }
-            if small_button(ui, place, name, icon, live) {
+            if small_button(ui, place, name, icon, live, &self.with_keys(name, command)) {
                 self.log_command(command, None);
                 self.page_command(command);
             }
@@ -499,10 +512,10 @@ impl App {
         }
         let steps = found.is_some_and(|(_, count)| count > 0);
         let mut shut = close;
-        for (from_right, name, icon, does) in [
-            (84.0, "Previous match", icons::CHEVRON_UP, Some(true)),
-            (57.0, "Next match", icons::CHEVRON_DOWN, Some(false)),
-            (30.0, "Close find", icons::X, None),
+        for (from_right, name, icon, does, hint) in [
+            (84.0, "Previous match", icons::CHEVRON_UP, Some(true), "Previous match (Shift+Enter)"),
+            (57.0, "Next match", icons::CHEVRON_DOWN, Some(false), "Next match (Enter)"),
+            (30.0, "Close find", icons::X, None, "Close find (Esc)"),
         ] {
             if small_button(
                 &ui,
@@ -510,6 +523,7 @@ impl App {
                 name,
                 icon,
                 steps || does.is_none(),
+                hint,
             ) {
                 match does {
                     Some(back) => {
@@ -590,7 +604,7 @@ impl App {
             false => (icons::VOLUME_2, "Mute tab"),
         };
         let muted = tab.muted;
-        let response = icon_button(ui, rect, &format!("{name} {id}"), icon, 12.0, TEXT);
+        let response = icon_control(ui, rect, &format!("{name} {id}"), icon, 12.0, TEXT).on_hover_text(name);
         if response.clicked() {
             self.act_on_page(id, Action::Mute(!muted));
         }

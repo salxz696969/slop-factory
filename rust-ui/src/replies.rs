@@ -333,7 +333,7 @@ pub fn strip(ui: &Ui, frame: Rect, icon: Icon, end: &str) -> (Rect, bool) {
 
 /// A small button with an icon below a message, with the words of the web app as its hint.
 pub fn small_button(ui: &Ui, at: egui::Pos2, words: &str, icon: Icon) -> bool {
-    icon_button(ui, square(at.x, at.y, 24.0), words, icon, 12.0, MUTED).on_hover_text(words).clicked()
+    icon_button(ui, square(at.x, at.y, 24.0), words, icon, 12.0, MUTED).clicked()
 }
 
 #[cfg(test)]

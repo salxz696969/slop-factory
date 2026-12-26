@@ -108,7 +108,7 @@ pub fn wide_button(ui: &mut Ui, right: f32, top: f32, words: &str, name: &str, l
         let color = if look == Look::Quiet && !response.hovered() { MUTED } else { TEXT };
         sm(color).weight(500.0).at(faded.painter(), place.min + vec2(11.0, 4.0), words);
         crate::keyboard::ring(faded.painter(), &response, 8.0);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(words).clicked()
     } else {
         button(&faded, place, words, name, look == Look::Main).clicked()
     };
@@ -296,7 +296,7 @@ impl App {
             if let Some(page) = page_of(&state).map(str::to_owned) {
                 let copy = Rect::from_min_size(pos2(end - 28.0, top), vec2(28.0, 28.0));
                 let copied = crate::bar::icon_button(ui, copy, "Copy sign-in link", icons::COPY, 16.0, MUTED);
-                let copied = copied.on_hover_text("Copy sign-in link").clicked() && ready;
+                let copied = copied.clicked() && ready;
                 end = copy.left() - 6.0;
                 let (opened, next) = wide_button(ui, end, top, "Open browser", "open the page", Look::Outline, ready);
                 end = next - 6.0;

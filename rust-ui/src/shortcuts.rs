@@ -397,6 +397,10 @@ fn is_digit(key: Key, place: Option<Key>) -> bool {
     names(key, place).iter().any(|name| matches!(name.as_bytes(), [digit] if (b'1'..=b'9').contains(digit)))
 }
 
+pub fn key_hint(words: &str, keys: &str) -> String {
+    if keys.is_empty() { words.to_owned() } else { format!("{words} ({keys})") }
+}
+
 impl App {
     /// Whether a condition of a rule holds. `undoes` when Ctrl+Z is for the thread list now.
     pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
@@ -425,10 +429,7 @@ impl App {
 
     /// Words with the keys of a command behind them, as hovers have them. Without keys only the words.
     pub fn with_keys(&self, words: &str, command: &str) -> String {
-        match self.shortcuts.label(command) {
-            keys if keys.is_empty() => words.to_owned(),
-            keys => format!("{words} ({keys})"),
-        }
+        key_hint(words, self.shortcuts.labels(command).first().map_or("", String::as_str))
     }
 
     /// Runs the commands of the keys that were pressed since the last picture.
@@ -573,6 +574,7 @@ impl App {
                 self.show_draft();
             }
             "chat.find" => self.open_find(),
+            "threadSearch.focus" => self.open_search(),
             // The effort is chosen beside the model.
             "modelPicker.toggle" | "composer.effort" => self.composer.show_models = true,
             "composer.decreaseEffort" => return self.step_effort(false),
@@ -821,6 +823,21 @@ mod tests {
     }
 
     #[test]
+    fn new_shortcuts_work_in_their_own_surfaces() {
+        let all = Shortcuts::default();
+        let page = &["previewFocus"];
+        assert_eq!(command(&all, Key::E, Modifiers::CTRL, &[]), Some("threadSearch.focus"));
+        assert_eq!(command(&all, Key::Comma, Modifiers::CTRL, &[]), Some("settings.open"));
+        assert_eq!(command(&all, Key::F2, Modifiers::NONE, &[]), Some("thread.rename"));
+        assert_eq!(command(&all, Key::F2, Modifiers::NONE, &["otherFieldFocus"]), None);
+        assert_eq!(command(&all, Key::ArrowLeft, Modifiers::ALT, page), Some("preview.back"));
+        assert_eq!(command(&all, Key::ArrowRight, Modifiers::ALT, page), Some("preview.forward"));
+        assert_eq!(command(&all, Key::F5, Modifiers::NONE, &[]), None);
+        assert_eq!(command(&all, Key::F5, Modifiers::NONE, page), Some("preview.refresh"));
+        assert_eq!(command(&all, Key::F5, Modifiers::CTRL, page), Some("preview.hardReload"));
+    }
+
+    #[test]
     fn a_rule_for_a_command_that_is_not_here_takes_no_key() {
         let all = with(&[rule("theme.select", "ctrl+b", ""), rule("composer.stash", "mod+shift+s", "!terminalFocus")]);
         assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
@@ -868,7 +885,7 @@ mod tests {
         let typed = read("alt+shift+4, ctrl+shift+d, ctrl++").unwrap();
         let wanted = [entry("alt+shift+4", ""), entry("ctrl+shift+d", HERE), entry("ctrl++", HERE)];
         assert_eq!(all.entries("diff.toggle", &typed), wanted);
-        assert_eq!(all.entries("preview.hardReload", &read("ctrl+f5").unwrap()), [entry("ctrl+f5", "previewFocus")]);
+        assert_eq!(all.entries("preview.hardReload", &read("ctrl+f6").unwrap()), [entry("ctrl+f6", "previewFocus")]);
         assert_eq!(all.entries("thread.delete", &read("alt+d").unwrap()), [entry("alt+d", HERE)]);
         let own = "rightPanelOpen && !(terminalFocus || isMac)";
         let mut mine = rule("diff.toggle", "alt+g", "");

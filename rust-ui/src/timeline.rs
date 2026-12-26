@@ -1,7 +1,7 @@
 //! The conversation: messages, the work between them and what asks for the person.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, square};
+use crate::bar::{icon_button, icon_control, square};
 use crate::client;
 use crate::clock;
 use crate::flow::{Flow, Now, Spot};
@@ -1979,7 +1979,7 @@ impl App {
         let run = self.conversation.items[item].run_id.clone();
         let ended = |run: &String| self.conversation.runs.get(run).is_none_or(|run| run.completed_at.is_some());
         if let Some(run) = run.filter(|run| !stopped && ended(run)) {
-            let fork = icon_button(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
+            let fork = icon_control(ui, square(x, rect.top(), 24.0), "Fork", icons::GIT_FORK, 12.0, MUTED);
             if fork.on_hover_text("Fork from this response").clicked() {
                 self.fork_from(&run);
             }

@@ -24,6 +24,11 @@ pub struct TabDrag {
 
 /// A square button without a frame, as `ghost` in the web app.
 pub fn icon_button(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
+    icon_control(ui, rect, name, icon, size, color).on_hover_text(name)
+}
+
+/// An icon control whose caller supplies a tooltip.
+pub fn icon_control(ui: &Ui, rect: Rect, name: &str, icon: Icon, size: f32, color: Color32) -> Response {
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("icon", name)), Sense::click());
     let near = crate::motion::lit(ui, &response, response.hovered());
@@ -162,7 +167,10 @@ impl App {
         } else {
             (icons::PANEL_LEFT_CLOSE, "Hide the thread list")
         };
-        if icon_button(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED).clicked() {
+        if icon_control(ui, square(10.0, 9.0, 28.0), name, icon, 16.0, MUTED)
+            .on_hover_text(self.with_keys(name, "sidebar.toggle"))
+            .clicked()
+        {
             self.log_command("sidebar.toggle", None);
             self.toggle_list();
         }
@@ -210,7 +218,9 @@ impl App {
                 theme::fill(ui.painter(), place(at, width), 8.0, fill.blend(theme::HOVER));
             }
             let (response, _) = self.tab(ui, at, true, project, name, *waiting, shown[number].then_some(front_color));
-            let cross = tab_cross(ui, place(at, width), project, &format!("Close {name}"), TEXT);
+            let close = format!("Close {name}");
+            let hint = if shown[number] { self.with_keys(&close, "project.close") } else { close.clone() };
+            let cross = tab_cross(ui, place(at, width), project, &close, TEXT).on_hover_text(hint);
             if response.drag_started_by(egui::PointerButton::Primary)
                 && let Some(from) = ui.input(|input| input.pointer.press_origin())
             {
@@ -233,7 +243,10 @@ impl App {
             theme::fill(ui.painter(), tab, 8.0, theme::CONTROL);
             ui.painter().galley(tab.min + vec2(10.0, 4.0), words, TEXT);
             let cross = square(tab.right() - 24.0, 10.5, 24.0);
-            if icon_button(ui, cross, "Close new tab", icons::X, 14.0, tint(TEXT, 0.6)).clicked() {
+            if icon_control(ui, cross, "Close new tab", icons::X, 14.0, tint(TEXT, 0.6))
+                .on_hover_text("Close new tab (Esc)")
+                .clicked()
+            {
                 self.choosing = false;
             }
             front = Some((self.stored.tabs.len() + 1, tab));
@@ -241,7 +254,7 @@ impl App {
         }
         let left = strip.end(ui, left, front);
         let plus = icon_button(ui, square(left, 8.5, 28.0), "Open a project", icons::PLUS, 16.0, MUTED);
-        let menu = egui::Popup::menu(&plus.on_hover_text("Open a project")).frame(crate::title_menu::frame());
+        let menu = egui::Popup::menu(&plus).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
     }
 
@@ -345,7 +358,7 @@ impl App {
         }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
-        (response.on_hover_cursor(egui::CursorIcon::PointingHand), width)
+        (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name), width)
     }
 
     pub fn close_tab(&mut self, project: &str) {
@@ -402,7 +415,10 @@ impl App {
         let views = !self.viewers.shown() && !self.viewers.tabs.is_empty();
         if self.is_narrow() && (views || self.has_hidden_column()) && !self.is_side {
             let place = square(area.right() - 41.0, area.top() + 12.0, 28.0);
-            if icon_button(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED).clicked() {
+            if icon_control(ui, place, "Show the views", icons::PANEL_RIGHT, 16.0, MUTED)
+                .on_hover_text(self.with_keys("Show the views", "rightPanel.toggle"))
+                .clicked()
+            {
                 self.log_command("rightPanel.toggle", None);
                 self.viewers.chat_first = false;
                 if views {
@@ -478,7 +494,7 @@ pub fn menu_choice(ui: &mut Ui, icon: Option<Icon>, text: &str, chosen: bool) ->
     crate::keyboard::named(ui, &response, text);
     let lit = chosen || response.hovered();
     menu_words(ui, rect, icon, text, lit);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(text)
 }
 
 /// What stands in a line of a menu.

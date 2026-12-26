@@ -1,7 +1,7 @@
 //! The pages over the window: settings, the activity log with the ideas, and what is not there yet.
 
 use crate::app::{App, Topic};
-use crate::bar::icon_button;
+use crate::bar::{icon_button, icon_control};
 use crate::composer::{take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::motion;
@@ -56,7 +56,7 @@ fn list_of(answer: Result<Value, String>, name: &str) -> Result<Vec<Value>, Stri
 }
 
 /// Words of which one is on. Gives the place of another one that was chosen.
-pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Option<usize> {
+pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize, hints: &[String]) -> Option<usize> {
     let painter = ui.painter();
     let words: Vec<_> = names.iter().map(|name| sm(TEXT).weight(500.0).lay(painter, name, 200.0)).collect();
     let width: f32 = words.iter().map(|words| words.size().x + 24.0).sum::<f32>() + 2.0;
@@ -72,7 +72,8 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Opt
         let response = ui.interact(rect, ui.scope_id().with((names[place], place)), Sense::click());
         let color = if place == on || response.hovered() { TEXT } else { MUTED };
         painter.galley_with_override_text_color(rect.min + vec2(11.0, 2.0), words, color);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && place != on {
+        let hint = hints.get(place).map_or(names[place], String::as_str);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() && place != on {
             chosen = Some(place);
         }
         left = rect.right() + 2.0;
@@ -82,7 +83,7 @@ pub fn segments(ui: &Ui, right: f32, top: f32, names: &[&str], on: usize) -> Opt
 
 /// Two words of which one is on, as the web app has them for a choice of two.
 pub fn pair(ui: &Ui, right: f32, top: f32, names: [&str; 2], second: &mut bool) -> bool {
-    let chosen = segments(ui, right, top, &names, usize::from(*second));
+    let chosen = segments(ui, right, top, &names, usize::from(*second), &[]);
     *second ^= chosen.is_some();
     chosen.is_some()
 }
@@ -96,7 +97,7 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::POPUP_ACTIVE, PRIMARY, color));
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
     ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
 }
 
 /// How large a page over the window is. A small window has no room for a wide edge around it.
@@ -199,7 +200,7 @@ impl App {
             sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(20.0, 13.5), title);
             theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::BORDER);
             let cross = Rect::from_min_size(pos2(rect.right() - 36.0, rect.top() + 9.5), vec2(28.0, 28.0));
-            if icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked() {
+            if icon_control(ui, cross, "Close", icons::X, 16.0, MUTED).on_hover_text("Close (Esc)").clicked() {
                 close = true;
             }
             let body = rect.with_min_y(rect.top() + 49.0);
@@ -224,7 +225,9 @@ impl App {
                 }
                 Sheet::Usage => {
                     let on = usize::from(self.stored.usage_tab).min(2);
-                    if let Some(tab) = segments(ui, cross.left() - 8.0, rect.top() + 9.5, &TABS, on) {
+                    let commands = ["usage.limits", "usage.cost", "usage.tokens"];
+                    let hints = std::array::from_fn::<_, 3, _>(|i| self.with_keys(TABS[i], commands[i]));
+                    if let Some(tab) = segments(ui, cross.left() - 8.0, rect.top() + 9.5, &TABS, on, &hints) {
                         self.stored.usage_tab = tab as u8;
                         self.order.let_go();
                         if on == 0 {

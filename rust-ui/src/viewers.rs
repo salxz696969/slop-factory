@@ -1,7 +1,7 @@
 //! What opens beside a conversation: the files of the project and its changes.
 
 use crate::app::{App, HEADER, Topic};
-use crate::bar::{icon_button, square, tab_cross};
+use crate::bar::{icon_button, icon_control, square, tab_cross};
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
@@ -671,7 +671,9 @@ impl App {
                 icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
             }
             painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
-            let cross = tab_cross(ui, tab, ("view", place), &format!("Close {name}"), color);
+            let close = format!("Close {name}");
+            let hint = if on { self.with_keys(&close, "rightPanel.close") } else { close.clone() };
+            let cross = tab_cross(ui, tab, ("view", place), &close, color).on_hover_text(hint);
             let response = response.on_hover_text(&name);
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
@@ -718,7 +720,7 @@ impl App {
                 if view == View::Changes && !self.has_git() {
                     continue;
                 }
-                if crate::bar::menu_item(ui, Some(icon), name).clicked() {
+                if crate::title_menu::line(ui, icon, name, &self.shortcuts.label(command), false) {
                     self.log_command(command, None);
                     self.open_view(view);
                 }
@@ -744,7 +746,11 @@ impl App {
             if on {
                 theme::fill(&painter, place, 8.0, shades.on);
             }
-            if icon_button(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).clicked() {
+            let command = if icon == icons::PANEL_RIGHT { "rightPanel.toggle" } else { "rightPanel.toggleMaximized" };
+            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8))
+                .on_hover_text(self.with_keys(name, command))
+                .clicked()
+            {
                 if icon == icons::PANEL_RIGHT {
                     self.log_command("rightPanel.toggle", None);
                     self.close_views();
@@ -1003,7 +1009,7 @@ impl App {
                     if near {
                         let name = format!("Copy path of {}", file.path);
                         let place = square(head.right() - 128.0, head.top() + 4.0, 24.0);
-                        let copy = icon_button(ui, place, &name, icons::COPY, 12.0, MUTED);
+                        let copy = icon_control(ui, place, &name, icons::COPY, 12.0, MUTED);
                         if copy.on_hover_text("Copy path").clicked() {
                             ui.copy_text(file.path.clone());
                         }

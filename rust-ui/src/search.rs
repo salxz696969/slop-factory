@@ -159,7 +159,11 @@ impl App {
     }
 
     pub fn open_search(&mut self) {
-        self.search = Search { open: true, fresh: true, ..Search::default() };
+        self.show_list();
+        if !self.search.open {
+            self.search = Search { open: true, ..Search::default() };
+        }
+        self.search.fresh = true;
     }
 
     /// The field over the list, or its name while it is not used.
@@ -169,10 +173,13 @@ impl App {
         let icon = pos2(16.0, top + 8.0);
         if !self.search.open {
             let response = ui.interact(field, ui.scope_id().with("search"), Sense::click());
+            theme::outline(ui.painter(), field, 6.0, theme::mix(theme::FOCUS, 0.36, self.shades().band));
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
             sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
-            if response.on_hover_cursor(egui::CursorIcon::Text).clicked() {
+            let hint = self.with_keys("Search threads", "threadSearch.focus");
+            if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
+                self.log_command("threadSearch.focus", None);
                 self.open_search();
             }
             return;
@@ -191,9 +198,8 @@ impl App {
         if std::mem::take(&mut self.search.fresh) {
             edit.request_focus();
         }
-        if edit.has_focus() {
-            theme::outline(ui.painter(), field, 6.0, theme::FOCUS);
-        }
+        let border = if edit.has_focus() { theme::FOCUS } else { theme::mix(theme::FOCUS, 0.36, ground) };
+        theme::outline(ui.painter(), field, 6.0, border);
         if edit.changed() {
             self.search.place = 0;
         }

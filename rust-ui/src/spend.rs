@@ -346,7 +346,9 @@ impl App {
         let days = self.usage_days();
         let again = icon_button(ui, square(right - 28.0, top, 28.0), "Refresh usage", icons::REFRESH_CW, 14.0, MUTED);
         let on = PERIODS.iter().position(|(known, _)| *known == days).unwrap_or(2);
-        let chosen = segments(ui, right - 36.0, top, &PERIODS.map(|(_, name)| name), on);
+        let commands = ["usage.period.day", "usage.period.week", "usage.period.month", "usage.period.quarter"];
+        let hints = std::array::from_fn::<_, 4, _>(|i| self.with_keys(PERIODS[i].1, commands[i]));
+        let chosen = segments(ui, right - 36.0, top, &PERIODS.map(|(_, name)| name), on, &hints);
         let fresh = again.clicked();
         if let Some(chosen) = chosen {
             self.stored.usage_days = PERIODS[chosen].0;
