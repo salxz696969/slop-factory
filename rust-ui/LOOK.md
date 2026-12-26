@@ -86,7 +86,8 @@ The owner chose this on 26 December 2026. The web app has black there. Shares ar
 | Open tab of a view, as that of a project | 45%   | `#45454b`          |
 | Button that is on                        | 32%   | `#3a3a3f`          |
 
-The tip above the message box is exactly as wide as the box, with its cross at the right end.
+The tip above the message box is exactly as wide as the box, with its cross at the right end. Since version 3.2 it looks like a menu: `#141417`, a thin light line,
+corners of 12, a blue bulb and the keys as caps. Before that it was the navy pill of Duke AI, which the owner found strange here.
 
 ## Numbers
 

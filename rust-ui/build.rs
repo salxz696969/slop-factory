@@ -1,11 +1,11 @@
-//! Puts the logo, the name and the number of the release (`rust-v3.1`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v3.2`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;
 
 /// The number after `rust-v` in the tag of the next release. Raise it with each release, because the app compares
 /// it with the newest one to know whether there is an update.
-const RELEASE: &str = "3.1";
+const RELEASE: &str = "3.2";
 
 const RESOURCES: &str = r#"
 1 ICON "ICON_PATH"

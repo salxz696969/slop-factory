@@ -326,8 +326,8 @@ Claude Code). A number that the model cannot do is refused with the range that i
 
 ### Point 12: tips above the message box
 
-A pill above the message box of the main chat, also on the page for a new thread, as in "Tip: Show or hide the terminal Ctrl+J — 14 times
-with the mouse lately". It looks like the tip of Duke AI on dark, but solid instead of glass. `rust/src/tips.rs` has the list of the
+A card above the message box of the main chat, also on the page for a new thread, as in "Show or hide the terminal, Ctrl J, 14 times
+with the mouse lately". It looks like the menus, with a blue bulb and the keys as caps (LOOK.md). `rust/src/tips.rs` has the list of the
 commands and counts them, `src/tips.rs` chooses and draws.
 
 - **From counts, without AI.** A command that was done at least 5 times in the last two weeks without its keys, and at most a third as often

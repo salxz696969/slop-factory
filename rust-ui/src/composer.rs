@@ -17,7 +17,7 @@ const MOST_TEXT: f32 = 230.0;
 const FAVORITES: &str = "favorites";
 /// The least room for the name and the effort of a model.
 const LEAST_MODEL: f32 = 114.0;
-/// How much of the page above the box is for a tip: 4 above its pill of 32, and 8 below it.
+/// How much of the page above the box is for a tip: 2 above its card of 34, and 8 below it.
 pub const PLACE_FOR_TIP: f32 = 44.0;
 /// A question that is only one line.
 const SMALL_QUESTION: f32 = 43.5;
