@@ -33,8 +33,14 @@ async fn serve(http: Http) -> Response {
             "font/ttf",
             include_bytes!("../../rust-ui/assets/inter-latin.ttf"),
         ),
-        "/phone/brands.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/brands.ttf")),
-        "/phone/lucide.ttf" => ("font/ttf", include_bytes!("../../rust-ui/assets/lucide.ttf")),
+        "/phone/brands.ttf" => (
+            "font/ttf",
+            include_bytes!("../../rust-ui/assets/brands.ttf"),
+        ),
+        "/phone/lucide.ttf" => (
+            "font/ttf",
+            include_bytes!("../../rust-ui/assets/lucide.ttf"),
+        ),
         "/phone/lucide-names.txt" => (
             "text/plain; charset=utf-8",
             include_bytes!("../../rust-ui/assets/lucide-names.txt"),
