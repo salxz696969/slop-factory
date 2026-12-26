@@ -180,7 +180,7 @@ impl App {
             self.mark_unread(id);
         }
         divider(ui);
-        if choice(ui, "Rename…", TEXT).clicked() {
+        if choice_with_keys(ui, "Rename…", &rename).clicked() {
             self.renaming =
                 Some(Renaming { thread: id.to_owned(), text: thread.title.clone(), started: false, tries: 0 });
         }

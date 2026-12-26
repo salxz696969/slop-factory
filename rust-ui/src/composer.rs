@@ -1176,7 +1176,8 @@ impl App {
                     let by_key = number.get(place).is_some_and(|key| {
                         ui.input_mut(|input| !input.modifiers.shift && take_shortcut(input, Modifiers::ALT, *key))
                     });
-                    let hint = if has_keys && place < 9 { format!("{label} (Alt+{})", place + 1) } else { label };
+                    let hint =
+                        if has_keys && place < 9 { format!("{label} (Alt+{})", place + 1) } else { label.clone() };
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() || by_key
                     {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
