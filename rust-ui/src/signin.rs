@@ -7,7 +7,7 @@ use crate::app::{App, Topic};
 use crate::composer::button;
 use crate::keyboard::field_id;
 use crate::pages::Sheet;
-use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
+use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -127,7 +127,7 @@ pub enum Look {
 /// A field in the look of the settings. Nothing in it is shown when it is secret.
 pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usual: &str, secret: bool) -> Response {
     let painter = ui.painter().clone();
-    theme::fill(&painter, place, 8.0, theme::CONTROL);
+    theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
     let edit = egui::TextEdit::singleline(text).password(secret).id(id).char_limit(16_384);
     let edit = edit.frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(sm(TEXT).format().font_id);
     let inner = place.shrink2(vec2(10.0, 4.0));
@@ -142,7 +142,7 @@ pub fn line_field(ui: &mut Ui, place: Rect, id: egui::Id, text: &mut String, usu
 /// A closed list of choices. Gives the one that was chosen now.
 pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(String, String)]) -> Option<String> {
     let response = ui.interact(place, ui.scope_id().with(("choice", name)), Sense::click());
-    theme::fill(ui.painter(), place, 8.0, theme::control(response.hovered()));
+    theme::fill(ui.painter(), place, 8.0, theme::control(ui.painter(), response.hovered()));
     crate::keyboard::ring(ui.painter(), &response, 8.0);
     sm(TEXT).within(ui.painter(), place.min + vec2(10.0, 4.0), shown, place.width() - 34.0);
     icons::CHEVRON_DOWN.at(ui.painter(), pos2(place.right() - 20.0, place.top() + 7.0), 14.0, MUTED);
@@ -155,9 +155,7 @@ pub fn choice_field(ui: &mut Ui, place: Rect, name: &str, shown: &str, all: &[(S
             let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
             let response = crate::keyboard::line(ui, response);
             crate::keyboard::named(ui, &response, words);
-            if response.hovered() {
-                theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
-            }
+            theme::row(ui.painter(), row, 8.0, words == shown || response.hovered());
             sm(TEXT).within(ui.painter(), row.min + vec2(8.0, 4.0), words, row.width() - 16.0);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 chosen = Some(id.clone());

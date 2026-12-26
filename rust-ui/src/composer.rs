@@ -1280,7 +1280,7 @@ impl App {
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)
             .gap(4.0)
-            .frame(theme::frame(theme::PANEL, 8))
+            .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1395,9 +1395,10 @@ impl App {
             self.composer.search.clear();
         }
         if of_provider {
-            theme::fill(&painter, head, 8.0, theme::control(ui.rect_contains_pointer(head)));
+            let over = ui.rect_contains_pointer(head);
+            theme::fill(&painter, head, 8.0, if open { theme::POPUP_FIELD } else { theme::control(&painter, over) });
         } else {
-            painter.hline(head.x_range(), head.bottom(), egui::Stroke::new(1.0, theme::FOCUS));
+            painter.hline(head.x_range(), head.bottom(), egui::Stroke::new(1.5, PRIMARY));
         }
         let (left, middle, end) = if of_provider {
             (head.left() + 34.0, head.top() + 18.0, head.right() - 36.0)
@@ -1446,7 +1447,7 @@ impl App {
             }
         }
         if open && of_provider {
-            theme::outline(&painter, head, 8.0, theme::FOCUS);
+            theme::focus(&painter, head, 8.0, true);
         }
 
         let wanted = self.composer.search.to_lowercase();
@@ -1487,7 +1488,7 @@ impl App {
                 let top = head.bottom() + 6.0;
                 let tall = (count.max(1) as f32 * 34.0 + 11.0).min(below - 8.0 - top);
                 let panel = Rect::from_min_size(pos2(head.left(), top), vec2(head.width(), tall));
-                theme::float(&painter, panel, 8.0);
+                theme::float(&painter, panel, 12.0);
                 // What lies below takes no clicks here.
                 ui.interact(panel, ui.scope_id().with("list of models"), Sense::click());
                 panel.shrink2(vec2(6.0, 3.0))
@@ -1552,14 +1553,19 @@ impl App {
                     if response.has_focus() && left_pressed {
                         edit.request_focus();
                     }
-                    if response.hovered() {
-                        theme::fill(&painter, row, 4.0, tint(TEXT, 0.09));
-                    }
+                    let is_chosen = chosen.as_ref() == Some(&id);
+                    let lit = is_chosen || response.hovered();
+                    theme::row(&painter, row, 8.0, lit);
                     sm(TEXT).at(&painter, row.min + vec2(8.0, 6.0), value["label"].as_str().unwrap_or(&id));
-                    if chosen.as_ref() == Some(&id) {
-                        icons::CHECK.at(&painter, pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+                    if is_chosen {
+                        icons::CHECK.at(
+                            &painter,
+                            pos2(row.right() - 22.0, row.top() + 9.0),
+                            14.0,
+                            theme::row_icon(lit),
+                        );
                     } else if value["isDefault"] == true {
-                        let words = xs(MUTED).lay(&painter, "Default", 60.0);
+                        let words = xs(theme::row_small(lit)).lay(&painter, "Default", 60.0);
                         painter.galley(pos2(row.right() - 8.0 - words.size().x, row.top() + 8.0), words, MUTED);
                     }
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1591,9 +1597,7 @@ impl App {
             let center = area.min + vec2(22.0, down);
             let hit = Rect::from_center_size(center, vec2(36.0, tall));
             let response = ui.interact(hit, ui.scope_id().with(("provider", driver)), Sense::click());
-            if response.hovered() {
-                theme::fill(painter, hit, 8.0, tint(TEXT, 0.06));
-            }
+            theme::row(painter, hit, 8.0, response.hovered());
             let name = if place == 0 {
                 star(painter, center, 9.0, TEXT);
                 "Favorites"
@@ -1695,7 +1699,7 @@ impl App {
                     self.composer.marked = Some(place);
                 }
                 if place == marked {
-                    theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
+                    theme::row(ui.painter(), row, 8.0, true);
                     if moved || fresh {
                         response.scroll_to_me(None);
                     }
@@ -1709,7 +1713,7 @@ impl App {
                         self.set_favorite_model(&instance, &slug, !favorite);
                     }
                     if favorite {
-                        star(ui.painter(), spot.center(), 6.5, theme::WARNING);
+                        star(ui.painter(), spot.center(), 6.5, theme::INFO_TEXT);
                     }
                 }
                 let logo = row.min + vec2(16.0, 16.0);
@@ -1723,12 +1727,13 @@ impl App {
                 let room = (wide - 61.0).min(230.0);
                 left += sm(TEXT).within(ui.painter(), pos2(left, row.top() + 6.0), &name, room) + 8.0;
                 if slug == chosen.model && (!favorites || instance == chosen.instance_id) {
-                    icons::CHECK.at(ui.painter(), pos2(left, row.top() + 9.0), 14.0, MUTED);
+                    icons::CHECK.at(ui.painter(), pos2(left, row.top() + 9.0), 14.0, theme::row_icon(place == marked));
                     left += 22.0;
                 }
                 let room = row.right() - 32.0 - left;
                 if let Some(email) = self.email_of(&instance).filter(|_| favorites && room > 24.0) {
-                    xs(MUTED).within(ui.painter(), pos2(left, row.top() + 8.0), &email, room);
+                    let look = xs(theme::row_small(place == marked));
+                    look.within(ui.painter(), pos2(left, row.top() + 8.0), &email, room);
                 }
                 let takes = place == marked && enter;
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || takes {
@@ -1742,8 +1747,9 @@ impl App {
                 if on && moved {
                     response.scroll_to_me(None);
                 }
-                let color = if response.hovered() || on { TEXT } else { MUTED };
-                sm(color).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
+                let lit = response.hovered() || on;
+                theme::row(ui.painter(), row, 8.0, lit);
+                sm(if lit { TEXT } else { MUTED }).at(ui.painter(), row.min + vec2(8.0, 4.0), words);
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || (on && enter) {
                     self.composer.all_models = !self.composer.all_models;
                 }
@@ -1804,12 +1810,12 @@ impl App {
             return;
         }
         let panel = Rect::from_min_size(pos2(area.right() - 12.0 - 298.0, foot + 5.0 - 132.0), vec2(298.0, 132.0));
-        theme::float(ui.painter(), panel, 8.0);
+        theme::float(ui.painter(), panel, 12.0);
         // What lies below takes no clicks here.
         ui.interact(panel, ui.scope_id().with("modes"), Sense::click());
         xs(MUTED).weight(500.0).at(ui.painter(), panel.min + vec2(13.0, 11.0), "Permissions");
         let row = Rect::from_min_size(panel.min + vec2(13.0, 33.0), vec2(272.0, 28.0));
-        theme::fill(ui.painter(), row, 8.0, theme::CONTROL);
+        theme::fill(ui.painter(), row, 8.0, theme::POPUP_CONTROL);
         let mode = self.chosen_mode();
         let mut shown = MODES.iter().find(|(id, ..)| *id == mode).unwrap_or(&MODES[3]);
         for (place, kind) in MODES.iter().enumerate() {
@@ -1821,10 +1827,10 @@ impl App {
             let chosen = *id == mode;
             self.mark_chosen(&response, chosen);
             if chosen {
-                theme::fill(ui.painter(), part, 6.0, theme::ACTIVE);
+                theme::fill(ui.painter(), part, 6.0, theme::POPUP_ACTIVE);
             }
             if response.has_focus() {
-                theme::outline(ui.painter(), part, 6.0, theme::FOCUS);
+                theme::outline(ui.painter(), part, 6.0, PRIMARY);
             }
             let color = if chosen || response.hovered() { TEXT } else { MUTED };
             icon.draw(ui.painter(), part.center(), 14.0, color);
@@ -1848,13 +1854,11 @@ impl App {
             let words = xs(MUTED).lay(ui.painter(), &label, 160.0);
             let rect = Rect::from_min_size(pos2(left, corner.y), vec2(words.size().x + 36.0, 28.0));
             let response = ui.interact(rect, ui.scope_id().with(("toggle", &id)), Sense::click());
-            theme::fill(ui.painter(), rect, 8.0, theme::CONTROL);
-            if on {
-                theme::fill(ui.painter(), rect.shrink(2.0), 6.0, theme::ACTIVE);
-            }
+            theme::fill(ui.painter(), rect, 8.0, theme::POPUP_CONTROL);
+            theme::row(ui.painter(), rect.shrink(2.0), 6.0, on);
             let color = if on || response.hovered() { TEXT } else { MUTED };
             let icon = if id == "ultracode" { icons::WORKFLOW } else { icons::ZAP };
-            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, color);
+            icon.at(ui.painter(), rect.min + vec2(10.0, 8.0), 12.0, if on { theme::POPUP_ROW_ICON } else { color });
             xs(color).at(ui.painter(), rect.min + vec2(26.0, 6.0), &label);
             left = rect.right() + 6.0;
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1909,14 +1913,13 @@ impl App {
             let response = menu_line(ui, response);
             crate::keyboard::named(ui, &response, name);
             self.mark_chosen(&response, id == mode);
-            if response.hovered() {
-                theme::fill(ui.painter(), row, 6.0, theme::HOVER);
-            }
-            icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, MUTED);
+            let lit = id == mode || response.hovered();
+            theme::row(ui.painter(), row, 8.0, lit);
+            icon.at(ui.painter(), row.min + vec2(8.0, 8.0), 16.0, theme::row_icon(lit));
             sm(TEXT).at(ui.painter(), row.min + vec2(32.0, 5.0), name);
-            xs(MUTED).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
+            xs(theme::row_small(lit)).within(ui.painter(), row.min + vec2(32.0, 26.0), about, 270.0);
             if id == mode {
-                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, TEXT);
+                icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 9.0), 14.0, theme::POPUP_ROW_ICON);
             }
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.change_mode(id);
@@ -2282,7 +2285,7 @@ pub fn button(ui: &Ui, rect: Rect, text: &str, name: &str, main: bool) -> Respon
     let since = crate::motion::mark(ui);
     let response = ui.interact(rect, ui.scope_id().with(("button", name)), Sense::click());
     let painter = ui.painter();
-    let (fill, over) = if main { (PRIMARY, theme::PRIMARY_HOVER) } else { (theme::CONTROL, theme::CONTROL_HOVER) };
+    let (fill, over) = if main { (PRIMARY, theme::PRIMARY_HOVER) } else { theme::controls(painter) };
     let fill = crate::motion::near(ui, &response, fill, over);
     theme::fill(painter, rect, 8.0, fill);
     let words = sm(TEXT).weight(500.0).lay(painter, text, rect.width());

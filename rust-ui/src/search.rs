@@ -300,7 +300,7 @@ impl App {
 
 /// Who wrote a message, and the part of it with the words that were looked for.
 fn said(painter: &egui::Painter, at: egui::Pos2, hit: &Hit, query: &str, width: f32) {
-    let (who, color) = if hit.by_person { ("You:", INFO_TEXT) } else { ("Agent:", theme::SUCCESS) };
+    let (who, color) = if hit.by_person { ("You:", INFO_TEXT) } else { ("Agent:", theme::POPUP_ROW_SMALL) };
     let end = xs(color).at(painter, at, who) + 4.0;
     snippet(painter, at + vec2(end, 0.0), &hit.snippet, query, width - end);
 }

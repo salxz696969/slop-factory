@@ -221,7 +221,7 @@ impl App {
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
         let place =
             Rect::from_min_size(pos2((area.center().x - wide / 2.0).round(), area.top() + 8.0), vec2(wide, 32.0));
-        theme::float(&painter, place, 10.0);
+        theme::float(&painter, place, 12.0);
         painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
         let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());
         if resets {
@@ -233,7 +233,7 @@ impl App {
                 &painter,
                 button,
                 7.0,
-                crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER),
+                crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
             );
             painter.galley(button.center() - reset.size() / 2.0, reset, TEXT);
             crate::keyboard::named(ui, &response, "Reset the zoom");

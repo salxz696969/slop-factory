@@ -24,11 +24,12 @@ impl App {
     pub fn measure_room(&mut self, width: f32) {
         self.small.width = Some(width);
         self.small.list &= !self.list_fits();
+        self.viewers.chat_first &= self.is_narrow();
     }
 
     /// Whether the thread list has room beside the rest.
     fn list_fits(&self) -> bool {
-        let views = self.viewers.shown() && !self.choosing;
+        let views = (self.viewers.shown() && !self.choosing) || self.column().is_some();
         let needs = SIDEBAR + CHAT + 20.0 + if views { VIEWS } else { 0.0 };
         self.small.width.is_none_or(|width| width >= needs)
     }
@@ -70,13 +71,14 @@ impl App {
         self.small.width.is_some_and(|width| width < CHAT + VIEWS)
     }
 
-    /// The views stand where the chat would be.
+    /// The views or a side chat stand where the main chat would be.
     pub fn views_cover_chat(&self) -> bool {
-        self.viewers.shown() && (self.viewers.full || self.is_narrow())
+        self.viewers.shown() && (self.viewers.full || self.is_narrow()) || self.column().is_some() && self.is_narrow()
     }
 
     /// Brings the chat back beside the views, or in their place where both have no room. Their tabs stay.
     pub fn uncover_chat(&mut self) {
+        self.viewers.chat_first = self.is_narrow();
         if self.viewers.shown() && self.is_narrow() {
             // What was being written there, such as a comment on a line, waits as it is.
             self.save_edits();

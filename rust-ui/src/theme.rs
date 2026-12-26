@@ -26,23 +26,17 @@ pub const PRIMARY_HOVER: Color32 = rgb(0x0169cc);
 pub const MESSAGE: Color32 = rgb(0x004f99);
 pub const COMPOSER: Color32 = rgb(0x282828);
 pub const COMPOSER_HOVER: Color32 = rgb(0x414141);
-/// A side chat: between the page of the main chat and the message box, and as far from both.
-pub const SIDE: Color32 = rgb(0x181818);
-/// The large pages over the window, a little darker than the cards on them.
-pub const SHEET: Color32 = rgb(0x1e1e1e);
-/// Menus, dialogs, notices and cards. What floats has `LINE` around it.
+/// Gray things in the window itself: cards in a conversation and the strip on the message box. What floats is `POPUP`.
 pub const PANEL: Color32 = COMPOSER;
+/// Code in the message box.
+pub const CODE_IN_BOX: Color32 = rgb(0x1e1e1e);
 /// What one reads: code, commands with their output, a comment on a changed line. Close to the page, without a line.
 pub const CODE: Color32 = rgb(0x151518);
 /// The field in the box of a comment.
 pub const FIELD: Color32 = rgb(0x232327);
-/// The find bar and "Scroll to end".
-pub const LOW: Color32 = rgb(0x1c1c1f);
-/// The light line around what floats over the window: white at 10%.
-pub const LINE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
 /// The line between a terminal and its list or its buttons: white at 13%.
 pub const EDGE: Color32 = Color32::from_rgba_premultiplied(33, 33, 33, 33);
-/// Buttons and fields, lighter than a panel because they also lie on one.
+/// Buttons and fields in the window itself.
 pub const CONTROL: Color32 = rgb(0x363636);
 pub const CONTROL_HOVER: Color32 = COMPOSER_HOVER;
 /// The chosen part of a control, and a switch that is off.
@@ -61,6 +55,28 @@ pub const ERROR: Color32 = rgb(0xdb4b4b);
 pub const ERROR_TEXT: Color32 = rgb(0xff8587);
 pub const LINK: Color32 = rgb(0x7aa2f7);
 
+/// Everything that floats over the window: menus, lists, dialogs, sheets, notices, hints and hover cards.
+pub const POPUP: Color32 = rgb(0x141417);
+/// The line around it: white at 12%.
+pub const POPUP_LINE: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31);
+/// A card in a sheet, one small step lighter than the sheet.
+pub const POPUP_CARD: Color32 = rgb(0x1c1c20);
+pub const POPUP_FIELD: Color32 = rgb(0x282828);
+/// Buttons, dropdowns and key labels.
+pub const POPUP_CONTROL: Color32 = rgb(0x2e2e31);
+pub const POPUP_CONTROL_HOVER: Color32 = rgb(0x3b3b3f);
+/// The chosen part of a control, and a switch that is off.
+pub const POPUP_ACTIVE: Color32 = rgb(0x4a4a4f);
+/// The row under the mouse, chosen with the keyboard or chosen in a list: `PRIMARY` at 22%.
+pub const POPUP_ROW: Color32 = Color32::from_rgba_premultiplied(0, 29, 56, 56);
+/// The icon, and the keys and small words, in such a row.
+pub const POPUP_ROW_ICON: Color32 = INFO_TEXT;
+pub const POPUP_ROW_SMALL: Color32 = rgb(0xc4dcf6);
+/// The floating chat: a chat and no menu, so it is close to the page.
+pub const FLOATING: Color32 = rgb(0x0e0e11);
+/// The line around it: white at 14%.
+pub const FLOATING_LINE: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
+
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -74,8 +90,36 @@ pub fn tint(color: Color32, alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(red, green, blue, (alpha * 255.0).round() as u8)
 }
 
-pub fn control(hovered: bool) -> Color32 {
-    if hovered { CONTROL_HOVER } else { CONTROL }
+/// Whether this draws into a popup. The floating chat is none: its layer is below the popups.
+pub fn pops(painter: &Painter) -> bool {
+    matches!(painter.layer_id().order, egui::Order::Foreground | egui::Order::Tooltip)
+}
+
+/// A button without a color of its own, at rest and under the mouse.
+pub fn controls(painter: &Painter) -> (Color32, Color32) {
+    if pops(painter) { (POPUP_CONTROL, POPUP_CONTROL_HOVER) } else { (CONTROL, CONTROL_HOVER) }
+}
+
+pub fn control(painter: &Painter, hovered: bool) -> Color32 {
+    let (rest, near) = controls(painter);
+    if hovered { near } else { rest }
+}
+
+/// The ground of a row in a popup while it is lit.
+pub fn row(painter: &Painter, rect: Rect, radius: f32, lit: bool) {
+    if lit {
+        fill(painter, rect, radius, POPUP_ROW);
+    }
+}
+
+/// The color of an icon in such a row.
+pub fn row_icon(lit: bool) -> Color32 {
+    if lit { POPUP_ROW_ICON } else { MUTED }
+}
+
+/// The color of keys and small words in such a row.
+pub fn row_small(lit: bool) -> Color32 {
+    if lit { POPUP_ROW_SMALL } else { MUTED }
 }
 
 /// `part` of one color with the rest of another, as `color-mix` in CSS.
@@ -175,11 +219,11 @@ pub fn install(ctx: &egui::Context) {
         let visuals = &mut style.visuals;
         *visuals = egui::Visuals::dark();
         visuals.panel_fill = CANVAS;
-        visuals.window_fill = PANEL;
-        visuals.window_stroke = Stroke::new(1.0, LINE);
+        visuals.window_fill = POPUP;
+        visuals.window_stroke = Stroke::new(1.0, POPUP_LINE);
         visuals.popup_shadow = SHADOW;
         visuals.window_corner_radius = CornerRadius::same(12);
-        visuals.menu_corner_radius = CornerRadius::same(8);
+        visuals.menu_corner_radius = CornerRadius::same(12);
         style.spacing.menu_margin = egui::Margin::same(4);
         // Scroll bars have nothing behind them, because they also stand on gray.
         visuals.extreme_bg_color = Color32::TRANSPARENT;
@@ -497,7 +541,7 @@ pub const SHADOW: egui::Shadow =
 
 /// A panel that floats over other things, with a thin light line.
 pub fn float(painter: &Painter, rect: Rect, radius: f32) {
-    float_in(painter, rect, radius, PANEL, LINE);
+    float_in(painter, rect, radius, POPUP, POPUP_LINE);
 }
 
 /// The same with another gray or another line.
@@ -507,21 +551,25 @@ pub fn float_in(painter: &Painter, rect: Rect, radius: f32, color: Color32, line
     outline(painter, rect, radius, line);
 }
 
-/// The frame of a menu or a dialog.
-pub fn frame(color: Color32, radius: u8) -> egui::Frame {
-    egui::Frame::NONE.fill(color).stroke(Stroke::new(1.0, LINE)).corner_radius(radius).shadow(SHADOW)
+/// The frame of a menu, a dialog or a sheet.
+pub fn frame(radius: u8) -> egui::Frame {
+    egui::Frame::NONE.fill(POPUP).stroke(Stroke::new(1.0, POPUP_LINE)).corner_radius(radius).shadow(SHADOW)
 }
 
-/// The border that shows where the keyboard is.
+/// The line around a field in a popup while the keyboard is in it.
 pub fn focus(painter: &Painter, rect: Rect, radius: f32, has_focus: bool) {
     if has_focus {
-        outline(painter, rect, radius, FOCUS);
+        outline_of(painter, rect, radius, 1.5, PRIMARY);
     }
 }
 
 /// A border inside the edge, as in CSS.
 pub fn outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
-    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    outline_of(painter, rect, radius, 1.0, color);
+}
+
+pub fn outline_of(painter: &Painter, rect: Rect, radius: f32, width: f32, color: Color32) {
+    painter.rect_stroke(rect, CornerRadius::same(radius as u8), Stroke::new(width, color), egui::StrokeKind::Inside);
 }
 
 /// The same with a line in short pieces, for what is not sent yet.
@@ -578,21 +626,37 @@ mod tests {
     fn text_can_be_read_on_every_gray() {
         let over = |below: Color32| below.blend(HOVER);
         let mut pairs = Vec::new();
-        for below in [SHEET, over(SHEET), PANEL, over(PANEL), CONTROL, CONTROL_HOVER] {
+        // The window itself.
+        for below in [PANEL, over(PANEL), CONTROL, CONTROL_HOVER] {
             pairs.extend([TEXT, MUTED].map(|text| (text, below)));
         }
-        for below in [SHEET, PANEL, over(PANEL), CONTROL] {
+        for below in [PANEL, over(PANEL), CONTROL] {
             pairs.extend([ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
         }
-        for below in [SIDE, over(SIDE), CODE, over(CODE)] {
+        for below in [CANVAS, over(CANVAS), FLOATING, over(FLOATING), CODE, over(CODE), CODE_IN_BOX] {
             pairs.extend([TEXT, MUTED, LINK, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
             pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
         }
-        for below in [FIELD, LOW, over(LOW)] {
-            pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, below)));
-        }
+        pairs.extend([TEXT, MUTED, ERROR_TEXT, WARNING_TEXT].map(|text| (text, FIELD)));
         pairs.extend([ACTIVE, CROSS, CROSS_HOVER].map(|below| (TEXT, below)));
         pairs.extend(crate::highlight::ALL.map(|text| (text, PANEL)));
+        // What floats over it.
+        for below in [POPUP, over(POPUP), POPUP_CARD, over(POPUP_CARD), POPUP_FIELD, POPUP_CONTROL] {
+            pairs.extend([TEXT, MUTED, ERROR_TEXT, INFO_TEXT, WARNING, WARNING_TEXT].map(|text| (text, below)));
+            pairs.push((POPUP_ROW_SMALL, below));
+        }
+        for below in [POPUP, POPUP_CARD, POPUP_CONTROL].map(|below| below.blend(POPUP_ROW)) {
+            let small = [POPUP_ROW_ICON, POPUP_ROW_SMALL];
+            pairs.extend([TEXT, WARNING_TEXT].into_iter().chain(small).map(|text| (text, below)));
+        }
+        pairs.extend([POPUP, POPUP_CARD].map(|below| (ERROR_TEXT, below.blend(POPUP_ROW))));
+        // Lines of code that were found in the files of the project.
+        for below in [POPUP, POPUP.blend(POPUP_ROW)] {
+            pairs.extend(crate::highlight::ALL.map(|text| (text, below)));
+        }
+        pairs.push((LINK, POPUP));
+        pairs.extend([TEXT, MUTED].map(|text| (text, POPUP_CONTROL_HOVER)));
+        pairs.push((TEXT, POPUP_ACTIVE));
         for (text, below) in pairs {
             let found = contrast(text, below);
             assert!(found >= 4.5, "{text:?} on {below:?}: {found}");
@@ -600,8 +664,10 @@ mod tests {
     }
 
     #[test]
-    fn a_side_chat_differs_from_the_main_chat_and_from_the_message_box() {
-        let below = [CANVAS, SIDE, COMPOSER].map(|color| f32::from(color.g()));
-        assert!(below[1] - below[0] >= 12.0 && below[2] - below[1] >= 12.0, "{below:?}");
+    fn a_lit_row_is_blue_over_every_popup() {
+        let [_, _, _, alpha] = POPUP_ROW.to_array();
+        assert_eq!(alpha, (0.22f32 * 255.0).round() as u8);
+        assert_eq!(POPUP_ROW, tint(PRIMARY, 0.22));
+        assert_eq!([POPUP_LINE, FLOATING_LINE], [0.12, 0.14].map(|share| tint(TEXT, share)));
     }
 }

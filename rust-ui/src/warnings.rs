@@ -316,7 +316,7 @@ impl App {
     fn note_card(&mut self, ui: &mut Ui, area: Rect, id: &str, key: &str, note: &Note, can_sign_in: bool) {
         let painter = ui.painter().clone();
         let (color, below, sign, edge) = match note.look {
-            Look::Plain => (TEXT, MUTED, MUTED, theme::LINE),
+            Look::Plain => (TEXT, MUTED, MUTED, theme::POPUP_LINE),
             Look::Warning => {
                 (theme::WARNING_TEXT, tint(theme::WARNING_TEXT, 0.8), theme::WARNING, tint(theme::WARNING, 0.32))
             }
@@ -342,7 +342,7 @@ impl App {
         let card = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), area.top() + 12.0), size);
         // Clicks on the note must not reach what is below it.
         ui.interact(card, ui.scope_id().with("agent note"), Sense::click());
-        theme::float_in(&painter, card, 12.0, theme::PANEL, edge);
+        theme::float_in(&painter, card, 12.0, theme::POPUP, edge);
         icons::INFO.at(&painter, card.min + vec2(15.0, 17.0), 16.0, sign);
         let left = card.left() + 39.0;
         painter.galley(pos2(left, card.top() + 15.0), title, color);
@@ -357,7 +357,7 @@ impl App {
         let response = ui.interact(place, ui.scope_id().with("what to do about the agent"), Sense::click());
         let fill = match action {
             Some(_) => crate::motion::near(ui, &response, theme::PRIMARY, theme::PRIMARY_HOVER),
-            None => crate::motion::near(ui, &response, theme::CONTROL, theme::CONTROL_HOVER),
+            None => crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER),
         };
         theme::fill(&painter, place, 8.0, fill);
         if action.is_none() {
@@ -420,7 +420,7 @@ pub fn advice_sign(ui: &Ui, center: egui::Pos2, id: &str, provider: &Value) {
 pub fn state_color(provider: &Value) -> Color32 {
     match provider["status"].as_str() {
         _ if provider["enabled"] != true => tint(MUTED, 0.5),
-        Some("ready") => theme::SUCCESS,
+        Some("ready") => theme::INFO_TEXT,
         Some("error") => theme::ERROR,
         Some("disabled") => tint(MUTED, 0.5),
         _ => theme::WARNING,

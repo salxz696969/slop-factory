@@ -2,7 +2,7 @@
 //! What a model recommends and can do comes from the server (`rust/src/core/context_size.rs`).
 
 use crate::app::App;
-use crate::bar::menu_item;
+use crate::bar::menu_choice;
 use crate::keyboard::{field_id, light, named};
 use crate::model::ModelSelection;
 use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, Type, icons, sm, tint, xs};
@@ -302,7 +302,7 @@ impl App {
         let button = Rect::from_min_size(pos2(row.right() - 48.0, row.top() + 4.0), vec2(42.0, 26.0));
         let field =
             Rect::from_min_max(pos2(row.left() + 148.0, button.top()), pos2(button.left() - 6.0, button.bottom()));
-        theme::fill(ui.painter(), field, 6.0, theme::CONTROL);
+        theme::fill(ui.painter(), field, 6.0, theme::POPUP_FIELD);
         let id = field_id(ui, "context size");
         let edit = egui::TextEdit::singleline(&mut self.composer.own_size)
             .id(id)
@@ -322,7 +322,7 @@ impl App {
         let sense = if size.is_some() { Sense::click() } else { Sense::hover() };
         let response = light(ui, ui.interact(button, id.with("button"), sense));
         named(ui, &response, "Use this size");
-        theme::fill(ui.painter(), button, 6.0, crate::motion::blend(theme::CONTROL, PRIMARY, shown));
+        theme::fill(ui.painter(), button, 6.0, crate::motion::blend(theme::POPUP_CONTROL, PRIMARY, shown));
         let words = sm(tint(TEXT, 0.5 + shown / 2.0)).lay(ui.painter(), "Use", 40.0);
         ui.painter().galley(button.center() - words.size() / 2.0, words, TEXT);
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
@@ -335,9 +335,9 @@ impl App {
 
 /// A line with a size at its end.
 fn size_row(ui: &mut Ui, name: &str, size: i64, chosen: bool) -> Response {
-    let line = menu_item(ui, chosen.then_some(icons::CHECK), name);
+    let line = menu_choice(ui, chosen.then_some(icons::CHECK), name, chosen);
     named(ui, &line, &format!("{name}, {} tokens", spaced(size)));
-    let words = sm(MUTED).lay(ui.painter(), &short(size), 80.0);
+    let words = sm(theme::row_small(chosen || line.hovered())).lay(ui.painter(), &short(size), 80.0);
     ui.painter().galley(pos2(line.rect.right() - 8.0 - words.size().x, line.rect.top() + 5.0), words, MUTED);
     line
 }

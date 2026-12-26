@@ -8,6 +8,7 @@ mod addresses;
 mod app;
 mod attach;
 mod bar;
+mod beside;
 mod branches;
 mod browser;
 mod browser_view;

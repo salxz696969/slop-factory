@@ -216,7 +216,7 @@ impl App {
         let wide = big.at(ui.painter(), head.min, &gigabytes(used));
         xs(MUTED).at(ui.painter(), head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
         let full = (used / total * 100.0).round() >= 90.0;
-        let tone = if full { theme::ERROR_TEXT } else { theme::SUCCESS };
+        let tone = if full { theme::ERROR_TEXT } else { theme::INFO_TEXT };
         let free = format!("{} GB free", gigabytes(total - used));
         let free = xs(tone).weight(500.0).lay(ui.painter(), &free, 140.0);
         ui.painter().galley(pos2(head.right() - free.size().x, head.top() + 9.0), free, tone);

@@ -319,7 +319,7 @@ impl App {
             let tile = Rect::from_min_size(at, vec2(wide, 44.0));
             let response = ui.interact(tile, ui.scope_id().with(("agent", driver)), Sense::click());
             let on = new.agent == place;
-            let color = if on { tint(PRIMARY, 0.14) } else { theme::control(response.hovered()) };
+            let color = if on { theme::POPUP_ROW } else { theme::control(&painter, response.hovered()) };
             theme::fill(&painter, tile, 8.0, color);
             if on {
                 theme::outline(&painter, tile, 8.0, PRIMARY);
@@ -356,14 +356,14 @@ impl App {
 /// Where the person is, and the way back. Gives another step that was clicked.
 fn steps(ui: &Ui, bar: Rect, now: usize, on: bool) -> Option<usize> {
     let painter = ui.painter();
-    theme::fill(painter, bar, 10.0, theme::CONTROL);
+    theme::fill(painter, bar, 10.0, theme::POPUP_CARD);
     let wide = (bar.width() - 12.0) / 3.0;
     let mut chosen = None;
     for (step, name) in STEPS.into_iter().enumerate() {
         let place = Rect::from_min_size(bar.min + vec2(6.0 + step as f32 * wide, 5.0), vec2(wide, 34.0));
         let response = ui.interact(place, ui.scope_id().with(("step", name)), Sense::click());
         if step == now {
-            theme::fill(painter, place, 8.0, theme::ACTIVE);
+            theme::fill(painter, place, 8.0, theme::POPUP_CONTROL);
         }
         let mark = place.left_center() + vec2(18.0, 0.0);
         if step < now {

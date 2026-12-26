@@ -445,7 +445,7 @@ impl App {
                         dialog.place = Some(number);
                     }
                     if dialog.place == Some(number) {
-                        theme::fill(ui.painter(), line, 8.0, tint(TEXT, 0.08));
+                        theme::row(ui.painter(), line, 8.0, true);
                         if down || up {
                             ui.scroll_to_rect(line, None);
                         }
@@ -617,7 +617,7 @@ impl App {
                     let title = format!("Cloning {name}");
                     (title, how_far(&clone), icons::DOWNLOAD, theme::INFO_TEXT, "Cancel", "")
                 }
-                Some("done") => (format!("Cloned {name}"), place, icons::CHECK, theme::SUCCESS, "Open project", ""),
+                Some("done") => (format!("Cloned {name}"), place, icons::CHECK, theme::INFO_TEXT, "Open project", ""),
                 Some("cancelled") => {
                     (format!("Cancelled cloning {name}"), place, icons::X, MUTED, "Retry", "Remove project")
                 }
@@ -635,7 +635,7 @@ impl App {
             let card = Rect::from_min_size(pos2(area.right() - size.x - 32.0, top), size);
             ui.set_clip_rect(card.expand(12.0));
             let _ = ui.interact(card, ui.scope_id().with(("card", &id)), Sense::click());
-            theme::float(&painter, card, 8.0);
+            theme::float(&painter, card, 12.0);
             icon.at(&painter, card.min + vec2(14.0, 14.0), 16.0, color);
             sm(TEXT).weight(500.0).within(&painter, card.min + vec2(38.0, 12.0), &title, 280.0);
             painter.galley(card.min + vec2(14.0, 36.0), words, MUTED);
@@ -704,7 +704,7 @@ fn submit_button(ui: &Ui, rect: Rect, words: &str, keys: &str, enabled: bool) ->
     let place = Rect::from_min_size(pos2(rect.right() - 10.0 - width, rect.top() + 12.0), vec2(width, 24.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(place, ui.scope_id().with("submit"), sense);
-    theme::fill(painter, place, 6.0, fade(theme::control(enabled && response.hovered())));
+    theme::fill(painter, place, 6.0, fade(theme::control(painter, enabled && response.hovered())));
     let cap = Rect::from_min_max(pos2(place.right() - keys.size().x - 12.0, place.top() + 2.0), place.max)
         .with_max_x(place.right() - 2.0)
         .with_max_y(place.bottom() - 2.0);

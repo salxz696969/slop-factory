@@ -175,13 +175,13 @@ impl App {
                 for (place, thread) in list.threads.iter().enumerate() {
                     let (row, response) = ui.allocate_exact_size(vec2(sheet - 16.0, ROW), Sense::click());
                     if place == list.marked {
-                        theme::fill(ui.painter(), row, 6.0, theme::HOVER);
+                        theme::row(ui.painter(), row, 8.0, true);
                         if moved {
                             ui.scroll_to_rect(row, None);
                         }
                     }
                     if ui.is_rect_visible(row) {
-                        self.switcher_row(ui, row, thread, place == 0 && list.on_first);
+                        self.switcher_row(ui, row, thread, place == 0 && list.on_first, place == list.marked);
                     }
                     if response.clicked() {
                         chosen = Some(place);
@@ -203,22 +203,24 @@ impl App {
         }
     }
 
-    fn switcher_row(&self, ui: &Ui, row: Rect, id: &str, current: bool) {
+    fn switcher_row(&self, ui: &Ui, row: Rect, id: &str, current: bool, lit: bool) {
         let Some(thread) = self.shell.threads.get(id) else { return };
         let painter = ui.painter();
-        self.project_icon(ui, square(row.left() + 8.0, row.center().y - 8.0, 16.0), &thread.project_id);
+        let mark = square(row.left() + 8.0, row.center().y - 8.0, 16.0);
+        self.project_icon_in(ui, mark, &thread.project_id, theme::row_icon(lit));
+        let small = theme::row_small(lit);
         let (words, color) = match thread.status() {
-            Status::Approval => ("Approval".to_owned(), theme::WARNING_TEXT),
-            Status::Input => ("Input".to_owned(), theme::WARNING),
-            Status::Action => ("Action".to_owned(), theme::WARNING),
-            Status::Request => ("Request".to_owned(), theme::WARNING),
+            Status::Approval => ("Approval".to_owned(), TEXT),
+            Status::Input => ("Input".to_owned(), TEXT),
+            Status::Action => ("Action".to_owned(), TEXT),
+            Status::Request => ("Request".to_owned(), TEXT),
             Status::Failed => ("Failed".to_owned(), theme::ERROR_TEXT),
             Status::Limited => ("Limited".to_owned(), theme::WARNING_TEXT),
-            Status::Waiting => ("Waiting".to_owned(), MUTED),
+            Status::Waiting => ("Waiting".to_owned(), small),
             Status::Preparing => ("Preparing".to_owned(), theme::INFO_TEXT),
             Status::Working => ("Working".to_owned(), theme::INFO_TEXT),
-            Status::Ready if current => ("Current".to_owned(), MUTED),
-            Status::Ready => (clock::ago(thread.active_at(), self.now), MUTED),
+            Status::Ready if current => ("Current".to_owned(), small),
+            Status::Ready => (clock::ago(thread.active_at(), self.now), small),
         };
         let words = xs(color).lay(painter, &words, 120.0);
         let end = row.right() - 8.0 - words.size().x;

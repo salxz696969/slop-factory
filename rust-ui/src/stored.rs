@@ -3,7 +3,7 @@
 use crate::attach::Kept;
 use crate::drafts::{Answers, Editing, UnderWay};
 use crate::edit::Unsaved;
-use crate::viewers::View;
+use crate::viewers::{View, Viewers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,6 +113,10 @@ pub struct Stored {
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
+    /// How wide a side chat is beside the main one.
+    pub side_width: Option<f32>,
+    /// The side chats that stand there, by the thread they belong to.
+    pub beside: BTreeMap<String, Vec<String>>,
     /// The color of the bar for projects whose picture has none, by project.
     pub bar_colors: BTreeMap<String, String>,
     /// The accounts as the person sorted them in the list of models.
@@ -197,6 +201,7 @@ impl Stored {
             collapsed: self.collapsed.clone(),
             used: self.used.clone(),
             chat_width: self.chat_width,
+            side_width: self.side_width,
             split_changes: self.split_changes,
             change_tree: self.change_tree,
             long_lines: self.long_lines,
@@ -211,6 +216,18 @@ impl Stored {
             folder: self.folder.clone(),
             ..Stored::default()
         }
+    }
+
+    /// What stood beside the chat of a thread at the end of the last start.
+    pub fn viewers_of(&self, thread: &str) -> Option<Viewers> {
+        let (views, beside) = (self.views.get(thread), self.beside.get(thread));
+        if views.is_none() && beside.is_none() {
+            return None;
+        }
+        let (tabs, active) = views.cloned().unwrap_or_default();
+        let mut viewers = Viewers::with(tabs, active);
+        viewers.beside = beside.cloned().unwrap_or_default();
+        Some(viewers)
     }
 
     /// This window as the file of the first one remembers it.

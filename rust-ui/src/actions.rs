@@ -65,9 +65,10 @@ pub enum Question {
 fn choice_with_keys(ui: &mut Ui, text: &str, keys: &str) -> Response {
     let keys = xs(MUTED).lay(ui.painter(), keys, 100.0);
     let line = choice_of(ui, text, TEXT, keys.size().x + 12.0);
+    let small = theme::row_small(line.hovered());
     let response = crate::keyboard::line(ui, line);
     let at = response.rect.right_top() + vec2(-8.0 - keys.size().x, 6.0);
-    ui.painter().galley(at, keys, MUTED);
+    ui.painter().galley_with_override_text_color(at, keys, small);
     response
 }
 
@@ -82,9 +83,7 @@ fn choice_of(ui: &mut Ui, text: &str, color: Color32, end: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
     crate::keyboard::named(ui, &response, text);
-    if response.hovered() {
-        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
-    }
+    theme::row(ui.painter(), rect, 8.0, response.hovered());
     sm(color).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 16.0 - end);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -334,7 +333,7 @@ impl App {
         if ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape)) {
             answer = Some(false);
         }
-        let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(theme::PANEL, 16));
+        let modal = egui::Modal::new(egui::Id::unique("question")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
         modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
@@ -386,7 +385,8 @@ impl App {
         if self.open.as_deref() == Some(id) {
             self.show_draft();
         }
-        self.close_side(id);
+        self.withdraw_side(id);
+        self.viewers.closed.retain(|view| *view != crate::viewers::View::Side(id.to_owned()));
         self.command("The thread was not deleted", json!({ "type": "thread.delete", "threadId": id }));
     }
 
@@ -615,8 +615,12 @@ impl App {
         }
         for (key, step) in [(Key::ArrowLeft, 40.0), (Key::ArrowRight, -40.0)] {
             if pressed(ctrl | alt, key) {
-                let width = self.stored.chat_width.unwrap_or(420.0) + step;
-                self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
+                if self.column().is_some() {
+                    self.widen_column(self.column_width, step);
+                } else {
+                    let width = self.stored.chat_width.unwrap_or(420.0) + step;
+                    self.stored.chat_width = Some(width.clamp(280.0, 1200.0));
+                }
             }
         }
         for (key, step) in [(Key::ArrowUp, 40.0), (Key::ArrowDown, -40.0)] {

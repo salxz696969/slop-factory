@@ -72,6 +72,10 @@ pub struct Viewers {
     pub active: usize,
     /// The file that was only looked at from the tree. The next one takes its tab, unless this one was changed.
     pub glance: Option<String>,
+    /// The side chats that stand beside the main one or float for a view, the newest at the end. See `beside.rs`.
+    pub beside: Vec<String>,
+    /// The window has no room for both, and the person wants the main chat and not the side chat.
+    pub chat_first: bool,
     /// The views that were closed, the last one at the end.
     pub closed: Vec<View>,
     /// The field for looking for files gets the keyboard in the next picture.
@@ -170,7 +174,12 @@ impl Viewers {
 
     /// There are tabs, or a comment that is being written.
     pub fn is_worth_keeping(&self) -> bool {
-        !self.tabs.is_empty() || self.comment.is_some()
+        !self.tabs.is_empty() || !self.beside.is_empty() || self.comment.is_some()
+    }
+
+    /// The panel without a view closes.
+    pub fn close_empty(&mut self) {
+        self.empty = false;
     }
 
     pub fn put_away(&mut self) {
@@ -184,6 +193,8 @@ impl Viewers {
             active: self.active,
             glance: self.glance.take(),
             closed: std::mem::take(&mut self.closed),
+            beside: std::mem::take(&mut self.beside),
+            chat_first: self.chat_first,
             full: self.full,
             away: self.away,
             empty: self.empty,
@@ -658,7 +669,7 @@ impl App {
             if place == self.viewers.active {
                 self.log_command("rightPanel.close", None);
             }
-            self.close_view(place);
+            self.close_tab_of_view(place);
             return;
         }
         if !self.viewers.shown() {

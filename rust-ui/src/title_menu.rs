@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// The frame of a menu in the web app.
 pub fn frame() -> egui::Frame {
-    theme::frame(theme::PANEL, 8).inner_margin(4)
+    theme::frame(12).inner_margin(4)
 }
 
 /// A line of a menu with an icon and perhaps the keys that do the same.
@@ -22,12 +22,15 @@ fn line_of(ui: &mut Ui, icon: Icon, text: &str, keys: &str, danger: bool) -> Res
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
     crate::keyboard::named(ui, &response, text);
-    if response.hovered() {
-        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
-    }
-    let (mark, color) = if danger { (ERROR_TEXT, ERROR_TEXT) } else { (tint(MUTED, 0.8), TEXT) };
+    let lit = response.hovered();
+    theme::row(ui.painter(), rect, 8.0, lit);
+    let (mark, color) = match (danger, lit) {
+        (true, _) => (ERROR_TEXT, ERROR_TEXT),
+        (_, true) => (theme::POPUP_ROW_ICON, TEXT),
+        _ => (tint(MUTED, 0.8), TEXT),
+    };
     icon.at(ui.painter(), rect.min + vec2(8.0, 6.0), 16.0, mark);
-    let keys = xs(MUTED).lay(ui.painter(), keys, 120.0);
+    let keys = xs(theme::row_small(lit)).lay(ui.painter(), keys, 120.0);
     sm(color).within(ui.painter(), rect.min + vec2(32.0, 4.0), text, rect.width() - 48.0 - keys.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - keys.size().x, rect.top() + 6.0), keys, MUTED);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -38,10 +41,9 @@ pub fn option(ui: &mut Ui, text: &str, detail: &str, chosen: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::light(ui, response);
     crate::keyboard::named(ui, &response, text);
-    if response.hovered() || chosen {
-        theme::fill(ui.painter(), rect, 4.0, tint(TEXT, 0.09));
-    }
-    let detail = xs(MUTED).lay(ui.painter(), detail, 120.0);
+    let lit = response.hovered() || chosen;
+    theme::row(ui.painter(), rect, 8.0, lit);
+    let detail = xs(theme::row_small(lit)).lay(ui.painter(), detail, 120.0);
     sm(TEXT).within(ui.painter(), rect.min + vec2(8.0, 4.0), text, rect.width() - 24.0 - detail.size().x);
     ui.painter().galley(pos2(rect.right() - 8.0 - detail.size().x, rect.top() + 6.0), detail, MUTED);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -146,9 +148,7 @@ impl App {
             let hit = Rect::from_center_size(colors.min + middle, vec2(34.0, 28.0));
             let response = ui.interact(hit, ui.scope_id().with(("color", name)), Sense::click());
             let response = crate::keyboard::line(ui, response);
-            if response.hovered() {
-                theme::fill(ui.painter(), hit, 4.0, tint(TEXT, 0.09));
-            }
+            theme::row(ui.painter(), hit, 8.0, response.hovered());
             ui.painter().circle_filled(hit.center(), 9.0, color);
             if light == now {
                 icons::CHECK.draw(ui.painter(), hit.center(), 12.0, Color32::WHITE);

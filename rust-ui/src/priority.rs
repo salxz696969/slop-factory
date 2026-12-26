@@ -18,7 +18,7 @@ fn opener(ui: &Ui, right: f32, top: f32, name: &str, words: &str, mark: f32) -> 
     let place =
         Rect::from_min_size(pos2(right - words.size().x - 22.0 - mark, top), vec2(words.size().x + 22.0 + mark, 28.0));
     let response = ui.interact(place, ui.scope_id().with(("opens", name)), Sense::click());
-    theme::fill(ui.painter(), place, 8.0, theme::control(response.hovered()));
+    theme::fill(ui.painter(), place, 8.0, theme::control(ui.painter(), response.hovered()));
     crate::keyboard::ring(ui.painter(), &response, 8.0);
     ui.painter().galley(place.min + vec2(11.0 + mark, 4.0), words, TEXT);
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), place)
@@ -29,12 +29,10 @@ fn line(ui: &mut Ui, words: &str, chosen: bool) -> bool {
     let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     let response = crate::keyboard::line(ui, response);
     crate::keyboard::named(ui, &response, words);
-    if response.hovered() {
-        theme::fill(ui.painter(), row, 4.0, tint(TEXT, 0.09));
-    }
+    theme::row(ui.painter(), row, 8.0, chosen || response.hovered());
     sm(TEXT).within(ui.painter(), row.min + vec2(8.0, 4.0), words, row.width() - 36.0);
     if chosen {
-        icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 7.0), 14.0, TEXT);
+        icons::CHECK.at(ui.painter(), pos2(row.right() - 22.0, row.top() + 7.0), 14.0, theme::POPUP_ROW_ICON);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -81,7 +79,7 @@ impl App {
             look.within(&painter, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
         }
         y = self.order_list(ui, Page::Settings, left + 8.0, width - 16.0, y + 10.0 + 22.0 * shown);
-        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::PANEL));
+        painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::POPUP_CARD));
         y
     }
 

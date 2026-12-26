@@ -581,7 +581,7 @@ impl App {
         let response = ui.interact(head, ui.scope_id().with(("group", &shelf.driver)), sense);
         let held = picture.is_held(&item);
         let rows: f32 = shelf.rows.iter().map(|row| picture.height(row)).sum();
-        let ground = if page == Page::Settings { theme::CONTROL } else { theme::SHEET };
+        let ground = if page == Page::Settings { theme::POPUP_CONTROL } else { theme::POPUP };
         let place = if held { head.with_max_y(head.bottom() + rows + room / 2.0) } else { head };
         picture.ground(ui, &response, held, place, 8.0, ground);
         let name = name_of(&shelf.driver);
@@ -662,9 +662,9 @@ impl App {
         }
         let round = if picture.page == Page::Usage { 12.0 } else { 6.0 };
         if picture.page == Page::Usage {
-            theme::fill(ui.painter(), rect, round, theme::PANEL);
+            theme::fill(ui.painter(), rect, round, theme::POPUP_CARD);
         }
-        picture.ground(ui, &response, held, rect, round, theme::CONTROL);
+        picture.ground(ui, &response, held, rect, round, theme::POPUP_CONTROL);
         let bright = one.choice.is_some() || picture.empty;
         let share = motion::toward(ui.ctx(), picture.id(item).with("bright"), if bright { 1.0 } else { 0.55 }, COLORS);
         let before = ui.opacity();
