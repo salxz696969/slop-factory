@@ -145,7 +145,6 @@ export default defineConfig((ctx) => ({
       docstrings: { mode: "off" as const },
       override_requested_reviewers_only: isGated(ctx),
     },
-    path_filters: ["!.repos/**"],
     path_instructions: DOC_RULES.map((rule) => ({
       path: "path" in rule ? rule.path : rule.applyTo,
       instructions: rule.instructions,

@@ -7,7 +7,6 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
-  "**/.repos/**",
   "**/.t3/**",
   "**/node_modules/**",
   "**/dist/**",
@@ -257,8 +256,6 @@ const EFFECT_RULES = {
 } as const;
 
 export const lintIgnorePatterns = [
-  ".repos",
-  ".repos/**",
   "infra/task-cache/vendor/**",
   "dist",
   "dist-electron",
@@ -359,7 +356,6 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
-      ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
