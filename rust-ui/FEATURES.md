@@ -482,6 +482,19 @@ Looked at with stand-ins at 1600x1000, 1000x700, 640x480 and 480x320, and at 150
 
 To try on the laptop: a side chat over a real web page, also while it is moved; opening and closing a page while typing in the side chat; 120 percent text size.
 
+## Version 3: where the changes met
+
+Version 3 is `cloud/rust-v3`: the branches above, and those for notifications, dialogs of Windows, links, thread groups and the Update button. NOTES.md has a part for
+each of these. What came out when they were put together:
+
+- **Side chat and the button at the top right:** the button puts a side chat of the column away as Alt+F does with a floating one, and brings it back.
+- **Title bar and pinch to zoom:** Windows is told where the buttons are under a closer look, and that does not make the window larger. The hand of the mouse keeps its size too.
+- **Notifications and thread groups:** a reply is only called finished once the server knows that it is. One that asks or is not finished says so.
+- **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
+  command palette, as all that waits for the person.
+- **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
+- **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
+
 ## Programs
 
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the

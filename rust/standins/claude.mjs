@@ -474,6 +474,8 @@ const scenarios = {
 const queue = [];
 let busy = false;
 let stopped = false;
+/** A message that is read at once: the work before it ends without a result, and the turn goes on. */
+let urgent;
 const content = (message) =>
   typeof message.content === "string"
     ? message.content
@@ -549,7 +551,10 @@ async function turn(message, uuid) {
   }
   await (scenarios[scenario.name]?.({ ...scenario, known }) ??
     say([{ type: "text", text: `You said: ${text}` }]));
-  if (stopped) {
+  if (urgent) {
+    event({ type: "command_lifecycle", command_uuid: urgent, state: "started" });
+    urgent = undefined;
+  } else if (stopped) {
     event({
       type: "user",
       message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] },
@@ -597,7 +602,10 @@ lines(
     if (message.type === "user") {
       if (args.includes("--replay-user-messages"))
         send({ ...message, session_id: session, isReplay: true });
-      queue.push(message);
+      if (busy && message.priority === "now") {
+        queue.unshift(message);
+        [urgent, stopped] = [message.uuid, true];
+      } else queue.push(message);
       void work();
     } else if (message.type === "control_response") {
       const { request_id, response } = message.response;
@@ -612,7 +620,11 @@ lines(
       }
       if (subtype === "set_model") model = message.request.model ?? model;
       if (subtype === "set_permission_mode") mode = message.request.mode;
+      const place = queue.findIndex((one) => one.uuid === message.request.message_uuid);
+      const cancelled = subtype === "cancel_async_message" && place !== -1;
+      if (cancelled) queue.splice(place, 1);
       const replies = {
+        cancel_async_message: { cancelled },
         initialize: {
           commands: [],
           agents: [],

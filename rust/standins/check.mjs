@@ -304,6 +304,29 @@ const both = (check) => async () => {
 };
 
 const checks = {
+  async sentNowIsReadAtOnce() {
+    const thread = new Thread("claudeAgent");
+    await thread.launch("stream 300 50");
+    const run = await thread.busy();
+    await until("the first words", () => thread.answers().at(-1));
+    await thread.say("read this now");
+    const label = () => thread.items("user_message").at(-1).status;
+    await until("the message that waits", () => label() === "pending");
+    await sleep(300);
+    NodeAssert.equal(label(), "pending");
+    await thread.command({ type: "run.read-now", runId: run.id });
+    const runs = await thread.finished(1);
+    NodeAssert.deepEqual(
+      runs.map((one) => [one.id, one.status]),
+      [[run.id, "completed"]],
+    );
+    const [cut, answer] = thread.answers();
+    NodeAssert.ok(cut.split(" ").length < 200, "the reply before it went on");
+    NodeAssert.equal(answer, "You said: read this now");
+    NodeAssert.notEqual(label(), "pending");
+    // Nothing runs any more that could read something.
+    await refused(thread.command({ type: "run.read-now", runId: run.id }), /is not running/);
+  },
   async claudeGoesBackInItsOwnConversation() {
     const { projectId } = await project("same-conversation");
     const thread = new Thread("claudeAgent", "full-access", projectId);

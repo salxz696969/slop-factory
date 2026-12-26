@@ -525,6 +525,7 @@ the same, so draft, scroll place and keyboard do too. `drawn_side` keeps it from
 One side chat can float (`floating.rs`). `Stored::floating` names its thread, place and size, one for each window. `Floating::lent` says that it only floats for a view and
 goes back by itself; without it the person made it float, and it stays. Its state stays in `sides` when the thread changes and while it is put aside, unlike the
 others, which `put_sides_away` closes. As a tab among the views a side chat is still `View::Side`; when only such tabs are left they go to the column.
+The button in the bar at the top calls `toggle_side`: a side chat of the column is lent to the floating chat and put aside, so it needs no hidden state of its own.
 
 A message of the person has no ground in a side chat but a blue line (`message_ground`, `message_line` in `timeline.rs`). `App::ground` is what the conversation lies on.
 
