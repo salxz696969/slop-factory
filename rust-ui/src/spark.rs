@@ -18,15 +18,8 @@ pub const CODE: Color32 = rgb(0xb1b9f9);
 const FAILED: Color32 = rgb(0xff6b80);
 
 /// The seven colors that go through the word while an agent thinks with all it has.
-const RAINBOW: [Color32; 7] = [
-    rgb(0xeb5f57),
-    rgb(0xf58b57),
-    rgb(0xfac35f),
-    rgb(0x91c882),
-    rgb(0x82aadc),
-    rgb(0x9b82c8),
-    rgb(0xc882b4),
-];
+const RAINBOW: [Color32; 7] =
+    [rgb(0xeb5f57), rgb(0xf58b57), rgb(0xfac35f), rgb(0x91c882), rgb(0x82aadc), rgb(0x9b82c8), rgb(0xc882b4)];
 
 /// What the agent does, in a word that means nothing. Some come from a factory.
 const WORDS: [&str; 40] = [
@@ -244,7 +237,8 @@ mod tests {
         assert_eq!(bold("Running · Read 3 files", false), ["Running"]);
         assert_eq!(bold("Edited app/a1.txt", false), ["Edited"]);
         assert_eq!(bold("Command", false), ["Command"]);
-        let whole: String = pieces("Ran 6 commands and read 12 files", true).into_iter().map(|(piece, _)| piece).collect();
+        let whole: String =
+            pieces("Ran 6 commands and read 12 files", true).into_iter().map(|(piece, _)| piece).collect();
         assert_eq!(whole, "Ran 6 commands and read 12 files");
     }
 
