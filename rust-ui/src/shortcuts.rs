@@ -886,8 +886,7 @@ mod tests {
 
     #[test]
     fn the_whole_table_of_the_web_app_changes_nothing() {
-        let table = include_str!("../assets/web-app-keys.ts");
-        let table = &table[table.find("DEFAULT_KEYBINDINGS").unwrap()..];
+        let table = include_str!("../assets/web-app-keybindings.ts");
         let table = &table[..table.find("\n];").unwrap()];
         let entry = regex::Regex::new(r#"key: "([^"]+)",\s*command: "([^"]+)",?(?:\s*when: "([^"]+)")?"#).unwrap();
         let parts = |one: regex::Captures| {

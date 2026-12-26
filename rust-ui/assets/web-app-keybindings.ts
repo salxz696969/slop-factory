@@ -1,5 +1,4 @@
-// The usual keys of the old web app, which it wrote into keybindings.json. Only a test in src/shortcuts.rs reads this.
-const DEFAULT_KEYBINDINGS = [
+export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle" },
   { key: "f6", command: "workspace.focusNext" },
   { key: "shift+f6", command: "workspace.focusPrevious" },
