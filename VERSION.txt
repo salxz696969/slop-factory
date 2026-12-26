@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 3
+
+SHA-256: d32fb30ad2130ac498c3ee8f8e607a09ff9be46db2322d5a01ceb9f9b85f79eb
+Commit:  087a17b2da8d87751f28ed545fea49f20a9e5178 of cloud/rust-v3
+
+New: the bar with the tabs is the title bar, buttons at the top right, all popups in black, gray and blue, a new place for side chats, thread groups that know whether a reply is done, an Update button, notifications of Windows, links in color, a colored line while an agent works with "Send now", tips as a pill, boxes for the providers, and pinch to zoom. RELEASE-NOTES.md has the whole list.
