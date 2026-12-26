@@ -489,7 +489,7 @@ each of these. What came out when they were put together:
 - **Popups:** the boxes of the providers, the Update dialog and its card in the settings have the new colors. What asks, stopped or is not finished is white in the
   command palette, as all that waits for the person.
 - **The bottom bar shows five parts:** RAM, CPU with its speed, GPU, Wi-Fi (or LAN) and disk, each with a small upright bar that goes from green over yellow and
-  orange to red. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
+  orange to red. A thin line around each bar shows how high it can be, on every project color. With little room the small words go first, then the names, then disk, Wi-Fi and GPU. The mouse on a part says more.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
 
@@ -546,11 +546,16 @@ To try on the laptop: a real web page below the bar while the window is made lar
 The program for the next release says in its properties in Explorer that it is version 3 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is the final version 3, with the bars in the color of the project, the wide tip and the title bar of Windows, made from `346771fc` of
-`cloud/rust-v3-bars`, SHA-256 `f26e7101335044399c4ce45297f49ae676ce97d033784f3703d5c6d07b8db670`. It is on `cloud/rust-v3-final-build`. In Wine a message was typed, the window was
+The last one is version 3 for the release: all of the below, the five parts of the bottom bar, and the clean-up of `main`, made from
+`27269b15ff18b92b68357cc86aeec56b956a6baa` of `cloud/rust-v3-release`, SHA-256
+`51d526503caf41bf6b70c28969e952d232ec0a11ae47ac4508efe9fa3165ec7e`. It is on `cloud/rust-v3-release-build`. In Wine text was typed, the window was made smaller,
+had the same size after two more starts and was closed each time with the button of the system. There a `pdh.dll` said that no counter exists: GPU and disk were left out, and nothing crashed.
+
+The one before has the bars in the color of the project, the wide tip and the title bar of Windows, made from `346771fc` of
+`cloud/rust-v3-bars`, SHA-256 `f26e7101335044399c4ce45297f49ae676ce97d033784f3703d5c6d07b8db670`. Its branch `cloud/rust-v3-final-build` was not on GitHub when the release was put together. In Wine a message was typed, the window was
 dragged larger, maximized and restored with the buttons of the system, and had the same size after three starts; a second window opened.
 
-The one before is version 3 with the short command menu and the shortcuts in the settings, made from `127207d8` of `cloud/rust-v3-menu`, SHA-256
+Before that came version 3 with the short command menu and the shortcuts in the settings, made from `127207d8` of `cloud/rust-v3-menu`, SHA-256
 `96add30fa5727018a32352deed76e6f8174c5d1077b8b056bf8ed611ca1ac1f3`. It is on `cloud/rust-v3-menu-build`. In Wine a message was typed, and keys were typed in the
 settings with the file of the web app: its 75 entries stayed, and the new keys worked at once.
 
