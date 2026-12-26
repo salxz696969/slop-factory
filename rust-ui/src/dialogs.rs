@@ -127,14 +127,26 @@ fn same_folder(one: &str, other: &str) -> bool {
     plain(one) == plain(other)
 }
 
+/// A dialog of Windows that stays in front of its window, which waits for the answer, as in VS Code.
+#[cfg(windows)]
+pub fn file_dialog(owner: Option<&crate::webview::Owner>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new();
+    match owner {
+        Some(owner) => dialog.set_parent(owner),
+        None => dialog,
+    }
+}
+
 #[cfg(windows)]
 fn ask_for_folder(ctx: &egui::Context, start: &str) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
     let (send, receive) = std::sync::mpsc::channel();
-    let (wake, start) = (crate::windows::waker(ctx), start.replace('/', "\\"));
+    let (owner, answered) = (crate::webview::owner(), crate::windows::answered(ctx));
+    let start = start.replace('/', "\\");
     std::thread::spawn(move || {
-        let chosen = rfd::FileDialog::new().set_title("Open folder").set_directory(start).pick_folder();
+        let dialog = file_dialog(owner.as_ref()).set_title("Open folder").set_directory(start);
+        let chosen = dialog.pick_folder();
         let _ = send.send(chosen);
-        wake();
+        answered();
     });
     receive
 }

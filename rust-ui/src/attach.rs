@@ -328,11 +328,12 @@ impl App {
     pub fn choose_files(&mut self) {
         #[cfg(windows)]
         {
-            let (send, key, wake) = (self.attachments.send.clone(), self.draft_key(), crate::windows::waker(&self.ctx));
+            let (send, key) = (self.attachments.send.clone(), self.draft_key());
+            let (owner, answered) = (crate::webview::owner(), crate::windows::answered(&self.ctx));
             std::thread::spawn(move || {
-                let paths = rfd::FileDialog::new().set_title("Attach files").pick_files();
+                let paths = crate::dialogs::file_dialog(owner.as_ref()).set_title("Attach files").pick_files();
                 let _ = send.send(News::Chosen(key, paths.unwrap_or_default()));
-                wake();
+                answered();
             });
         }
         #[cfg(not(windows))]

@@ -16,6 +16,8 @@ mod frame;
 #[cfg(windows)]
 mod loader;
 #[cfg(windows)]
+mod owner;
+#[cfg(windows)]
 #[path = "webview2.rs"]
 mod system;
 #[cfg(not(windows))]
@@ -27,6 +29,8 @@ use std::path::PathBuf;
 pub use desktop::animations;
 #[cfg(windows)]
 pub use frame::{caption_height, is_in_front, take_title_bar, takes_title_bar};
+#[cfg(windows)]
+pub use owner::{Owner, owner};
 pub use system::*;
 pub use title_bar::{Button, Mouse, Spot, TitleBar, begin_title_bar, set_smallest, set_title_bar, spot, title_bar};
 pub use wire::*;
