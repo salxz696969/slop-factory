@@ -202,6 +202,13 @@ impl App {
             || Popup::is_any_open(ctx)
     }
 
+    /// Whether a text field has the keyboard that is no message box.
+    pub fn is_in_other_field(&self, ui: &Ui) -> bool {
+        let focused = ui.memory(|memory| memory.focused());
+        let is_box = |id| id == self.message_box() || self.side_has_keyboard(ui.ctx());
+        focused.is_some_and(|id| !is_box(id) && TextEdit::load_state(ui.ctx(), id).is_some())
+    }
+
     /// What is below a menu or a dialog has no keyboard meanwhile, so that Enter sends nothing behind it. It gets the
     /// keyboard back afterwards, unless something else has it then.
     pub fn cover_keyboard(&mut self, ui: &Ui) {

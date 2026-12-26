@@ -1151,9 +1151,9 @@ impl App {
                         Key::Num8,
                         Key::Num9,
                     ];
-                    let by_key = number
-                        .get(place)
-                        .is_some_and(|key| ui.input_mut(|input| take_shortcut(input, Modifiers::ALT, *key)));
+                    let by_key = number.get(place).is_some_and(|key| {
+                        ui.input_mut(|input| !input.modifiers.shift && take_shortcut(input, Modifiers::ALT, *key))
+                    });
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || by_key {
                         let answers = self.stored.answers.entry(key.clone()).or_default();
                         let picked = answers.picked.entry(id.clone()).or_default();
@@ -1340,6 +1340,12 @@ impl App {
         options.retain(|one| one["id"] != option["id"] && !other(one));
         options.push(json!({ "id": option["id"], "value": value.into() }));
         self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
+    }
+
+    /// Whether the model lets the person choose an effort.
+    pub fn has_effort(&self) -> bool {
+        let choice = self.chosen_model();
+        self.choices(&choice).first().is_some_and(|option| Self::chosen_option(&choice, option).is_some())
     }
 
     /// Takes the next or the previous effort of the model. Gives whether there is one.

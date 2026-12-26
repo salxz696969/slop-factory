@@ -113,6 +113,8 @@ impl App {
             });
             keys.collect()
         });
+        // Where keys are typed as words, they do nothing.
+        let pressed = if self.writes_shortcut() { Vec::new() } else { pressed };
         for (key, place, modifiers) in pressed {
             let Some((command, label)) = self.command_for(ui, key, place, modifiers) else { continue };
             if ![IN, OUT, RESET].contains(&&*command) {
@@ -300,7 +302,7 @@ mod tests {
         draw(&mut app, LARGE, 0.0, vec![]);
         for (press, goal) in [
             (key(Key::Plus, false), 1.1),
-            (key(Key::Equals, false), 1.25),
+            (key(Key::Plus, false), 1.25),
             (key(Key::Plus, true), 1.5),
             (key(Key::Minus, false), 1.25),
             (key(Key::Num0, false), 1.0),
@@ -311,6 +313,9 @@ mod tests {
             assert!(says(&shapes, &percent(goal)));
             assert_eq!(says(&shapes, "Reset"), goal != 1.0);
         }
+        // The equals sign is no plus.
+        draw(&mut app, LARGE, 1.5, key(Key::Equals, false));
+        assert_eq!(level(&app.ctx), 0.9);
         (0..12).for_each(|_| drop(draw(&mut app, LARGE, 2.0, key(Key::Minus, false))));
         assert_eq!(level(&app.ctx), LEAST);
         // The next start has it again, also when nothing else was changed.

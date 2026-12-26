@@ -120,6 +120,7 @@ impl App {
                 }
             }
             Sheet::Settings => {
+                self.shortcut_page.shown = false;
                 self.ask("server.refreshProviders", json!({}), Topic::Quiet);
             }
         }
@@ -180,6 +181,7 @@ impl App {
             || self.palette.open
             || self.file_picker.open
             || self.question.is_some()
+            || self.writes_shortcut()
             || self.order.is_dragging();
         let mut close = !busy && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let window = ui.ctx().content_rect();
@@ -188,7 +190,11 @@ impl App {
         let shown = modal.backdrop_color(SCRIM).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter().clone();
-            let title = if sheet == Sheet::Activity && self.pages.ideas_shown { "Ideas" } else { sheet.name() };
+            let title = match sheet {
+                Sheet::Activity if self.pages.ideas_shown => "Ideas",
+                Sheet::Settings if self.shortcut_page.shown => "Shortcuts",
+                _ => sheet.name(),
+            };
             sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(20.0, 13.5), title);
             theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::BORDER);
             let cross = Rect::from_min_size(pos2(rect.right() - 36.0, rect.top() + 9.5), vec2(28.0, 28.0));
@@ -197,7 +203,15 @@ impl App {
             }
             let body = rect.with_min_y(rect.top() + 49.0);
             match sheet {
-                Sheet::Settings => self.settings_page(ui, body),
+                Sheet::Settings => {
+                    let (right, top) = (cross.left() - 8.0, rect.top() + 9.5);
+                    pair(ui, right, top, ["Settings", "Shortcuts"], &mut self.shortcut_page.shown);
+                    if self.shortcut_page.shown {
+                        self.shortcuts_page(ui, body);
+                    } else {
+                        self.settings_page(ui, body);
+                    }
+                }
                 Sheet::Upstream => self.upstream_page(ui, body),
                 Sheet::Activity => {
                     pair(ui, cross.left() - 8.0, rect.top() + 9.5, ["Activity", "Ideas"], &mut self.pages.ideas_shown);
@@ -225,6 +239,7 @@ impl App {
         });
         if close || (shown.backdrop_response.clicked() && !busy) {
             self.sheet = None;
+            self.shortcut_page.writes = false;
             self.composer.focus = true;
         }
     }
@@ -240,8 +255,11 @@ impl App {
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
         let enter = ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
-        let hint = "Press Enter to add it. Alt+N opens a box for this from anywhere in the app.";
-        xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), hint);
+        let hint = match self.shortcuts.label("idea.write") {
+            keys if keys.is_empty() => "Press Enter to add it.".to_owned(),
+            keys => format!("Press Enter to add it. {keys} opens a box for this from anywhere in the app."),
+        };
+        xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), &hint);
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
         }

@@ -157,6 +157,14 @@ impl App {
             && !(self.has_text() || self.has_files() || self.waits())
     }
 
+    /// What the cross of a side chat says.
+    pub fn closed_hint(&self) -> String {
+        match self.shortcuts.label("view.reopenClosed") {
+            keys if keys.is_empty() => "Close".into(),
+            keys => format!("Close. {keys} opens it again"),
+        }
+    }
+
     /// Says below the head where it comes from, in the middle of a line. Gives where the chat begins.
     pub fn side_origin(&self, painter: &egui::Painter, head: Rect, side: &App) -> f32 {
         let parent = side.conversation.thread.lineage.parent_thread_id.as_ref();
@@ -191,7 +199,7 @@ impl App {
         self.side_name(ui, pos2(head.left() + 12.0, line), id, &title, head.width() - taken);
         let place = |right: f32| square(head.right() - right, top, 24.0);
         let done = icon_button(ui, place(28.0), "Close side chat", icons::X, 14.0, MUTED);
-        let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again").clicked();
+        let done = done.on_hover_text(self.closed_hint()).clicked();
         let delete = icon_button(ui, place(56.0), "Delete side chat", icons::TRASH_2, 14.0, MUTED);
         let delete = delete.on_hover_text("Delete side chat").clicked();
         let floats = icon_button(ui, place(84.0), "Let it float", icons::PICTURE_IN_PICTURE_2, 14.0, MUTED);
@@ -199,7 +207,7 @@ impl App {
         // Without room for both, this is the way back with the mouse.
         let main = narrow
             && icon_button(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
-                .on_hover_text("Show the main chat (Alt+C)")
+                .on_hover_text(self.with_keys("Show the main chat", crate::to_box::COMMAND))
                 .clicked();
         let add_end = if narrow { 120.0 } else { 92.0 };
         let ready = !side.conversation.runs.is_empty();

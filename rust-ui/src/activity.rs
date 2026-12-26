@@ -154,6 +154,10 @@ fn command_name(name: &str) -> String {
         "view.reopenClosed" => "Reopen Closed Tab",
         "preview.focusUrl" => "Preview: Focus URL",
         "preview.find" => "Preview: Find on Page",
+        // The names of the web app stay for what it has too.
+        _ if name.starts_with("layout.") || name.starts_with("thread.first") => {
+            return crate::commands::name_of(name).map_or_else(|| plain(name), str::to_owned);
+        }
         _ if name.contains('.') => return name.split('.').map(titled).collect::<Vec<_>>().join(": "),
         _ => return plain(name),
     };

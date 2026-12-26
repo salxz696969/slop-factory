@@ -258,10 +258,9 @@ impl App {
         let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
         let beside = beside.on_hover_text("Show beside the chat").clicked();
         let aside = icon_button(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
-        let keys = self.shortcuts.label(COMMAND);
-        let aside = aside.on_hover_text(format!("Put aside ({keys})")).clicked();
+        let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();
         let done = icon_button(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
-        let done = done.on_hover_text("Close. Ctrl+Shift+T opens it again").clicked();
+        let done = done.on_hover_text(self.closed_hint()).clicked();
         let top = self.side_origin(&painter, head, &side);
         // The corners of the panel are round, and nothing of the chat reaches into them.
         let inner = Rect::from_min_max(pos2(place.left() + 2.0, top), place.max - vec2(2.0, 8.0));
@@ -375,11 +374,11 @@ impl App {
             response.widget_info(move || {
                 egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Bring the floating chat back")
             });
-            let keys = self.shortcuts.label(COMMAND);
             let words = match state {
-                Some((_, state)) => format!("Floating chat: {state} ({keys})"),
-                None => format!("Floating chat ({keys})"),
+                Some((_, state)) => format!("Floating chat: {state}"),
+                None => "Floating chat".to_owned(),
             };
+            let words = self.with_keys(&words, COMMAND);
             if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(words).clicked() {
                 self.log_command(COMMAND, None);
                 self.show_float();
