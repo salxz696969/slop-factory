@@ -31,6 +31,7 @@ const HUES = {
   wrench: "#ffe45c",
 };
 const ARCHIVE_PAGE = 60;
+const LIMITS_OLD = 120_000;
 
 /** What stays on this phone. The words of a message that is not sent yet must survive everything. */
 const KEPT = "slop-factory";
@@ -232,6 +233,20 @@ const warm = (used) => {
   return `rgb(${low.map((part, place) => Math.round(part + (high[place] - part) * share))})`;
 };
 const ring = (used) => `<span class="ring" style="--u:${used};--c:${warm(used)}"></span>`;
+
+function chatUsage(choice) {
+  const id = choice?.instanceId;
+  const plan = provider(id)?.usageLimits;
+  const name = titleOf(id)[0];
+  const readings = model.readings(plan, Date.now());
+  const windows = readings.map(({ name, used, left, resets }) =>
+    `<span class="usage-window" title="${esc(name)}">${ring(used)}<strong>${used}%</strong>${left ? `<span class="muted" data-reset="${resets}">${left}</span>` : ""}</span>`,
+  );
+  const account = `${logo(id, 15)}<span class="muted cut" title="${esc(name)}">${esc(name)}</span>`;
+  const status = windows.join("") || `<span class="muted cut">${esc(model.noLimits(plan))}</span>`;
+  fill($("chat-usage"), plan ? account + status : '<span class="muted">Usage</span>');
+  keepLimits(id);
+}
 
 /* ---------- Projects ---------- */
 
@@ -707,6 +722,7 @@ function refresh(place) {
   const choice = chosen(modelKey(place));
   const [name, effort] = modelWords(choice);
   fill(element.querySelector(".model"), `${logo(choice?.instanceId, 15)}<span class="cut" style="color:#fff">${esc(name)}</span><span>${esc(effort)}</span>`);
+  if (place === "mainbox") chatUsage(choice);
   const full = !!text.value.trim() || !!chip;
   const does = full || !talk || request ? "send" : isBusy(talk) ? "stop" : talk.open.canGoOn() && !talk.open.limit() ? "play" : "send";
   const button = element.querySelector(".send");
@@ -807,9 +823,10 @@ async function send(place) {
   }
   if (!request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words)) {
     take(place);
-    S.drafts[`side:${S.open}`] = words.replace(/^\/\w+\s*/, "");
+    const question = words.replace(/^\/\w+\s*/, "");
+    if (question) S.drafts[`side:${S.open}`] = question;
     pullTo(true);
-    if (S.drafts[`side:${S.open}`]) ask();
+    if (question) ask();
     return;
   }
   const taken = take(place);
@@ -928,15 +945,19 @@ const title = (id) => shell.threads.get(id)?.title || main?.open.thread?.title |
 function thead() {
   const thread = shell.threads.get(S.open) ?? main?.open.thread;
   const project = thread?.projectId;
+  const btw = shell.sideOf(S.open)
+    ? `<button class="sq" data-do="pull" aria-label="Open btw chat">${icon("messages-square", 20)}</button>`
+    : "";
   band($("thead"), project);
   fill(
     $("thead"),
-    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span><button class="sq" data-do="menu" aria-label="More">${icon("ellipsis", 20)}</button></div>`,
+    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span></small></span>${btw}<button class="sq" data-do="menu" aria-label="More">${icon("ellipsis", 20)}</button></div>`,
   );
 }
 
 function show(id) {
   main?.close();
+  if (!id) limitsSeen = undefined;
   S.open = id;
   watched = undefined;
   if (id) {
@@ -1021,6 +1042,7 @@ function tick() {
     return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   });
   say("left", (time) => model.timeLeft(time - now));
+  say("reset", (time) => time > now ? model.timeLeft(time - now) : "");
   say("word", (_, element) => `${model.word(element.dataset.word, Math.floor((now - Number(element.dataset.since)) / 1000))}…`);
 }
 
@@ -1280,12 +1302,21 @@ function limits(id, again) {
   );
 }
 
+const oldLimits = (one) => Date.now() - (at(one?.usageLimits?.checkedAt) ?? Date.now()) > LIMITS_OLD;
+let limitsSeen;
+function keepLimits(id) {
+  if (!id || !net.connected || document.hidden || id === limitsSeen) return;
+  const one = provider(id);
+  if (!one?.usageLimits) return;
+  limitsSeen = id;
+  if (oldLimits(one)) limits(id, false);
+}
+
 const DO = {
   projects: () => sheet("projects"),
   usage() {
     sheet("usage");
-    const old = (one) => Date.now() - (at(one.usageLimits?.checkedAt) ?? Date.now()) > 120_000;
-    if (accounts().some(old)) limits(undefined, false);
+    if (accounts().some(oldLimits)) limits(undefined, false);
   },
   refresh: () => limits(undefined, true),
   new() {
@@ -1297,6 +1328,7 @@ const DO = {
   back,
   menu: () => sheet("menu"),
   close: closeAll,
+  pull: () => pullTo(true),
   unpull: () => pullTo(false),
   undo() {
     undo?.();
@@ -1518,6 +1550,7 @@ const net = new Net({
     side?.follow();
   },
   down() {
+    limitsSeen = undefined;
     lostAt ??= Date.now();
     setTimeout(offline, 1500);
   },
@@ -1553,7 +1586,15 @@ setInterval(() => {
   if (lostAt !== undefined) offline();
 }, 1000);
 setInterval(() => !document.hidden && net.ping(), 10_000);
-const wake = () => !document.hidden && $("door").hidden && net.wake();
+const wake = () => {
+  if (document.hidden) {
+    limitsSeen = undefined;
+    return;
+  }
+  if (!$("door").hidden) return;
+  net.wake();
+  if (S.open) keepLimits(chosen(S.open)?.instanceId);
+};
 document.addEventListener("visibilitychange", wake);
 addEventListener("pageshow", (event) => event.persisted && wake());
 addEventListener("online", wake);

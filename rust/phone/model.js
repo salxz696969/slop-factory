@@ -673,6 +673,7 @@ export function readings(limits, now) {
       name: { session: "5-hour", weekly: "Weekly", monthly: "Monthly" }[one.kind] ?? one.label,
       used: 100 - Math.round(100 - Math.min(100, Math.max(0, one.usedPercent ?? 0))),
       left: resets && resets > now ? timeLeft(resets - now) : undefined,
+      resets,
     };
   });
 }
