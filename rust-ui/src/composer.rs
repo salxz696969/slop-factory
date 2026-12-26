@@ -768,6 +768,11 @@ impl App {
             }
             return;
         }
+        // With nothing to send, the other way is for the message that waits.
+        if other && text.trim().is_empty() && !self.has_files() {
+            self.send_first_waiting();
+            return;
+        }
         if let Some(request) = request {
             if !text.trim().is_empty() {
                 self.stored.drafts.remove(&key);

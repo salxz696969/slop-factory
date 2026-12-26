@@ -24,16 +24,16 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 
 ## New shortcuts
 
-All of them can be changed in `keybindings.json` and stand in the command palette.
+All of them can be changed in the settings and stand in the command menu. Newer ones are under "The command menu and the shortcuts".
 
-| Keys                           | Command                             | What                                                                         |
-| ------------------------------ | ----------------------------------- | ---------------------------------------------------------------------------- |
-| Ctrl+R                         | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again |
-| Ctrl+O                         | `project.folder`                    | Open a folder                                                                |
-| Ctrl+Shift+W                   | `project.close`                     | Close the project tab in front                                               |
-| Alt+C                          | `chat.focus`                        | The keyboard goes to the message box of the main chat                        |
-| Alt+F                          | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                         |
-| Ctrl++, Ctrl+=, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before                                  |
+| Keys                   | Command                             | What                                                                         |
+| ---------------------- | ----------------------------------- | ---------------------------------------------------------------------------- |
+| Ctrl+R                 | `project.existing`                  | The list of projects. In a page of the browser it still loads the page again |
+| Ctrl+O                 | `project.folder`                    | Open a folder                                                                |
+| Ctrl+Shift+W           | `project.close`                     | Close the project tab in front                                               |
+| Alt+C                  | `chat.focus`                        | The keyboard goes to the message box of the main chat                        |
+| Alt+F                  | `floatingChat.toggle`               | The floating chat: open it, go into it, put it aside                         |
+| Ctrl++, Ctrl+-, Ctrl+0 | `zoom.in`, `zoom.out`, `zoom.reset` | The whole window larger, smaller, as before                                  |
 
 Without keys of their own: `composer.context` (size of the context window) and `tips.toggle` (tips off and on). On an account on the usage or
 Settings page, Alt+Up and Alt+Down move it.
@@ -344,7 +344,7 @@ commands and counts them, `src/tips.rs` chooses and draws.
 - What was put away is in `tips.json` beside `window.json`, the last answer of the model in `suggested-tips.json` beside the log.
 
 **The log.** Before this only shortcuts were logged, and few clicks. Now buttons, menus and the command palette log the command without
-keys, and Alt+0, 2, 3 and 4 with them. **A new button for something that has a shortcut must call `log_command(name, None)`**, and a new command
+keys, and the keys of the views with them. **A new button for something that has a shortcut must call `log_command(name, None)`**, and a new command
 that is worth a tip belongs in `COMMANDS`. The activity page and the header of `log.rs` say what goes to the account of the owner.
 
 #### Choices
@@ -490,6 +490,43 @@ each of these. What came out when they were put together:
   command palette, as all that waits for the person.
 - **Small windows:** the tab of the open project stays in view when the names of the tabs come after it.
 - **"Send now"** has a check with the stand-in of Claude, which reads such a message at once now (`sentNowIsReadAtOnce`).
+
+## The command menu and the shortcuts
+
+Built on 26 December 2026 on `cloud/rust-v3-menu`.
+
+- **The command menu (Ctrl+Shift+P)** begins with short groups instead of 35 lines: Start, Here, App, and the four threads used last. Entries with an arrow open a
+  list, and Backspace or Escape goes back: "This thread...", "Copy other...", "Open project...", "Show...", "All shortcuts...". Typing looks through all of them.
+- **"All shortcuts..."** has every action of the app with its keys. One that cannot be done now is gray and says why.
+- **Settings, "Shortcuts":** each action has a text box. Keys are typed as words, such as `ctrl+shift+s` or `Alt Up`, with a comma between two shortcuts. Enter or leaving
+  the box saves, an empty box means no keys, and Escape leaves it as it was. What cannot be saved says why in red, and keys that two actions have say so in amber.
+  "Put back" gives the usual keys again. All open windows know a change at once.
+
+New usual keys:
+
+| Keys                       | What                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| Alt+1, Alt+2, Alt+3, Alt+4 | The first thread of Recently done, Needs my input, Working, Archive              |
+| Alt+Shift+1, 2, 3, 4       | The chat, browser, files, changes (Alt+1 to 4 before)                            |
+| Ctrl+Shift+O               | New thread. Ctrl+N is only for a new terminal now, while a terminal has the keys |
+| Ctrl+Shift+N, Ctrl+Alt+N   | New thread in Home, new window (the other way round before)                      |
+| Ctrl++                     | Larger, with Shift or without. Ctrl+= does nothing any more                      |
+
+### Choices
+
+- **What the web app wrote into `keybindings.json` is no choice of the person.** It puts all its usual keys there. For the seven commands whose usual keys are others here, such
+  entries do not count, or the new keys would never work with that file. They stay in the file. What the settings save is written with "ctrl" instead of "mod", and always counts.
+- While an agent asks a question, Alt with any number is for its answers.
+- Keys such as Enter, Tab, Delete and the arrows need Ctrl or Alt too, and Ctrl+Enter and Shift+Enter stay with the message box, as they would stop writing and sending.
+- Ctrl+Enter in an empty message box still sends the message that waits. That came from the file of the web app before, and is fixed now.
+- Ctrl+S in the file view is an action too. It works while the changed file is in front, not only while its text has the keyboard.
+- Ctrl+Left and Right change the project tab only while no other field with text has the keyboard.
+- A `keybindings.json` with comments counts, but is not written, because the comments would be lost.
+
+### To try on the laptop
+
+- In a real web page: Ctrl and + or -, Ctrl+0 and Ctrl+R, which the app does itself now, Ctrl+=, which does nothing, Alt+1 to 4, and a key that was changed in the settings.
+- Alt+Shift+1 to 4 with two keyboard languages, because Windows can change the language with Alt+Shift.
 
 ## Bars in the color of the project, a wide tip, and the title bar of Windows
 

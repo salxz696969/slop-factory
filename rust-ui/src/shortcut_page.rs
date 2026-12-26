@@ -78,6 +78,12 @@ impl App {
 
     pub fn shortcuts_page(&mut self, ui: &mut Ui, area: Rect) {
         let was_writing = std::mem::take(&mut self.shortcut_page.writes);
+        // Some systems send the letter of a key that is held with Alt. With Ctrl besides it is a sign of the keyboard.
+        ui.input_mut(|input| {
+            if input.modifiers.alt && !input.modifiers.ctrl {
+                input.events.retain(|event| !matches!(event, egui::Event::Text(_)));
+            }
+        });
         let width = (area.width() - 40.0).min(848.0);
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
@@ -228,9 +234,8 @@ impl App {
             end = back.left() - 10.0;
         }
         let name = self.action_name(action);
-        let name = name.trim_end_matches("...");
         let at = pos2(left, y + if row.below { 10.0 } else { 14.0 });
-        let used = sm(TEXT).weight(500.0).within(&painter, at, name, end - left);
+        let used = sm(TEXT).weight(500.0).within(&painter, at, &name, end - left);
         let about = self.shortcuts.place(id);
         if !about.is_empty() && left + used + 60.0 < end {
             xs(MUTED).within(&painter, at + vec2(used + 8.0, 2.0), about, end - left - used - 8.0);

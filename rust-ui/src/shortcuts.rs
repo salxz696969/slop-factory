@@ -15,14 +15,15 @@ use std::collections::HashMap;
 
 /// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
 /// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
-/// there always counts.
-const OF_WEB_APP: [(&str, &[&str]); 6] = [
+/// there always counts. Nor can Ctrl+Enter be chosen there, which the message box has for itself.
+const OF_WEB_APP: [(&str, &[&str]); 7] = [
     ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
     ("chat.newWithoutProject", &["ctrl+alt+n"]),
     ("diff.toggle", &["ctrl+d"]),
     ("preview.toggle", &["ctrl+shift+j"]),
     ("preview.zoomIn", &["ctrl+=", "ctrl++"]),
     ("rightPanel.toggleMaximized", &["ctrl+alt+e"]),
+    ("thread.steerQueuedMessage", &["ctrl+shift+enter", "ctrl+enter"]),
 ];
 
 /// The condition of an entry that takes all keys from its command. The web app knows it too.
@@ -222,7 +223,8 @@ impl Shortcuts {
         let mut own: Vec<Rule> = rules.as_array().into_iter().flatten().filter_map(own_rule).collect();
         let from_web = |rule: &Rule| {
             let known = OF_WEB_APP.iter().find(|(command, _)| *command == rule.command);
-            rule.is_mod && known.is_some_and(|(_, keys)| keys.contains(&&*rule.chord.text()))
+            let from_web = rule.is_mod || rule.chord.text() == "ctrl+enter";
+            from_web && known.is_some_and(|(_, keys)| keys.contains(&&*rule.chord.text()))
         };
         let chosen: Vec<String> = own.iter().filter(|rule| !from_web(rule)).map(|rule| rule.command.clone()).collect();
         own.retain(|rule| chosen.contains(&rule.command));
@@ -881,6 +883,30 @@ mod tests {
     }
 
     const HERE: &str = "!terminalFocus";
+
+    #[test]
+    fn the_whole_table_of_the_web_app_changes_nothing() {
+        let table = include_str!("../../packages/shared/src/keybindings.ts");
+        let table = &table[table.find("DEFAULT_KEYBINDINGS").unwrap()..];
+        let table = &table[..table.find("\n];").unwrap()];
+        let entry = regex::Regex::new(r#"key: "([^"]+)",\s*command: "([^"]+)",?(?:\s*when: "([^"]+)")?"#).unwrap();
+        let parts = |one: regex::Captures| {
+            let part = |place: usize| one.get(place).map_or("", |part| part.as_str()).to_owned();
+            (part(1), part(2), part(3))
+        };
+        let all: Vec<_> = entry.captures_iter(table).map(parts).collect();
+        assert!(all.len() > 60);
+        // The keys of a Mac have the Windows key.
+        let rules = all.iter().filter(|(keys, ..)| !keys.contains("cmd+"));
+        let rules: Vec<Value> = rules.map(|(keys, command, when)| rule(command, keys, when)).collect();
+        let changed = with(&rules);
+        for action in ACTIONS {
+            let usual = Shortcuts::default();
+            assert!(!changed.is_changed(action.id), "{}", action.id);
+            assert_eq!(changed.labels(action.id), usual.labels(action.id), "{}", action.id);
+            assert_eq!(changed.clashes(action.id), [], "{}", action.id);
+        }
+    }
 
     #[test]
     fn what_the_web_app_wrote_is_no_choice_of_the_person() {

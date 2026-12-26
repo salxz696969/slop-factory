@@ -52,7 +52,10 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `panes.rs`         | Which terminals stand together, their list, buttons and keys                          |
 | `terminal.rs`      | Terminals                                                                             |
 | `actions.rs`       | Thread menu, rename, questions, all keys                                              |
-| `palette.rs`       | Ctrl+Shift+P and the idea box                                                         |
+| `palette.rs`       | The command menu (Ctrl+Shift+P) and the idea box                                      |
+| `commands.rs`      | The table of all actions: names, groups, usual keys, and why one cannot be done now   |
+| `keys.rs`          | One shortcut: read from typed words, written, shown                                   |
+| `shortcut_page.rs` | The settings: "Shortcuts", with a text box for the keys of each action                |
 | `contents.rs`      | Searching in the files of the project, Ctrl+Shift+F                                   |
 | `dialogs.rs`       | Add a project                                                                         |
 | `pages.rs`         | The pages over the window; ideas                                                      |
@@ -83,7 +86,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `file_tree.rs`     | The tree of files, also beside an open file, and the line above that file             |
 | `find.rs`          | Finding words in the open thread, and the marks behind them                           |
 | `folds.rs`         | What stays of a finished turn when its work is folded                                 |
-| `shortcuts.rs`     | Keys that work everywhere, the person's own ones, links to threads                    |
+| `shortcuts.rs`     | Which key does what, the person's own ones, what each command does, links to threads  |
 | `strip.rs`         | Rows of tabs that scroll sideways when they do not fit                                |
 | `switcher.rs`      | Ctrl+Tab: which row of the thread list is lit while Ctrl is held                      |
 | `reading.rs`       | When a reply counts as read, which takes a done thread to Archive                     |
@@ -222,6 +225,17 @@ In the conversation and around the message box:
   holds back signs of Markdown whose other end is missing.
 
 `trial/look/stage.mjs` opens the web app and this window on one server, takes pictures of both and films the window.
+
+## Actions and their keys
+
+- **A new action belongs in `ACTIONS` in `commands.rs`** and in `run_command` in `shortcuts.rs`. Then it is in the command menu, in "All shortcuts..." and in the settings by
+  itself. `why_not` says why it cannot be done now. No other place may listen for a fixed key, or name one: `with_keys` puts the present keys behind words. Keys that nobody can
+  change stand in `FIXED`.
+- `Shortcuts::label` gives only keys that really run the command. `keys_of` and `OVER_PAGE` in `browser.rs` tell the pages which keys are ours; `OF_WEBVIEW` has those that
+  WebView2 would use itself.
+- An entry with the condition `false` takes all keys from its command. The web app knows that form too.
+- While a box for keys has the keyboard (`writes_shortcut`), nothing may listen to keys. A new place that does must ask it.
+- The server changes the file with `slopFactory.changeShortcuts`, see `rust/NOTES.md`.
 
 ## Zoom
 
@@ -609,7 +623,7 @@ field for finding words, see below.
 - Data of the pages: `<state folder>/browser`. No page gets to the server of the app or to the status port. Only
   http and https open. Other programs open only after a click, and then WebView2 asks once more. A file is saved
   only after "Download". Camera, microphone, place, notifications and reading the clipboard are refused.
-- Hiding the views (Ctrl+Alt+B, Alt+2) keeps their tabs now, and the same key brings them back.
+- Hiding the views (Ctrl+Alt+B, Alt+Shift+2) keeps their tabs now, and the same key brings them back.
 
 - **Agents** use the same pages, with the Rust server only: `preview_status`, `_open`, `_navigate`, `_snapshot`, `_act`,
   `_evaluate` and `_wait_for`. The server decides the steps (`rust/src/extra/agent_tools/browser.rs` and `page.js`) and asks
@@ -634,19 +648,19 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
 
 1. Take `slop-factory.exe` from `cloud/rust-full-build`, compare its SHA-256 with `VERSION.txt`, and start it as
    in [README.md](README.md). It needs no other file. Note its memory at rest: about 68 MB, without `msedgewebview2.exe`.
-2. Alt+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
+2. Alt+Shift+2, then an address such as `example.com`. The page appears in the panel, sharp, with its title and icon in the tab.
    Note the memory of `slop-factory.exe` and of all `msedgewebview2.exe` that have `browser` of this state folder in their command line.
 3. Click into the page, Ctrl+F, then write `Cars` slowly: the field has all four letters and the message box none. Enter
    goes to the next match, also several times. Escape closes the field, and the page has the keyboard. The same with the
    arrows of the field, and with a new word after them. This is what went wrong before.
    Then, without a click: Ctrl+Tab held lights a row of the thread list and letting go opens it; type a letter, which must be in the
-   message box. Again with Ctrl+N instead, with a click on another thread, and with a click into the message box.
+   message box. Again with Ctrl+Shift+O instead, with a click on another thread, and with a click into the message box.
 4. Menu with three dots, right click on the tab, Ctrl+Shift+P, Alt+N, settings, Ctrl+F: all on top of the page, at once.
 5. Click into the page and type there; click into the message box and type there. Each time the words go to the right
    place. Then Alt+Tab away and back.
-6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+1, Alt+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
+6. In the page: Ctrl+Alt+B twice, Alt+0, Alt+Shift+1, Alt+Shift+2, Ctrl+J, Ctrl+Alt+Left (held), Ctrl+L, Ctrl+F, Ctrl+R, Ctrl and +.
 7. Move the edge of the chat, resize, maximize, minimize and restore the window, switch threads, and move the window to a screen
-   with another scaling. The page stays in its place. Also with a second window (Ctrl+Shift+N), and after the first one is closed.
+   with another scaling. The page stays in its place. Also with a second window (Ctrl+Alt+N), and after the first one is closed.
 8. Links: one that opens a new tab, a sign-in with a pop-up window, `mailto:`, and a download (first "Not now", then "Download").
 9. `http://127.0.0.1:14073/` (the port of the app) is refused, also as a link in a page.
 10. Ask an agent in Slop Factory with the server inside: "Open localhost:5173 in the browser, click the first link and tell me
