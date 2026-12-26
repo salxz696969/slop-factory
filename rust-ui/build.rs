@@ -1,11 +1,11 @@
-//! Puts the logo, the name and the number of the release (`rust-v3.2`) into the Windows program, where Explorer reads them.
+//! Puts the logo, the name and the number of the release (`rust-v4.0`) into the Windows program, where Explorer reads them.
 
 use std::path::Path;
 use std::process::Command;
 
 /// The number after `rust-v` in the tag of the release. GitHub counts on from the newest release by itself and gives the
-/// number in `SLOP_FACTORY_NUMBER`. Change this one only for a larger step, such as to 4.
-const RELEASE: &str = "3.2";
+/// number in `SLOP_FACTORY_NUMBER`. Change this one only for a larger step, such as to 5.0.
+const RELEASE: &str = "4.0";
 
 const RESOURCES: &str = r#"
 1 ICON "ICON_PATH"

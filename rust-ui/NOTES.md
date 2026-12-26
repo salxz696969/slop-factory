@@ -370,7 +370,7 @@ blue once there is a newer `rust-v<number>`. One click looks, downloads and chan
 Nothing is downloaded before the person asks for it.
 
 - **Each push of code to `main` becomes a release** once the workflow "Build" passed. It counts on from the newest tag `rust-v<number>`; raise
-  `RELEASE` in `build.rs` only for a larger step, such as to 4. GitHub names the SHA-256 of `slop-factory.exe`, and a file with another one is deleted.
+  `RELEASE` in `build.rs` only for a larger step, such as to 5.0. GitHub names the SHA-256 of `slop-factory.exe`, and a file with another one is deleted.
 - **To take a release back,** revert its commits on `main`: the app only goes to higher numbers, so the old code comes as the next release.
   To stop offering it meanwhile, delete the release but keep its tag, or its number would come again.
 - **Threads that work are waited for**, unless the person chooses "Update now". Those that were stopped go on in the new version

@@ -447,9 +447,9 @@ five times, and what is at the mouse stays there. Nothing gets another place. Be
 - Two fingers or the wheel scroll what is under the mouse, and at its end, or where nothing scrolls, they move the window. Shift with the wheel moves it sideways.
 - Two fingers together, Ctrl with the wheel down, or Ctrl+0 go back. It is never smaller than the window; Ctrl+- still makes everything smaller.
 - The caret comes into view when one types. A PDF and a web page under the mouse zoom by themselves. Each window has its own, and a new start has none.
-- A web page beside the chat is a picture while the size changes, and gets its new size once at the end. Before version 3.2 it was made larger in each step: it lagged
+- A web page beside the chat is a picture while the size changes, and gets its new size once at the end. Before version 4.0 it was made larger in each step: it lagged
   behind, left traces, and sites hid their side bars.
-- The whole window is stretched like one picture while the size changes, as in Chrome. Before version 3.2 each line and box was rounded to whole pixels by itself, which trembled.
+- The whole window is stretched like one picture while the size changes, as in Chrome. Before version 4.0 each line and box was rounded to whole pixels by itself, which trembled.
 
 To try on the laptop: two fingers over the chat, and how fast that is (`STEP` in `lens.rs`); a web page beside the chat while the chat is magnified, which only
 WebView2 can show; a menu and a dialog over that page; a side chat; a window on a screen with another scaling.
@@ -554,7 +554,9 @@ To try on the laptop: a real web page below the bar while the window is made lar
 A program says in its properties in Explorer which version it is (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is version 3.1, the release `rust-v3.1`: the one below with the black bottom bar, the right processor percentage and the button for Archive, made from
+Since version 4.0 GitHub releases each push to `main` by itself, and each release names its commit and SHA-256.
+
+The last one made by hand is version 3.1, the release `rust-v3.1`: the one below with the black bottom bar, the right processor percentage and the button for Archive, made from
 `376499691aaec219850e256b467dce58c35ffc5d` of `main`, SHA-256 `a029b01ab7d0bea3d4b836207235aa7a8860442a49fad2bdcd1b46548b89e6cf`. It is on `cloud/rust-v3.1-build`.
 It was opened on the laptop with a copy of the threads: the processor said what Windows says, and the button stood on the row under the mouse. Version 3 itself was never released.
 

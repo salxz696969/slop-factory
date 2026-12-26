@@ -48,7 +48,7 @@ const LONGEST_START: Duration = Duration::from_secs(90);
 /// Set when the windows close for an update, and read once they are gone.
 static CHANGES: Mutex<bool> = Mutex::new(false);
 
-/// The number of a release, such as 3 or 3.1. After 3.9 comes 3.10.
+/// The number of a release, such as 4.0. After 4.9 comes 4.10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Number(u32, u32);
 
@@ -61,10 +61,7 @@ impl Number {
 
 impl fmt::Display for Number {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Number(whole, 0) => write!(to, "{whole}"),
-            Number(whole, part) => write!(to, "{whole}.{part}"),
-        }
+        write!(to, "{}.{}", self.0, self.1)
     }
 }
 
