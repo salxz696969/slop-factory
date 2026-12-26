@@ -94,7 +94,7 @@ pub fn inside(folder: &str, home: &str, path: &str) -> Option<String> {
         Some(rest) => format!("{}/{rest}", home.replace('\\', "/")),
         None => path.to_owned(),
     };
-    let relative = if absolute(path) {
+    let relative = if absolute(&path) {
         if !has_folder {
             return None;
         }
