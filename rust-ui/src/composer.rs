@@ -2067,7 +2067,8 @@ impl App {
     pub fn queue(&mut self, ui: &mut Ui, corner: egui::Pos2, width: f32, draw: bool) -> f32 {
         let queued: Vec<(String, Option<String>)> =
             self.conversation.queued().iter().map(|run| (run.id.clone(), run.user_message_id.clone())).collect();
-        let height = queued.len() as f32 * 78.0;
+        let row_height = 84.0;
+        let height = queued.len() as f32 * row_height;
         if !draw || queued.is_empty() {
             return height;
         }
@@ -2077,7 +2078,7 @@ impl App {
             let text = message.as_ref().and_then(|id| self.conversation.messages.get(id)).cloned().unwrap_or_default();
             // The others move up when one is sent or taken out.
             let id = ui.scope_id().with(("waiting", run));
-            let goal = place as f32 * 78.0;
+            let goal = place as f32 * row_height;
             let top = corner.y + crate::motion::ahead(ui.ctx(), id, goal, crate::motion::FOLD, settles);
             crate::motion::passing(ui, id, (true, settles), (crate::motion::COLORS, 4.0), |ui, down| {
                 let painter = ui.painter().clone();
@@ -2088,7 +2089,7 @@ impl App {
                 let bubble = Rect::from_min_size(pos2(right - size.x, top), size);
                 theme::dashed(&painter, bubble, 16.0, tint(MUTED, 0.4));
                 painter.galley(bubble.min + vec2(13.0, 9.0), words, MUTED);
-                let line = top + 42.0;
+                let line = top + 45.0;
                 let thread = self.open.clone();
                 if icon_button(ui, square(right - 28.0, line, 24.0), &format!("Remove {run}"), icons::X, 14.0, MUTED)
                     .clicked()
@@ -2105,7 +2106,7 @@ impl App {
                     self.edit_waiting(run);
                 }
                 let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
-                let send = Rect::from_min_size(pos2(right - 56.0 - wide, line), vec2(wide, 24.0));
+                let send = Rect::from_min_size(pos2(right - 56.0 - wide, line - 3.0), vec2(wide, 30.0));
                 let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
                 theme::fill(
                     &painter,
@@ -2113,11 +2114,12 @@ impl App {
                     8.0,
                     crate::motion::near(ui, &response, Color32::TRANSPARENT, theme::HOVER),
                 );
-                icons::ARROW_UP.at(&painter, send.min + vec2(6.0, 5.0), 14.0, MUTED);
-                xs(MUTED).weight(500.0).at(&painter, send.min + vec2(24.0, 4.0), "Send now");
+                icons::ARROW_UP.at(&painter, pos2(send.left() + 6.0, send.center().y - 7.0), 14.0, MUTED);
+                xs(MUTED).weight(500.0).at(&painter, pos2(send.left() + 24.0, send.center().y - 8.0), "Send now");
                 if place == 0 {
-                    let end = crate::palette::key_cap(ui, send.min + vec2(86.0, 2.0), "Ctrl", MUTED);
-                    crate::palette::key_cap(ui, pos2(end + 2.0, send.top() + 2.0), "↵", MUTED);
+                    let key_top = send.center().y - 10.0;
+                    let end = crate::palette::key_cap(ui, pos2(send.left() + 86.0, key_top), "Ctrl", MUTED);
+                    crate::palette::key_cap(ui, pos2(end + 2.0, key_top), "↵", MUTED);
                 }
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     if place == 0 {
@@ -2126,7 +2128,7 @@ impl App {
                     self.send_waiting(run);
                 }
                 // Alone it has no place to go to, and else the arrows come with the mouse.
-                let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + 70.0));
+                let row = Rect::from_min_max(pos2(corner.x, top), pos2(right, top + row_height - 8.0));
                 if queued.len() < 2 || !ui.rect_contains_pointer(row) {
                     return;
                 }
