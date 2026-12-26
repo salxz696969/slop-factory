@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Id, LayerId, Order, Rect, Shape, emath::TSTran
 
 /// Layers that are painted on without egui knowing them as windows. Menus, dialogs and hints of egui are
 /// found by themselves, and so is the floating chat, which is an `Area` in `floating.rs`; a new `layer_painter` that can lie over the views belongs in here.
-const LOOSE: [(Order, &str); 10] = [
+const LOOSE: [(Order, &str); 11] = [
     (Order::Middle, "find"),
     (Order::Middle, "over the page"),
     (Order::Foreground, "notice"),
@@ -16,6 +16,7 @@ const LOOSE: [(Order, &str); 10] = [
     (Order::Tooltip, "drop"),
     (Order::Tooltip, crate::copied::CARD),
     (Order::Tooltip, crate::copied::NOTE),
+    (Order::Tooltip, "thread card"),
     (Order::Tooltip, "turn preview"),
 ];
 
@@ -179,7 +180,7 @@ mod tests {
         let ctx = egui::Context::default();
         let input = || egui::RawInput { screen_rect: Some(at(0.0, 0.0, 800.0, 600.0)), ..Default::default() };
         let mut found = Vec::new();
-        for open in ["nothing", "dialog", "notice", "area"] {
+        for open in ["nothing", "dialog", "notice", "thread card", "area"] {
             for _ in 0..3 {
                 let mut output = ctx.run_ui(input(), |ui| {
                     ui.painter().rect_filled(PAGE, 0.0, Color32::BLACK);
@@ -191,6 +192,14 @@ mod tests {
                             let layer = LayerId::new(Order::Foreground, Id::unique("notice"));
                             ui.ctx().layer_painter(layer).rect_filled(
                                 at(300.0, 110.0, 100.0, 40.0),
+                                12.0,
+                                Color32::GRAY,
+                            );
+                        }
+                        "thread card" => {
+                            let layer = LayerId::new(Order::Tooltip, Id::unique("thread card"));
+                            ui.ctx().layer_painter(layer).rect_filled(
+                                at(80.0, 130.0, 240.0, 130.0),
                                 12.0,
                                 Color32::GRAY,
                             );
@@ -212,6 +221,7 @@ mod tests {
         assert_eq!(last("nothing"), &Covers::default());
         assert!(last("dialog").dimmed && !last("dialog").holes.is_empty());
         assert_eq!(last("notice").holes, [(at(300.0, 110.0, 100.0, 40.0), 12.0)]);
+        assert_eq!(last("thread card").holes, [(at(80.0, 130.0, 240.0, 130.0), 12.0)]);
         assert_eq!((last("area").holes.len(), last("area").dimmed), (1, false));
     }
 }
