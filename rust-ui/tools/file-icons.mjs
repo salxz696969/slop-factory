@@ -1,8 +1,11 @@
-// Writes assets/file-icons.txt from the icons the web app uses for files: node rust-ui/tools/file-icons.mjs
+// Writes assets/file-icons.txt from the icons of @pierre/trees and own-file-icons.mjs:
+// node rust-ui/tools/file-icons.mjs
 import * as NodeFS from "node:fs";
 
+import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "./own-file-icons.mjs";
+
 const root = new URL("../../", import.meta.url);
-const trees = NodeFS.realpathSync(new URL("apps/mobile/node_modules/@pierre/trees", root));
+const trees = NodeFS.realpathSync(new URL("node_modules/@pierre/trees", root));
 const source = NodeFS.readFileSync(`${trees}/dist/builtInIcons.js`, "utf8");
 const inside = source.replace(
   /export \{[^}]*\};/,
@@ -10,9 +13,6 @@ const inside = source.replace(
 );
 const load = (text) => import(`data:text/javascript,${encodeURIComponent(text)}`);
 const { names, ends, over, getBuiltInSpriteSheet } = await load(inside);
-const { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } = await import(
-  new URL("packages/shared/src/fileTreeIcons.ts", root)
-);
 const component = NodeFS.readFileSync(new URL("file-icon-colors.txt", import.meta.url), "utf8");
 const colors = Object.fromEntries(
   [...component.matchAll(/^ {2}(\w+): \["#\w+", "(#\w+)"\]/gm)].map((it) => [it[1], it[2]]),
