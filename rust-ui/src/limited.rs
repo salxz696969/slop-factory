@@ -12,7 +12,7 @@ use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How much of the bar is above the message box.
-pub const BAR: f32 = 33.0;
+pub const BAR: f32 = 53.0;
 
 fn failure<'a>(item: &'a Item, part: &str) -> &'a str {
     item.more.get("failure").and_then(|failure| failure[part].as_str()).unwrap_or_default()
@@ -131,10 +131,8 @@ impl App {
         let painter = ui.painter().clone();
         theme::fill(&painter, bar, 16.0, rgb(0x36322d));
         theme::outline(&painter, bar, 16.0, tint(theme::WARNING_TEXT, 0.18));
-        let middle = bar.top() + 16.0;
-        icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
-        let mut left = bar.left() + 32.0;
-        left += xs(TEXT).weight(500.0).at(&painter, pos2(left, middle - 8.0), "Usage limit reached") + 4.0;
+        let middle = bar.top() + 17.0;
+        let left = bar.left() + 32.0;
         let known = self.open_thread().map(|thread| thread.limit_recovery.clone()).unwrap_or_default();
         let resumes = known["autoResume"] == true && known["runId"] == run.as_str() && known["resetAt"] == json!(reset);
         let passed = at.is_some_and(|at| at <= self.now);
@@ -152,11 +150,17 @@ impl App {
                 (_, true) => "Resume now",
                 _ => "Resume at reset",
             };
-            let words = xs(TEXT).weight(500.0).lay(&painter, words, 200.0);
-            let spot = Rect::from_min_size(pos2(right - words.size().x, middle - 8.0), words.size());
+            let label = xs(TEXT).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
+            let size = label.size() + vec2(16.0, 8.0);
+            let spot = Rect::from_min_size(pos2(right - size.x, middle - size.y / 2.0), size);
             right = spot.left() - 8.0;
-            painter.galley(spot.min, words, TEXT);
             let response = ui.interact(spot, ui.scope_id().with("resume"), Sense::click());
+            let fill = tint(TEXT, if response.hovered() { 0.18 } else { 0.07 });
+            theme::fill(&painter, spot, 6.0, fill);
+            painter.galley(spot.center() - label.size() / 2.0, label, TEXT);
+            crate::keyboard::ring(&painter, &response, 6.0);
+            let enabled = ui.is_enabled();
+            response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, words));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 let recovery = json!({ "runId": run, "resetAt": reset, "autoResume": !resumes });
                 let command =
@@ -164,7 +168,10 @@ impl App {
                 self.command("Could not change auto-resume", command);
             }
         }
-        xs(MUTED).within(&painter, pos2(left, middle - 8.0), &about, (right - left).max(20.0));
+        icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
+        let width = (right - left).max(1.0);
+        xs(TEXT).weight(500.0).within(&painter, pos2(left, middle - 8.0), "Usage limit reached", width);
+        xs(MUTED).within(&painter, pos2(left, bar.top() + 30.0), &about, (bar.right() - left - 12.0).max(1.0));
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.
