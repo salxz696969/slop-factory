@@ -1,0 +1,6 @@
+slop-factory.exe for Windows (x86_64), version 3
+
+SHA-256: 96add30fa5727018a32352deed76e6f8174c5d1077b8b056bf8ed611ca1ac1f3
+Commit:  127207d87247173702c14e31b96f9c640bae9459 of cloud/rust-v3-menu
+
+New since the first build of version 3: a short command menu with "All shortcuts...", shortcuts that can be typed in the settings, and new keys: Alt+1 to 4 for the thread groups, Alt+Shift+1 to 4 for the chat and the views. RELEASE-NOTES.md has the whole list of version 3.
