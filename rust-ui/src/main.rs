@@ -33,6 +33,7 @@ mod find;
 mod floating;
 mod flow;
 mod folds;
+mod hands;
 mod highlight;
 mod inside;
 mod keyboard;

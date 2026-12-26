@@ -179,10 +179,14 @@ a button that allows it.
 - The token of Claude goes only to Claude. It follows to no other address, and no error repeats what the service said.
 
 **Point 16, the order of the accounts.** The usage page and "Account priority" on the Settings page show the same order: numbered providers
-with numbered accounts in them. An account is dragged inside its provider, a whole provider by its head.
+with numbered accounts in them. Each provider is a box of its own. An account is dragged inside its box, a whole box by its head, and the one on
+top comes first. The mouse is an open hand over what can be dragged and a closed one while it holds it, and points on the buttons in a row.
+On the usage page the accounts lie darker in their box, so that one can be told from the next.
 
 - `rust-ui/src/order.rs` has the order and the dragging for both pages; `priority.rs` and `limits.rs` only draw the rows.
 - `accountPriority` stays the flat list with the same fields. A mixed list is shown in groups and is written that way at the first change.
+- `rust-ui/src/hands.rs` draws both hands, because the window library shows a cross of four arrows for them on Windows. It counts for
+  everything that asks egui for `Grab` or `Grabbing`: also the project tabs, the floating chat and the accounts in the list of models.
 - What is dragged is worked out anew in each picture from the present list, so lists that change meanwhile do no harm. It is saved once.
 
 ### Keys
@@ -195,7 +199,8 @@ is dragged, **Escape** puts it back.
 - Point 1 existed twice. This version stays, and took over from the other one: refusing a second click, a request for each credit, an end before
   the window gives up, and "Allow" on the card. The unused draft `ranking.rs` is deleted.
 - An account below the line "Not in the order" is not in it. Dragging one over the line puts it in, and under the line takes it out, as "Add" and the
-  cross do. A provider with nobody in the order stands at the end and cannot be dragged, because the list has nothing to keep of it.
+  cross do. A provider with nobody in the order stands at the end. Dragged up, it brings all its accounts into the order, because the list
+  has no other way to keep its place.
 - With nobody in the order nothing is dimmed, because no account is behind another one.
 - The usage page also shows accounts that report no limits, when chats can move to them. Otherwise the two pages would have different orders.
 - An account that is not found belongs to the provider its model names, else to that of the one before it.
@@ -439,7 +444,5 @@ To try on the laptop: ask an agent for a screenshot and to show it in its reply;
 The program for the next release says in its properties in Explorer that it is version 2 (`build.rs`). The first release had no number of its own there. "Version" in the
 settings is the one of the server, which the phone app compares, so it stays.
 
-The last one is made from `921d1ec1`, SHA-256 `44851acf72292d73034b58d1c4ba516d5539c86ccec9188347c8d8341c03d9c6`. It is on `cloud/top-buttons-build`.
-
-The one before is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`. It is on `cloud/rust-v2-build`,
+The last one is made from `b56ec911`, SHA-256 `9d559b5618a91d233f746415b6177cead36436dab1a4b469daa881b5447594f5`. It is on `cloud/rust-v2-build`,
 and the ones before that on `cloud/rust-features-build`. `VERSION.txt` there says from which commit. Each was started in Wine, where a message was typed.

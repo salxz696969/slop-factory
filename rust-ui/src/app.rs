@@ -1501,6 +1501,7 @@ impl App {
             safe::tried(|| self.picture_failed());
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        crate::hands::show(ui.ctx());
     }
 
     fn picture_failed(&mut self) {
