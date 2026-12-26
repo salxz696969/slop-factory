@@ -79,8 +79,12 @@ impl Meter {
     /// Gives what the network did since the last time.
     fn read_all(&mut self) -> Option<Value> {
         self.system.refresh_memory();
-        self.system.refresh_cpu_usage();
-        self.system.refresh_cpu_frequency();
+        // In one call: on Windows each call measures the use again, and right after another one that is always 100 percent.
+        self.system.refresh_cpu_specifics(
+            sysinfo::CpuRefreshKind::nothing()
+                .with_cpu_usage()
+                .with_frequency(),
+        );
         #[cfg(windows)]
         if let Some(counters) = &mut self.counters {
             counters.read();
