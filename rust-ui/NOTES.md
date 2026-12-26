@@ -71,6 +71,7 @@ selection, input fields, menus and scrolling would all have to be written first)
 | `lens.rs`          | A closer look with two fingers or Ctrl and the wheel, and moving around in it         |
 | `limits.rs`        | Rings and the usage page                                                              |
 | `memory.rs`        | What uses the memory, behind "RAM"; the server's part is `extra/memory.rs`            |
+| `meters.rs`        | RAM and CPU in the bottom bar                                                         |
 | `log.rs`           | What goes into the activity log                                                       |
 | `notices.rs`       | Notifications of Windows; `webview/src/notices.rs` shows them                         |
 | `inside.rs`        | The server in the same program                                                        |

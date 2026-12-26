@@ -136,6 +136,13 @@ impl App {
         }
     }
 
+    /// Where the button begins when it has all the room it wants.
+    pub fn plan_left(&self, painter: &Painter, right: f32, line: f32) -> f32 {
+        let mut unseen = painter.clone();
+        unseen.set_invisible();
+        self.plan_rings(&unseen, right, line, right - 10_000.0).0 - 8.0
+    }
+
     /// Gives where the words begin, and what they say in full.
     fn plan_rings(&self, painter: &Painter, right: f32, line: f32, most_left: f32) -> (f32, String) {
         let instance = self.chosen_model().instance_id;

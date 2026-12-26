@@ -449,45 +449,10 @@ impl App {
     pub fn footer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = &ui.painter().clone();
         let line = area.top() + 11.5;
-        let mut end = area.left();
-        if self.host.total > 0.0 {
-            let used = self.host.total - self.host.free;
-            let share = (used / self.host.total) as f32;
-            let full = (share * 100.0).round() >= 90.0;
-            let lit = self.shades().band.blend(theme::HOVER);
-            let red = theme::readable(theme::ERROR, lit, theme::FOR_ICONS);
-            let (bar, number) = if full { (red, theme::ERROR_TEXT) } else { (theme::SUCCESS, TEXT) };
-            let mut x = area.left() + BESIDE + 8.0;
-            let behind = painter.add(egui::Shape::Noop);
-            let middle = Icon::settled(painter, pos2(x + 8.0, line + 8.0), 16.0);
-            icons::MEMORY_STICK.draw(painter, middle, 16.0, if full { theme::ERROR_TEXT } else { MUTED });
-            x += 20.0;
-            x += xs(TEXT).weight(500.0).at(painter, pos2(x, line), "RAM") + 6.0;
-            let track = Rect::from_min_size(pos2(x, line + 5.0), vec2(74.0, 6.0));
-            theme::fill(painter, track, 3.0, tint(MUTED, 0.25));
-            theme::fill(painter, track.with_max_x(track.left() + 74.0 * share), 3.0, bar);
-            x += 80.0;
-            let gigabytes = |bytes: f64| format!("{:.1}", bytes / f64::from(1 << 30));
-            x += xs(number).weight(600.0).at(painter, pos2(x, line), &gigabytes(used)) + 3.4;
-            let total = format!("of {} GB", gigabytes(self.host.total));
-            x += xs(MUTED).weight(500.0).at(painter, pos2(x, line), &total) + 14.0;
-            if let Some(cpu) = self.host.cpu {
-                x += xs(MUTED).weight(500.0).at(painter, pos2(x, line), "CPU") + 3.4;
-                x += xs(TEXT).weight(600.0).at(painter, pos2(x, line), &format!("{:.0}%", cpu * 100.0)) + 14.0;
-            }
-            end = x - 6.0;
-            let button = Rect::from_min_max(pos2(area.left() + BESIDE, line - 5.0), pos2(end, line + 21.0));
-            let response = ui.interact(button, ui.scope_id().with("memory"), Sense::click());
-            let enabled = ui.is_enabled();
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "What uses the memory"));
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            self.memory_menu(&response);
-            if response.hovered() || self.memory.is_open() {
-                let color = egui::Shape::rect_filled(button, 8.0, theme::HOVER);
-                painter.set(behind, color);
-            }
-        }
-        self.plan_button(ui, area.right() - BESIDE - 8.0, line, end + 16.0);
+        let (left, right) = (area.left() + BESIDE, area.right() - BESIDE - 8.0);
+        let limits = self.plan_left(painter, right, line);
+        let end = self.meters(ui, left, line, limits - 16.0);
+        self.plan_button(ui, right, line, end + 16.0);
     }
 }
 

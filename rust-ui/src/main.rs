@@ -51,6 +51,7 @@ mod machine;
 mod markdown;
 mod memory;
 mod menu;
+mod meters;
 mod minimap;
 mod model;
 mod motion;

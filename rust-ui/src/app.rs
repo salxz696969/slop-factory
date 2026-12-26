@@ -14,6 +14,7 @@ use crate::inside::Inside;
 use crate::keyboard::{Keyboard, field_id};
 use crate::log::{Area, Log};
 use crate::menu::{Menu, Runs};
+use crate::meters::Host;
 use crate::model::{Conversation, ModelSelection, Shell, Thread};
 use crate::pages::{Pages, Sheet};
 use crate::palette::{IdeaBox, Palette};
@@ -310,14 +311,6 @@ impl Config {
         let name = self.provider(instance).and_then(|provider| provider["displayName"].as_str());
         name.unwrap_or(instance).to_owned()
     }
-}
-
-/// How full and busy the computer is.
-#[derive(Default, Clone, Copy)]
-pub struct Host {
-    pub free: f64,
-    pub total: f64,
-    pub cpu: Option<f64>,
 }
 
 /// The way back through the threads, as in a browser.
@@ -972,11 +965,7 @@ impl App {
                 self.settle_tabs();
             }
             (Some(Topic::Host), Ok(answer)) => {
-                self.host = Host {
-                    free: answer["availableMemoryBytes"].as_f64().unwrap_or(0.0),
-                    total: answer["totalMemoryBytes"].as_f64().unwrap_or(0.0),
-                    cpu: answer["cpuUtilization"].as_f64(),
-                };
+                self.host = Host::after(&self.host, &answer);
             }
             (Some(Topic::Memory), outcome) => self.hear_memory(outcome),
             (Some(Topic::Item(item)), outcome) => {
