@@ -468,7 +468,8 @@ WebView2 can show; a menu and a dialog over that page; a side chat; a window on 
 
 - With nothing else open a side chat is a column right of the main chat, at first 42 percent of the room. Its edge can be dragged, and Ctrl+Alt+Left and Right move it.
 - While a browser page, a file, the changes or another view is open, it floats left of the main chat over that view. It changes by itself when the first view opens
-  and when the last one closes or all are hidden. Moved or resized, it stays there until it goes back into the column.
+  and when the last one closes or all are hidden. Moved, it stays there until it goes back into the column. The size it is given there counts from then on, also
+  after a restart and for the next side chat.
 - With Alt+F or its button while no view is open it floats as before and stays floating.
 - The button at the top right brings a side chat and puts it away without closing it: then it is the small button at the right edge, as with Alt+F.
 - **More than one:** the newest shows. The others stay in a list that opens with a click on the name in its head, which has an arrow then; the chosen one comes to the front.
@@ -484,6 +485,19 @@ WebView2 can show; a menu and a dialog over that page; a side chat; a window on 
 Looked at with stand-ins at 1600x1000, 1000x700, 640x480 and 480x320, and at 150 percent.
 
 To try on the laptop: a side chat over a real web page, also while it is moved; opening and closing a page while typing in the side chat; 120 percent text size.
+
+**How it comes and goes:** the column slides in from the right edge and out again in a fifth of a second, and the main chat moves along. Over a web page the
+floating panel comes up from its lower edge, because nothing half transparent can lie over a page. With another thread or view it is there or gone at once.
+
+## Up in an empty message box
+
+Up brings back the last message of this chat, as in the terminal of Claude, also in a side chat. Up again goes to older ones and Down to newer ones, until the box is
+empty again. `recall.rs` has it. Choices:
+
+- Changed words are never replaced: then the keys only move the cursor. In a message of several lines they move it to the first or last line before they go on.
+- A message that still waits for its turn is changed where it stands, as with Alt+Up.
+- A command that was sent with `!` comes back as it was typed. Attached files do not come back.
+- Only messages that are loaded count, and a new thread has none yet.
 
 ## Version 3: where the changes met
 
