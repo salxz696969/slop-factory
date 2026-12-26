@@ -233,11 +233,31 @@ svg.i {
 }
 
 /* The list */
+#thread-list {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+}
 #list {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 10px 20px;
+  padding: 12px 10px 82px;
   overscroll-behavior: contain;
+}
+#new-thread {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+#new-thread:active {
+  background: color-mix(in srgb, var(--blue) 80%, #000);
 }
 .group {
   border-radius: 14px;
@@ -866,6 +886,32 @@ button.step[aria-expanded="true"] svg:last-child {
 .box textarea {
   max-height: 130px;
   padding-right: 8px;
+}
+.draft-photos {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.draft-photos:not(:empty) {
+  margin-bottom: 8px;
+}
+.draft-photo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 100%;
+  padding-left: 4px;
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--muted);
+  font-size: 12px;
+}
+.draft-photo img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 5px;
 }
 .tools {
   display: flex;

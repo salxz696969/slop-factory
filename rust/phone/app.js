@@ -364,7 +364,7 @@ function home() {
     : "";
   fill(
     $("head"),
-    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-down", 16)}</button><span class="grow"></span>${usage}<button class="sq" data-do="new" aria-label="New thread">${icon("square-pen", 20)}</button></div>`,
+    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-down", 16)}</button><span class="grow"></span>${usage}</div>`,
   );
   const lists = Object.fromEntries(model.GROUPS.map((name) => [name, shell.inGroup(name, only)]));
   const [name, sign_, , empty] = GROUPS[S.tab];
@@ -677,10 +677,106 @@ function boxKey() {
 }
 const modelKey = (place) => ({ mainbox: S.open, sidebox: sideId ?? `side:${S.open}`, newbox: "new" })[place];
 
+const draftPhotos = new Map();
+const PHOTO_LIMIT = 10 * 1024 * 1024;
+const photoTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
+
+function photosChanged(key) {
+  for (const place of Object.keys(boxes)) {
+    if ($(place)?.querySelector("textarea")?.dataset.key === key) refresh(place);
+  }
+}
+
+function addPhotos(place, files) {
+  if (place === "mainbox" && main?.open.request()) return false;
+  const images = [...files].filter((file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name));
+  if (!images.length) return false;
+  const { key } = boxes[place]();
+  const photos = draftPhotos.get(key) ?? [];
+  draftPhotos.set(key, photos);
+  for (const file of images) {
+    if (photos.length >= 100) {
+      toast("A message can have up to 100 photos.");
+      break;
+    }
+    const photo = { key: uuid(), file, url: URL.createObjectURL(file) };
+    photos.push(photo);
+    void uploadPhoto(key, photo);
+  }
+  return true;
+}
+
+async function photoBody(photo) {
+  if (photoTypes.has(photo.file.type) && photo.file.size <= PHOTO_LIMIT) return photo.file;
+  const image = new Image();
+  image.src = photo.url;
+  await image.decode();
+  const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.87));
+  if (!blob || blob.size > PHOTO_LIMIT) throw Error("Choose a smaller photo.");
+  const name = photo.file.name.replace(/\.[^.]+$/, "") || "Photo";
+  return new File([blob], `${name}.jpg`, { type: blob.type });
+}
+
+function deleteUpload(id) {
+  if (id) void net.ask("attachments.delete", { attachmentId: id }).catch(() => {});
+}
+
+async function uploadPhoto(key, photo) {
+  const present = () => draftPhotos.get(key)?.includes(photo);
+  photo.state = "uploading";
+  photosChanged(key);
+  try {
+    const file = await photoBody(photo);
+    if (!present()) return;
+    const info = { type: "image", name: (file.name.trim() || "Photo").slice(0, 255), mimeType: file.type, sizeBytes: file.size };
+    const { attachmentId, relativeUrl } = await net.ask("attachments.createUploadUrl", info);
+    if (!present()) return;
+    const sent = await fetch(relativeUrl, { method: "POST", body: file });
+    if (!sent.ok) throw Error("The upload did not finish.");
+    if (!present()) return deleteUpload(attachmentId);
+    photo.attachment = { ...info, id: attachmentId };
+    photo.state = "ready";
+  } catch {
+    photo.state = "failed";
+  }
+  if (present()) photosChanged(key);
+}
+
+function showPhotos(element, photos) {
+  fill(element.querySelector(".draft-photos"), photos.map((photo) => {
+    const name = esc(photo.file.name || "Photo");
+    const state = photo.state === "uploading"
+      ? '<span role="status">Uploading…</span>'
+      : photo.state === "failed"
+        ? `<button class="sq" data-retry-photo="${photo.key}" aria-label="Retry photo upload" title="Retry upload">${icon("refresh-cw", 15)}</button>`
+        : "";
+    return `<div class="draft-photo"><img src="${esc(photo.url)}" alt=""><span class="cut" title="${name}">${name}</span>${state}<button class="sq" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 15)}</button></div>`;
+  }).join(""));
+}
+
 function box(place, hint) {
   $(place).innerHTML =
-    `<div class="chips"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><span class="grow"></span><button class="model" data-model="${place}"></button><button class="send" data-send="${place}" aria-label="Send"><i></i></button></div>`;
+    `<div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button class="sq" data-photos="${place}" aria-label="Add photos">${icon("plus", 20)}</button><span class="grow"></span><button class="model" data-model="${place}"></button><button class="send" data-send="${place}" aria-label="Send"><i></i></button></div>`;
   const text = $(place).querySelector("textarea");
+  const picker = $(place).querySelector('input[type="file"]');
+  picker.onchange = () => {
+    addPhotos(place, picker.files);
+    picker.value = "";
+  };
+  text.onpaste = (event) => {
+    const data = event.clipboardData;
+    if (!data) return;
+    const files = data.files.length ? data.files : [...data.items].map((item) => item.getAsFile()).filter(Boolean);
+    if (addPhotos(place, files)) event.preventDefault();
+  };
   text.oninput = () => {
     S.drafts[text.dataset.key] = text.value;
     if (!text.value) delete S.drafts[text.dataset.key];
@@ -713,6 +809,9 @@ function refresh(place) {
   if (place === "mainbox")
     text.placeholder = !request ? "Ask anything" : request.kind === "user_input" ? "Or type your own answer" : "Tell it what to do instead";
   const chip = place === "mainbox" && S.chips[S.open];
+  const photos = request ? [] : (draftPhotos.get(key) ?? []);
+  showPhotos(element, photos);
+  element.querySelector("[data-photos]").hidden = !!request;
   fill(
     element.querySelector(".chips"),
     chip
@@ -723,7 +822,7 @@ function refresh(place) {
   const [name, effort] = modelWords(choice);
   fill(element.querySelector(".model"), `${logo(choice?.instanceId, 15)}<span class="cut" style="color:#fff">${esc(name)}</span><span>${esc(effort)}</span>`);
   if (place === "mainbox") chatUsage(choice);
-  const full = !!text.value.trim() || !!chip;
+  const full = !!text.value.trim() || !!chip || photos.length > 0;
   const does = full || !talk || request ? "send" : isBusy(talk) ? "stop" : talk.open.canGoOn() && !talk.open.limit() ? "play" : "send";
   const button = element.querySelector(".send");
   button.dataset.does = does;
@@ -733,20 +832,27 @@ function refresh(place) {
 }
 
 /** Takes the words out of a box. The function it gives puts them back in front of what was typed since. */
-function take(place) {
+function take(place, withPhotos = true) {
   const { key } = boxes[place]();
   const text = S.drafts[key] ?? "";
   const chip = place === "mainbox" ? S.chips[S.open] : undefined;
   const thread = S.open;
+  const photos = withPhotos ? (draftPhotos.get(key) ?? []) : [];
+  if (withPhotos) draftPhotos.delete(key);
   delete S.drafts[key];
   if (chip) delete S.chips[thread];
   redraw(place);
   return {
     text: text.trim(),
     chip,
+    attachments: photos.map((photo) => photo.attachment),
+    done() {
+      for (const photo of photos) URL.revokeObjectURL(photo.url);
+    },
     back() {
       S.drafts[key] = [text, S.drafts[key]].filter(Boolean).join("\n\n");
       if (chip) S.chips[thread] = chip;
+      if (photos.length) draftPhotos.set(key, [...photos, ...(draftPhotos.get(key) ?? [])]);
       redraw(place);
     },
   };
@@ -772,7 +878,7 @@ async function dispatch(talk, thread, words, choice, taken) {
     creationSource: "web",
     messageId: id,
     text,
-    attachments: [],
+    attachments: taken?.attachments ?? [],
     modelSelection: choice,
     ...(queued
       ? { dispatchMode: { type: "queue_after_active" }, explicitQueue: true }
@@ -800,40 +906,52 @@ async function dispatch(talk, thread, words, choice, taken) {
   }
 }
 
+function photoProblem(photos) {
+  if (photos.some((photo) => photo.state === "uploading")) return "Wait for the photos to finish uploading.";
+  if (photos.some((photo) => photo.state === "failed")) return "Retry or remove the photos that did not upload.";
+  if (photos.reduce((size, photo) => size + photo.attachment.sizeBytes, 0) > 8 * PHOTO_LIMIT)
+    return "Photos in one message can total up to 80 MB.";
+}
+
 async function send(place) {
-  const { talk, thread } = boxes[place]();
+  const { key, talk, thread } = boxes[place]();
   const does = $(place).querySelector(".send").dataset.does;
   if (does === "stop") return tell("The reply could not be stopped", { type: "thread.stop", threadId: thread });
   if (does === "play") return goOn();
-  const words = (S.drafts[boxes[place]().key] ?? "").trim();
+  const words = (S.drafts[key] ?? "").trim();
   const chip = place === "mainbox" && S.chips[S.open];
-  if (!words && !chip) return;
+  const request = place === "mainbox" ? talk?.open.request() : undefined;
+  const btw = !request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words);
+  const photos = request || btw ? [] : (draftPhotos.get(key) ?? []);
+  if (!words && !chip && !photos.length) return;
   if (!net.connected) return toast("Not connected, so nothing was sent. Your text is still here.");
   if (talk?.id && !talk.open.loaded) return toast("The chat is still loading. Your text is still here.");
-  if (place === "newbox") return launch();
   if (place === "sidebox") return ask();
-  const request = talk.open.request();
+  const problem = photoProblem(photos);
+  if (problem) return toast(problem);
+  if (place === "newbox") return launch();
   if (request?.kind === "user_input") {
     const mine = answers.get(request.id);
     const question = talk.open.questions(request)[mine?.number ?? 0];
     if (!mine || !question || mine.sent) return;
     mine.picked[question.id] = [words];
-    take(place);
+    take(place, false);
     return answer(request, mine);
   }
-  if (!request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words)) {
-    take(place);
+  if (btw) {
+    take(place, false);
     const question = words.replace(/^\/\w+\s*/, "");
     if (question) S.drafts[`side:${S.open}`] = question;
     pullTo(true);
     if (question) ask();
     return;
   }
-  const taken = take(place);
+  const taken = take(place, !request);
   try {
     if (request)
       await command("The answer did not reach the agent", { ...respond(request), decision: "decline", feedback: words });
     else await dispatch(talk, thread, words, chosen(thread), taken);
+    taken.done();
   } catch (error) {
     taken.back();
     if (!request) toast(`The message was not sent. ${error.message}`);
@@ -923,8 +1041,9 @@ async function launch() {
       runtimeMode: config.settings.defaultRuntimeMode ?? "full-access",
       interactionMode: "default",
       workspaceStrategy: { type: "root" },
-      initialMessage: { messageId: uuid(), text: taken.text, attachments: [] },
+      initialMessage: { messageId: uuid(), text: taken.text, attachments: taken.attachments },
     });
+    taken.done();
     delete S.models.new;
     keep();
     if (!shell.threads.has(threadId)) shell.threads.set(threadId, { id: threadId, projectId: project, title, modelSelection: choice });
@@ -1198,9 +1317,11 @@ function sidePainted() {
 async function ask() {
   const parent = S.open;
   const talk = side;
+  const problem = photoProblem(draftPhotos.get(`side:${parent}`) ?? []);
+  if (problem) return toast(problem);
   const choice = chosen(modelKey("sidebox"));
   const taken = take("sidebox");
-  if (!taken.text) return;
+  if (!taken.text && !taken.attachments.length) return;
   try {
     if (!talk.id) {
       const id = uuid();
@@ -1225,7 +1346,8 @@ async function ask() {
       delete S.models[`side:${parent}`];
       if (!talk.closed) talk.follow();
     }
-    await dispatch(talk, talk.id, taken.text, choice);
+    await dispatch(talk, talk.id, taken.text, choice, taken);
+    taken.done();
   } catch (error) {
     talk.changed();
     taken.back();
@@ -1410,6 +1532,24 @@ function settleOnceStopped(id, settle, limit) {
 
 const TAPS = {
   do: (what) => DO[what](),
+  photos: (place) => $(place).querySelector('input[type="file"]').click(),
+  retryPhoto(id, button) {
+    const { key } = boxes[button.closest(".box").id]();
+    const photo = draftPhotos.get(key)?.find((one) => one.key === id);
+    if (photo?.state === "failed") void uploadPhoto(key, photo);
+  },
+  removePhoto(id, button) {
+    const { key } = boxes[button.closest(".box").id]();
+    const photos = draftPhotos.get(key) ?? [];
+    const photo = photos.find((one) => one.key === id);
+    if (!photo) return;
+    const rest = photos.filter((one) => one !== photo);
+    if (rest.length) draftPhotos.set(key, rest);
+    else draftPhotos.delete(key);
+    URL.revokeObjectURL(photo.url);
+    deleteUpload(photo.attachment?.id);
+    photosChanged(key);
+  },
   tab(name) {
     if (S.tab === name) return void $("list").scrollTo({ top: 0, behavior: "smooth" });
     S.tab = name;
@@ -1642,6 +1782,7 @@ async function begin() {
   const place = history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
+  fill($("new-thread"), icon("square-pen", 22));
   home();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })

@@ -7,7 +7,7 @@ use axum::routing::MethodFilter;
 
 const PAGE: &[u8] = include_bytes!("../phone/index.html");
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-    img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
+    img-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 pub fn register(registry: &mut Registry) {
