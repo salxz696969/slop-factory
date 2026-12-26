@@ -488,10 +488,11 @@ pub const FIRST: [(&str, Group); 4] = [
 ];
 
 /// Keys that nobody can change, and where they work.
-pub const FIXED: [(&str, &str, &str); 12] = [
+pub const FIXED: [(&str, &str, &str); 13] = [
     ("Send the message", "Enter", "in the message box"),
     ("Begin a new line", "Shift+Enter", "in the message box"),
     ("Send it the other way: at once or after the reply", "Ctrl+Enter", "in the message box"),
+    ("Send the waiting message now", "Ctrl+Enter", "in an empty message box"),
     ("Choose an answer of a question", "Alt+1 to 9", "while an agent asks"),
     ("Close a menu or a dialog, or leave a field", "Esc", ""),
     ("Go to the next field or button", "Tab", ""),

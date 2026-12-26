@@ -155,6 +155,11 @@ A module fills in its part of the configuration with
 `config.add(|app, session, config| { config["keybindings"] = …; })`, and tells open windows about a
 change with `app.config.send(&json!({ "version": 1, "type": "settingsUpdated", "payload": … }))`.
 
+**`keybindings.json`** (`shortcuts.rs`): `slopFactory.changeShortcuts` is a method of this app only, with `{ changes: [{ command, rules: [{ key, when? }] }] }`. The rules take the
+place of all entries of a command, and none means its usual keys. The two methods of the contract, `server.upsertKeybinding` and `server.removeKeybinding`, work as well, but the
+contract refuses commands that the web app does not know. The original also writes down the usual keys that a command keeps; this server does not know them. A file that
+is not plain JSON is never written.
+
 ## Terminals and threads
 
 `app.shared::<terminal::Terminals>()` has what thread actions need. Both block, so call them in

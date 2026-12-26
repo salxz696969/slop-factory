@@ -102,8 +102,10 @@ struct Command {
     words: String,
     /// Why it can do nothing now.
     why: Option<String>,
-    /// It deletes something, so it is red and has a line over it.
+    /// It deletes something, so it is red.
     danger: bool,
+    /// A line over it sets it apart from the others.
+    apart: bool,
     run: Run,
 }
 
@@ -111,7 +113,7 @@ impl Command {
     fn new(sign: Sign, text: &str, run: Run) -> Self {
         let (strong, detail, keys, words) = Default::default();
         let (text, below) = (text.to_owned(), Below::Nothing);
-        Command { sign, text, strong, detail, below, keys, words, why: None, danger: false, run }
+        Command { sign, text, strong, detail, below, keys, words, why: None, danger: false, apart: false, run }
     }
 
     fn height(&self) -> f32 {
@@ -122,9 +124,9 @@ impl Command {
         }
     }
 
-    /// The line over it that sets it apart from the others.
+    /// The room for the line over it.
     fn gap(&self) -> f32 {
-        if self.danger { APART } else { 0.0 }
+        if self.apart { APART } else { 0.0 }
     }
 
     /// How well the words fit its name, or only what else is known of it.
@@ -241,6 +243,9 @@ impl App {
             "thread.restart",
             "thread.delete",
         ]));
+        if let Some(last) = all.last_mut() {
+            last.apart = true;
+        }
         all
     }
 
@@ -256,6 +261,10 @@ impl App {
     fn all_shortcuts(&self) -> Groups {
         let of = |part: Part| ACTIONS.iter().filter(|it| it.part == part).map(|it| self.action(it.id)).collect();
         let mut all: Groups = Part::ALL.into_iter().map(|part| (part.name(), of(part))).collect();
+        // The name of the project stands where only one of the two ways is.
+        for entry in all.iter_mut().flat_map(|(_, all)| all).filter(|it| it.run == Run::Action("chat.new")) {
+            (entry.text, entry.strong) = ("New thread".into(), String::new());
+        }
         let fixed = |(name, keys, about): &(&str, &str, &str)| Command {
             keys: vec![(*keys).to_owned()],
             why: Some((*about).to_owned()),
@@ -452,7 +461,10 @@ impl App {
             }
             return groups;
         }
-        let mut actions = self.actions(&ACTIONS.iter().map(|action| action.id).collect::<Vec<_>>());
+        // In Home both ways to a new thread are the same.
+        let in_home = self.project_id().is_some_and(|project| self.is_laptop(&project));
+        let ids = ACTIONS.iter().map(|action| action.id).filter(|id| !in_home || *id != "chat.newWithoutProject");
+        let mut actions = self.actions(&ids.collect::<Vec<_>>());
         if self.open_thread().is_some() {
             actions.extend([Inside::Thread, Inside::Copy].map(|inside| self.list_entry(inside)));
         }
@@ -564,7 +576,9 @@ impl App {
         let rows: f32 = rows.map(|command| command.height() + command.gap()).sum();
         let heads = 28.0 + 34.0 * groups.len().saturating_sub(1) as f32;
         let whole = 16.0 + heads + rows;
-        let is_long = inside == Some(Inside::All) || (inside.is_none() && self.palette.text.is_empty());
+        // The lists of projects can be long, and all others show what they have.
+        let of_projects = matches!(inside, Some(Inside::Projects | Inside::Open | Inside::Move));
+        let is_long = self.palette.text.is_empty() && !of_projects;
         // It grows down from where the highest one begins.
         let top = top_of(ui.ctx());
         let room = ui.ctx().content_rect().height() - top - AROUND - 12.0;
@@ -738,8 +752,14 @@ impl App {
         }
         // Two of its shortcuts at most, and in a small window one.
         let most = if row.width() < 440.0 { 1 } else { 2 };
-        for (number, label) in command.keys.iter().take(most).enumerate().rev() {
-            for key in if command.run == Run::Nothing { vec![&**label] } else { caps(label) }.into_iter().rev() {
+        if command.run == Run::Nothing {
+            let words = xs(dim).weight(500.0).lay(painter, &command.keys.concat(), 180.0);
+            right -= words.size().x + 8.0;
+            painter.galley(pos2(right + 8.0, row.top() + 8.0), words, dim);
+        }
+        let labels = command.keys.iter().filter(|_| command.run != Run::Nothing).take(most);
+        for (number, label) in labels.enumerate().collect::<Vec<_>>().into_iter().rev() {
+            for key in caps(label).into_iter().rev() {
                 let width = (xs(MUTED).weight(500.0).lay(painter, key, 160.0).size().x + 8.0).max(20.0);
                 key_cap(ui, pos2(right - width, row.top() + 6.0), key, dim);
                 right -= width + 4.0;

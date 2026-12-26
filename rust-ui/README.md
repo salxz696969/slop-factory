@@ -52,7 +52,7 @@ that goes away and comes back; import of a copy.
 Under Wine the published program was started, typed in, copied and pasted in, and opened its file picker.
 
 New on 25 December: the text size of Windows; the turn map; answering one reply; search in the list and in all
-messages (Ctrl+Shift+P); several windows (Ctrl+Shift+N); side chats (`/side`); changes side by side with comments on
+messages (Ctrl+Shift+P); several windows (Ctrl+Alt+N); side chats (`/side`); changes side by side with comments on
 their lines; changing and saving text files; the color of a project. "Edit from here" was tried with both
 servers, with pictures, over several turns, and with "Revert files too" in a worktree.
 
