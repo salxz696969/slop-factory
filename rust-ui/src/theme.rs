@@ -258,8 +258,8 @@ pub fn install(ctx: &egui::Context) {
         visuals.window_stroke = Stroke::new(1.0, POPUP_LINE);
         visuals.popup_shadow = SHADOW;
         visuals.window_corner_radius = CornerRadius::same(12);
-        visuals.menu_corner_radius = CornerRadius::same(12);
-        style.spacing.menu_margin = egui::Margin::same(4);
+        visuals.menu_corner_radius = CornerRadius::same(8);
+        style.spacing.menu_margin = egui::Margin::symmetric(10, 7);
         // Scroll bars have nothing behind them, because they also stand on gray.
         visuals.extreme_bg_color = Color32::TRANSPARENT;
         visuals.override_text_color = Some(TEXT);

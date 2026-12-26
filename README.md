@@ -18,8 +18,8 @@ The desktop server also serves a phone web app with the four thread groups, proj
 
 1. Connect the laptop and iPhone to the same Tailscale network.
 2. On the laptop, run `tailscale serve --bg --https=8443 http://127.0.0.1:14073`. If Slop Factory was started with `--port`, use that port as the target.
-3. Open the HTTPS address printed by Tailscale in Safari. To install a home screen shortcut, use **Share → Add to Home Screen** before pairing.
-4. In Slop Factory on the laptop, open **Settings → Authorized clients → Create link**. Enter the code after `#token=` on the phone. The pairing link works once, for five minutes.
+3. In Slop Factory on the laptop, open **Settings → Network access → Connect iPhone**. Scan the QR code with the iPhone camera within five minutes.
+4. In Safari, use **Share → Add to Home Screen** for quick access.
 
 Keep the laptop awake with Slop Factory running for the phone to connect. Pairing can be revoked under **Authorized clients** on the laptop.
 

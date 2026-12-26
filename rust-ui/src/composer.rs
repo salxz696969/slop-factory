@@ -338,7 +338,7 @@ impl App {
         stands(self, "limit", limited, crate::limited::BAR, &mut |app, ui, place| app.limit_bar(ui, place));
         ui.set_clip_rect(clip);
         let strips = taken - box_room;
-        let taken = taken + tip * (1.0 - strips / crate::limited::BAR).max(0.0);
+        let taken = taken + tip * (1.0 - strips / strip).max(0.0);
         if edits {
             // Without an edit the box holds something else now.
             text = self.stored.draft(&key).to_owned();

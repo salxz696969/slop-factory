@@ -65,6 +65,7 @@ pub struct Machine {
     refused: bool,
     closed: bool,
     pub link: Option<NewLink>,
+    pub phone: Option<crate::phone_link::PhoneLink>,
     /// The codes of the links that were made here. The server never says them again.
     codes: HashMap<String, String>,
     copied: Option<String>,
@@ -73,7 +74,7 @@ pub struct Machine {
 impl Machine {
     /// The window for a new link is open.
     pub fn makes_link(&self) -> bool {
-        self.link.is_some()
+        self.link.is_some() || self.phone.is_some()
     }
 
     /// A new connection may tell what the old one did not.
@@ -199,11 +200,19 @@ impl App {
         let y = self.line(ui, card, card.top(), "Version", &version);
         theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
         let words = if self.is_own_machine() {
-            "Only this machine can connect."
+            "Connect a phone on your Tailscale network."
         } else {
             "Other machines can connect to this server, too."
         };
-        let y = self.line(ui, card, y, "Network access", words);
+        let bottom = self.line(ui, card, y, "Network access", words);
+        if self.is_own_machine()
+            && small(ui, card.right() - 16.0, y + 22.0, "Connect iPhone", "connect iphone", (TEXT, theme::PRIMARY))
+                .0
+                .clicked()
+        {
+            self.connect_iphone();
+        }
+        let y = bottom;
         set(frame, card.with_max_y(y));
 
         let card = Rect::from_min_size(pos2(left, y + 32.0), vec2(width, 0.0));
