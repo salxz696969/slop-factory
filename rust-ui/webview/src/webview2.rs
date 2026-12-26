@@ -13,10 +13,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, InvalidateRect, RGN_DIFF,
-    SetWindowRgn, WindowFromDC,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CombineRgn, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateRectRgn, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    GetDC, GetDIBits, InvalidateRect, RGN_DIFF, ReleaseDC, SRCCOPY, SelectObject, SetWindowRgn, WindowFromDC,
 };
 use windows::Win32::Graphics::OpenGL::wglGetCurrentDC;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
@@ -28,7 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow, GetParent, HWND_TOP, IsChild, IsIconic,
     PostMessageW, RegisterClassW, SC_KEYMENU, SIZE_MINIMIZED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetParent, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_SYSCOMMAND,
@@ -884,6 +885,58 @@ fn minimized(window: Window, away: bool) {
     }
 }
 
+/// What the screen shows of this part of the window right now, a page in it as well: the part of it that is inside the
+/// window, and its dots as RGBA. It is there at once, while WebView2 takes its time for a picture of a page.
+pub fn look(window: Window, area: Area) -> Option<(Area, Vec<u8>)> {
+    // SAFETY: everything that is made here is given back here, and `dots` has room for all that is written into it.
+    unsafe {
+        let mut inside = RECT::default();
+        GetClientRect(handle(window), &mut inside).ok()?;
+        let (x, y) = (area.x.max(0), area.y.max(0));
+        let (width, height) = (area.right().min(inside.right) - x, area.bottom().min(inside.bottom) - y);
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let mut corner = POINT { x, y };
+        if !ClientToScreen(handle(window), &mut corner).as_bool() {
+            return None;
+        }
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let picture = CreateCompatibleBitmap(screen, width, height);
+        let before = SelectObject(memory, picture.into());
+        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), corner.x, corner.y, SRCCOPY);
+        SelectObject(memory, before);
+        let mut dots = vec![0; width as usize * height as usize * 4];
+        let mut about = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Less than nothing: the first line is the upper one.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let target = Some(dots.as_mut_ptr().cast());
+        let lines = GetDIBits(memory, picture, 0, height as u32, target, &mut about, DIB_RGB_COLORS);
+        let _ = DeleteObject(picture.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        if copied.is_err() || lines != height {
+            return None;
+        }
+        for dot in dots.chunks_exact_mut(4) {
+            dot.swap(0, 2);
+            dot[3] = 255;
+        }
+        Some((Area { x, y, width, height }, dots))
+    }
+}
+
 pub(crate) fn area_of(id: PageId) -> Option<Area> {
     with(id, |page| page.place.area)
 }
@@ -945,8 +998,17 @@ fn arrange(id: PageId) -> Result<()> {
         if let Some(live) = &live {
             // Hidden tabs stop drawing. A covered one goes on, so that it is back at once.
             live.controller.SetIsVisible(place.shown && !IsIconic(handle(window)).as_bool())?;
-            blame("a larger page", grow(id, live, place.grown));
-            live.controller.SetBounds(RECT { left: 0, top: 0, right: width, bottom: height })?;
+            let bounds = RECT { left: 0, top: 0, right: width, bottom: height };
+            let mut before = RECT::default();
+            live.controller.Bounds(&mut before)?;
+            // In between the page has too much room and never too little, or a site would take itself for a narrow one.
+            if width > before.right - before.left {
+                live.controller.SetBounds(bounds)?;
+                blame("a larger page", grow(id, live, place.grown));
+            } else {
+                blame("a larger page", grow(id, live, place.grown));
+                live.controller.SetBounds(bounds)?;
+            }
         }
         // The shape belongs to the system from here on.
         SetWindowRgn(frame, shape(&place, width, height), true);

@@ -106,8 +106,11 @@ impl View {
         let stays = self.seen.whole(at);
         let part = (self.goal.part * STEP.powf(-notches)).clamp(LEAST, 1.0);
         let corner = stays.to_vec2() - at.to_vec2() * part;
-        self.goal = Look { part, corner }.kept(self.size);
-        self.changed = self.time;
+        let goal = Look { part, corner }.kept(self.size);
+        // At its end the zoom has nowhere to go, and nothing changes.
+        if goal != self.goal {
+            (self.goal, self.changed) = (goal, self.time);
+        }
     }
 
     /// What was scrolled and found nothing to scroll moves the part that is seen.
@@ -359,6 +362,11 @@ pub fn take_rest(ctx: &Context) {
     if rest != Vec2::ZERO {
         with(ctx, |view| view.pull(rest));
     }
+}
+
+/// Whether the size changes, or did a moment ago.
+pub fn moves(ctx: &Context) -> bool {
+    with(ctx, |view| view.seen != view.goal || view.time - view.changed < REST).unwrap_or(false)
 }
 
 /// Whether something else came below the mouse without the mouse moving.

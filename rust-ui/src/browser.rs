@@ -130,7 +130,39 @@ pub struct Tab {
     pub agent_at: i64,
     /// Where the page was last. Hidden pages keep their size.
     place: webview::Area,
+    /// How much larger than usual it was drawn there, in thousandths.
+    grown: u32,
 }
+
+/// Stands in for the page while two fingers make the window larger or smaller. A page lays itself out again for each
+/// size in its own time, so it would lag behind the window, and many sites would take it for a narrow one meanwhile.
+#[derive(Default)]
+struct Still {
+    tab: String,
+    /// Pictures of the page, with the share of it that each one shows. A magnified page is seen only in part, so the
+    /// picture of all of it is kept below that of the part.
+    pieces: Vec<(Rect, TextureHandle)>,
+    /// Until when they are shown, while they are.
+    until: Option<f64>,
+    /// The page had the keyboard, which a page that is not seen loses.
+    had_keyboard: bool,
+}
+
+/// What happens to the page on the screen while the size of the window's content changes.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// It is seen in its place.
+    Live,
+    /// Its picture was taken just now, and is on the screen only with the next picture of the window.
+    Taken,
+    /// Its picture is seen. The page itself stays as it was.
+    Waits,
+    /// Its picture is seen, while the page gets its new size once.
+    Settles,
+}
+
+/// How long a page has to draw itself in a new size, in seconds.
+const SETTLES: f64 = 0.3;
 
 impl Tab {
     fn new(url: &str, profile: &str) -> Self {
@@ -212,6 +244,7 @@ pub struct Browser {
     front: Option<(Option<String>, Option<View>)>,
     /// The site that the activity log knows of last.
     last_site: Option<String>,
+    still: Still,
 }
 
 impl Default for Browser {
@@ -232,6 +265,7 @@ impl Default for Browser {
             page_keys: 0,
             front: None,
             last_site: None,
+            still: Still::default(),
         }
     }
 }
@@ -280,6 +314,69 @@ impl Browser {
     pub fn close_all(&mut self) {
         let tabs: Vec<String> = self.tabs.keys().cloned().collect();
         tabs.iter().for_each(|tab| self.close(tab));
+    }
+
+    /// Draws the pictures that stand in for the page of this tab, while they do.
+    pub fn draw_still(&self, painter: &egui::Painter, tab: &str, area: Rect) {
+        if self.still.tab != tab || self.still.until.is_none() || self.still.pieces.is_empty() {
+            return;
+        }
+        crate::theme::fill(painter, area, 0.0, crate::theme::PANEL);
+        let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        for (share, picture) in &self.still.pieces {
+            let at = |share: egui::Pos2| area.min + share.to_vec2() * area.size();
+            let place = Rect::from_min_max(at(share.min), at(share.max));
+            painter.image(picture.id(), place, whole, egui::Color32::WHITE);
+        }
+    }
+
+    fn step(&mut self, ctx: &egui::Context, id: &str, window: Window) -> Step {
+        let time = ctx.input(|input| input.time);
+        let moves = crate::lens::moves(ctx);
+        if self.still.tab != id {
+            self.still = Still { tab: id.to_owned(), ..Still::default() };
+        }
+        if let Some(until) = self.still.until {
+            if moves {
+                self.still.until = Some(time + SETTLES);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                return Step::Waits;
+            }
+            if time < until {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - time));
+                return Step::Settles;
+            }
+            self.still.until = None;
+            // Unless the person writes somewhere else by now.
+            if std::mem::take(&mut self.still.had_keyboard) && ctx.memory(|memory| memory.focused().is_none()) {
+                self.to_page = Some(id.to_owned());
+            }
+            return Step::Live;
+        }
+        if !moves {
+            if crate::lens::sight(ctx).grown == 1.0 {
+                self.still.pieces.clear();
+            }
+            return Step::Live;
+        }
+        let Some((tab, page)) = self.tabs.get(id).and_then(|tab| Some((tab, tab.page?))) else { return Step::Live };
+        // Behind a dialog there is a picture already.
+        if tab.picture.is_none() {
+            let whole = tab.place;
+            let Some((seen, dots)) = webview::look(window, whole) else { return Step::Live };
+            let share = |x: i32, y: i32| {
+                egui::pos2((x - whole.x) as f32 / whole.width as f32, (y - whole.y) as f32 / whole.height as f32)
+            };
+            let share = Rect::from_min_max(share(seen.x, seen.y), share(seen.right(), seen.bottom()));
+            let picture = egui::ColorImage::from_rgba_unmultiplied([seen.width as usize, seen.height as usize], &dots);
+            let picture = ctx.load_texture(format!("still {id}"), picture, egui::TextureOptions::LINEAR);
+            self.still.pieces.truncate(if seen == whole { 0 } else { 1 });
+            self.still.pieces.push((share, picture));
+        }
+        self.still.had_keyboard = webview::has_keyboard(page);
+        self.still.until = Some(time + SETTLES);
+        ctx.request_repaint();
+        Step::Taken
     }
 
     /// Finds out which window of the system this one is. That is only known while it is drawn.
@@ -956,6 +1053,13 @@ impl App {
             self.make_page(id, window);
         }
         self.make_agent_pages();
+        let step = match &shown {
+            Some((id, _)) => self.browser.step(ui.ctx(), id, window),
+            None => {
+                self.browser.still = Still::default();
+                Step::Live
+            }
+        };
         let sight = crate::lens::sight(ui.ctx());
         let mut focus = None;
         for (id, tab) in &mut self.browser.tabs {
@@ -968,18 +1072,26 @@ impl App {
                 continue;
             };
             on_screen = Some(area);
+            if step == Step::Taken {
+                continue;
+            }
             let mut covers = covers::find(ui.ctx(), area);
             if !covers.dimmed {
                 (tab.picture, tab.picture_asked) = (None, false);
             } else if !std::mem::replace(&mut tab.picture_asked, true) {
                 webview::act(page, Action::Picture);
             }
-            let covered = tab.picture.is_some();
+            if step == Step::Waits {
+                let (area, grown) = (tab.place, tab.grown);
+                webview::place(page, window, Place { area, shown: true, covered: true, holes: Vec::new(), grown });
+                continue;
+            }
+            let covered = tab.picture.is_some() || step == Step::Settles;
             covers.holes.iter_mut().for_each(|(hole, _)| *hole = hole.translate(-sight.corner));
             let holes = if covered { Vec::new() } else { covers::holes(&covers, sight.dots) };
             let area = covers::in_pixels(area.translate(-sight.corner), sight.dots);
             let grown = (sight.grown * 1000.0).round() as u32;
-            tab.place = area;
+            (tab.place, tab.grown) = (area, grown);
             webview::place(page, window, Place { area, shown: true, covered, holes, grown });
             if self.browser.to_page.take_if(|wanted| wanted == id).is_some() && !covers.dimmed {
                 focus = Some(page);
@@ -1116,6 +1228,42 @@ mod tests {
         app.browser.window.store(7, Ordering::Relaxed);
         app.place_after_test(id);
         assert_eq!(page(id).unwrap().window, Window(7));
+    }
+
+    #[test]
+    fn a_picture_stands_in_for_the_page_while_the_window_is_magnified() {
+        let (mut app, _wire) = window();
+        crate::lens::begin(&app.ctx);
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let before = page(id).unwrap().place;
+        let wheel = |lines: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::COMMAND | Modifiers::CTRL,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        let chat = egui::Event::PointerMoved(pos2(1300.0, 400.0));
+        draw_with(&mut app, 1.0, vec![chat, wheel(3.0)]);
+        assert_eq!(page(id).unwrap().place, before, "the picture is seen only after this one");
+        for _ in 0..3 {
+            draw_with(&mut app, 1.0, vec![wheel(0.1)]);
+            assert_eq!(page(id).unwrap().place, Place { covered: true, ..before.clone() });
+        }
+        (0..90).for_each(|_| draw_with(&mut app, 1.0, Vec::new()));
+        let place = page(id).unwrap().place;
+        assert!(!place.covered && place.grown > 1900 && place.area.width > before.area.width * 19 / 10, "{place:?}");
+        assert!(!app.browser.still.pieces.is_empty(), "the whole page is needed on the way back");
+        draw_with(&mut app, 1.0, vec![wheel(-9.0)]);
+        (0..90).for_each(|_| draw_with(&mut app, 1.0, Vec::new()));
+        assert_eq!(page(id).unwrap().place, before);
+        assert!(app.browser.still.pieces.is_empty());
+        // At its end the zoom changes nothing, so the page stays on the screen.
+        draw_with(&mut app, 1.0, vec![wheel(-3.0)]);
+        draw_with(&mut app, 1.0, Vec::new());
+        assert_eq!(page(id).unwrap().place, before);
     }
 
     #[test]
