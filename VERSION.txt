@@ -1,4 +1,4 @@
-slop-factory.exe for Windows (x86_64), version 3.1
+slop-factory.exe for Windows (x86_64), version 3.2
 
-SHA-256: a029b01ab7d0bea3d4b836207235aa7a8860442a49fad2bdcd1b46548b89e6cf
-Commit:  376499691aaec219850e256b467dce58c35ffc5d of cloud/rust-v3.1
+SHA-256: 3129448424101e640a5400440ce4b3cfb3d10b3af020a9791c444ec956d25402
+Commit:  55dc21fa98f7652dd06ea4a63836e5f63c5707c5 of cloud/rust-v3.2
