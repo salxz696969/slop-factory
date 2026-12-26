@@ -272,8 +272,13 @@ fn read_window(
             None => continue 'segments,
         };
         reached = true;
-        let mut found =
-            statement.query(params![segment.thread_id, ordinal, id, segment.fork_id, phone])?;
+        let mut found = statement.query(params![
+            segment.thread_id,
+            ordinal,
+            id,
+            segment.fork_id,
+            phone
+        ])?;
         while let Some(row) = found.next()? {
             if let Some(limits) = limits
                 && !rows.is_empty()
@@ -846,7 +851,9 @@ pub fn bounded(
         )?
         .query_row([thread_id], |row| row.get(0))?;
     let start = format!(r#""snapshotSequence":{sequence}"#);
-    opening(connection, thread_id, true, compact, false, sequence, &start)
+    opening(
+        connection, thread_id, true, compact, false, sequence, &start,
+    )
 }
 
 fn opening(
