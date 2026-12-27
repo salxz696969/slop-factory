@@ -341,9 +341,7 @@ impl App {
     pub fn idea_footer(&self, ui: &mut Ui, left: f32, width: f32, top: f32) -> Option<Value> {
         let done = Rect::from_min_size(pos2(left + width - 132.0, top), vec2(132.0, 28.0));
         let clicked = ui
-            .add_enabled_ui(!self.pages.idea_selected.is_empty(), |ui| {
-                ui.put(done, egui::Button::new("Mark as done"))
-            })
+            .add_enabled_ui(!self.pages.idea_selected.is_empty(), |ui| ui.put(done, egui::Button::new("Mark as done")))
             .inner
             .clicked();
         if clicked {

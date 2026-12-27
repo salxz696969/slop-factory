@@ -133,7 +133,11 @@ fn ideas_request(
     let mut answer = carry_out(folder, asked, now)?;
     let after = read_ideas(&file)?.unwrap_or_default();
     if asked["op"] == "idea.edit" {
-        answer["editSaved"] = json!(split(&before).iter().any(|(idea, source)| *idea && asked["source"] == *source));
+        answer["editSaved"] = json!(
+            split(&before)
+                .iter()
+                .any(|(idea, source)| *idea && asked["source"] == *source)
+        );
     }
     if before != after {
         *undo = Some(IdeaUndo { before, after });
@@ -174,13 +178,21 @@ fn carry_out(folder: &Path, asked: &Value, now: &str) -> std::io::Result<Value> 
             })
         }
         "idea.delete" => change_idea(&ideas, text("source"), |_| String::new()),
-        "idea.edit" => change_idea(&ideas, text("source"), |source| edited_idea(source, text("text"))),
+        "idea.edit" => change_idea(&ideas, text("source"), |source| {
+            edited_idea(source, text("text"))
+        }),
         "idea.done_many" => {
             let known = read_ideas(&ideas)?.unwrap_or_default();
-            let selected = asked["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let selected = asked["sources"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let mut next = String::with_capacity(known.len());
             for (idea, source) in split(&known) {
-                if idea && source.starts_with("- [ ]") && selected.iter().any(|value| value == source) {
+                if idea
+                    && source.starts_with("- [ ]")
+                    && selected.iter().any(|value| value == source)
+                {
                     next.push_str("- [x]");
                     next.push_str(&source[5..]);
                 } else {
@@ -215,11 +227,17 @@ fn is_request(asked: &Value) -> bool {
         "idea.done" => source() && asked["done"].is_boolean(),
         "idea.delete" => source(),
         "idea.edit" => {
-            source() && text("text").is_some_and(|text| length(text) <= LONGEST_IDEA && !text.trim().is_empty())
+            source()
+                && text("text")
+                    .is_some_and(|text| length(text) <= LONGEST_IDEA && !text.trim().is_empty())
         }
         "idea.done_many" => asked["sources"].as_array().is_some_and(|all| {
             !all.is_empty()
-                && all.iter().all(|value| value.as_str().is_some_and(|source| length(source) <= LONGEST_IDEA * 4))
+                && all.iter().all(|value| {
+                    value
+                        .as_str()
+                        .is_some_and(|source| length(source) <= LONGEST_IDEA * 4)
+                })
         }),
         _ => false,
     }
@@ -422,9 +440,8 @@ fn split(file: &str) -> Vec<(bool, &str)> {
     parts
 }
 
-static WRITTEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^_([0-9]{4}-[0-9]{2}-[0-9]{2}.*)_$").expect("a valid pattern")
-});
+static WRITTEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^_([0-9]{4}-[0-9]{2}-[0-9]{2}.*)_$").expect("a valid pattern"));
 
 fn listed(file: &str) -> Vec<Value> {
     let ideas = split(file).into_iter().filter(|(idea, _)| *idea);
@@ -462,14 +479,22 @@ fn listed(file: &str) -> Vec<Value> {
 }
 
 fn edited_idea(source: &str, text: &str) -> String {
-    let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
-    let metadata = source
-        .lines()
-        .last()
-        .filter(|line| line.strip_prefix("  ").is_some_and(|line| WRITTEN.is_match(line)));
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let metadata = source.lines().last().filter(|line| {
+        line.strip_prefix("  ")
+            .is_some_and(|line| WRITTEN.is_match(line))
+    });
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = text.trim().split('\n');
-    let mut idea = format!("{} {}{newline}", &source[..5], lines.next().unwrap_or_default());
+    let mut idea = format!(
+        "{} {}{newline}",
+        &source[..5],
+        lines.next().unwrap_or_default()
+    );
     for line in lines {
         idea.push_str("  ");
         idea.push_str(line);
@@ -663,7 +688,10 @@ mod tests {
         let edit = json!({ "op": "idea.edit", "source": ideas["ideas"][0]["source"], "text": "First\nSecond" });
         let edited = ideas_request(&folder, &edit, day, &mut undo).unwrap();
         assert_eq!(edited["ideas"][0]["text"], "First\nSecond");
-        assert_eq!(edited["ideas"][0]["written"], "2026-01-02 03:04, in Project");
+        assert_eq!(
+            edited["ideas"][0]["written"],
+            "2026-01-02 03:04, in Project"
+        );
         let undo_request = json!({ "op": "idea.undo" });
         ideas_request(&folder, &undo_request, day, &mut undo).unwrap();
         let sources: Vec<_> = split(&before)
@@ -672,7 +700,13 @@ mod tests {
             .collect();
         let done_request = json!({ "op": "idea.done_many", "sources": sources });
         let done = ideas_request(&folder, &done_request, day, &mut undo).unwrap();
-        assert!(done["ideas"].as_array().unwrap().iter().all(|idea| idea["done"] == true));
+        assert!(
+            done["ideas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|idea| idea["done"] == true)
+        );
         ideas_request(&folder, &undo_request, day, &mut undo).unwrap();
         assert_eq!(read_ideas(&file).unwrap().unwrap(), before);
         std::fs::remove_dir_all(folder).unwrap();

@@ -949,7 +949,9 @@ impl App {
                 });
             });
             let (footer, _) = ui.allocate_exact_size(vec2(wide, 36.0), Sense::hover());
-            change = change.or_else(|| self.idea_footer(ui, rect.left() + 16.0, wide - 32.0, footer.top()));
+            if let Some(action) = self.idea_footer(ui, rect.left() + 16.0, wide - 32.0, footer.top()) {
+                change = Some(action);
+            }
         });
         if let Some(change) = change {
             self.change_idea(change);
