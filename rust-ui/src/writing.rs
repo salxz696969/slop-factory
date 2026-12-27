@@ -69,7 +69,7 @@ impl Writing {
     }
 
     fn edge(&self) -> f32 {
-        (self.speed * FADE).clamp(8.0, 1_200.0)
+        (self.speed * FADE).clamp(0.5, 1_200.0)
     }
 
     fn at(&self, now: f64) -> f32 {
@@ -282,6 +282,7 @@ mod tests {
 
     #[test]
     fn the_pace_follows_what_waits() {
+        assert!(end(&[(0.0, 1)]) < 0.11);
         assert!(end(&[(0.0, 40)]) < 0.4);
         let usual = end(&[(0.0, 1_600)]);
         assert!((0.15..0.23).contains(&usual), "{usual}");

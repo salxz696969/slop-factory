@@ -171,7 +171,8 @@ impl App {
             }
             let on = provider["enabled"] == true;
             let pending = self.topics.values().any(|r| matches!(&r.topic,Topic::ProviderSwitch(key) if key==&id));
-            let target = self.config.settings["providerInstances"][&id]["enabled"].as_bool().unwrap_or(on);
+            let instance = &self.config.settings["providerInstances"][&id];
+            let target = instance["enabled"].as_bool().unwrap_or(on) && instance["config"]["enabled"] != false;
             let busy = pending
                 || (target != on && matches!(provider["driver"].as_str(), Some("codex" | "claudeAgent" | "claude")));
             let (state, more) = if busy {
@@ -195,7 +196,12 @@ impl App {
                 if !busy {
                     self.update_account(
                         &id,
-                        |instance| instance["enabled"] = (!on).into(),
+                        |instance| {
+                            instance["enabled"] = (!on).into();
+                            if !on && instance["config"]["enabled"] == false {
+                                instance["config"]["enabled"] = true.into();
+                            }
+                        },
                         Topic::ProviderSwitch(id.clone()),
                     );
                 }

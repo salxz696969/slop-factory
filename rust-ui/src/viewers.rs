@@ -888,7 +888,8 @@ impl App {
         };
         let folder = path.rsplit_once('/').map(|(folder, _)| format!("{folder}/")).unwrap_or_default();
         // Pictures from the web would tell their server that this was read.
-        let keys: HashMap<String, String> = Document::pictures_in(&text)
+        let pictures = if text.contains("![") { Document::pictures_in(&text) } else { Vec::new() };
+        let keys: HashMap<String, String> = pictures
             .into_iter()
             .filter(|address| !address.contains(':'))
             .filter_map(|address| {
@@ -1338,6 +1339,14 @@ mod tests {
             .map(|payload| payload["resource"]["path"].as_str().unwrap().to_owned());
         asked.sort();
         assert_eq!(asked, ["docs/one.png", "two.png"]);
+        app.viewers.split_markdown.insert("docs/a.md".into());
+        let edit = app.edits.get_mut("/p\0docs/a.md").unwrap();
+        edit.text = "# Heading".into();
+        draw(&mut app);
+        let before = app.viewers.documents["docs/a.md"].height;
+        app.edits.get_mut("/p\0docs/a.md").unwrap().text.push_str("\n\nA new paragraph");
+        draw(&mut app);
+        assert!(app.viewers.documents["docs/a.md"].height > before);
         assert!(wire.open.iter().all(|(_, tag, _)| *tag != "assets.createUrl"));
     }
 

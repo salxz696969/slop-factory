@@ -234,7 +234,7 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
     );
 }
 
-/// Looks at all programs and tells the open windows.
+/// A settings change should not wait for unrelated provider CLIs.
 pub async fn refresh_changed(app: &App, before: Value, after: Value) {
     look_at(
         app,

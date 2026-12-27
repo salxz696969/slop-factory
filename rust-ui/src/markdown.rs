@@ -226,6 +226,7 @@ pub struct Known {
 pub struct Document {
     width: f32,
     page: bool,
+    page_source: Option<String>,
     blocks: Vec<Block>,
     pub height: f32,
     /// Tags of HTML are shown as they were typed, as in a message of the person. In other texts only
@@ -258,6 +259,7 @@ impl Document {
         let changed = self.known != known;
         if changed {
             self.blocks.clear();
+            self.page_source = None;
             self.known = known;
         }
         changed
@@ -294,7 +296,15 @@ impl Document {
     }
 
     pub fn update_page(&mut self, painter: &Painter, text: &str, width: f32) {
+        if self.page
+            && self.width == width
+            && self.wraps == wrap_changes(painter.ctx())
+            && self.page_source.as_deref() == Some(text)
+        {
+            return;
+        }
         self.lay_out(painter, text, width, true);
+        self.page_source = Some(text.to_owned());
     }
 
     fn lay_out(&mut self, painter: &Painter, text: &str, width: f32, page: bool) {

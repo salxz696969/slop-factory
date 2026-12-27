@@ -22,6 +22,13 @@ own (`cloud/rust-feat-*`); all of them are merged here, and their notes stand be
 | 9     | Small windows                                | Done                                            |
 | 5, 15 | The browser in two places                    | Postponed by the owner. Nothing of it was built |
 
+## Editing and reading
+
+- In a Markdown file, the columns button shows a live preview beside the source, or below it in a narrow pane.
+- In a file editor, Ctrl+D selects the word under the cursor and then adds the next match. Ctrl+Shift+L selects all matches. Type to replace them together or press Escape to return to one cursor.
+- Hover over an assistant reply and click the speaker to read it aloud using Windows speech. Click again to stop.
+- Choose the destination project in the Ideas popup or full page before saving.
+
 ## New shortcuts
 
 All of them can be changed in the settings and stand in the command menu. Newer ones are under "The command menu and the shortcuts".
@@ -135,7 +142,7 @@ No new shortcuts and no new settings. "Animation effects" of Windows switched of
 ### What works now
 
 - **A reply is always seen growing**, also one that comes as a whole after a tool call, and in a side chat too. The last words are
-  pale and get full within 120 ms. Code comes line by line and a table row by row. Half signs of Markdown do not show.
+  pale and get full within 45 ms. Code comes line by line and a table row by row. Half signs of Markdown do not show.
 - **All of it is there at once** when the person sends, looks for words, presses the mouse in the reply, copies, scrolls up or
   changes the thread. "Copy reply" always takes the whole reply. The state of the thread, Stop and the queue never wait for it.
 - **Rows move together** when one comes, goes, opens or changes its height, and the page glides when it follows the end. A click
@@ -156,8 +163,7 @@ See "Motion" in [NOTES.md](NOTES.md). For whoever adds something to the chat:
 
 ### Choices
 
-- A usual reply takes 1.5 seconds, a short one less (300 letters in a second), and one of 20,000 letters 3 seconds. While text
-  comes in pieces, what waits is written until about the next piece.
+- Incoming replies catch up within roughly a quarter of a second, including long replies delivered in one piece.
 - The fade of 600 ms for new parts of a reply is gone, because both together looked slow.
 - The buttons below a reply come when its last words are written, because the text is still growing where they stand.
 - When the page for a new thread becomes that thread, the box glides down. Its words fade.
@@ -542,8 +548,7 @@ Built on 26 December 2026 on `cloud/rust-v3-menu`.
 - **The command menu (Ctrl+Shift+P)** begins with short groups instead of 35 lines: Start, Here, App, and the four threads used last. Entries with an arrow open a
   list, and Backspace or Escape goes back: "This thread...", "Copy other...", "Open project...", "Show...", "All shortcuts...". Typing looks through all of them.
 - **"All shortcuts..."** has every action of the app with its keys. One that cannot be done now is gray and says why.
-- **Settings, "Shortcuts":** each action has a text box. Keys are typed as words, such as `ctrl+shift+s` or `Alt Up`, with a comma between two shortcuts. Enter or leaving
-  the box saves, an empty box means no keys, and Escape leaves it as it was. What cannot be saved says why in red, and keys that two actions have say so in amber.
+- **Settings, "Shortcuts":** click the field and press a combination. Enter saves, Backspace clears and Escape cancels. What cannot be saved says why in red, and keys that two actions have say so in amber.
   "Put back" gives the usual keys again. All open windows know a change at once.
 
 New usual keys:

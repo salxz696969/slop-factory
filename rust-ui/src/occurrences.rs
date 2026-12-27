@@ -177,8 +177,11 @@ impl Matches {
             ui.scroll_to_rect(edge(self.ranges[self.primary].end), None);
         }
         let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+        let clip = painter.clip_rect();
+        let first = out.galley.cursor_from_pos(clip.left_top() - out.galley_pos).index.0;
+        let last = out.galley.cursor_from_pos(clip.right_bottom() - out.galley_pos).index.0;
         for (i, r) in self.ranges.iter().enumerate() {
-            if i == self.primary {
+            if i == self.primary || r.end < first || r.start > last {
                 continue;
             }
             let start = edge(r.start);
@@ -190,7 +193,7 @@ impl Matches {
                 painter.rect_filled(start.expand2(egui::vec2(0.8, 0.0)), 0.0, crate::theme::TEXT);
             } else {
                 let color = egui::Color32::from_rgba_unmultiplied(50, 145, 255, 90);
-                for n in r.clone() {
+                for n in r.start.max(first)..r.end.min(last) {
                     let (a, b) = (edge(n), edge(n + 1));
                     if a.top() == b.top() {
                         painter.rect_filled(a.union(b), 0.0, color);

@@ -32,6 +32,7 @@ pub struct Edit {
     saved: String,
     windows_lines: bool,
     saving: Option<String>,
+    save_again: bool,
     /// Another program changed the file, and the person was told. The next save replaces it.
     replace: bool,
     /// Contents that this program sent without hearing that they arrived, as the server names them.
@@ -107,6 +108,7 @@ impl Edit {
             saved,
             windows_lines,
             saving: None,
+            save_again: false,
             replace: false,
             sent: Vec::new(),
             drawn: None,
@@ -177,6 +179,7 @@ impl App {
         let Some((folder, path)) = place.split_once(BETWEEN) else { return };
         let Some(edit) = self.edits.get_mut(place).filter(|edit| edit.is_changed()) else { return };
         if edit.saving.is_some() {
+            edit.save_again = true;
             return;
         }
         let contents = edit.on_disk(&edit.text);
@@ -232,18 +235,19 @@ impl App {
         let Some(edit) = self.edits.get_mut(place) else { return };
         let path = path_in(place);
         let saving = edit.saving.take();
+        let again = std::mem::take(&mut edit.save_again);
         match outcome {
             Ok(_) => {
                 edit.sent.clear();
                 if let Some(saving) = saving {
                     edit.saved = saving;
                 }
-                if shown {
+                if shown && !again {
                     if !edit.is_changed() {
                         self.reload_file(path);
                     }
                 } else {
-                    // The editor closed during the save, which could not take what was typed last.
+                    // A second save or closing the file may include more changes.
                     self.save_file(place);
                 }
             }
@@ -420,6 +424,20 @@ mod tests {
         assert_eq!(app.stored.edits.keys().next(), Some(&place));
         assert_eq!(from_earlier("/p\na.txt".into()), place_of("/p", "a.txt"));
         assert_eq!(from_earlier(place.clone()), place);
+    }
+
+    #[test]
+    fn saving_again_while_a_write_is_pending_keeps_the_later_edits() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        app.open_view(View::File("a.md".into()));
+        let place = place_of("/p", "a.md");
+        app.edits.insert(place.clone(), Edit::changed("old", "one"));
+        app.save_file(&place);
+        let (first, _) = wire.asked("projects.writeFile");
+        app.edits.get_mut(&place).unwrap().text = "two".into();
+        app.save_file(&place);
+        app.finish(first, Ok(json!({})));
+        assert_eq!(wire.asked("projects.writeFile").1["contents"], "two");
     }
 
     #[test]

@@ -2376,15 +2376,15 @@ mod tests {
             draw_at(&mut app, 0.1, vec![]);
             draw_at(&mut app, 0.2, vec![]);
             say(&mut app, 2, &text, true);
-            assert!(draw_at(&mut app, 1.0, vec![]) && draw_at(&mut app, 1.2, vec![]));
+            assert!(draw_at(&mut app, 1.0, vec![]) && draw_at(&mut app, 1.08, vec![]));
             assert!(app.timeline.documents["new"].2.cut.is_some());
             app
         };
         let mut app = started();
         let place = app.timeline.written[0].1.center();
-        draw_at(&mut app, 1.21, press(pos2(place.x, 10.0)));
+        draw_at(&mut app, 1.081, press(pos2(place.x, 10.0)));
         assert!(app.timeline.documents["new"].2.cut.is_some(), "a click elsewhere changes nothing");
-        draw_at(&mut app, 1.22, press(place));
+        draw_at(&mut app, 1.082, press(place));
         assert!(app.timeline.documents["new"].2.cut.is_none());
         // What comes after that is written again, and nothing before it.
         say(&mut app, 3, &text.repeat(2), true);
@@ -2392,12 +2392,12 @@ mod tests {
         let cut = app.timeline.documents["new"].2.cut.unwrap();
         assert!(cut.solid > 1_700.0 && cut.at < 2_000.0, "{cut:?}");
         let mut app = started();
-        draw_at(&mut app, 1.21, vec![egui::Event::Copy]);
+        draw_at(&mut app, 1.081, vec![egui::Event::Copy]);
         assert!(app.timeline.documents["new"].2.cut.is_none());
         let mut app = started();
         app.stored.set_draft("a", "go on".into());
         app.send(false);
-        draw_at(&mut app, 1.21, vec![]);
+        draw_at(&mut app, 1.081, vec![]);
         assert!(app.timeline.writing.is_empty());
     }
 
