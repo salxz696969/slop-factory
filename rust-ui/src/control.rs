@@ -168,7 +168,7 @@ fn window_command(ctx: &Context, target: ViewportId, command: &str) -> Reply {
 
 fn screenshot(ctx: &Context, target: ViewportId, scale: f32, answer: Answer) {
     let capture = egui::ScreenshotCallback::new(move |image| {
-        let [width, height] = image.size();
+        let [width, height] = image.resolution();
         let mut png = Vec::new();
         let bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
         let result = image::codecs::png::PngEncoder::new(&mut png)
