@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-Usage: slop [--state-dir <folder>] <command>
+Usage: slop [--state-dir <folder>] [--window <id>] <command>
   app [path]              Open a folder as a project tab (default: current directory)
   state                   Read the current project, thread, and open tabs
+  windows                 List open desktop windows and their IDs
+  window <command>        Focus, minimize, maximize, restore, or close a window
   commands                List desktop commands and their availability
   run <command-id>        Run a command from the desktop command menu
   thread <id>             Open a thread
@@ -38,6 +40,8 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command] if command == "app" => Action::OpenProject { path: absolute(Path::new("."))? },
         [command, path] if command == "app" => Action::OpenProject { path: absolute(Path::new(path))? },
         [command] if command == "state" => Action::State,
+        [command] if command == "windows" => Action::Windows,
+        [window, command] if window == "window" => Action::Window { command: command.clone() },
         [command] if command == "commands" => Action::Commands,
         [run, command] if run == "run" => Action::Run { command: command.clone() },
         [command, id] if command == "thread" => Action::OpenThread { id: id.clone() },
@@ -81,11 +85,12 @@ fn action(args: &[String]) -> Result<Action, String> {
 fn save_screen(answer: &mut Value, path: &str) -> Result<(), String> {
     let encoded = answer.as_object_mut().and_then(|answer| answer.remove("png"));
     let hex = encoded.as_ref().and_then(Value::as_str).ok_or("The app returned no screenshot.")?;
-    let source = hex.as_bytes();
-    let bytes: Result<Vec<_>, _> = source
-        .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap_or_default(), 16))
-        .collect();
+    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err("The app returned an invalid screenshot.".into());
+    }
+    let bytes: Result<Vec<_>, _> =
+        pairs.iter().map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap_or_default(), 16)).collect();
     let bytes = bytes.map_err(|error| error.to_string())?;
     let file = absolute(Path::new(path))?;
     std::fs::write(&file, bytes).map_err(|error| error.to_string())?;
@@ -93,11 +98,17 @@ fn save_screen(answer: &mut Value, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn run(args: &[String]) -> Result<(), String> {
-    let (folder, args) = match args {
-        [flag, folder, rest @ ..] if flag == "--state-dir" => (Some(PathBuf::from(folder)), rest),
-        args => (std::env::var_os("SLOP_FACTORY_CLI_STATE_DIR").map(PathBuf::from).or_else(cli_wire::state_dir), args),
-    };
+fn run(mut args: &[String]) -> Result<(), String> {
+    let mut folder = std::env::var_os("SLOP_FACTORY_CLI_STATE_DIR").map(PathBuf::from).or_else(cli_wire::state_dir);
+    let mut window = 0;
+    while let [flag, value, rest @ ..] = args {
+        match flag.as_str() {
+            "--state-dir" => folder = Some(PathBuf::from(value)),
+            "--window" => window = value.parse().map_err(|_| "The window ID should be a number.")?,
+            _ => break,
+        }
+        args = rest;
+    }
     match args {
         [] => println!("{HELP}"),
         [help] if help == "--help" || help == "-h" => println!("{HELP}"),
@@ -106,7 +117,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         args => {
             let folder = folder.ok_or("No home directory. Pass --state-dir.")?;
-            let mut answer = cli_wire::connect(&folder, action(args)?)?;
+            let mut answer = cli_wire::connect(&folder, window, action(args)?)?;
             if let [command, path] = args
                 && command == "screen"
             {

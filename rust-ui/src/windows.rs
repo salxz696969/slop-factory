@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 struct Extra {
     id: ViewportId,
+    number: u64,
     builder: ViewportBuilder,
     app: Arc<Mutex<App>>,
 }
@@ -77,7 +78,7 @@ impl Windows {
         if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }
-        self.extras.push(Extra { id, builder, app: Arc::new(Mutex::new(app)) });
+        self.extras.push(Extra { id, number: self.count, builder, app: Arc::new(Mutex::new(app)) });
         ctx.request_repaint();
     }
 
@@ -180,7 +181,11 @@ impl Windows {
 
 impl eframe::App for Windows {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.control.input(ctx, raw);
+        self.control.input(ctx, raw, || {
+            std::iter::once((0, ViewportId::ROOT))
+                .chain(self.extras.iter().map(|extra| (extra.number, extra.id)))
+                .collect()
+        });
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -195,6 +200,7 @@ impl eframe::App for Windows {
         for extra in &self.extras {
             // Those that can be seen are drawn when they have news, and listen then.
             let mut app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            app.expire_cli();
             if is_hidden(extra.id) {
                 app.listen_hidden();
                 app.serve_agents(ctx);
@@ -224,7 +230,7 @@ impl eframe::App for Windows {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.control.handle(&mut self.main, ui);
+        self.control.draw.handle(&mut self.main, ui);
         // For an update all windows close, and the new version opens them again.
         let closes = !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
         if !self.extras.is_empty() && closes {
@@ -259,8 +265,11 @@ impl eframe::App for Windows {
         }
         for extra in &self.extras {
             let app = extra.app.clone();
+            let control = self.control.draw.clone();
             ctx.show_viewport_deferred(extra.id, extra.builder.clone(), move |ui, _| {
                 let mut app = app.lock().unwrap_or_else(PoisonError::into_inner);
+                app.expire_cli();
+                control.handle(&mut app, ui);
                 if ui.input(|input| input.viewport().close_requested()) {
                     app.closed = true;
                 }

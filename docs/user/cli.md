@@ -27,6 +27,8 @@ The method registrations and handlers in the Rust server define the JSON fields.
 
 ## Desktop controls
 
+`slop windows` lists each open window. Commands default to window zero. Use `slop --window <id>` before a command to direct it to another window. The `window` command accepts `focus`, `minimize`, `maximize`, `restore`, and `close`.
+
 `slop screen <png-path>` captures the app window. Divide pixel coordinates from the screenshot by the returned `pixelsPerPoint` to get coordinates for `slop input`.
 
 ```powershell

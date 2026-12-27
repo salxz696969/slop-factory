@@ -13,6 +13,8 @@ const LIMIT: u64 = 16 << 20;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     State,
+    Windows,
+    Window { command: String },
     Commands,
     Run { command: String },
     OpenProject { path: String },
@@ -40,6 +42,7 @@ pub type Reply = Result<Value, String>;
 #[derive(Serialize, Deserialize)]
 pub struct Request {
     pub proof: [u8; 32],
+    pub window: u64,
     pub action: Action,
 }
 
@@ -75,7 +78,7 @@ pub fn send(mut stream: &TcpStream, value: &impl Serialize) -> io::Result<()> {
     stream.write_all(b"\n")
 }
 
-pub fn connect(folder: &Path, action: Action) -> Reply {
+pub fn connect(folder: &Path, window: u64, action: Action) -> Reply {
     let descriptor = std::fs::read(endpoint(folder)).map_err(|_| "Start Slop Factory before running this command.")?;
     let Endpoint { port, proof } =
         serde_json::from_slice(&descriptor).map_err(|_| "Invalid Slop Factory CLI endpoint.")?;
@@ -88,7 +91,7 @@ pub fn connect(folder: &Path, action: Action) -> Reply {
         .map_err(|_| "Could not connect to the running Slop Factory app.")?;
     stream.set_read_timeout(Some(WAIT + Duration::from_secs(2))).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(3))).map_err(|error| error.to_string())?;
-    send(&stream, &Request { proof, action }).map_err(|error| error.to_string())?;
+    send(&stream, &Request { proof, window, action }).map_err(|error| error.to_string())?;
     read(&stream).map_err(|error| error.to_string())?
 }
 

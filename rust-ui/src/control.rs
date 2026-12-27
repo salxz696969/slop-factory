@@ -1,6 +1,8 @@
 //! Handles CLI requests on the desktop UI thread using the same actions as the window.
 use crate::app::{App, Topic};
-use eframe::egui::{self, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand, pos2, vec2};
+use eframe::egui::{
+    self, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand, ViewportId, pos2, vec2,
+};
 use image::ImageEncoder;
 use serde_json::json;
 use slop_factory::cli_wire::{self, Action, Input, Reply, Request};
@@ -8,6 +10,7 @@ use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub type Answer = Sender<Reply>;
@@ -48,13 +51,33 @@ fn install_cli(bundled: &[u8]) -> io::Result<Option<std::path::PathBuf>> {
 
 struct Work {
     action: Action,
+    window: u64,
     answer: Answer,
+}
+
+#[derive(Clone, Default)]
+pub struct DrawCommand(Arc<Mutex<Option<InFrame>>>);
+
+struct InFrame {
+    target: ViewportId,
+    work: Work,
+}
+
+impl DrawCommand {
+    pub fn handle(&self, app: &mut App, ui: &Ui) {
+        let target = ui.ctx().viewport_id();
+        let frame = self.0.lock().unwrap_or_else(PoisonError::into_inner).take_if(|frame| frame.target == target);
+        if let Some(InFrame { work, .. }) = frame {
+            app.cli_action(ui, work.action, work.answer);
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Control {
     work: Option<Receiver<Work>>,
-    pending: Option<Work>,
+    waiting: Option<Work>,
+    pub draw: DrawCommand,
 }
 
 impl Control {
@@ -70,12 +93,40 @@ impl Control {
             }
         })?;
         cli_wire::publish(folder, port, proof)?;
-        Ok(Self { work: Some(work), pending: None })
+        Ok(Self { work: Some(work), ..Self::default() })
     }
 
-    pub fn input(&mut self, ctx: &Context, raw: &mut RawInput) {
-        let Some(work) = self.work.as_ref().and_then(|work| work.try_recv().ok()) else { return };
-        ctx.request_repaint();
+    pub fn input(&mut self, ctx: &Context, raw: &mut RawInput, windows: impl FnOnce() -> Vec<(u64, ViewportId)>) {
+        let work = self.waiting.take().or_else(|| self.work.as_ref()?.try_recv().ok());
+        let Some(work) = work else { return };
+        let windows = windows();
+        if matches!(work.action, Action::Windows) {
+            let list: Vec<_> = windows.iter().map(|(id, viewport)| {
+                let info = raw.viewports.get(viewport);
+                json!({ "id": id, "focused": info.and_then(|info| info.focused), "minimized": info.and_then(|info| info.minimized) })
+            }).collect();
+            let _ = work.answer.send(Ok(json!(list)));
+            return;
+        }
+        let Some((_, target)) = windows.iter().find(|(window, _)| *window == work.window) else {
+            let _ = work.answer.send(Err("This Slop Factory window is closed. Run slop windows.".into()));
+            return;
+        };
+        let target = *target;
+        if let Action::Window { command } = &work.action {
+            let _ = work.answer.send(window_command(ctx, target, command));
+            return;
+        }
+        let minimized = raw.viewports.get(&target).and_then(|info| info.minimized) == Some(true);
+        if minimized {
+            ctx.send_viewport_cmd_to(target, ViewportCommand::Minimized(false));
+        }
+        if target != raw.viewport_id || minimized {
+            self.waiting = Some(work);
+            ctx.request_repaint_of(target);
+            return;
+        }
+        ctx.request_repaint_of(target);
         match work.action {
             Action::Input { input } => {
                 let result = events(input).map(|events| {
@@ -84,24 +135,42 @@ impl Control {
                 });
                 let _ = work.answer.send(result);
             }
-            Action::Screen => screenshot(ctx, work.answer),
-            _ => self.pending = Some(work),
-        }
-    }
-
-    pub fn handle(&mut self, app: &mut App, ui: &Ui) {
-        if let Some(work) = self.pending.take() {
-            app.cli_action(ui, work.action, work.answer);
+            Action::Screen => {
+                let scale = raw.viewport().native_pixels_per_point.unwrap_or(1.0) * ctx.zoom_factor();
+                screenshot(ctx, target, scale, work.answer);
+            }
+            _ => *self.draw.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(InFrame { target, work }),
         }
     }
 }
 
-fn screenshot(ctx: &Context, answer: Answer) {
-    let scale = ctx.pixels_per_point();
-    ctx.request_screenshot(move |image| {
-        let [width, height] = image.size;
+fn window_command(ctx: &Context, target: ViewportId, command: &str) -> Reply {
+    let viewport_command = match command {
+        "focus" => {
+            ctx.send_viewport_cmd_to(target, ViewportCommand::Minimized(false));
+            ViewportCommand::Focus
+        }
+        "minimize" => ViewportCommand::Minimized(true),
+        "maximize" => {
+            ctx.send_viewport_cmd_to(target, ViewportCommand::Minimized(false));
+            ViewportCommand::Maximized(true)
+        }
+        "restore" => {
+            ctx.send_viewport_cmd_to(target, ViewportCommand::Minimized(false));
+            ViewportCommand::Maximized(false)
+        }
+        "close" => ViewportCommand::Close,
+        _ => return Err("Use focus, minimize, maximize, restore, or close.".into()),
+    };
+    ctx.send_viewport_cmd_to(target, viewport_command);
+    Ok(json!({ "command": command }))
+}
+
+fn screenshot(ctx: &Context, target: ViewportId, scale: f32, answer: Answer) {
+    let capture = egui::ScreenshotCallback::new(move |image| {
+        let [width, height] = image.size();
         let mut png = Vec::new();
-        let bytes: Vec<_> = image.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+        let bytes: Vec<_> = image.pixels().iter().flat_map(|pixel| pixel.to_array()).collect();
         let result = image::codecs::png::PngEncoder::new(&mut png)
             .write_image(&bytes, width as u32, height as u32, image::ExtendedColorType::Rgba8)
             .map_err(|error| error.to_string())
@@ -111,6 +180,7 @@ fn screenshot(ctx: &Context, answer: Answer) {
             });
         let _ = answer.send(result);
     });
+    ctx.send_viewport_cmd_to(target, ViewportCommand::Screenshot(capture));
 }
 
 fn button(name: &str) -> Result<PointerButton, String> {
@@ -178,12 +248,12 @@ fn events(input: Input) -> Result<Vec<Event>, String> {
 fn answer(stream: &TcpStream, proof: &[u8; 32], send: &SyncSender<Work>, wake: &impl Fn()) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let Request { proof: supplied, action } = cli_wire::read(stream)?;
+    let Request { proof: supplied, window, action } = cli_wire::read(stream)?;
     // The comparison takes the same path for each byte, regardless of where the first difference is.
     let different = supplied.iter().zip(proof).fold(0, |difference, (left, right)| difference | (left ^ right));
     let reply = if different == 0 {
         let (answer, response) = mpsc::channel();
-        match send.try_send(Work { action, answer }) {
+        match send.try_send(Work { action, window, answer }) {
             Ok(()) => {
                 wake();
                 response
@@ -264,7 +334,9 @@ impl App {
                     self.cli_rpc(ui, method, payload, first, answer);
                     return;
                 }
-                Action::Screen | Action::Input { .. } => Err("This action needs an active desktop frame.".into()),
+                Action::Screen | Action::Input { .. } | Action::Windows | Action::Window { .. } => {
+                    Err("This action needs an active desktop frame.".into())
+                }
             };
         let _ = answer.send(reply);
     }
