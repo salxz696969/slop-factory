@@ -452,7 +452,14 @@ pub const ACTIONS: &[Action] = &[
         &[("ctrl+u", HERE)],
     ),
     action("settings.open", Whole, "Settings", SETTINGS, "preferences configuration accounts", &[("ctrl+,", "")]),
-    action("shortcuts.open", Whole, "Change shortcuts", SETTINGS, "keys keybindings keyboard settings", &[]),
+    action(
+        "shortcuts.open",
+        Whole,
+        "Change shortcuts",
+        SETTINGS,
+        "keys keybindings keyboard settings help",
+        &[("?", "!editableFocus && !terminalFocus && !previewFocus")],
+    ),
     action("upstream.open", Whole, "T3 Code updates", DOWNLOAD, "upstream release review rewrite rust queue news", &[]),
     action("update.open", Whole, "Update Slop Factory", DOWNLOAD, "new version release check upgrade restart", &[]),
     action(

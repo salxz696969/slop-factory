@@ -101,6 +101,14 @@ impl App {
     /// The buttons at the right end of the bar at the top. `lit` is the color of one that is on. Gives where they begin.
     pub fn surface_buttons(&mut self, ui: &Ui, area: Rect, lit: Color32) -> f32 {
         let begin = area.right() - 6.0 - BUTTONS.len() as f32 * 32.0;
+        let shortcuts = square(begin - 64.0, 8.5, 28.0);
+        if icon_control(ui, shortcuts, "Keyboard shortcuts", icons::MESSAGE_CIRCLE_QUESTION_MARK, 16.0, MUTED)
+            .on_hover_text(self.with_keys("Keyboard shortcuts", "shortcuts.open"))
+            .clicked()
+        {
+            self.log_command("shortcuts.open", None);
+            self.open_shortcut_page();
+        }
         let ideas = square(begin - 32.0, 8.5, 28.0);
         if self.idea.open {
             theme::fill(ui.painter(), ideas, 8.0, lit);
@@ -137,7 +145,7 @@ impl App {
         if let Some((what, command)) = pressed {
             self.press_button(what, command);
         }
-        ideas.left()
+        shortcuts.left()
     }
 
     /// The letters, the arrows and Enter, as long as nobody writes and the panel was clicked last.

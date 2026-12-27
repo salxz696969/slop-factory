@@ -839,6 +839,17 @@ mod tests {
     }
 
     #[test]
+    fn question_mark_opens_shortcuts_unless_it_belongs_to_another_surface() {
+        let all = Shortcuts::default();
+        let names = names(Key::Questionmark, Some(Key::Slash));
+        let get = |active: &str| all.find(&names, Modifiers::SHIFT, &|flag| flag == active);
+        assert_eq!(get("").map(|rule| rule.command.as_str()), Some("shortcuts.open"));
+        for active in ["editableFocus", "terminalFocus", "previewFocus"] {
+            assert!(get(active).is_none(), "{active}");
+        }
+    }
+
+    #[test]
     fn a_rule_for_a_command_that_is_not_here_takes_no_key() {
         let all = with(&[rule("theme.select", "ctrl+b", ""), rule("composer.stash", "mod+shift+s", "!terminalFocus")]);
         assert_eq!(command(&all, Key::B, Modifiers::CTRL, &[]), Some("sidebar.toggle"));
