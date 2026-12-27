@@ -1428,7 +1428,7 @@ impl App {
             (None, None) => return bottom,
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
-        let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420f32.min(area.width() - 80.0));
+        let text = theme::sm(theme::TEXT).wrap(&painter, words, 420f32.min(area.width() - 80.0));
         let saved = words == SAVED;
         let sides = if saved { 72.0 } else { 32.0 };
         let size = text.size() + egui::vec2(sides, 20.0);

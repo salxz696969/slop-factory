@@ -34,6 +34,7 @@ struct Now {
 pub struct Zoom {
     /// What the notice says, and until when.
     said: Option<(String, f64)>,
+    notice_started: f64,
     /// The zoom for which the system knows how small the window may get.
     told: f32,
 }
@@ -185,7 +186,8 @@ impl App {
         }
         let Now { base, level } = now(ctx);
         let goal = next(level, step).unwrap_or(level);
-        let until = ctx.input(|input| input.time) + SHOWN;
+        self.zoom.notice_started = ctx.input(|input| input.time);
+        let until = self.zoom.notice_started + SHOWN;
         ctx.request_repaint();
         if goal > level && !has_room(ctx, goal / level) {
             self.zoom.said = Some((format!("No room for {}", percent(goal)), until));
@@ -220,7 +222,7 @@ impl App {
         let resets = level(ui.ctx()) != 1.0;
         let reset = xs(TEXT).weight(500.0).lay(&painter, "Reset", 80.0);
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
-        let id = Id::unique((LAYER, until.to_bits()));
+        let id = Id::unique((LAYER, self.zoom.notice_started.to_bits()));
         let place = crate::app::notice_rect(ui.ctx(), area, bottom, vec2(wide, 32.0), id);
         theme::float(&painter, place, 12.0);
         painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
