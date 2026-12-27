@@ -404,6 +404,22 @@ impl Type {
         painter.galley(at, galley, self.color);
         width
     }
+
+    pub fn selectable(self, ui: &Ui, at: Pos2, text: &str, width: f32, id: egui::Id) -> f32 {
+        let galley = self.lay(ui.painter(), text, width);
+        let used = galley.size().x;
+        selectable(ui, at, galley, self.color, id);
+        used
+    }
+}
+
+/// Paints read-only text with egui's shared drag selection and clipboard support.
+pub fn selectable(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32, id: egui::Id) {
+    let rect = Rect::from_min_size(at, galley.size());
+    if rect.is_positive() && ui.is_rect_visible(rect) {
+        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+        egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, at, galley, color, Stroke::NONE);
+    }
 }
 
 /// The icons of Lucide that the screens use.

@@ -345,11 +345,13 @@ impl App {
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
                     change = Some(json!({ "op": "idea.done", "source": idea["source"], "done": !finished }));
                 }
-                ui.painter().galley(pos2(left + 28.0, top), words, color);
+                let id = ui.scope_id().with(("idea text", idea["source"].as_str().unwrap_or_default(), place));
+                theme::selectable(ui, pos2(left + 28.0, top), words, color, id);
                 if !small {
                     let written = idea["written"].as_str().unwrap_or_default();
                     let written = written.split_once(", in ").map_or(written, |(time, _)| time);
-                    xs(MUTED).at(ui.painter(), pos2(left + 28.0, top + high + 2.0), written);
+                    let at = pos2(left + 28.0, top + high + 2.0);
+                    xs(MUTED).selectable(ui, at, written, width - 28.0, id.with("date"));
                 }
                 let bin = Rect::from_min_size(pos2(left + width - 24.0, top - 2.0), vec2(24.0, 24.0));
                 let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED);

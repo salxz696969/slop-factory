@@ -235,11 +235,14 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
     let frame = painter.add(egui::Shape::Noop);
     let (left, width) = (place.left() + INSET, place.width() - INSET * 2.0);
     let mut y = place.top() + 12.0;
+    let mut line = 0;
     let mut write = |look: theme::Type, words: &str, room: f32, after: f32| {
         if !words.is_empty() {
             let words = look.wrap(&painter, words, room);
             let height = words.size().y;
-            painter.galley(pos2(left, y), words, look.color);
+            let id = ui.scope_id().with(("upstream item", &item.id, line));
+            theme::selectable(ui, pos2(left, y), words, look.color, id);
+            line += 1;
             y += height + after;
         }
     };

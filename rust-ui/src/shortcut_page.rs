@@ -235,16 +235,17 @@ impl App {
         }
         let name = self.action_name(action);
         let at = pos2(left, y + if row.below { 10.0 } else { 14.0 });
-        let used = sm(TEXT).weight(500.0).within(&painter, at, &name, end - left);
+        let text_id = ui.scope_id().with(("shortcut text", id));
+        let used = sm(TEXT).weight(500.0).selectable(ui, at, &name, end - left, text_id);
         let about = self.shortcuts.place(id);
         if !about.is_empty() && left + used + 60.0 < end {
-            xs(MUTED).within(&painter, at + vec2(used + 8.0, 2.0), about, end - left - used - 8.0);
+            xs(MUTED).selectable(ui, at + vec2(used + 8.0, 2.0), about, end - left - used - 8.0, text_id.with("about"));
         }
         self.shortcut_box(ui, place, field, id);
         let mut down = place.bottom() + 6.0;
-        for (words, color) in notes {
+        for (index, (words, color)) in notes.into_iter().enumerate() {
             let height = words.size().y + 4.0;
-            painter.galley(pos2(place.left() + 2.0, down), words, color);
+            theme::selectable(ui, pos2(place.left() + 2.0, down), words, color, text_id.with(index));
             down += height;
         }
         bottom
@@ -385,13 +386,14 @@ fn fixed_row(ui: &Ui, row: &Row, y: f32, (name, keys, about): &(&str, &str, &str
     let (left, right) = (row.left + 17.0, row.left + row.width - 16.0);
     let words = sm(MUTED).lay(painter, keys, 160.0);
     let end = right - words.size().x;
-    painter.galley(pos2(end, y + 10.0), words, MUTED);
-    let used = sm(TEXT).weight(500.0).within(painter, pos2(left, y + 10.0), name, end - 12.0 - left);
+    let id = ui.scope_id().with(("fixed shortcut", name));
+    theme::selectable(ui, pos2(end, y + 10.0), words, MUTED, id.with("keys"));
+    let used = sm(TEXT).weight(500.0).selectable(ui, pos2(left, y + 10.0), name, end - 12.0 - left, id);
     if left + used + 70.0 < end {
-        xs(MUTED).within(painter, pos2(left + used + 8.0, y + 12.0), about, end - 20.0 - left - used);
+        xs(MUTED).selectable(ui, pos2(left + used + 8.0, y + 12.0), about, end - 20.0 - left - used, id.with("about"));
         return y + 40.0;
     }
-    xs(MUTED).within(painter, pos2(left, y + 30.0), about, end - 12.0 - left);
+    xs(MUTED).selectable(ui, pos2(left, y + 30.0), about, end - 12.0 - left, id.with("about"));
     y + if about.is_empty() { 40.0 } else { 56.0 }
 }
 

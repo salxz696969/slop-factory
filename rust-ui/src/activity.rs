@@ -217,9 +217,10 @@ fn bars(ui: &Ui, at: egui::Pos2, width: f32, words: &str, rows: &[(String, i64)]
     let whole = rows.first().map_or(1, |(_, seconds)| *seconds).max(1) as f32;
     let mut y = at.y + 28.0;
     for (name, seconds) in rows.iter().take(SHOWN) {
-        sm(TEXT).within(painter, pos2(at.x, y), name, width - 90.0);
+        let id = ui.scope_id().with(("activity bars", words, name));
+        sm(TEXT).selectable(ui, pos2(at.x, y), name, width - 90.0, id);
         let time = xs(TEXT).lay(painter, &long(*seconds), 80.0);
-        painter.galley(pos2(at.x + width - time.size().x, y + 3.0), time, TEXT);
+        theme::selectable(ui, pos2(at.x + width - time.size().x, y + 3.0), time, TEXT, id.with("time"));
         let track = Rect::from_min_size(pos2(at.x, y + 24.0), vec2(width, 4.0));
         theme::fill(painter, track, 2.0, theme::POPUP_CONTROL);
         theme::fill(painter, track.with_max_x(track.left() + width * *seconds as f32 / whole), 2.0, PRIMARY);
@@ -233,12 +234,13 @@ fn commands(ui: &Ui, at: egui::Pos2, width: f32, all: &BTreeMap<(String, String)
     title(ui, at, "Shortcuts and commands");
     let mut y = at.y + 28.0;
     for ((name, keys), count) in most(all).into_iter().take(SHOWN) {
+        let id = ui.scope_id().with(("activity command", name, keys));
         let keys = xs(MUTED).lay(painter, keys, 120.0);
         let room = width - 56.0 - keys.size().x;
-        sm(TEXT).within(painter, pos2(at.x, y), &command_name(name), room);
-        painter.galley(pos2(at.x + width - 44.0 - keys.size().x, y + 3.0), keys, MUTED);
+        sm(TEXT).selectable(ui, pos2(at.x, y), &command_name(name), room, id);
+        theme::selectable(ui, pos2(at.x + width - 44.0 - keys.size().x, y + 3.0), keys, MUTED, id.with("keys"));
         let count = sm(TEXT).lay(painter, &count.to_string(), 60.0);
-        painter.galley(pos2(at.x + width - count.size().x, y), count, TEXT);
+        theme::selectable(ui, pos2(at.x + width - count.size().x, y), count, TEXT, id.with("count"));
         y += 28.0;
     }
     y
@@ -254,20 +256,22 @@ impl App {
         title(ui, at, "Timeline");
         let mut y = at.y + 28.0;
         let shown = if self.pages.all_times { times.len() } else { SHOWN_TIMES };
-        for time in times.iter().take(shown) {
-            xs(MUTED).at(&painter, pos2(at.x, y + 2.0), &from_to(time.start, time.end, self.pages.week));
+        for (index, time) in times.iter().take(shown).enumerate() {
+            let id = ui.scope_id().with(("activity time", time.start, index));
+            let when = from_to(time.start, time.end, self.pages.week);
+            xs(MUTED).selectable(ui, pos2(at.x, y + 2.0), &when, 152.0, id.with("when"));
             let name = match (&time.page, &time.thread) {
                 (Some(page), _) => place_name(page),
                 (_, Some(thread)) => self.known_title(thread),
                 _ => "New thread".into(),
             };
-            sm(TEXT).within(&painter, pos2(at.x + 160.0, y), &name, width - 250.0);
+            sm(TEXT).selectable(ui, pos2(at.x + 160.0, y), &name, width - 250.0, id);
             let mut about: Vec<String> = time.project.iter().cloned().collect();
             about.extend(time.panels.iter().map(|panel| place_name(panel)));
             about.extend((time.messages > 0).then(|| format!("Messages: {}", time.messages)));
-            xs(MUTED).within(&painter, pos2(at.x + 160.0, y + 20.0), &about.join(" · "), width - 250.0);
+            xs(MUTED).selectable(ui, pos2(at.x + 160.0, y + 20.0), &about.join(" · "), width - 250.0, id.with("about"));
             let took = xs(TEXT).lay(&painter, &long(time.seconds), 80.0);
-            painter.galley(pos2(at.x + width - took.size().x, y + 2.0), took, TEXT);
+            theme::selectable(ui, pos2(at.x + width - took.size().x, y + 2.0), took, TEXT, id.with("took"));
             y += 44.0;
         }
         if times.len() > shown {
