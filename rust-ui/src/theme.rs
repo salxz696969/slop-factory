@@ -3,7 +3,7 @@
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley, Painter, Pos2, Rect,
-    Stroke, Vec2,
+    Stroke, Ui, Vec2,
     epaint::text::{FontTweak, HintingTarget, VariationCoords},
     pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
