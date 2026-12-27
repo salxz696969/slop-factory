@@ -86,8 +86,8 @@ fn picture(icon: &str, side: u32) -> Option<ColorImage> {
 }
 
 fn render(svg: &str, side: u32) -> Option<ColorImage> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
-        .ok()?;
+    let tree =
+        resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).ok()?;
     let mut canvas = resvg::tiny_skia::Pixmap::new(side, side)?;
     let scale = side as f32 / 16.0;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut canvas.as_mut());

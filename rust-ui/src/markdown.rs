@@ -1785,8 +1785,8 @@ pub mod tests {
         let ctx = egui::Context::default();
         let mut document = Document::default();
         let text = "# A heading\n\nParagraph text.";
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            theme::install(ui.ctx());
+        ctx.run_ui(egui::RawInput::default(), |ui| theme::install(ui.ctx())).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             document.update(ui.painter(), text, 600.0);
             let chat_height = document.height;
             document.update_page(ui.painter(), text, 600.0);
@@ -1795,6 +1795,7 @@ pub mod tests {
             document.update(ui.painter(), text, 600.0);
             assert_eq!(document.height, chat_height);
         });
+        out.textures_delta.clear();
     }
 
     #[test]
