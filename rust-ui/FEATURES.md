@@ -49,9 +49,10 @@ such as the cross of a tab, only names keys while that row is the one in front, 
 
 ## Ideas
 
-The lightbulb left of Files, and Alt+N, open a popup with a field and the open ideas below their project: the project in front first, then
-the one with the newest idea. After Alt+N, Enter saves and closes it; after a click it stays for the next one. Its button for the full page
-shows the page Ideas, which also has the done ones and when each was written. An idea is for the project in front. Older ones that were
+The lightbulb left of Files and Alt+Shift+N open the Ideas popup. It lists ideas by project, with the current project
+first. Select ideas with their checkboxes, then click Mark as done. Completed ideas stay visible below open ideas.
+Use the pencil to edit an idea and Undo to reverse the latest change. Open the full Ideas page to see dates.
+An idea is saved to the current project. Older ones that were
 written on a page such as Settings are under "Other". A project is known by its name, so after a new name its old ideas keep the old one.
 
 The phone has the same list behind the lightbulb of the list and of a thread, where an idea is for the project of the thread. It has a route

@@ -814,7 +814,7 @@ mod tests {
             ("Ctrl+Shift+O".into(), "Ctrl+Shift+N".into())
         );
         assert_eq!((label("window.new"), label("layout.files")), ("Ctrl+Alt+N".into(), "Alt+Shift+3".into()));
-        assert_eq!((label("thread.first.input"), label("idea.write")), ("Alt+2".into(), "Alt+N".into()));
+        assert_eq!((label("thread.first.input"), label("idea.write")), ("Alt+2".into(), "Alt+Shift+N".into()));
         assert_eq!(all.labels("diff.toggle"), ["Ctrl+D", "Alt+Shift+4"]);
         assert_eq!(command(&all, Key::Equals, Modifiers::CTRL, &[]), None);
         assert_eq!(command(&all, Key::Equals, Modifiers::CTRL, &["previewFocus"]), None);

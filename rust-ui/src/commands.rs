@@ -441,7 +441,7 @@ pub const ACTIONS: &[Action] = &[
     action("project.close", Projects, "Close project tab", X, "", &[("ctrl+shift+w", "")]),
     action("window.new", Projects, "New window", APP_WINDOW, "open another", &[("ctrl+alt+n", "")]),
     action("commandPalette.toggle", Whole, "Command menu", SEARCH, "palette actions find", &[("ctrl+shift+p", HERE)]),
-    action("idea.write", Whole, "Write down an idea", LIGHTBULB, "note suggest feature wish", &[("alt+n", "")]),
+    action("idea.write", Whole, "Write down an idea", LIGHTBULB, "note suggest feature wish", &[("alt+shift+n", "")]),
     action("activity.open", Whole, "Activity and ideas", ACTIVITY, "history log time today week", &[]),
     action(
         "usage.open",

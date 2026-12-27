@@ -46,7 +46,7 @@ tabs and the four groups; conversations with live replies, tool calls, Markdown,
 messages; sending, stopping, queueing, model, effort and access; approvals and questions, also after a
 restart; new thread, also in a worktree; rename, archive, delete, fork; files and pictures with a message;
 lists after `@` and `/`; commands with `!`; terminal; files, PDF and changes with branches and commits; find;
-Ctrl+Shift+P; Alt+N; activity and ideas; accounts in the settings; limits; adding and removing projects; a server
+Ctrl+Shift+P; Alt+Shift+N; activity and ideas; accounts in the settings; limits; adding and removing projects; a server
 that goes away and comes back; import of a copy.
 
 Under Wine the published program was started, typed in, copied and pasted in, and opened its file picker.

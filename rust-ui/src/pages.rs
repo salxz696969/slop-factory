@@ -2,7 +2,7 @@
 
 use crate::app::{App, Topic};
 use crate::bar::icon_control;
-use crate::composer::{take_enter, take_shortcut};
+use crate::composer::{button, take_enter, take_shortcut};
 use crate::log::Answer;
 use crate::motion;
 use crate::palette::{SCRIM, idea_field};
@@ -339,17 +339,18 @@ impl App {
     }
 
     pub fn idea_footer(&self, ui: &mut Ui, left: f32, width: f32, top: f32) -> Option<Value> {
-        let done = Rect::from_min_size(pos2(left + width - 132.0, top), vec2(132.0, 28.0));
-        let clicked = ui
-            .add_enabled_ui(!self.pages.idea_selected.is_empty(), |ui| ui.put(done, egui::Button::new("Mark as done")))
-            .inner
-            .clicked();
-        if clicked {
+        let painter = ui.painter();
+        theme::rule(painter, left, left + width, top, theme::BORDER);
+        let done = Rect::from_min_size(pos2(left + width - 128.0, top + 6.0), vec2(128.0, 28.0));
+        if self.pages.idea_selected.is_empty() {
+            let words = sm(tint(MUTED, 0.6)).weight(500.0).lay(painter, "Mark as done", done.width());
+            painter.galley(done.center() - words.size() / 2.0, words, MUTED);
+        } else if button(ui, done, "Mark as done", "Mark selected ideas as done", true).clicked() {
             return Some(json!({ "op": "idea.done_many", "sources": self.pages.idea_selected }));
         }
         if self.pages.idea_undo {
-            let undo = Rect::from_min_size(pos2(left, top), vec2(70.0, 28.0));
-            if ui.put(undo, egui::Button::new("Undo")).on_hover_text("Undo the last idea change").clicked() {
+            let undo = Rect::from_min_size(pos2(left, top + 6.0), vec2(64.0, 28.0));
+            if button(ui, undo, "Undo", "Undo the last idea change", false).clicked() {
                 return Some(json!({ "op": "idea.undo" }));
             }
         }
@@ -402,16 +403,16 @@ impl App {
                 let source = idea["source"].as_str().unwrap_or_default();
                 let text = idea["text"].as_str().unwrap_or_default();
                 if let Some((_, draft)) = self.pages.idea_edit.as_mut().filter(|(known, _)| known == source) {
-                    let row = room(ui, 106.0);
+                    let row = room(ui, 112.0);
                     let field = Rect::from_min_size(pos2(left, row.top()), vec2(width, 65.0));
                     ui.push_id(("edit idea", place), |ui| idea_field(ui, field, draft, false));
-                    let save = Rect::from_min_size(pos2(left, field.bottom() + 5.0), vec2(62.0, 26.0));
-                    let cancel = save.translate(vec2(68.0, 0.0));
+                    let save = Rect::from_min_size(pos2(field.right() - 64.0, field.bottom() + 6.0), vec2(64.0, 28.0));
+                    let cancel = save.translate(vec2(-72.0, 0.0));
                     if !self.pages.idea_edit_saving {
-                        if ui.put(save, egui::Button::new("Save")).clicked() && !draft.trim().is_empty() {
+                        if button(ui, save, "Save", "Save this idea", true).clicked() && !draft.trim().is_empty() {
                             change = Some(json!({ "op": "idea.edit", "source": source, "text": draft.trim() }));
                         }
-                        if ui.put(cancel, egui::Button::new("Cancel")).clicked() {
+                        if button(ui, cancel, "Cancel", "Cancel editing this idea", false).clicked() {
                             self.pages.idea_edit = None;
                         }
                     }
