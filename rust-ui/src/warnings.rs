@@ -341,15 +341,15 @@ impl App {
         let size = vec2(wide + 86.0, height);
         let card = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), area.top() + 12.0), size);
         // Clicks on the note must not reach what is below it.
-        let id = ui.scope_id().with("agent note");
-        ui.interact(card, id, Sense::click());
+        let note_id = ui.scope_id().with("agent note");
+        ui.interact(card, note_id, Sense::click());
         theme::float_in(&painter, card, 12.0, theme::POPUP, edge);
         icons::INFO.at(&painter, card.min + vec2(15.0, 17.0), 16.0, sign);
         let left = card.left() + 39.0;
-        theme::selectable(ui, pos2(left, card.top() + 15.0), title, color, id.with("title"));
+        theme::selectable(ui, pos2(left, card.top() + 15.0), title, color, note_id.with("title"));
         let at = pos2(left, card.top() + if action.is_some() { 39.0 } else { 37.0 });
         let after = at.y + words.size().y;
-        theme::selectable(ui, at, words.clone(), below, id.with("description"));
+        theme::selectable(ui, at, words.clone(), below, note_id.with("description"));
         let place = if action.is_some() {
             Rect::from_min_size(pos2(at.x + words.size().x + 12.0, at.y - 2.0), vec2(button, 24.0))
         } else {
