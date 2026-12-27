@@ -160,6 +160,7 @@ pub struct Palette {
 
 #[derive(Default)]
 pub struct IdeaBox {
+    project: Option<String>,
     pub open: bool,
     /// Kept when the box closes, so that nothing written is lost.
     pub text: String,
@@ -889,6 +890,9 @@ impl App {
 
     pub fn open_idea_box(&mut self) {
         (self.idea.open, self.idea.fresh, self.idea.problem) = (true, true, false);
+        if self.idea.text.is_empty() {
+            self.idea.project = None;
+        }
         self.idea.stays = false;
         self.load_ideas();
     }
@@ -901,6 +905,31 @@ impl App {
     /// The project that an idea is for.
     pub fn idea_place(&self) -> String {
         self.project_id().map(|id| self.project_name(&id)).unwrap_or_default()
+    }
+
+    pub fn idea_destination(&self) -> String {
+        self.idea.project.clone().unwrap_or_else(|| self.idea_place())
+    }
+
+    pub fn idea_picker(&mut self, ui: &mut Ui, rect: Rect) {
+        let current = self.idea_destination();
+        let mut projects: Vec<_> =
+            self.shell.projects.iter().filter(|p| p.archived_at.is_none()).map(|p| self.project_name(&p.id)).collect();
+        projects.sort_unstable_by_key(|p| p.to_lowercase());
+        projects.dedup();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            egui::ComboBox::from_id_salt("idea destination")
+                .width(rect.width())
+                .truncate()
+                .selected_text(if current.is_empty() { "Choose project" } else { &current })
+                .show_ui(ui, |ui| {
+                    for name in projects {
+                        if ui.selectable_label(current == name, &name).clicked() {
+                            self.idea.project = Some(name);
+                        }
+                    }
+                });
+        });
     }
 
     pub fn idea_window(&mut self, ui: &mut Ui) {
@@ -925,6 +954,7 @@ impl App {
             let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.0), Sense::hover());
             let painter = ui.painter().clone();
             sm(TEXT).weight(500.0).label(ui, rect.min + vec2(16.0, 13.0), "Ideas");
+            self.idea_picker(ui, Rect::from_min_max(rect.min + vec2(76.0, 11.0), rect.right_top() + vec2(-78.0, 37.0)));
             let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 9.0, 28.0);
             let bigger = crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, MUTED);
             whole = bigger.clicked();
@@ -937,7 +967,7 @@ impl App {
                 let words = "It could not be saved. Your text is still here, so try again.";
                 xs(theme::ERROR_TEXT).fit(ui, below, words, wide - 32.0);
             } else {
-                let words = format!("Enter saves it in {}", self.idea_place());
+                let words = format!("Enter saves it in {}", self.idea_destination());
                 xs(MUTED).fit(ui, below, &words, wide - 32.0);
             }
             theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
@@ -976,7 +1006,7 @@ impl App {
             true => self.pages.new_idea.trim().to_owned(),
             false => self.idea.text.trim().to_owned(),
         };
-        let body = json!({ "op": "idea.add", "text": text, "where": self.idea_place() });
+        let body = json!({ "op": "idea.add", "text": text, "where": self.idea_destination() });
         let sent = self.post_activity(body, |outcome| Some(Answer::Saved(outcome))).is_some();
         self.idea.saving = Some((from_page, text));
         if !sent {

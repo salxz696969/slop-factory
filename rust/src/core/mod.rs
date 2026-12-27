@@ -54,7 +54,9 @@ use std::sync::{Arc, Mutex};
 pub use ending::judge_endings;
 pub use idle::close_idle_agents;
 pub use limited::{follow_limited_threads, for_new_thread};
-pub use providers::{keep_looking as follow_accounts, refresh as refresh_providers};
+pub use providers::{
+    keep_looking as follow_accounts, refresh as refresh_providers, refresh_changed,
+};
 pub use recovery::{recover, stop};
 pub use settle::settle_quiet_threads;
 pub use titles::{small_text, small_text_has_room};

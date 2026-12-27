@@ -227,6 +227,7 @@ pub enum Topic {
     /// A reset of the limits of this account.
     Reset(String),
     /// Something the person did. A failure must be said.
+    ProviderSwitch(String),
     Action(&'static str),
 }
 
@@ -1092,6 +1093,9 @@ impl App {
                 Err(problem) => self.say(format!("The thread was not forked. {problem}")),
             },
             (Some(Topic::Upload(key)), outcome) => self.hear_upload(&key, outcome),
+            (Some(Topic::ProviderSwitch(_)), Err(problem)) => {
+                self.say(format!("The provider setting was not saved. {problem}"))
+            }
             (Some(Topic::Action(what)), Err(problem)) => self.say(format!("{what}. {problem}")),
             (Some(Topic::Thread(_)), Err(problem)) if self.connected => {
                 self.stream = None;

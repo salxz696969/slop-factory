@@ -169,7 +169,16 @@ impl App {
             if dot > 0.0 {
                 painter.circle_filled(row.min + vec2(51.0, 43.0), 3.0, state_color(provider));
             }
-            let (state, more) = summary(provider);
+            let on = provider["enabled"] == true;
+            let pending = self.topics.values().any(|r| matches!(&r.topic,Topic::ProviderSwitch(key) if key==&id));
+            let target = self.config.settings["providerInstances"][&id]["enabled"].as_bool().unwrap_or(on);
+            let busy = pending
+                || (target != on && matches!(provider["driver"].as_str(), Some("codex" | "claudeAgent" | "claude")));
+            let (state, more) = if busy {
+                (if on { "Turning off..." } else { "Turning on..." }.to_owned(), None)
+            } else {
+                summary(provider)
+            };
             // What is wrong stands in the settings of the account too, and more than that only there.
             let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let mut job = egui::text::LayoutJob::single_section(words, xs(MUTED).size(12.0, 18.0).format());
@@ -181,10 +190,15 @@ impl App {
             };
             let status = theme::label(ui, row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
-            let on = provider["enabled"] == true;
             advice_sign(ui, at + vec2(version.rect.width() + 18.0, 8.0), &id, provider);
-            if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, on).clicked() {
-                self.change_account(&id, |instance| instance["enabled"] = (!on).into());
+            if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, if busy { !on } else { on }).clicked() {
+                if !busy {
+                    self.update_account(
+                        &id,
+                        |instance| instance["enabled"] = (!on).into(),
+                        Topic::ProviderSwitch(id.clone()),
+                    );
+                }
             } else if response.clicked() || title.clicked() || version.clicked() || status.clicked() {
                 self.pages.account = Some(id);
                 self.pages.variable = None;
@@ -590,12 +604,15 @@ impl App {
     }
 
     pub fn change_account(&mut self, id: &str, change: impl FnOnce(&mut Value)) {
+        self.update_account(id, change, Topic::Action("The setting was not saved"));
+    }
+    fn update_account(&mut self, id: &str, change: impl FnOnce(&mut Value), topic: Topic) {
         let driver = self.config.provider(id).and_then(|it| it["driver"].as_str()).unwrap_or(id).to_owned();
         let mut instance = self.instance(id, &driver);
         change(&mut instance);
         let mutation = json!({ "operation": "upsert", "instanceId": id, "instance": instance });
         let payload = json!({ "patch": {}, "providerInstanceMutation": mutation });
-        self.ask("server.updateSettings", payload, Topic::Action("The setting was not saved"));
+        self.ask("server.updateSettings", payload, topic);
     }
 }
 

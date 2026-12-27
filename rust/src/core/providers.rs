@@ -235,6 +235,15 @@ pub fn register(registry: &mut Registry, config: &mut ConfigParts) {
 }
 
 /// Looks at all programs and tells the open windows.
+pub async fn refresh_changed(app: &App, before: Value, after: Value) {
+    look_at(
+        app,
+        |account| before[&account.id] != after[&account.id],
+        false,
+    )
+    .await;
+}
+
 pub async fn refresh(app: &App) {
     look_at(app, |_| true, false).await;
 }
@@ -283,7 +292,11 @@ async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool
         let before = before
             .into_iter()
             .find(|one| one["instanceId"] == account.id.as_str());
-        if before.is_some() && !wanted(account) {
+        if before
+            .as_ref()
+            .is_some_and(|p| p["enabled"] == account.enabled)
+            && !wanted(account)
+        {
             return None;
         }
         let mut now = look(app, account).await;
@@ -305,6 +318,15 @@ async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool
         Some(now)
     });
     let found = futures_util::future::join_all(looks).await;
+    // A slower probe from before a toggle must not restore stale account state.
+    let latest = accounts::known(app);
+    if !accounts
+        .iter()
+        .map(|a| (&a.id, a.enabled))
+        .eq(latest.iter().map(|a| (&a.id, a.enabled)))
+    {
+        return;
+    }
     let mut others = others(&app.settings.get());
     let changed = {
         let mut seen = core.providers.seen();

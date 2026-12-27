@@ -89,7 +89,9 @@ pub async fn follow(app: App) {
         }));
         if now["providerInstances"] != last["providerInstances"] {
             let app = app.clone();
-            tokio::spawn(async move { crate::core::refresh_providers(&app).await });
+            let before = last["providerInstances"].clone();
+            let after = now["providerInstances"].clone();
+            tokio::spawn(async move { crate::core::refresh_changed(&app, before, after).await });
         }
         last = now;
     }

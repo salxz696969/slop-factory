@@ -100,9 +100,14 @@ pub fn switch(ui: &Ui, at: egui::Pos2, name: &str, on: bool) -> Response {
     let goal = f32::from(u8::from(on));
     let color = motion::toward(ui.ctx(), response.id.with("color"), goal, motion::SLOWER);
     let thumb = motion::toward(ui.ctx(), response.id.with("thumb"), goal, motion::THUMB);
-    theme::fill(ui.painter(), rect, 9.0, motion::blend(theme::POPUP_ACTIVE, PRIMARY, color));
+    theme::fill(
+        ui.painter(),
+        rect,
+        9.0,
+        motion::blend(theme::POPUP_ACTIVE, egui::Color32::from_rgb(32, 128, 245), color),
+    );
     let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, thumb);
-    ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, if on { theme::CANVAS } else { MUTED });
+    ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, egui::Color32::WHITE);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
 }
 
@@ -273,11 +278,11 @@ impl App {
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
         let enter = !self.editing_idea() && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
-        let hint = match self.shortcuts.label("idea.write") {
-            keys if keys.is_empty() => "Press Enter to add it.".to_owned(),
-            keys => format!("Press Enter to add it. {keys} opens a box for this from anywhere in the app."),
-        };
-        xs(MUTED).label(ui, field.left_bottom() + vec2(0.0, 6.0), &hint);
+        xs(MUTED).label(ui, field.left_bottom() + vec2(0.0, 7.0), "Enter saves in");
+        self.idea_picker(
+            ui,
+            Rect::from_min_size(field.left_bottom() + vec2(96.0, 4.0), vec2((width - 100.0).clamp(80.0, 280.0), 24.0)),
+        );
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
         }

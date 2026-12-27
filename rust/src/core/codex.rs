@@ -295,6 +295,7 @@ impl Drop for Forget<'_> {
 }
 
 pub struct Conversation {
+    default_effort: Value,
     shared: Arc<Shared>,
     native: String,
     /// Codex takes this only when it opens the conversation.
@@ -345,15 +346,13 @@ struct Waiting {
     kind: String,
 }
 
-fn effort(plan: &Plan) -> String {
+fn effort(plan: &Plan) -> Option<&str> {
     let options = plan.run["modelSelection"]["options"].as_array();
     options
         .into_iter()
         .flatten()
         .find(|option| option["id"] == "reasoningEffort")
         .and_then(|option| option["value"].as_str())
-        .unwrap_or("medium")
-        .to_owned()
 }
 
 /// What an agent may do without asking, for each access mode.
@@ -436,7 +435,6 @@ pub async fn begin(
             "tools.update_plan.enabled": true,
             "mcp_optional_startup_grace_ms": 10000,
             "features.concurrent_reasoning_summaries": true,
-            "model_reasoning_effort": effort(plan),
             "shell_environment_policy.set.T3CODE_THREAD_ID": plan.turn.thread,
             "mcp_servers.t3-code": {
                 "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
@@ -503,6 +501,7 @@ pub async fn begin(
     tokio::spawn(async move { naming.ask("thread/name/set", &title).await.map(|_| ()) });
     let record = session_record(plan);
     let conversation = Arc::new(Conversation {
+        default_effort: opened["reasoningEffort"].clone(),
         shared,
         native,
         context,
@@ -557,7 +556,8 @@ impl Conversation {
         }
         message.text = before.note + &message.text;
         let mode = text(&plan.thread, "runtimeMode");
-        let (model, effort) = (&plan.run["modelSelection"]["model"], effort(plan));
+        let model = &plan.run["modelSelection"]["model"];
+        let effort = effort(plan).or_else(|| self.default_effort.as_str());
         let mut params = permissions(mode)?;
         merge(
             &mut params,
@@ -567,7 +567,6 @@ impl Conversation {
                 "input": message.for_codex(),
                 "model": model,
                 "effort": effort,
-                "summary": "auto",
                 "collaborationMode": {
                     "mode": plan.thread["interactionMode"],
                     "settings": { "model": model, "reasoning_effort": effort },
@@ -587,9 +586,10 @@ impl Conversation {
             .flatten()
             .find(|option| option["id"] == "serviceTier")
             .and_then(|option| option["value"].as_str())
-            .filter(|tier| !matches!(*tier, "default" | "auto"))
+            .filter(|tier| *tier != "auto")
         {
-            params["serviceTier"] = json!(tier);
+            // Omitting Standard would inherit the last fast tier on a reused thread.
+            params["serviceTierForTurn"] = json!(tier);
         }
         {
             let mut state = self.state.lock().await;
