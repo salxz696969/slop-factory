@@ -749,7 +749,7 @@ impl App {
     /// Says that the box holds a message that waits, with a cross to leave it as it was.
     fn edit_strip(&mut self, ui: &mut Ui, frame: Rect, key: &str) {
         let (strip, cross) = crate::replies::strip(ui, frame, icons::PENCIL, "Cancel editing queued message");
-        xs(TEXT).weight(500.0).at(ui.painter(), strip.min + vec2(32.0, 8.0), "Editing a queued message");
+        xs(TEXT).weight(500.0).label(ui, strip.min + vec2(32.0, 8.0), "Editing a queued message");
         if cross {
             self.end_edit(key);
             self.composer.focus = true;
@@ -1125,7 +1125,7 @@ impl App {
                 let up = corner.y - 40.0;
                 ui.allocate_rect(Rect::from_min_size(corner, vec2(width - 12.0, whole - 42.0)), Sense::hover());
                 let painter = ui.painter().clone();
-                painter.galley(pos2(left, up + 41.0), words, TEXT);
+                theme::label(ui, pos2(left, up + 41.0), words, TEXT);
                 let id = text_of(&question["id"]);
                 let many = question["multiSelect"] == true;
                 // In a narrow side chat the names of the options need the place of their keys.
@@ -1150,9 +1150,10 @@ impl App {
                         painter.circle_filled(dot, 3.0, TEXT);
                     }
                     let color = tint(TEXT, if chosen { 1.0 } else { 0.7 + 0.3 * near });
-                    sm(color).weight(500.0).within(&painter, pos2(left + 26.0, top), &label, room);
+                    let title = sm(color).weight(500.0).fit(ui, pos2(left + 26.0, top), &label, room);
                     let about = option["description"].as_str().unwrap_or_default();
-                    xs(MUTED).size(11.0, 16.0).within(&painter, pos2(left + 26.0, top + 22.0), about, room);
+                    let text = xs(MUTED).size(11.0, 16.0);
+                    let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
                         let keys = xs(MUTED).weight(500.0).lay(&painter, &format!("Alt+{}", place + 1), 80.0);
                         let cap = Rect::from_min_size(
@@ -1227,7 +1228,7 @@ impl App {
             "mcp-elicitation" => "App access approval",
             _ => "App permission approval",
         };
-        sm(TEXT).weight(500.0).at(&painter, corner + vec2(37.0, 13.0), title);
+        sm(TEXT).weight(500.0).label(ui, corner + vec2(37.0, 13.0), title);
         let inner = Rect::from_min_size(corner + vec2(13.0, 43.0), vec2(width - 26.0, box_height));
         theme::fill(&painter, inner, 8.0, theme::CONTROL);
         crate::markdown::text(ui, inner.min + vec2(11.0, 9.0), &words, &[], ui.scope_id().with("prompt"));

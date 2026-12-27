@@ -195,8 +195,8 @@ impl App {
             let about = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.";
             let about = sm(MUTED).wrap(&painter, about, wide - 48.0);
             let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.5 + about.size().y), Sense::hover());
-            sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, rect.min + vec2(24.0, 24.0), "Edit from here?");
-            painter.galley(rect.min + vec2(24.0, 59.5), about, MUTED);
+            sm(TEXT).size(20.0, 27.5).weight(600.0).label(ui, rect.min + vec2(24.0, 24.0), "Edit from here?");
+            theme::label(ui, rect.min + vec2(24.0, 59.5), about, MUTED);
             let foot = rect.with_min_y(rect.bottom() - 65.0);
             let round = egui::CornerRadius { sw: 16, se: 16, ..egui::CornerRadius::ZERO };
             painter.rect_filled(foot, round, tint(TEXT, 0.02));

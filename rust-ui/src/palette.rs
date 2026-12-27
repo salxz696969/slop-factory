@@ -632,7 +632,7 @@ impl App {
             if count == 0 {
                 let words = sm(MUTED).lay(&painter, "Nothing fits these words.", sheet - 34.0);
                 let at = pos2(rect.center().x - words.size().x / 2.0, rect.top() + 88.0);
-                painter.galley(at, words, MUTED);
+                theme::label(ui, at, words, MUTED);
                 return;
             }
             let list = Rect::from_min_max(rect.min + vec2(8.0, 48.0), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
@@ -649,7 +649,7 @@ impl App {
                             ui.add_space(6.0);
                         }
                         let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
-                        xs(MUTED).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 6.0), name);
+                        xs(MUTED).weight(500.0).label(ui, head.min + vec2(8.0, 6.0), name);
                         for command in commands {
                             if command.gap() > 0.0 {
                                 let (line, _) = ui.allocate_exact_size(vec2(wide, command.gap()), Sense::hover());
@@ -924,7 +924,7 @@ impl App {
             let most = (ui.ctx().content_rect().height() - IDEAS_TOP - 12.0).min(560.0);
             let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.0), Sense::hover());
             let painter = ui.painter().clone();
-            sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(16.0, 13.0), "Ideas");
+            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(16.0, 13.0), "Ideas");
             let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 9.0, 28.0);
             let bigger = crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, MUTED);
             whole = bigger.clicked();
@@ -935,10 +935,10 @@ impl App {
             let below = field.left_bottom() + vec2(0.0, 7.0);
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";
-                xs(theme::ERROR_TEXT).within(&painter, below, words, wide - 32.0);
+                xs(theme::ERROR_TEXT).fit(ui, below, words, wide - 32.0);
             } else {
                 let words = format!("Enter saves it in {}", self.idea_place());
-                xs(MUTED).within(&painter, below, &words, wide - 32.0);
+                xs(MUTED).fit(ui, below, &words, wide - 32.0);
             }
             theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
             let footer_height = crate::pages::IDEA_FOOTER;

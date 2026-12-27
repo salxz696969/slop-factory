@@ -1001,9 +1001,10 @@ impl App {
                 }
                 if ui.is_rect_visible(head) {
                     let response = ui.interact(head, ui.scope_id().with(("change", &file.path)), Sense::click());
-                    change_head(ui, head, file, open, response.hovered());
                     let near = response.hovered() || ui.rect_contains_pointer(head);
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let clicked = change_head(ui, head, file, open, near);
+                    let clicked = clicked || response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    if clicked {
                         toggled = Some(file.path.clone());
                     }
                     if near {
@@ -1020,7 +1021,7 @@ impl App {
                     continue;
                 }
                 if file.binary {
-                    xs(MUTED).at(ui.painter(), pos2(corner.x + 42.0, y + 2.0), "This file is not text.");
+                    xs(MUTED).label(ui, pos2(corner.x + 42.0, y + 2.0), "This file is not text.");
                     y += CODE_LINE;
                 }
                 let kind = file.path.rsplit(['.', '/']).next().unwrap_or_default();
@@ -1132,7 +1133,7 @@ impl App {
     }
 }
 
-fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool) {
+fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool) -> bool {
     let painter = ui.painter();
     let arrow = square(head.left() + 6.0, head.top() + 6.0, 20.0);
     if hovered {
@@ -1158,15 +1159,20 @@ fn change_head(ui: &Ui, head: Rect, file: &diff::File, open: bool, hovered: bool
     }
     let (look, room) = (|color| sm(color).size(12.0, 20.0), head.width() - 190.0);
     let mut at = head.min + vec2(58.0, 6.0);
+    let mut clicked = false;
     if let Some(before) = &file.before {
-        at.x += look(MUTED).within(painter, at, before, room / 2.0) + 10.0;
+        let old = look(MUTED).fit(ui, at, before, room / 2.0);
+        clicked |= old.clicked();
+        at.x += old.rect.width() + 10.0;
         icons::ARROW_RIGHT.at(painter, at + vec2(0.0, 4.0), 13.0, TEXT);
         at.x += 22.0;
     }
-    look(TEXT).within(painter, at, &file.path, room - (at.x - head.left() - 58.0));
+    clicked |= look(TEXT).fit(ui, at, &file.path, room - (at.x - head.left() - 58.0)).clicked();
     let look = |color| xs(color).size(12.0, 16.0).mono();
-    look(ADDED).at(painter, pos2(head.right() - 64.0, head.top() + 8.0), &format!("+{}", file.added));
-    look(ERROR_TEXT).at(painter, pos2(head.right() - 26.0, head.top() + 8.0), &format!("-{}", file.removed));
+    let at = pos2(head.right() - 64.0, head.top() + 8.0);
+    clicked |= look(ADDED).label(ui, at, &format!("+{}", file.added)).clicked();
+    clicked |= look(ERROR_TEXT).label(ui, at + vec2(38.0, 0.0), &format!("-{}", file.removed)).clicked();
+    clicked
 }
 
 /// The text of a changed line, in several rows when it is wider than `room`.

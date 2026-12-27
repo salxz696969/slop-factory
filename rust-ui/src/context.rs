@@ -236,10 +236,10 @@ impl App {
         let choice = self.chosen_model();
         let used = self.context_used();
         let (head, _) = ui.allocate_exact_size(vec2(MENU, 28.0), Sense::hover());
-        sm(TEXT).weight(500.0).at(ui.painter(), head.min + vec2(8.0, 4.0), "Context window");
+        sm(TEXT).weight(500.0).label(ui, head.min + vec2(8.0, 4.0), "Context window");
         if let Some(used) = used {
             let words = xs(MUTED).lay(ui.painter(), &format!("{} used", short(used)), 120.0);
-            ui.painter().galley(pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, MUTED);
+            theme::label(ui, pos2(head.right() - 8.0 - words.size().x, head.top() + 6.0), words, MUTED);
         }
         let Some(sizes) = self.context_sizes(&choice) else {
             return note(ui, "The sizes of this model are not known, so its agent decides.", MUTED);
@@ -348,7 +348,7 @@ fn note(ui: &mut Ui, text: &str, color: egui::Color32) {
     let words = xs(color).wrap(ui.painter(), text, MENU - 16.0);
     // Room for three lines, so that the menu does not change its height with the words.
     let (rect, _) = ui.allocate_exact_size(vec2(MENU, words.size().y.max(48.0) + 12.0), Sense::hover());
-    ui.painter().galley(rect.min + vec2(8.0, 6.0), words, color);
+    theme::label(ui, rect.min + vec2(8.0, 6.0), words, color);
 }
 
 /// A number with commas, as in "36,214".

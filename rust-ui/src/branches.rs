@@ -165,7 +165,7 @@ impl App {
         let mut clicked = None;
         if shown.is_empty() {
             let (line, _) = ui.allocate_exact_size(vec2(260.0, 30.0), Sense::hover());
-            sm(MUTED).at(ui.painter(), line.min + vec2(8.0, 5.0), "No refs found.");
+            sm(MUTED).label(ui, line.min + vec2(8.0, 5.0), "No refs found.");
         }
         egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             for (place, branch) in shown.iter().enumerate() {
@@ -355,7 +355,7 @@ impl App {
                 ui.set_width(300.0);
                 if commits.is_empty() {
                     let (row, _) = ui.allocate_exact_size(vec2(300.0, 28.0), Sense::hover());
-                    sm(MUTED).at(ui.painter(), row.min + vec2(8.0, 4.0), "No commits on this branch.");
+                    sm(MUTED).label(ui, row.min + vec2(8.0, 4.0), "No commits on this branch.");
                 }
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                     for (id, subject) in &commits {
@@ -381,7 +381,8 @@ impl App {
             && let Some(current) = current
         {
             let line = top + 4.0;
-            let from = right + 12.0 + xs(MUTED).within(ui.painter(), pos2(right + 12.0, line), &current, 120.0);
+            let at = pos2(right + 12.0, line);
+            let from = xs(MUTED).fit(ui, at, &current, 120.0).rect.right();
             icons::ARROW_RIGHT.at(ui.painter(), pos2(from + 9.0, top + 5.0), 14.0, tint(MUTED, 0.7));
             let base = self.viewers.base.clone();
             let name = base.as_deref().unwrap_or("Automatic");

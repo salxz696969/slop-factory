@@ -1612,7 +1612,7 @@ impl App {
         let look = |color| body(color).weight(600.0);
         let (end, about) = if self.conversation.open_request().is_some() {
             crate::spark::star(ui.painter(), star, theme::WARNING_TEXT);
-            let end = look(theme::WARNING_TEXT).at(ui.painter(), line, "Waiting for you");
+            let end = look(theme::WARNING_TEXT).label(ui, line, "Waiting for you").rect.width();
             (end, format!("({took})"))
         } else {
             let accent = self.accent();
@@ -1622,7 +1622,7 @@ impl App {
             (end, format!("({took}{} · Esc to stop)", if thinks { " · thinking" } else { "" }))
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
-        body(MUTED).within(ui.painter(), line + vec2(end + 8.0, 0.0), &about, room);
+        body(MUTED).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);
     }
 
     fn draw(&mut self, ui: &mut Ui, row: &Row, rect: Rect) {
@@ -1634,7 +1634,9 @@ impl App {
                 let near = motion::lit(ui, &response, response.hovered());
                 let color = motion::blend(MUTED, TEXT, near);
                 crate::spark::star(&painter, rect.min + vec2(14.0, 15.4), self.accent());
-                let end = body(color).at(&painter, rect.min + vec2(32.0, 4.0), label);
+                let name = body(color).label(ui, rect.min + vec2(32.0, 4.0), label);
+                let end = name.rect.width();
+                let response = response | name;
                 let turned = f32::from(u8::from(*open));
                 let turned = motion::toward(ui.ctx(), response.id.with("arrow"), turned, motion::FOLD);
                 motion::chevron(&painter, rect.min + vec2(43.0 + end, 15.4), 14.0, color, turned);
@@ -1682,7 +1684,7 @@ impl App {
                 markdown::text(ui, pos2(left + 17.0, rect.top() + 4.0), &galley, &[], id);
                 if !self.conversation.items[*item].is_running() {
                     icons::CIRCLE_CHECK.at(&painter, pos2(left - 8.0, bottom + 2.0), 16.0, MUTED);
-                    sm(MUTED).at(&painter, pos2(left + 18.0, bottom), "Done");
+                    sm(MUTED).label(ui, pos2(left + 18.0, bottom), "Done");
                 }
             }
             Row::Detail(item, _) => {
@@ -1801,7 +1803,7 @@ impl App {
             None => body(color).weight(weight).lay(painter, text, rect.width() - 130.0),
         };
         let end = words.size().x;
-        painter.galley(line, words.clone(), color);
+        let mut response = response | theme::label(ui, line, words.clone(), color);
         // A thought can be opened, which its words alone do not tell.
         if arrow && icon == icons::CLOCK {
             motion::chevron(painter, line + vec2(end + 14.0, 12.0), 14.0, color, turned);
@@ -1811,12 +1813,8 @@ impl App {
         }
         if let Some(answer) = answer {
             let room = rect.width() - 140.0 - end;
-            body(if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT }).within(
-                painter,
-                line + vec2(end + 6.0, 0.0),
-                answer,
-                room.max(20.0),
-            );
+            let color = if icon == icons::CIRCLE_STOP { tint(MUTED, 0.7) } else { TEXT };
+            response |= body(color).fit(ui, line + vec2(end + 6.0, 0.0), answer, room.max(20.0));
         }
         let end = if arrow { rect.with_max_x(rect.right() - 20.0) } else { rect };
         self.time_at_end(painter, end, at, 5.6, near);
@@ -1936,7 +1934,7 @@ impl App {
             end -= 26.0;
         }
         let text = xs(MUTED).lay(ui.painter(), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default(), 200.0);
-        ui.painter().galley(pos2(end - text.size().x, top + 4.0), text, MUTED);
+        theme::label(ui, pos2(end - text.size().x, top + 4.0), text, MUTED);
     }
 
     /// A new thread that begins as a copy of this one up to that turn.
@@ -1969,7 +1967,7 @@ impl App {
             let text = sm(MUTED).size(10.0, 14.0).mono().lay(&painter, "interrupted", 100.0);
             let pill = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(text.size().x + 14.0, 20.0));
             theme::fill(&painter, pill, 10.0, theme::PANEL);
-            painter.galley(pill.center() - text.size() / 2.0, text, MUTED);
+            theme::label(ui, pill.center() - text.size() / 2.0, text, MUTED);
             x += pill.width() + 8.0;
         }
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
@@ -1993,7 +1991,7 @@ impl App {
             x += 32.0;
         }
         let at = self.conversation.items[item].completed_at;
-        xs(MUTED).at(&painter, pos2(x, rect.top() + 4.0), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default());
+        xs(MUTED).label(ui, pos2(x, rect.top() + 4.0), &at.map(|at| clock::stamp(at, self.now)).unwrap_or_default());
     }
 }
 

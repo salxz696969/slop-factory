@@ -695,8 +695,8 @@ impl App {
                 };
                 let about = xs(color).lay(&painter, &about, width / 2.0);
                 let left = at.x + width - 28.0 - about.size().x;
-                sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
-                painter.galley(pos2(left, y + 6.0), about, color);
+                sm(TEXT).fit(ui, pos2(at.x + 24.0, y + 4.0), &file.name, left - at.x - 36.0);
+                theme::label(ui, pos2(left, y + 6.0), about, color);
                 let cross = square(at.x + width - 22.0, y + 3.0, 22.0);
                 if round_cross(ui, cross, &format!("Remove {}", file.key)).clicked() {
                     gone = Some(file.key.clone());
@@ -715,8 +715,8 @@ impl App {
             };
             let about = xs(color).lay(&painter, &about, width / 2.0);
             let left = at.x + width - 54.0 - about.size().x;
-            sm(TEXT).within(&painter, pos2(at.x + 24.0, y + 4.0), &name, left - at.x - 36.0);
-            painter.galley(pos2(left, y + 6.0), about, color);
+            sm(TEXT).fit(ui, pos2(at.x + 24.0, y + 4.0), &name, left - at.x - 36.0);
+            theme::label(ui, pos2(left, y + 6.0), about, color);
             let id = file["id"].as_str().unwrap_or_default();
             let place = |right: f32| square(at.x + width - right, y + 3.0, 22.0);
             let retry = format!("Try again {id}");
