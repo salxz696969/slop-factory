@@ -51,6 +51,12 @@ pub const SIDEBAR: f32 = 256.0;
 pub const HEADER: f32 = 52.0;
 pub const FOOTER: f32 = 38.0;
 
+pub fn notice_rect(ctx: &egui::Context, area: Rect, bottom: f32, size: egui::Vec2, id: egui::Id) -> Rect {
+    let shown = crate::motion::shows(ctx, id, true, crate::motion::NOTE);
+    let left = area.left() + 10.0 - (size.x + 10.0) * (1.0 - shown);
+    Rect::from_min_size(pos2(left, (bottom - size.y).max(area.top() + 8.0)), size)
+}
+
 /// What an answer of the server is about.
 pub enum Topic {
     Shell,
@@ -1412,31 +1418,35 @@ impl App {
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
-    /// What went wrong, in the lower middle for some seconds.
-    pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) {
-        let words = match &self.notice {
-            Some((words, _)) => words.clone(),
-            None if !self.connected => "Connecting to the server…".into(),
-            None => return,
+    /// What happened, above the Settings gear. Returns the edge for any notice stacked above it.
+    pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) -> f32 {
+        let bottom = area.bottom() - FOOTER - 8.0;
+        let (words, since) = match (&self.notice, self.update_check_notice()) {
+            (Some((words, since)), _) => (words.as_str(), *since),
+            (None, Some((words, since))) => (words, since),
+            (None, None) if !self.connected => ("Connecting to the server…", 0),
+            (None, None) => return bottom,
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
         let text = theme::sm(theme::TEXT).wrap(&painter, &words, 420f32.min(area.width() - 80.0));
         let saved = words == SAVED;
         let sides = if saved { 72.0 } else { 32.0 };
         let size = text.size() + egui::vec2(sides, 20.0);
-        let rect = Rect::from_min_size(pos2(area.right() - size.x - 16.0, area.top() + 8.0), size);
+        let id = egui::Id::unique(("notice slide", words, since));
+        let rect = notice_rect(ui.ctx(), area, bottom, size, id);
         theme::float(&painter, rect, 12.0);
         let left = if saved { 36.0 } else { 16.0 };
-        painter.galley(rect.min + egui::vec2(left, 10.0), text, theme::TEXT);
+        let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
+        above.set_clip_rect(rect.intersect(area));
+        theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::TEXT, id.with("text"));
         if saved {
             theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
-            let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
-            above.set_clip_rect(rect);
             let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
             if crate::bar::icon_button(&above, cross, "Close", theme::icons::X, 14.0, theme::MUTED).clicked() {
                 self.notice = None;
             }
         }
+        rect.top() - 8.0
     }
 
     fn sign_in_page(&mut self, ui: &mut Ui) {
@@ -1716,8 +1726,8 @@ impl App {
         self.floating_chat(ui, rest.with_max_y(bottom.top()), views);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
-        self.show_notice(ui, content);
-        self.zoom_notice(ui, content);
+        let above_notice = self.show_notice(ui, area);
+        self.zoom_notice(ui, area, above_notice);
         self.find_bar(ui, content);
         self.sheet_window(ui);
         self.palette_window(ui);

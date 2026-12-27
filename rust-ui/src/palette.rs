@@ -941,14 +941,16 @@ impl App {
                 xs(MUTED).within(&painter, below, &words, wide - 32.0);
             }
             theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
-            let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, (most - 188.0).max(40.0)));
+            let footer_height = crate::pages::IDEA_FOOTER;
+            let list_height = (most - 152.0 - footer_height).max(40.0);
+            let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, list_height));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 let list = egui::ScrollArea::vertical().id_salt("ideas").max_height(below.height());
                 list.auto_shrink([false, true]).show(ui, |ui| {
                     change = self.idea_list(ui, rect.left() + 16.0, wide - 32.0, true);
                 });
             });
-            let (footer, _) = ui.allocate_exact_size(vec2(wide, 36.0), Sense::hover());
+            let (footer, _) = ui.allocate_exact_size(vec2(wide, footer_height), Sense::hover());
             if let Some(action) = self.idea_footer(ui, rect.left() + 16.0, wide - 32.0, footer.top()) {
                 change = Some(action);
             }

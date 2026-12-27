@@ -204,7 +204,7 @@ impl App {
     }
 
     /// Says for a moment how large everything is, with a way back.
-    pub fn zoom_notice(&mut self, ui: &mut Ui, area: Rect) {
+    pub fn zoom_notice(&mut self, ui: &mut Ui, area: Rect, bottom: f32) {
         let time = ui.input(|input| input.time);
         let Some((words, until)) = self.zoom.said.clone() else { return };
         if time >= until {
@@ -220,8 +220,8 @@ impl App {
         let resets = level(ui.ctx()) != 1.0;
         let reset = xs(TEXT).weight(500.0).lay(&painter, "Reset", 80.0);
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
-        let place =
-            Rect::from_min_size(pos2((area.center().x - wide / 2.0).round(), area.top() + 8.0), vec2(wide, 32.0));
+        let id = Id::unique((LAYER, until.to_bits()));
+        let place = crate::app::notice_rect(ui.ctx(), area, bottom, vec2(wide, 32.0), id);
         theme::float(&painter, place, 12.0);
         painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
         let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());

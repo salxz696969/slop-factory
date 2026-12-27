@@ -306,6 +306,16 @@ fn threads(count: usize) -> String {
 }
 
 impl App {
+    pub fn update_check_notice(&self) -> Option<(&str, i64)> {
+        let (words, until) = self.update.check_notice.as_ref()?;
+        let left = *until - self.now;
+        if left <= 0 {
+            return None;
+        }
+        self.ctx.request_repaint_after(Duration::from_millis(left as u64));
+        Some((words, *until - CHECK_NOTICE_MS))
+    }
+
     /// The threads that closing the program would cut off.
     fn working_threads(&self) -> usize {
         let threads = self.shell.threads.values().filter(|thread| thread.deleted_at.is_none());
@@ -509,20 +519,6 @@ impl App {
             } else {
                 self.update_at_once();
             }
-        } else if let Some((words, until)) = &self.update.check_notice
-            && self.now < *until
-        {
-            let ctx = ui.ctx();
-            ctx.request_repaint_after(Duration::from_millis((*until - self.now) as u64));
-            let bounds = ctx.content_rect().shrink(8.0);
-            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
-            let text = sm(TEXT).wrap(&painter, words, (bounds.width() - 32.0).clamp(1.0, 420.0));
-            let size = text.size() + vec2(32.0, 20.0);
-            let max_left = (bounds.right() - size.x).max(bounds.left());
-            let left = (rect.center().x - size.x / 2.0).clamp(bounds.left(), max_left);
-            let notice = Rect::from_min_size(pos2(left, rect.top() - size.y - 20.0), size);
-            theme::float(&painter, notice, 12.0);
-            painter.galley(notice.min + vec2(16.0, 10.0), text, TEXT);
         } else {
             response.on_hover_text(about);
         }

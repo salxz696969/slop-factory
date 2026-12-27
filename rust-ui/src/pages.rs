@@ -12,6 +12,8 @@ use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const IDEA_FOOTER: f32 = 50.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
     Settings,
@@ -281,7 +283,7 @@ impl App {
             self.save_idea(true);
         }
         let mut change = None;
-        let footer_top = area.bottom() - 36.0;
+        let footer_top = area.bottom() - IDEA_FOOTER;
         let list = area.with_min_y(field.bottom() + 36.0).with_max_y(footer_top - 4.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("ideas").auto_shrink(false).show(&mut inside, |ui| {
@@ -341,7 +343,7 @@ impl App {
     pub fn idea_footer(&self, ui: &mut Ui, left: f32, width: f32, top: f32) -> Option<Value> {
         let painter = ui.painter();
         theme::rule(painter, left, left + width, top, theme::BORDER);
-        let done = Rect::from_min_size(pos2(left + width - 128.0, top + 6.0), vec2(128.0, 28.0));
+        let done = Rect::from_min_size(pos2(left + width - 128.0, top + 11.0), vec2(128.0, 28.0));
         if self.pages.idea_selected.is_empty() {
             let words = sm(tint(MUTED, 0.6)).weight(500.0).lay(painter, "Mark as done", done.width());
             painter.galley(done.center() - words.size() / 2.0, words, MUTED);
@@ -349,7 +351,7 @@ impl App {
             return Some(json!({ "op": "idea.done_many", "sources": self.pages.idea_selected }));
         }
         if self.pages.idea_undo {
-            let undo = Rect::from_min_size(pos2(left, top + 6.0), vec2(64.0, 28.0));
+            let undo = Rect::from_min_size(pos2(left, top + 11.0), vec2(64.0, 28.0));
             if button(ui, undo, "Undo", "Undo the last idea change", false).clicked() {
                 return Some(json!({ "op": "idea.undo" }));
             }
