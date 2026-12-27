@@ -59,6 +59,7 @@ mod motion;
 mod mouse;
 mod new_account;
 mod notices;
+mod occurrences;
 mod order;
 mod page_host;
 mod pages;
@@ -89,6 +90,7 @@ mod signin;
 mod spark;
 #[cfg(test)]
 mod specimen;
+mod speech;
 mod spend;
 mod status;
 mod stored;

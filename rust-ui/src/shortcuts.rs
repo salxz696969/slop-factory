@@ -173,6 +173,7 @@ fn place_name(when: &Value) -> &'static str {
     match () {
         () if is("usagePageOpen") => "on the usage page",
         () if is("previewFocus") => "in a page of the browser",
+        () if is("fileEditorFocus") => "in the file editor",
         () if is("terminalFocus") => "in the terminal",
         () if is("composerFocus") => "in the message box",
         () if is("composerEmpty") => "with an empty message box",
@@ -389,7 +390,7 @@ pub fn usual_chords(command: &str) -> Vec<Chord> {
 }
 
 /// Keys that are held with another one also come alone.
-fn is_held(key: Key) -> bool {
+pub fn is_held(key: Key) -> bool {
     use Key::*;
     matches!(key, ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight)
 }
@@ -406,6 +407,7 @@ impl App {
     /// Whether a condition of a rule holds. `undoes` when Ctrl+Z is for the thread list now.
     pub fn holds_now(&self, ui: &Ui, name: &str, undoes: bool) -> bool {
         match name {
+            "fileEditorFocus" => self.focused_editor(),
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
@@ -628,6 +630,9 @@ impl App {
                 self.question = Some(crate::actions::Question::DeleteThread { id, title });
             }
             "composer.attach" => self.choose_files(),
+            "file.selectNext" | "file.selectAllMatches" => {
+                return self.select_matches(command == "file.selectAllMatches");
+            }
             "file.save" => return self.save_front_file(),
             "chat.newIn" => self.choose_project_for_new(),
             "project.new" if !self.config.new_projects.is_empty() => self.open_new_project(),
@@ -895,7 +900,11 @@ mod tests {
         let all = Shortcuts::default();
         let entry = |key: &str, when: &str| Entry { key: key.into(), when: when.into() };
         let typed = read("alt+shift+4, ctrl+shift+d, ctrl++").unwrap();
-        let wanted = [entry("alt+shift+4", ""), entry("ctrl+shift+d", HERE), entry("ctrl++", HERE)];
+        let wanted = [
+            entry("alt+shift+4", ""),
+            entry("ctrl+shift+d", "!terminalFocus && !fileEditorFocus"),
+            entry("ctrl++", "!terminalFocus && !fileEditorFocus"),
+        ];
         assert_eq!(all.entries("diff.toggle", &typed), wanted);
         assert_eq!(all.entries("preview.hardReload", &read("ctrl+f6").unwrap()), [entry("ctrl+f6", "previewFocus")]);
         assert_eq!(all.entries("thread.delete", &read("alt+d").unwrap()), [entry("alt+d", HERE)]);

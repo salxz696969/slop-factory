@@ -108,6 +108,7 @@ pub struct Viewers {
     whole: HashMap<String, mpsc::Receiver<Option<Content>>>,
     /// Markdown files that are shown at one of their lines, and so not as a page.
     pub as_source: BTreeSet<String>,
+    split_markdown: BTreeSet<String>,
     pub changes: Option<Result<Vec<diff::File>, String>>,
     /// Folders that are closed in the tree of the changes.
     pub closed_changes: BTreeSet<String>,
@@ -209,6 +210,7 @@ impl Viewers {
             empty: self.empty,
             open_folders: std::mem::take(&mut self.open_folders),
             as_source: std::mem::take(&mut self.as_source),
+            split_markdown: std::mem::take(&mut self.split_markdown),
             open_changes: std::mem::take(&mut self.open_changes),
             comment: self.comment.take(),
             compare: std::mem::take(&mut self.compare),
@@ -784,7 +786,8 @@ impl App {
         self.take_whole(path);
         let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
         let markdown = is_markdown(path);
-        let as_source = !self.stored.markdown_pages || self.viewers.as_source.contains(path);
+        let split = markdown && self.viewers.split_markdown.contains(path);
+        let as_source = split || !self.stored.markdown_pages || self.viewers.as_source.contains(path);
         let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
@@ -796,12 +799,23 @@ impl App {
             return;
         }
         if markdown {
+            let preview = square(right - 56.0, area.top() + 2.0, 24.0);
+            let label = if split { "Close live preview" } else { "Edit with live preview" };
+            if icon_button(ui, preview, label, icons::COLUMNS_2, 14.0, if split { TEXT } else { MUTED }).clicked() {
+                if split {
+                    self.viewers.split_markdown.remove(path);
+                    self.viewers.as_source.insert(path.to_owned());
+                } else {
+                    self.viewers.split_markdown.insert(path.to_owned());
+                }
+            }
             let (icon, name) = if as_source {
                 (icons::EYE, "Show rendered markdown")
             } else {
                 (icons::CODE_XML, "Show markdown source")
             };
             if icon_button(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+                self.viewers.split_markdown.remove(path);
                 self.viewers.as_source.remove(path);
                 self.stored.markdown_pages = as_source;
             }
@@ -809,7 +823,18 @@ impl App {
         if markdown && !as_source {
             return self.markdown_page(ui, body, path);
         }
-        if self.edit_view(ui, area, right - if markdown { 28.0 } else { 0.0 }, path) {
+        let right = right - if markdown { 56.0 } else { 0.0 };
+        if split {
+            let (source, page) = if area.width() >= 540.0 {
+                (area.with_max_x(area.center().x - 2.0), body.with_min_x(area.center().x + 2.0))
+            } else {
+                (area.with_max_y(body.center().y - 2.0), body.with_min_y(body.center().y + 2.0))
+            };
+            if self.edit_view(ui, source, right, path) {
+                return self.markdown_page(ui, page, path);
+            }
+        }
+        if self.edit_view(ui, area, right, path) {
             return;
         }
         let asked = |topic: &Topic| matches!(topic, Topic::Whole(asked) if asked == path);

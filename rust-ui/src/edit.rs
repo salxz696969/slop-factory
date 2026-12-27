@@ -27,6 +27,8 @@ const LINE: f32 = 20.0;
 pub struct Edit {
     pub text: String,
     /// What the file held when it was read or saved last.
+    field: Option<egui::Id>,
+    matches: crate::occurrences::Matches,
     saved: String,
     windows_lines: bool,
     saving: Option<String>,
@@ -98,7 +100,17 @@ impl Edit {
 
     pub fn from_unsaved(unsaved: &Unsaved) -> Edit {
         let Unsaved { text, saved, windows_lines } = unsaved.clone();
-        Edit { text, saved, windows_lines, saving: None, replace: false, sent: Vec::new(), drawn: None }
+        Edit {
+            field: None,
+            matches: Default::default(),
+            text,
+            saved,
+            windows_lines,
+            saving: None,
+            replace: false,
+            sent: Vec::new(),
+            drawn: None,
+        }
     }
 
     pub fn contents(&self) -> String {
@@ -179,6 +191,26 @@ impl App {
         self.ask("projects.writeFile", payload, Topic::Saved(place.to_owned()));
     }
 
+    fn editor_place(&self) -> Option<String> {
+        let View::File(path) = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown())? else {
+            return None;
+        };
+        Some(place_of(&self.view_folder(), path))
+    }
+
+    pub fn focused_editor(&self) -> bool {
+        self.editor_place()
+            .and_then(|p| self.edits.get(&p)?.field)
+            .is_some_and(|id| self.ctx.memory(|m| m.has_focus(id)))
+    }
+
+    pub fn select_matches(&mut self, all: bool) -> bool {
+        let Some(place) = self.editor_place() else { return false };
+        let Some(edit) = self.edits.get_mut(&place) else { return false };
+        let Some(id) = edit.field else { return false };
+        edit.matches.select(&self.ctx, id, &edit.text, all)
+    }
+
     /// The file in front, if it was changed.
     fn front_file(&self) -> Option<String> {
         let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
@@ -207,7 +239,9 @@ impl App {
                     edit.saved = saving;
                 }
                 if shown {
-                    self.reload_file(path);
+                    if !edit.is_changed() {
+                        self.reload_file(path);
+                    }
                 } else {
                     // The editor closed during the save, which could not take what was typed last.
                     self.save_file(place);
@@ -288,6 +322,8 @@ impl App {
         let name = path.rsplit(['.', '/']).next().unwrap_or_default().to_owned();
         // What can be undone belongs to the file of this folder, not to all of this name.
         let id = ui.scope_id().with(("edit", &file));
+        edit.field = Some(id);
+        edit.matches.input(ui, id, &mut edit.text);
         // Long lines go on in the next row, unless the person wants them in one.
         let wraps = !self.stored.long_file_lines;
         let most = if wraps { (body.width() - side - 12.0).max(40.0) } else { f32::INFINITY };
@@ -315,9 +351,9 @@ impl App {
                     .min_size(vec2(0.0, body.height()))
                     .layouter(&mut layouter)
                     .show(ui)
-                    .galley
             });
-            let tops = tops(&galley.inner);
+            edit.matches.paint(ui, &galley.inner);
+            let tops = tops(&galley.inner.galley);
             edit.text = text;
             // The numbers stay where they are when the text is scrolled sideways.
             let clip = ui.clip_rect().intersect(body);
@@ -416,6 +452,26 @@ mod tests {
         .textures_delta
         .clear();
         start.elapsed()
+    }
+
+    #[test]
+    fn next_match_and_type_changes_only_the_selected_words() {
+        let (mut app, _wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        app.open_view(View::File("a.rs".into()));
+        app.refresh_edit("a.rs", Some("foo foo foo"));
+        draw(&mut app, vec![]);
+        let place = place_of("/p", "a.rs");
+        let id = app.edits[&place].field.unwrap();
+        app.ctx.memory_mut(|m| m.request_focus(id));
+        let mut state = egui::TextEdit::load_state(&app.ctx, id).unwrap();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(1))));
+        state.store(&app.ctx, id);
+        assert!(app.select_matches(false));
+        assert!(app.select_matches(false));
+        draw(&mut app, vec![egui::Event::Text("b".into())]);
+        draw(&mut app, vec![egui::Event::Text("ar".into())]);
+        assert_eq!(app.edits[&place].text, "bar bar foo");
     }
 
     #[test]

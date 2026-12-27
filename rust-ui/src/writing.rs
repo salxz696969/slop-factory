@@ -3,12 +3,12 @@
 use eframe::egui::remap_clamp;
 
 /// Letters in a second for a short reply.
-const PACE: f32 = 300.0;
+const PACE: f32 = 1800.0;
 /// How long a usual reply that comes as a whole takes, and how much longer a very long one.
-const USUAL: f32 = 1.5;
-const LONGER: f32 = 1.4;
+const USUAL: f32 = 0.16;
+const LONGER: f32 = 0.06;
 /// How long a word fades in.
-const FADE: f32 = 0.12;
+const FADE: f32 = 0.045;
 /// Pieces that come closer together than this are one.
 const BURST: f64 = 0.1;
 
@@ -284,11 +284,11 @@ mod tests {
     fn the_pace_follows_what_waits() {
         assert!(end(&[(0.0, 40)]) < 0.4);
         let usual = end(&[(0.0, 1_600)]);
-        assert!((1.4..1.8).contains(&usual), "{usual}");
+        assert!((0.15..0.23).contains(&usual), "{usual}");
         // The same in pieces within some milliseconds, as an agent sends it after a tool call.
         let lump: Vec<_> = (0u32..8).map(|piece| (f64::from(piece) / 1_000.0, (piece as usize + 1) * 200)).collect();
-        assert!((1.4..1.8).contains(&end(&lump)), "{}", end(&lump));
-        assert!(end(&[(0.0, 20_000)]) <= 3.05 && end(&[(0.0, 400_000)]) <= 3.05);
+        assert!((0.15..0.23).contains(&end(&lump)), "{}", end(&lump));
+        assert!(end(&[(0.0, 20_000)]) <= 0.28 && end(&[(0.0, 400_000)]) <= 0.28);
         let stream: Vec<_> = (0u32..100).map(|piece| (f64::from(piece) * 0.04, (piece as usize + 1) * 12)).collect();
         assert!(end(&stream) < 0.4, "{}", end(&stream));
         let paragraphs: Vec<_> = (0u32..8).map(|piece| (f64::from(piece) * 0.4, (piece as usize + 1) * 300)).collect();
@@ -299,11 +299,11 @@ mod tests {
     fn it_only_goes_forward() {
         let mut writing = Writing::new(0, 0.0);
         writing.grow(300, 0.0);
-        let half = writing.cut(0.5);
+        let half = writing.cut(0.08);
         assert!(half.at > 100.0 && half.at < 200.0 && half.shown(0.0) == 1.0 && half.shown(half.at) == 0.0);
-        let before = writing.cut(0.5).at;
-        writing.grow(600, 0.5);
-        assert!((writing.cut(0.5).at - before).abs() < 0.01);
+        let before = writing.cut(0.08).at;
+        writing.grow(600, 0.08);
+        assert!((writing.cut(0.08).at - before).abs() < 0.01);
         assert!(writing.is_done(3.0));
         // What is there stays while the next part fades in.
         writing.grow(700, 3.0);

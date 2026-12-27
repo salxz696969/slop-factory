@@ -1,5 +1,4 @@
-//! The page "Shortcuts" of the settings: every action with its keys in a text box. Keys are typed as words and never
-//! pressed, because pressing them would do what they are for.
+//! Capture the next shortcut while the settings field has focus.
 
 use crate::actions::Question;
 use crate::app::{App, Topic};
@@ -114,7 +113,7 @@ impl App {
             let mut y = corner.y;
             let searches = !self.shortcut_page.search.trim().is_empty();
             if !searches {
-                let hint = "Type the keys as words, such as ctrl+shift+s or alt up, and Enter. A comma stands between two shortcuts, and an empty box means none. Escape leaves a box as it was.";
+                let hint = "Click a shortcut and press your keys. Enter saves, Backspace clears and Escape cancels.";
                 let hint = xs(MUTED).size(12.0, 18.0).wrap(ui.painter(), hint, width - 34.0);
                 let height = hint.size().y;
                 theme::selectable(ui, pos2(left + 17.0, y), hint, MUTED, ui.scope_id().with("shortcuts help"));
@@ -268,6 +267,46 @@ impl App {
         theme::fill(&painter, place, 8.0, theme::POPUP_FIELD);
         let now = as_typed(&self.shortcuts.chords(id));
         let mut text = self.shortcut_page.typing.get(id).cloned().unwrap_or_else(|| now.clone());
+        if ui.memory(|m| m.has_focus(field)) {
+            let pressed = ui.input(|i| {
+                i.events.iter().find_map(|e| {
+                    let egui::Event::Key { key, physical_key, modifiers, pressed: true, repeat: false, .. } = e else {
+                        return None;
+                    };
+                    if crate::shortcuts::is_held(*key)
+                        || matches!(key, Key::Enter | Key::Escape | Key::Tab)
+                        || (*key == Key::A && modifiers.ctrl)
+                    {
+                        return None;
+                    }
+                    let key_name = crate::keys::names(*key, *physical_key);
+                    let chord =
+                        crate::keys::Chord::new(&key_name[0], [modifiers.ctrl, modifiers.shift, modifiers.alt]).usual();
+                    let clear = matches!(key, Key::Backspace | Key::Delete) && modifiers.is_none();
+                    Some(if clear { String::new() } else { chord.text() })
+                })
+            });
+            if let Some(keys) = pressed {
+                ui.input_mut(|i| {
+                    i.events.retain(|e| {
+                        !matches!(
+                            e,
+                            egui::Event::Key { pressed: true, .. }
+                                | egui::Event::Text(_)
+                                | egui::Event::Paste(_)
+                                | egui::Event::Cut
+                        )
+                    })
+                });
+                text = keys;
+                self.shortcut_page.problems.remove(id);
+                self.shortcut_page.typing.insert(id, text.clone());
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field) {
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&text)));
+                    state.store(ui.ctx(), field);
+                }
+            }
+        }
         let edit = egui::TextEdit::singleline(&mut text).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
         let inner = place.shrink2(vec2(10.0, 4.0));
         let edit = ui.put(inner, edit.id(field).font(sm(TEXT).format().font_id));
@@ -439,6 +478,15 @@ mod tests {
 
     fn asks(app: &App) -> bool {
         app.topics.values().any(|asked| matches!(asked.topic, Topic::Shortcuts(_)))
+    }
+
+    #[test]
+    fn pressing_a_combination_records_it_without_running_the_command() {
+        let (mut app, mut wire) = page("open the last closed");
+        press(&mut app, Key::Q, Modifiers::ALT);
+        assert_eq!(app.shortcut_page.typing["view.reopenClosed"], "alt+q");
+        press(&mut app, Key::Enter, Modifiers::NONE);
+        assert_eq!(wire.asked(CHANGE).1["changes"][0]["rules"][0]["key"], "alt+q");
     }
 
     #[test]

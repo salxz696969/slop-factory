@@ -281,7 +281,7 @@ pub const ACTIONS: &[Action] = &[
         "Changes",
         FILE_DIFF,
         "diff git review show hide view",
-        &[("ctrl+d", HERE), ("alt+shift+4", "")],
+        &[("ctrl+d", "!terminalFocus && !fileEditorFocus"), ("alt+shift+4", "")],
     ),
     action("side.toggle", Views, "Side chat", MESSAGES_SQUARE, "beside question btw show hide", &[]),
     action(
@@ -408,6 +408,22 @@ pub const ACTIONS: &[Action] = &[
         TEXT_SEARCH,
         "project contents find grep text words",
         &[("ctrl+shift+f", HERE)],
+    ),
+    action(
+        "file.selectNext",
+        Files,
+        "Add next occurrence to selection",
+        SEARCH,
+        "select match multiple cursors edit",
+        &[("ctrl+d", "fileEditorFocus && !terminalFocus")],
+    ),
+    action(
+        "file.selectAllMatches",
+        Files,
+        "Select all occurrences",
+        SEARCH,
+        "match multiple cursors edit",
+        &[("ctrl+shift+l", "fileEditorFocus && !terminalFocus")],
     ),
     action("file.save", Files, "Save the open file", SAVE, "write edit", &[("ctrl+s", HERE)]),
     action(
@@ -627,6 +643,7 @@ impl App {
             "layout.files" | "filePicker.toggle" | "projectSearch.toggle" => {
                 no(self.view_folder().is_empty(), "No project is open")
             }
+            "file.selectNext" | "file.selectAllMatches" => no(!self.focused_editor(), "Focus a file editor"),
             "file.save" => no(!self.has_unsaved_file(), "No changed file is open"),
             "rightPanel.toggleMaximized" => views(),
             "rightPanel.close" => views().filter(|_| self.column().is_none()),

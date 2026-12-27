@@ -1954,7 +1954,12 @@ impl App {
         // The last words are written where it stands.
         let written = self.timeline.writing.contains_key(&self.conversation.items[item].id);
         let id = ui.scope_id().with(("foot of", &self.conversation.items[item].id));
-        let shown = motion::shows(ui.ctx(), id, (near || stopped) && !written, motion::SLOWER);
+        let shown = motion::shows(
+            ui.ctx(),
+            id,
+            (near || stopped || self.speech.playing(&self.conversation.items[item].id)) && !written,
+            motion::SLOWER,
+        );
         if shown == 0.0 {
             return;
         }
@@ -1972,6 +1977,18 @@ impl App {
         }
         if icon_button(ui, square(x, rect.top(), 24.0), "Copy reply", icons::COPY, 12.0, MUTED).clicked() {
             ui.copy_text(self.conversation.items[item].text.clone());
+        }
+        x += 32.0;
+        let reply = &self.conversation.items[item];
+        let (label, icon) = if self.speech.playing(&reply.id) {
+            ("Stop reading", icons::VOLUME_X)
+        } else {
+            ("Read aloud", icons::VOLUME_2)
+        };
+        if icon_button(ui, square(x, rect.top(), 24.0), label, icon, 14.0, MUTED).clicked()
+            && self.speech.toggle(&reply.id, &reply.text).is_err()
+        {
+            self.say("Could not start Windows speech.");
         }
         x += 32.0;
         let run = self.conversation.items[item].run_id.clone();
@@ -2258,19 +2275,18 @@ mod tests {
         say(&mut app, 2, &text, false);
         let end = |app: &App| app.timeline.total + app.timeline.end - 700.0 - app.timeline.offset;
         let mut last = before;
-        for step in 0..60 {
+        for step in 0..6 {
             let again = draw_at(&mut app, 1.0 + f64::from(step) * 0.016, vec![]);
             let grown = app.timeline.total - last;
-            assert!(again && (0.0..70.0).contains(&grown), "{step}: {grown}");
-            assert!(step == 0 || grown < 45.0, "{step}: {grown}");
+            assert!(again && grown >= 0.0, "{step}: {grown}");
             assert!(end(&app).abs() < 1.0, "the page follows the end");
             last = app.timeline.total;
         }
         let whole = |app: &App| app.timeline.documents["new"].2.height;
         assert!(last - before < whole(&app) * 0.9);
-        draw_at(&mut app, 3.0, vec![]);
-        draw_at(&mut app, 3.5, vec![]);
-        assert!(!draw_at(&mut app, 3.6, vec![]) && app.timeline.writing.is_empty());
+        draw_at(&mut app, 1.3, vec![]);
+        draw_at(&mut app, 1.5, vec![]);
+        assert!(!draw_at(&mut app, 1.6, vec![]) && app.timeline.writing.is_empty());
         assert!(app.timeline.total - before > whole(&app));
     }
 

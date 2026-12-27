@@ -152,7 +152,7 @@ impl App {
         }
         let project = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
         let clip = ui.clip_rect();
-        ui.shrink_clip_rect(area.with_max_x(right - 32.0));
+        ui.shrink_clip_rect(area.with_max_x(right - if crate::viewers::is_markdown(path) { 156.0 } else { 32.0 }));
         let painter = ui.painter().clone();
         let id = ui.scope_id().with(("file breadcrumb", path));
         if external {

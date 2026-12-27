@@ -489,6 +489,7 @@ pub struct App {
     pub reading: crate::reading::Reading,
     pub file_picker: crate::file_picker::FilePicker,
     pub idea: IdeaBox,
+    pub speech: crate::speech::Speech,
     pub find: Option<Find>,
     pub new_project: Option<NewProject>,
     /// The folder that is chosen in the dialog of Windows, when it is there.
@@ -639,6 +640,7 @@ impl App {
             reading: Default::default(),
             file_picker: Default::default(),
             idea: IdeaBox::default(),
+            speech: Default::default(),
             find: None,
             new_project: None,
             chosen_folder: None,
@@ -1548,6 +1550,9 @@ impl App {
 
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
+        if !self.speech.poll(ui.ctx()) {
+            self.say("Read aloud failed. Check the Windows speech voice.");
+        }
         if safe::tried(|| self.whole_window(ui)).is_none() {
             // The state it failed in can fail again, so that is not tried without a net either.
             safe::tried(|| self.picture_failed());
