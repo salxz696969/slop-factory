@@ -838,7 +838,7 @@ function showPhotos(element, photos) {
 
 function box(place, hint) {
   $(place).innerHTML =
-    `<div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button class="sq" data-photos="${place}" aria-label="Add photos">${icon("plus", 20)}</button><span class="grow"></span><button class="model" data-model="${place}"></button><button class="send" data-send="${place}" aria-label="Send"><i></i></button></div>`;
+    `<div class="chips"></div><div class="draft-photos"></div><div class="slash" aria-label="Slash commands" hidden></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button class="sq" data-photos="${place}" aria-label="Add photos">${icon("plus", 20)}</button><span class="grow"></span><button class="model" data-model="${place}"></button><button class="send" data-send="${place}" aria-label="Send"><i></i></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
@@ -859,6 +859,34 @@ function box(place, hint) {
     refresh(place);
   };
   refresh(place);
+}
+
+const OWN_SLASH = {
+  model: "Switch response model",
+  btw: "Ask a side question",
+  side: "Ask a side question",
+  fork: "Fork from the last response",
+};
+
+function slashMenu(place, element, text, choice, request) {
+  const menu = element.querySelector(".slash");
+  const prefix = /^\/([\w-]*)$/.exec(text)?.[1]?.toLowerCase();
+  if (request || prefix === undefined) {
+    menu.hidden = true;
+    return;
+  }
+  const commands = new Map();
+  for (const [name, description] of Object.entries(OWN_SLASH)) {
+    if (place === "mainbox" || name === "model") commands.set(name, description);
+  }
+  for (const { name, description } of provider(choice?.instanceId)?.slashCommands ?? []) {
+    if (/^[\w-]+$/.test(name) && !commands.has(name)) commands.set(name, description);
+  }
+  const matches = [...commands].filter(([name]) => name.toLowerCase().startsWith(prefix));
+  menu.hidden = !matches.length;
+  fill(menu, matches.map(([name, description]) =>
+    `<button type="button" data-slash="${esc(name)}"><b>/${esc(name)}</b><span class="cut">${esc(description ?? "")}</span></button>`,
+  ).join(""));
 }
 
 function size(text) {
@@ -893,6 +921,7 @@ function refresh(place) {
       : "",
   );
   const choice = chosen(modelKey(place));
+  slashMenu(place, element, text.value, choice, request);
   const [name, effort] = modelWords(choice);
   fill(element.querySelector(".model"), `${logo(choice?.instanceId, 15)}<span class="cut" style="color:#fff">${esc(name)}</span><span>${esc(effort)}</span>`);
   if (place === "mainbox") chatUsage(choice);
@@ -995,11 +1024,17 @@ async function send(place) {
   const words = (S.drafts[key] ?? "").trim();
   const chip = place === "mainbox" && S.chips[S.open];
   const request = place === "mainbox" ? talk?.open.request() : undefined;
+  if (!request && words === "/model") {
+    delete S.drafts[key];
+    redraw(place);
+    return TAPS.model(place);
+  }
   const btw = !request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words);
   const photos = request || btw ? [] : (draftPhotos.get(key) ?? []);
   if (!words && !chip && !photos.length) return;
   if (!net.connected) return toast("Not connected, so nothing was sent. Your text is still here.");
   if (talk?.id && !talk.open.loaded) return toast("The chat is still loading. Your text is still here.");
+  if (!request && place === "mainbox" && words === "/fork") return forkFromPhone(talk, key);
   if (place === "sidebox") return ask();
   const problem = photoProblem(photos);
   if (problem) return toast(problem);
@@ -1029,6 +1064,32 @@ async function send(place) {
   } catch (error) {
     taken.back();
     if (!request) toast(`The message was not sent. ${error.message}`);
+  }
+}
+
+const forking = new Set();
+async function forkFromPhone(talk, key) {
+  if (forking.has(key)) return;
+  const run = talk?.open.newest((run) => !!run.completedAt);
+  if (!run) return toast("There is no finished response to fork from yet.");
+  const target = uuid();
+  forking.add(key);
+  try {
+    await command("The thread could not be forked", {
+      type: "thread.fork",
+      createdBy: "user",
+      creationSource: "web",
+      sourceThreadId: talk.id,
+      targetThreadId: target,
+      sourcePoint: { type: "run", runId: run.id },
+    });
+    if (S.drafts[key]?.trim() === "/fork") delete S.drafts[key];
+    keep();
+    if (S.open === talk.id) openThread(target);
+  } catch {
+    // The command reports the error and the draft stays available.
+  } finally {
+    forking.delete(key);
   }
 }
 
@@ -1736,6 +1797,15 @@ function settleOnceStopped(id, settle, limit) {
 }
 
 const TAPS = {
+  slash(name, button) {
+    const box = button.closest(".box");
+    const text = box.querySelector("textarea");
+    if (!/^\/[\w-]*$/.test(text.value)) return;
+    text.value = `/${name} `;
+    text.oninput();
+    if (name === "model" || (name === "fork" && box.id === "mainbox")) void send(box.id);
+    else text.focus();
+  },
   do: (what) => DO[what](),
   finish(place) {
     const { source, done } = ideas[place];

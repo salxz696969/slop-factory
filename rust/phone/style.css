@@ -928,6 +928,38 @@ button.step[aria-expanded="true"] svg:last-child {
   max-height: 130px;
   padding-right: 8px;
 }
+.slash:not([hidden]) {
+  display: grid;
+  gap: 2px;
+  max-height: 175px;
+  overflow-y: auto;
+  margin: 0 7px 8px 0;
+  padding: 4px;
+  background: var(--popup);
+  border: 1px solid var(--popline);
+  border-radius: 12px;
+}
+.slash button {
+  display: grid;
+  grid-template-columns: minmax(4.75rem, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+.slash button:active {
+  background: var(--hover);
+}
+.slash b {
+  font-family: var(--mono);
+  font-weight: 500;
+}
+.slash span {
+  color: var(--muted);
+  font-size: 12px;
+}
 .draft-photos {
   display: flex;
   gap: 6px;
