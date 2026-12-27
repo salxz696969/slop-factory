@@ -19,6 +19,7 @@ const SEND: i64 = 20_000;
 const STRETCH: i64 = 300_000;
 
 pub enum Answer {
+    IdeaEdited(Result<Value, String>),
     Ideas(Result<Value, String>),
     Saved(Result<Value, String>),
     Events(Result<Value, String>),

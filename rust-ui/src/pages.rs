@@ -10,7 +10,7 @@ use crate::spend::{Spend, TABS};
 use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
@@ -39,6 +39,10 @@ pub struct Pages {
     pub all_times: bool,
     pub events: Option<Result<Vec<Value>, String>>,
     ideas: Option<Result<Vec<Value>, String>>,
+    idea_undo: bool,
+    idea_edit: Option<(String, String)>,
+    idea_edit_saving: bool,
+    idea_selected: BTreeSet<String>,
     pub new_idea: String,
     pub account: Option<String>,
     pub spend: Spend,
@@ -142,11 +146,20 @@ impl App {
         while let Ok(answer) = self.log.receive.try_recv() {
             match answer {
                 Answer::Events(outcome) => self.pages.events = Some(list_of(outcome, "events")),
-                Answer::Ideas(outcome) => self.pages.ideas = Some(list_of(outcome, "ideas")),
+                Answer::Ideas(outcome) => self.hear_ideas(outcome),
+                Answer::IdeaEdited(outcome) => {
+                    self.pages.idea_edit_saving = false;
+                    if outcome.as_ref().is_ok_and(|answer| answer["editSaved"] == true) {
+                        self.pages.idea_edit = None;
+                    } else if outcome.is_ok() {
+                        self.say("This idea changed elsewhere. Close the edit and try again.");
+                    }
+                    self.hear_ideas(outcome);
+                }
                 Answer::Saved(outcome) => {
                     self.idea_saved(outcome.is_ok());
                     if outcome.is_ok() {
-                        self.pages.ideas = Some(list_of(outcome, "ideas"));
+                        self.hear_ideas(outcome);
                     }
                 }
                 Answer::Tips(outcome) => self.hear_tips(outcome),
@@ -257,7 +270,7 @@ impl App {
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
-        let enter = ui.input_mut(take_enter).is_some();
+        let enter = !self.editing_idea() && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
         let hint = match self.shortcuts.label("idea.write") {
             keys if keys.is_empty() => "Press Enter to add it.".to_owned(),
@@ -268,7 +281,8 @@ impl App {
             self.save_idea(true);
         }
         let mut change = None;
-        let list = area.with_min_y(field.bottom() + 36.0);
+        let footer_top = area.bottom() - 36.0;
+        let list = area.with_min_y(field.bottom() + 36.0).with_max_y(footer_top - 4.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("ideas").auto_shrink(false).show(&mut inside, |ui| {
             change = self.idea_list(ui, left, width, false);
@@ -276,14 +290,72 @@ impl App {
         if let Some(change) = change {
             self.change_idea(change);
         }
+        if let Some(change) = self.idea_footer(ui, left, width, footer_top) {
+            self.change_idea(change);
+        }
     }
 
     pub fn load_ideas(&self) {
-        self.change_idea(json!({ "op": "ideas" }));
+        self.post_activity(json!({ "op": "ideas" }), |outcome| Some(Answer::Ideas(outcome)));
     }
 
-    pub fn change_idea(&self, change: Value) {
-        self.post_activity(change, |outcome| Some(Answer::Ideas(outcome)));
+    pub fn change_idea(&mut self, change: Value) {
+        if change["op"] == "idea.edit" {
+            self.pages.idea_edit_saving =
+                self.post_activity(change, |outcome| Some(Answer::IdeaEdited(outcome))).is_some();
+            if !self.pages.idea_edit_saving {
+                self.say("Could not save the edit.");
+            }
+        } else {
+            self.post_activity(change, |outcome| Some(Answer::Ideas(outcome)));
+        }
+    }
+
+    fn hear_ideas(&mut self, outcome: Result<Value, String>) {
+        if let Ok(answer) = &outcome {
+            self.pages.idea_undo = answer["canUndo"] == true;
+            let ideas = list_of(outcome, "ideas");
+            if let Ok(ideas) = &ideas {
+                self.pages.idea_selected.retain(|source| {
+                    ideas.iter().any(|idea| idea["done"] == false && idea["source"].as_str() == Some(source.as_str()))
+                });
+            }
+            self.pages.ideas = Some(ideas);
+        } else if self.pages.ideas.is_some() {
+            self.say("Could not update the ideas.");
+        } else {
+            self.pages.ideas = Some(list_of(outcome, "ideas"));
+        }
+    }
+
+    pub fn editing_idea(&self) -> bool {
+        self.pages.idea_edit.is_some()
+    }
+
+    pub fn cancel_idea_edit(&mut self) {
+        if !self.pages.idea_edit_saving {
+            self.pages.idea_edit = None;
+        }
+    }
+
+    pub fn idea_footer(&self, ui: &mut Ui, left: f32, width: f32, top: f32) -> Option<Value> {
+        let done = Rect::from_min_size(pos2(left + width - 132.0, top), vec2(132.0, 28.0));
+        let clicked = ui
+            .add_enabled_ui(!self.pages.idea_selected.is_empty(), |ui| {
+                ui.put(done, egui::Button::new("Mark as done"))
+            })
+            .inner
+            .clicked();
+        if clicked {
+            return Some(json!({ "op": "idea.done_many", "sources": self.pages.idea_selected }));
+        }
+        if self.pages.idea_undo {
+            let undo = Rect::from_min_size(pos2(left, top), vec2(70.0, 28.0));
+            if ui.put(undo, egui::Button::new("Undo")).on_hover_text("Undo the last idea change").clicked() {
+                return Some(json!({ "op": "idea.undo" }));
+            }
+        }
+        None
     }
 
     /// The popup on a whole page, with what was typed in it.
@@ -296,8 +368,8 @@ impl App {
         self.open_sheet(Sheet::Activity);
     }
 
-    /// The ideas by project, and what a click changes. The popup is small: it has only the open ones, without their time.
-    pub fn idea_list(&self, ui: &mut Ui, left: f32, width: f32, small: bool) -> Option<Value> {
+    /// The ideas by project, and what a click changes. The popup leaves out the dates.
+    pub fn idea_list(&mut self, ui: &mut Ui, left: f32, width: f32, small: bool) -> Option<Value> {
         ui.spacing_mut().item_spacing.y = 0.0;
         let room =
             |ui: &mut Ui, height: f32| ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover()).0;
@@ -313,9 +385,9 @@ impl App {
                 return None;
             }
         };
-        let groups = by_project(ideas, &self.idea_place(), small);
+        let groups = by_project(ideas, &self.idea_place());
         if groups.is_empty() {
-            say(ui, if ideas.is_empty() { "No ideas yet." } else { "No open ideas. The full page has the done ones." });
+            say(ui, "No ideas yet.");
         }
         let (mut change, mut place) = (None, 0);
         for (number, (name, ideas)) in groups.iter().enumerate() {
@@ -329,21 +401,45 @@ impl App {
             }
             sm(TEXT).weight(500.0).within(ui.painter(), pos2(left + 28.0, line + 1.0), name, width - 28.0);
             for idea in ideas {
+                let source = idea["source"].as_str().unwrap_or_default();
+                let text = idea["text"].as_str().unwrap_or_default();
+                if let Some((_, draft)) = self.pages.idea_edit.as_mut().filter(|(known, _)| known == source) {
+                    let row = room(ui, 106.0);
+                    let field = Rect::from_min_size(pos2(left, row.top()), vec2(width, 65.0));
+                    ui.push_id(("edit idea", place), |ui| idea_field(ui, field, draft, false));
+                    let save = Rect::from_min_size(pos2(left, field.bottom() + 5.0), vec2(62.0, 26.0));
+                    let cancel = save.translate(vec2(68.0, 0.0));
+                    if !self.pages.idea_edit_saving {
+                        if ui.put(save, egui::Button::new("Save")).clicked() && !draft.trim().is_empty() {
+                            change = Some(json!({ "op": "idea.edit", "source": source, "text": draft.trim() }));
+                        }
+                        if ui.put(cancel, egui::Button::new("Cancel")).clicked() {
+                            self.pages.idea_edit = None;
+                        }
+                    }
+                    place += 1;
+                    continue;
+                }
                 let finished = idea["done"] == true;
+                let selected = self.pages.idea_selected.contains(source);
                 let color = if finished { MUTED } else { TEXT };
-                let words = sm(color).wrap(ui.painter(), idea["text"].as_str().unwrap_or_default(), width - 62.0);
+                let words = sm(color).wrap(ui.painter(), text, width - 86.0);
                 let high = words.size().y.max(20.0);
                 let top = room(ui, high + if small { 12.0 } else { 36.0 }).top();
                 let tick = Rect::from_min_size(pos2(left, top + 1.0), vec2(18.0, 18.0));
                 let response = ui.interact(tick.expand(3.0), ui.scope_id().with(("tick", place)), Sense::click());
                 theme::outline(ui.painter(), tick, 4.0, if finished { PRIMARY } else { tint(TEXT, 0.5) });
-                if finished {
+                if finished || selected {
                     theme::fill(ui.painter(), tick, 4.0, PRIMARY);
                     icons::CHECK.draw(ui.painter(), tick.center(), 12.0, TEXT);
                 }
-                let hint = if finished { "Mark as not done" } else { "Mark as done" };
+                let hint = if finished { "Reopen idea" } else { "Select idea" };
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
-                    change = Some(json!({ "op": "idea.done", "source": idea["source"], "done": !finished }));
+                    if finished {
+                        change = Some(json!({ "op": "idea.done", "source": source, "done": false }));
+                    } else if !self.pages.idea_selected.remove(source) {
+                        self.pages.idea_selected.insert(source.to_owned());
+                    }
                 }
                 let id = ui.scope_id().with(("idea text", idea["source"].as_str().unwrap_or_default(), place));
                 theme::selectable(ui, pos2(left + 28.0, top), words, color, id);
@@ -354,6 +450,11 @@ impl App {
                     xs(MUTED).selectable(ui, at, written, width - 28.0, id.with("date"));
                 }
                 let bin = Rect::from_min_size(pos2(left + width - 24.0, top - 2.0), vec2(24.0, 24.0));
+                let edit = bin.translate(vec2(-26.0, 0.0));
+                let edit = icon_control(ui, edit, &format!("Edit idea {place}"), icons::PENCIL, 14.0, MUTED);
+                if edit.on_hover_text("Edit idea").clicked() && !self.pages.idea_edit_saving {
+                    self.pages.idea_edit = Some((source.to_owned(), text.to_owned()));
+                }
                 let bin = icon_control(ui, bin, &format!("Delete idea {place}"), icons::TRASH_2, 14.0, MUTED);
                 if bin.on_hover_text("Delete idea").clicked() {
                     change = Some(json!({ "op": "idea.delete", "source": idea["source"] }));
@@ -377,11 +478,11 @@ impl App {
 const OTHER: &str = "Other";
 
 /// The project in front comes first and then the one with the newest idea. In each, the open ones come first.
-fn by_project<'a>(ideas: &'a [Value], front: &str, only_open: bool) -> Vec<(&'a str, Vec<&'a Value>)> {
+fn by_project<'a>(ideas: &'a [Value], front: &str) -> Vec<(&'a str, Vec<&'a Value>)> {
     let mut groups: Vec<(&str, Vec<&Value>)> = Vec::new();
     // The file has the oldest first, and the person wants to see the newest.
     let (done, open): (Vec<_>, Vec<_>) = ideas.iter().rev().partition(|idea| idea["done"] == true);
-    for idea in open.into_iter().chain(done.into_iter().filter(|_| !only_open)) {
+    for idea in open.into_iter().chain(done) {
         let name = idea["project"].as_str().unwrap_or(OTHER);
         match groups.iter_mut().find(|(known, _)| *known == name) {
             Some((_, all)) => all.push(idea),
@@ -408,14 +509,13 @@ mod tests {
             idea("5", Some("c"), false),
             idea("6", Some("a"), false),
         ];
-        let told = |only_open| -> Vec<String> {
+        let told = || -> Vec<String> {
             let line = |(name, ideas): (&str, Vec<&Value>)| {
                 let texts: Vec<_> = ideas.iter().filter_map(|idea| idea["text"].as_str()).collect();
                 format!("{name} {}", texts.join(""))
             };
-            by_project(&ideas, "c", only_open).into_iter().map(line).collect()
+            by_project(&ideas, "c").into_iter().map(line).collect()
         };
-        assert_eq!(told(true), ["c 5", "a 61", "Other 4"]);
-        assert_eq!(told(false), ["c 5", "a 613", "b 2", "Other 4"]);
+        assert_eq!(told(), ["c 5", "a 613", "b 2", "Other 4"]);
     }
 }

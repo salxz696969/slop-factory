@@ -908,8 +908,12 @@ impl App {
             return;
         }
         let escape = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
-        let enter = ui.input_mut(take_enter).is_some();
-        let (mut close, mut whole, mut change) = (escape, false, None);
+        let editing = self.editing_idea();
+        if editing && escape {
+            self.cancel_idea_edit();
+        }
+        let enter = !editing && ui.input_mut(take_enter).is_some();
+        let (mut close, mut whole, mut change) = (escape && !editing, false, None);
         let id = egui::Id::unique("idea");
         // Below its button in the bar.
         let area = egui::Modal::default_area(id).anchor(egui::Align2::RIGHT_TOP, vec2(-8.0, IDEAS_TOP));
@@ -937,13 +941,15 @@ impl App {
                 xs(MUTED).within(&painter, below, &words, wide - 32.0);
             }
             theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
-            let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, (most - 148.0).max(40.0)));
+            let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, (most - 188.0).max(40.0)));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 let list = egui::ScrollArea::vertical().id_salt("ideas").max_height(below.height());
                 list.auto_shrink([false, true]).show(ui, |ui| {
                     change = self.idea_list(ui, rect.left() + 16.0, wide - 32.0, true);
                 });
             });
+            let (footer, _) = ui.allocate_exact_size(vec2(wide, 36.0), Sense::hover());
+            change = change.or_else(|| self.idea_footer(ui, rect.left() + 16.0, wide - 32.0, footer.top()));
         });
         if let Some(change) = change {
             self.change_idea(change);

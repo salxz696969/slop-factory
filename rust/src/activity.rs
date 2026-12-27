@@ -27,7 +27,12 @@ const PAGES: [&str; 4] = ["activity", "settings", "usage", "t3 code updates"];
 
 /// One writer at a time, so that two windows never mix their lines.
 #[derive(Default)]
-struct Files(Mutex<()>);
+struct Files(Mutex<Option<IdeaUndo>>);
+
+struct IdeaUndo {
+    before: String,
+    after: String,
+}
 
 pub fn register(registry: &mut Registry) {
     registry.share(Arc::new(Files::default()));
@@ -85,8 +90,12 @@ async fn answer(http: Http, may_ask: fn(&Value) -> bool) -> Response {
         tokio::spawn(tips::ask_if_due(http.app.clone(), asked["keys"].clone()));
     }
     let done = tokio::task::spawn_blocking(move || {
-        let _held = files.0.lock().unwrap_or_else(|held| held.into_inner());
-        carry_out(&folder, &asked, &now)
+        let mut undo = files.0.lock().unwrap_or_else(|held| held.into_inner());
+        if is_about_ideas(&asked) {
+            ideas_request(&folder, &asked, &now, &mut undo)
+        } else {
+            carry_out(&folder, &asked, &now)
+        }
     });
     match done.await {
         Ok(Ok(answer)) => axum::Json(answer).into_response(),
@@ -95,6 +104,42 @@ async fn answer(http: Http, may_ask: fn(&Value) -> bool) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+fn ideas_request(
+    folder: &Path,
+    asked: &Value,
+    now: &str,
+    undo: &mut Option<IdeaUndo>,
+) -> std::io::Result<Value> {
+    let file = folder.join("ideas.md");
+    let before = read_ideas(&file)?.unwrap_or_default();
+    // External edits take precedence over the version recorded for Undo.
+    if undo.as_ref().is_some_and(|last| last.after != before) {
+        *undo = None;
+    }
+    if asked["op"] == "idea.undo" {
+        if let Some(last) = undo.as_ref() {
+            replace(&file, last.before.as_bytes())?;
+            let restored = listed(&last.before);
+            *undo = None;
+            return Ok(json!({ "ideas": restored, "canUndo": false }));
+        }
+        return Ok(json!({ "ideas": listed(&before), "canUndo": false }));
+    }
+    if asked["op"] == "ideas" {
+        return Ok(json!({ "ideas": listed(&before), "canUndo": undo.is_some() }));
+    }
+    let mut answer = carry_out(folder, asked, now)?;
+    let after = read_ideas(&file)?.unwrap_or_default();
+    if asked["op"] == "idea.edit" {
+        answer["editSaved"] = json!(split(&before).iter().any(|(idea, source)| *idea && asked["source"] == *source));
+    }
+    if before != after {
+        *undo = Some(IdeaUndo { before, after });
+    }
+    answer["canUndo"] = json!(undo.is_some());
+    Ok(answer)
 }
 
 fn carry_out(folder: &Path, asked: &Value, now: &str) -> std::io::Result<Value> {
@@ -129,6 +174,24 @@ fn carry_out(folder: &Path, asked: &Value, now: &str) -> std::io::Result<Value> 
             })
         }
         "idea.delete" => change_idea(&ideas, text("source"), |_| String::new()),
+        "idea.edit" => change_idea(&ideas, text("source"), |source| edited_idea(source, text("text"))),
+        "idea.done_many" => {
+            let known = read_ideas(&ideas)?.unwrap_or_default();
+            let selected = asked["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let mut next = String::with_capacity(known.len());
+            for (idea, source) in split(&known) {
+                if idea && source.starts_with("- [ ]") && selected.iter().any(|value| value == source) {
+                    next.push_str("- [x]");
+                    next.push_str(&source[5..]);
+                } else {
+                    next.push_str(source);
+                }
+            }
+            if next != known {
+                replace(&ideas, next.as_bytes())?;
+            }
+            Ok(json!({ "ideas": listed(&next) }))
+        }
         _ => Ok(json!({ "ideas": listed(&read_ideas(&ideas)?.unwrap_or_default()) })),
     }
 }
@@ -143,7 +206,7 @@ fn is_request(asked: &Value) -> bool {
             .as_array()
             .is_some_and(|all| all.len() <= 200 && all.iter().all(is_event)),
         "read" => text("since").is_some_and(is_time),
-        "clear" | "ideas" => true,
+        "clear" | "ideas" | "idea.undo" => true,
         "tips" => asked["ask"].is_boolean() && tips::is_keys(&asked["keys"]),
         "idea.add" => {
             text("text").is_some_and(|text| length(text) <= LONGEST_IDEA && !text.trim().is_empty())
@@ -151,6 +214,13 @@ fn is_request(asked: &Value) -> bool {
         }
         "idea.done" => source() && asked["done"].is_boolean(),
         "idea.delete" => source(),
+        "idea.edit" => {
+            source() && text("text").is_some_and(|text| length(text) <= LONGEST_IDEA && !text.trim().is_empty())
+        }
+        "idea.done_many" => asked["sources"].as_array().is_some_and(|all| {
+            !all.is_empty()
+                && all.iter().all(|value| value.as_str().is_some_and(|source| length(source) <= LONGEST_IDEA * 4))
+        }),
         _ => false,
     }
 }
@@ -352,10 +422,11 @@ fn split(file: &str) -> Vec<(bool, &str)> {
     parts
 }
 
+static WRITTEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^_([0-9]{4}-[0-9]{2}-[0-9]{2}.*)_$").expect("a valid pattern")
+});
+
 fn listed(file: &str) -> Vec<Value> {
-    static WRITTEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^_([0-9]{4}-[0-9]{2}-[0-9]{2}.*)_$").expect("a valid pattern")
-    });
     let ideas = split(file).into_iter().filter(|(idea, _)| *idea);
     ideas
         .map(|(_, source)| {
@@ -388,6 +459,27 @@ fn listed(file: &str) -> Vec<Value> {
             json!({ "source": source, "text": lines.join("\n"), "done": done, "written": written, "project": project })
         })
         .collect()
+}
+
+fn edited_idea(source: &str, text: &str) -> String {
+    let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    let metadata = source
+        .lines()
+        .last()
+        .filter(|line| line.strip_prefix("  ").is_some_and(|line| WRITTEN.is_match(line)));
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines = text.trim().split('\n');
+    let mut idea = format!("{} {}{newline}", &source[..5], lines.next().unwrap_or_default());
+    for line in lines {
+        idea.push_str("  ");
+        idea.push_str(line);
+        idea.push_str(newline);
+    }
+    if let Some(line) = metadata {
+        idea.push_str(line);
+        idea.push_str(newline);
+    }
+    idea
 }
 
 fn add_idea(file: &Path, text: &str, place: Option<&str>, now: &str) -> std::io::Result<Value> {
@@ -557,6 +649,33 @@ mod tests {
         let folder = std::env::temp_dir().join(time::uuid());
         std::fs::create_dir(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn edits_and_batch_completion_are_undone_without_losing_idea_metadata() {
+        let folder = folder();
+        let file = folder.join("ideas.md");
+        let day = "2026-01-02 03:04";
+        add_idea(&file, "One", Some("Project"), day).unwrap();
+        let ideas = add_idea(&file, "Two", Some("Project"), day).unwrap();
+        let before = read_ideas(&file).unwrap().unwrap();
+        let mut undo = None;
+        let edit = json!({ "op": "idea.edit", "source": ideas["ideas"][0]["source"], "text": "First\nSecond" });
+        let edited = ideas_request(&folder, &edit, day, &mut undo).unwrap();
+        assert_eq!(edited["ideas"][0]["text"], "First\nSecond");
+        assert_eq!(edited["ideas"][0]["written"], "2026-01-02 03:04, in Project");
+        let undo_request = json!({ "op": "idea.undo" });
+        ideas_request(&folder, &undo_request, day, &mut undo).unwrap();
+        let sources: Vec<_> = split(&before)
+            .into_iter()
+            .filter_map(|(idea, source)| idea.then_some(source))
+            .collect();
+        let done_request = json!({ "op": "idea.done_many", "sources": sources });
+        let done = ideas_request(&folder, &done_request, day, &mut undo).unwrap();
+        assert!(done["ideas"].as_array().unwrap().iter().all(|idea| idea["done"] == true));
+        ideas_request(&folder, &undo_request, day, &mut undo).unwrap();
+        assert_eq!(read_ideas(&file).unwrap().unwrap(), before);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
