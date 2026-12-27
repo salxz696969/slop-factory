@@ -139,13 +139,13 @@ fn id_problem(id: &str, taken: &[String]) -> Option<String> {
 /// A line with a title and words, for something of this width at its right. Gives its middle and where it ends.
 fn row(ui: &Ui, area: Rect, y: f32, title: &str, about: &str, problem: Option<&str>) -> (f32, f32) {
     let painter = ui.painter();
-    sm(TEXT).weight(500.0).at(painter, pos2(area.left(), y + 12.0), title);
+    sm(TEXT).weight(500.0).label(ui, pos2(area.left(), y + 12.0), title);
     let words = xs(MUTED).size(12.0, 18.0).wrap(painter, about, area.width() - 260.0);
     let mut height = 48.0 + words.size().y;
-    painter.galley(pos2(area.left(), y + 35.0), words, MUTED);
+    theme::label(ui, pos2(area.left(), y + 35.0), words, MUTED);
     if let Some(problem) = problem {
         let words = xs(theme::ERROR_TEXT).size(12.0, 18.0).wrap(painter, problem, area.width() - 260.0);
-        painter.galley(pos2(area.left(), y + height - 11.0), words.clone(), theme::ERROR_TEXT);
+        theme::label(ui, pos2(area.left(), y + height - 11.0), words.clone(), theme::ERROR_TEXT);
         height += words.size().y + 4.0;
     }
     (y + height / 2.0, y + height)
@@ -217,9 +217,9 @@ impl App {
             crate::room::dialog(ui, vec2(wide, height), |ui, rect| {
                 let painter = ui.painter().clone();
                 let left = rect.left() + 24.0;
-                sm(TEXT).size(20.0, 26.0).weight(600.0).at(&painter, pos2(left, rect.top() + 24.0), "Add provider");
+                sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Add provider");
                 let about = format!("Add an account or configure a provider on {}.", self.machine_name());
-                sm(MUTED).within(&painter, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
+                sm(MUTED).fit(ui, pos2(left, rect.top() + 60.0), &about, wide - 48.0);
                 let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
                 close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
                 let bar = Rect::from_min_size(pos2(left, rect.top() + 88.0), vec2(wide - 48.0, 44.0));
@@ -312,7 +312,7 @@ impl App {
     /// Which agent the account is for.
     fn agent_step(&self, ui: &mut Ui, area: Rect, new: &mut NewAccount) -> f32 {
         let painter = ui.painter().clone();
-        sm(TEXT).weight(500.0).at(&painter, pos2(area.left(), area.top() + 4.0), "Provider");
+        sm(TEXT).weight(500.0).label(ui, pos2(area.left(), area.top() + 4.0), "Provider");
         let wide = (area.width() - 12.0) / 2.0;
         for (place, (driver, name)) in AGENTS.into_iter().enumerate() {
             let at = pos2(area.left() + place as f32 * (wide + 12.0), area.top() + 32.0);
@@ -348,7 +348,7 @@ impl App {
         theme::outline(&painter, note, 10.0, tint(theme::INFO, 0.32));
         icons::INFO.at(&painter, note.min + vec2(14.0, 15.0), 16.0, theme::INFO_TEXT);
         let words = format!("We do not recommend managing multiple {name} accounts in Slop Factory.");
-        sm(MUTED).within(&painter, note.min + vec2(38.0, 13.0), &words, note.width() - 50.0);
+        sm(MUTED).fit(ui, note.min + vec2(38.0, 13.0), &words, note.width() - 50.0);
         note.bottom()
     }
 }

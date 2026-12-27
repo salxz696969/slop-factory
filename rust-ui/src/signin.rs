@@ -267,7 +267,7 @@ impl App {
         let mail = provider["auth"]["email"].as_str().map(str::trim).filter(|mail| !mail.is_empty());
         let mail = mail.filter(|_| signed_in && !active);
         let failed = (state["phase"] == "failed").then(|| state["message"].as_str()).flatten();
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, y + 12.0), "Account");
+        sm(TEXT).weight(500.0).label(ui, pos2(left, y + 12.0), "Account");
 
         // The buttons, from the right. With little room they stand below the words.
         let below = right - left < 480.0;
@@ -359,28 +359,27 @@ impl App {
         let room = if below { right - left } else { (end - left - 10.0).max(110.0) };
         let mut bottom = y + 36.0;
         let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, &about, room);
-        painter.galley(pos2(left, bottom), words.clone(), MUTED);
+        theme::label(ui, pos2(left, bottom), words.clone(), MUTED);
         bottom += words.size().y;
         if let Some(failed) = failed {
             let words = xs(MUTED).size(12.0, 16.0).wrap(&painter, failed, room);
-            painter.galley(pos2(left, bottom + 4.0), words.clone(), MUTED);
+            theme::label(ui, pos2(left, bottom + 4.0), words.clone(), MUTED);
             bottom += 4.0 + words.size().y;
         }
         bottom = bottom.max(top + 28.0);
 
         let field = field_id(ui, &format!("sign-in {id}"));
         if asked["type"] == "deviceCode" {
-            let wide = sm(MUTED).at(&painter, pos2(left, bottom + 8.0), "Enter code ");
+            let wide = sm(MUTED).label(ui, pos2(left, bottom + 8.0), "Enter code ").rect.width();
             let code = part(&asked, "userCode");
             let look = sm(TEXT).mono();
             let words = look.lay(&painter, code, 240.0);
             let place = Rect::from_min_size(pos2(left + wide, bottom + 8.0), words.size());
-            painter.galley(place.min, words, TEXT);
-            let response = ui.interact(place, ui.scope_id().with("device code"), Sense::click());
+            let response = theme::label(ui, place.min, words, TEXT);
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Copy").clicked() {
                 ui.copy_text(code.to_owned());
             }
-            sm(MUTED).at(&painter, pos2(place.right(), bottom + 8.0), " in your browser.");
+            sm(MUTED).label(ui, pos2(place.right(), bottom + 8.0), " in your browser.");
             bottom += 36.0;
         }
         let key = &asked["fields"][0];
@@ -392,7 +391,7 @@ impl App {
                 (false, true) => "Paste the code",
                 (false, false) => "If the final localhost page does not load, paste its full URL here.",
             };
-            sm(TEXT).at(&painter, pos2(left, bottom + 9.0), title);
+            sm(TEXT).label(ui, pos2(left, bottom + 9.0), title);
             let place = Rect::from_min_max(pos2(left, bottom + 33.0), pos2(right, bottom + 61.0));
             let secret = if asks_key { key["secret"] != false } else { claude };
             let mut typed = std::mem::take(&mut self.sign_ins.all.entry(id.to_owned()).or_default().typed);
@@ -421,7 +420,7 @@ impl App {
         }
         if let Some(problem) = problem {
             let words = xs(theme::ERROR_TEXT).size(12.0, 18.0).wrap(&painter, &problem, right - left);
-            painter.galley(pos2(left, bottom + 8.0), words.clone(), theme::ERROR_TEXT);
+            theme::label(ui, pos2(left, bottom + 8.0), words.clone(), theme::ERROR_TEXT);
             bottom += 8.0 + words.size().y;
         }
         if let Some((what, payload)) = act {

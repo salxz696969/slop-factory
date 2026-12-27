@@ -177,10 +177,10 @@ impl App {
     /// A line of a card with a title, words below it, and room for something at its right.
     fn line(&self, ui: &Ui, card: Rect, top: f32, title: &str, about: &str) -> f32 {
         let painter = ui.painter();
-        sm(TEXT).weight(500.0).at(painter, pos2(card.left() + 17.0, top + 12.0), title);
+        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), title);
         let words = xs(MUTED).size(12.0, 18.0).wrap(painter, about, card.width() - 190.0);
         let height = 48.0 + words.size().y;
-        painter.galley(pos2(card.left() + 17.0, top + 35.0), words, MUTED);
+        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, MUTED);
         top + height
     }
 
@@ -189,7 +189,7 @@ impl App {
         let painter = ui.painter().clone();
         icons::SERVER.at(&painter, pos2(left + 16.0, top + 4.0), 16.0, TEXT);
         let machine = if self.config.machine.is_empty() { "This machine" } else { &self.config.machine };
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 40.0, top), machine);
+        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 40.0, top), machine);
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
         let set = |place: egui::layers::ShapeIdx, card: Rect| {
@@ -249,13 +249,14 @@ impl App {
         let open = crate::motion::toward(ui.ctx(), toggle.id.with("arrow"), open, crate::motion::COLORS);
         crate::motion::chevron(&painter, pos2(card.left() + 24.0, middle), 14.0, MUTED, open);
         let title = pos2(card.left() + 41.0, middle - 10.0);
-        let wide = sm(TEXT).weight(500.0).at(&painter, title, "Authorized clients");
+        let heading = sm(TEXT).weight(500.0).label(ui, title, "Authorized clients");
         let mut count = vec![count_of(self.machine.clients.len(), "client")];
         if !self.machine.links.is_empty() {
             count.push(count_of(self.machine.links.len(), "pairing link"));
         }
         let count = if self.machine.known { count.join(" · ") } else { String::new() };
-        xs(MUTED).at(&painter, title + vec2(wide + 8.0, 2.0), &count);
+        let count = xs(MUTED).label(ui, title + vec2(heading.rect.width() + 8.0, 2.0), &count);
+        let toggle = toggle | heading | count;
         if toggle.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.machine.closed = !self.machine.closed;
         }
@@ -266,13 +267,13 @@ impl App {
         theme::rule(&painter, card.left(), card.right(), y, theme::BORDER);
         if !self.machine.known {
             let words = if self.machine.refused { "The clients could not be read." } else { "Loading…" };
-            xs(MUTED).at(&painter, pos2(card.left() + 17.0, y + 14.0), words);
+            xs(MUTED).label(ui, pos2(card.left() + 17.0, y + 14.0), words);
             return y + 44.0;
         }
         let row = |y: f32, dot: Color32, name: &str, about: &str| {
             painter.circle_filled(pos2(card.left() + 21.0, y + 22.0), 4.0, dot);
-            let wide = sm(TEXT).weight(500.0).within(&painter, pos2(card.left() + 34.0, y + 12.0), name, 420.0);
-            xs(MUTED).within(&painter, pos2(card.left() + 17.0, y + 36.0), about, card.width() - 220.0);
+            let wide = sm(TEXT).weight(500.0).fit(ui, pos2(card.left() + 34.0, y + 12.0), name, 420.0).rect.width();
+            xs(MUTED).fit(ui, pos2(card.left() + 17.0, y + 36.0), about, card.width() - 220.0);
             card.left() + 34.0 + wide
         };
         for link in self.machine.links.clone() {
@@ -286,7 +287,7 @@ impl App {
                 Some(_) => "Copy the token and pair from another client using this backend's reachable host.",
                 None => "Create a new link to share from this client.",
             };
-            xs(MUTED).size(11.0, 16.0).at(&painter, pos2(card.left() + 17.0, y + 56.0), words);
+            xs(MUTED).size(11.0, 16.0).label(ui, pos2(card.left() + 17.0, y + 56.0), words);
             let (revoke, end) = small(ui, right, y + 42.0, "Revoke", &format!("revoke {id}"), danger);
             if revoke.clicked() {
                 let body = json!({ "id": id });
@@ -312,7 +313,7 @@ impl App {
                 let words = xs(MUTED).size(10.0, 14.0).lay(&painter, "This device", 90.0);
                 let mark = Rect::from_min_size(pos2(end + 6.0, y + 13.0), words.size() + vec2(8.0, 4.0));
                 theme::fill(&painter, mark, 6.0, theme::POPUP_CONTROL);
-                painter.galley(mark.min + vec2(4.0, 2.0), words, MUTED);
+                theme::label(ui, mark.min + vec2(4.0, 2.0), words, MUTED);
             } else {
                 let id = client["sessionId"].as_str().unwrap_or_default().to_owned();
                 if small(ui, right, y + 32.0, "Revoke", &format!("revoke {id}"), danger).0.clicked() {
@@ -360,14 +361,14 @@ impl App {
             let painter = ui.painter().clone();
             let left = rect.left() + 24.0;
             let wide = rect.width() - 48.0;
-            sm(TEXT).size(20.0, 26.0).weight(600.0).at(&painter, pos2(left, rect.top() + 24.0), "Create pairing link");
+            sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Create pairing link");
             let about =
                 "Generate a one-time link that another device can use to pair with this backend as an authorized client.";
             let about = sm(MUTED).wrap(&painter, about, wide);
-            painter.galley(pos2(left, rect.top() + 60.0), about, MUTED);
+            theme::label(ui, pos2(left, rect.top() + 60.0), about, MUTED);
             let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
             close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
-            xs(TEXT).weight(500.0).at(&painter, pos2(left, rect.top() + 116.0), "Client label (optional)");
+            xs(TEXT).weight(500.0).label(ui, pos2(left, rect.top() + 116.0), "Client label (optional)");
             let field = Rect::from_min_size(pos2(left, rect.top() + 138.0), vec2(wide, 32.0));
             theme::fill(&painter, field, 8.0, theme::POPUP_FIELD);
             let edit = egui::TextEdit::singleline(&mut link.label).id(field_id(ui, "client label"));
@@ -381,8 +382,8 @@ impl App {
                 edit.request_focus();
             }
             let top = rect.top() + 184.0;
-            xs(TEXT).weight(500.0).at(&painter, pos2(left, top), "Permissions");
-            xs(MUTED).at(&painter, pos2(left, top + 16.0), "Limit what the paired client can do.");
+            xs(TEXT).weight(500.0).label(ui, pos2(left, top), "Permissions");
+            xs(MUTED).label(ui, pos2(left, top + 16.0), "Limit what the paired client can do.");
             let (all, end) = small(ui, left + wide, top + 16.0, "Standard", "standard", (TEXT, QUIET));
             if all.clicked() {
                 link.rights = standard();
@@ -409,12 +410,12 @@ impl App {
                     if on {
                         icons::CHECK.draw(ui.painter(), mark.center(), 12.0, TEXT);
                     }
-                    xs(TEXT).weight(500.0).at(ui.painter(), row.min + vec2(40.0, 11.0), title);
+                    let title = xs(TEXT).weight(500.0).label(ui, row.min + vec2(40.0, 11.0), title);
                     let below = row.min + vec2(40.0, 27.0);
                     let next = below + vec2(0.0, about.size().y);
-                    ui.painter().galley(below, about, MUTED);
+                    let mut response = response | title | theme::label(ui, below, about, MUTED);
                     if let Some(warning) = warning {
-                        ui.painter().galley(next, warning, theme::WARNING);
+                        response |= theme::label(ui, next, warning, theme::WARNING);
                     }
                     theme::rule(ui.painter(), row.left(), row.right(), row.bottom() - 1.0, theme::BORDER);
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

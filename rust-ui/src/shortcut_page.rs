@@ -102,7 +102,7 @@ impl App {
             let words = "keybindings.json in the data folder is not valid JSON. Until it is repaired the usual keys count, and nothing is saved here.";
             let words = xs(ERROR_TEXT).size(12.0, 18.0).wrap(&painter, words, width - 34.0);
             let height = words.size().y + 8.0;
-            painter.galley(pos2(left + 17.0, top), words, ERROR_TEXT);
+            theme::label(ui, pos2(left + 17.0, top), words, ERROR_TEXT);
             top += height;
         }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area.with_min_y(top)));
@@ -140,7 +140,7 @@ impl App {
                 });
             }
             if shown.is_empty() && fixed.is_empty() {
-                sm(MUTED).at(ui.painter(), pos2(left + 17.0, y + 8.0), "No action fits these words.");
+                sm(MUTED).label(ui, pos2(left + 17.0, y + 8.0), "No action fits these words.");
                 y += 40.0;
             }
             ui.allocate_rect(Rect::from_min_max(corner, pos2(area.right() - 16.0, y)), Sense::hover());
@@ -179,7 +179,7 @@ impl App {
         count: usize,
         mut add: impl FnMut(&mut App, &mut Ui, usize, f32) -> f32,
     ) -> f32 {
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(ui.painter(), pos2(row.left + 15.0, top), name);
+        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(row.left + 15.0, top), name);
         let frame = ui.painter().add(egui::Shape::Noop);
         let begin = top + 34.0;
         let mut y = begin;

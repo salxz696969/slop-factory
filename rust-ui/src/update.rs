@@ -530,7 +530,7 @@ impl App {
         let painter = ui.painter();
         let place = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        sm(TEXT).weight(500.0).at(painter, pos2(left + 17.0, top + 12.0), &format!("Slop Factory {RELEASE}"));
+        sm(TEXT).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), &format!("Slop Factory {RELEASE}"));
         let words = match (&state.offer, state.said) {
             _ if state.looking => "Looking for a new version…".to_owned(),
             (_, Some(said)) => said,
@@ -539,7 +539,7 @@ impl App {
         };
         let words = xs(MUTED).size(12.0, 18.0).wrap(painter, &words, width - 130.0);
         let bottom = top + 48.0 + words.size().y;
-        painter.galley(pos2(left + 17.0, top + 35.0), words, MUTED);
+        theme::label(ui, pos2(left + 17.0, top + 35.0), words, MUTED);
         painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
         let rect = Rect::from_min_size(pos2(left + width - 90.0, (top + bottom) / 2.0 - 14.0), vec2(74.0, 28.0));
         if state.offer.is_some() {
@@ -606,8 +606,8 @@ impl App {
             let height = 24.0 + title.size().y + 8.0 + about.size().y + 24.0 + 32.0 + 20.0;
             let (rect, _) = ui.allocate_exact_size(vec2(wide, height), Sense::hover());
             let after = rect.top() + 32.0 + title.size().y;
-            painter.galley(rect.min + vec2(24.0, 24.0), title, TEXT);
-            painter.galley(pos2(rect.left() + 24.0, after), about, MUTED);
+            theme::label(ui, rect.min + vec2(24.0, 24.0), title, TEXT);
+            theme::label(ui, pos2(rect.left() + 24.0, after), about, MUTED);
             let mut right = rect.right() - 24.0;
             for (place, name) in buttons.iter().enumerate() {
                 let words = sm(TEXT).weight(500.0).lay(&painter, name, 200.0);

@@ -628,7 +628,7 @@ impl App {
         x += 18.0;
         let (icon, color) = brand(&shelf.driver).unwrap_or((icons::BOT, MUTED));
         icon.brand_or_icon(&painter, pos2(x + 8.0, line), 16.0, color);
-        sm(TEXT).weight(600.0).within(&painter, pos2(x + 26.0, line - 10.0), name, width - 92.0);
+        sm(TEXT).weight(600.0).fit(ui, pos2(x + 26.0, line - 10.0), name, width - 92.0);
         let place = if shelf.is_ranked() { format!("provider {}", number + 1) } else { "not in the order".to_owned() };
         let (enabled, words) = (ui.is_enabled(), format!("{name}, {place}"));
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::ListItem, enabled, &words));
@@ -659,7 +659,7 @@ impl App {
                 at.y + 8.0,
                 tint(TEXT, 0.09 * shows),
             );
-            painter.galley(at, words, MUTED);
+            theme::label(ui, at, words, MUTED);
         }
         if let Some((place, at)) = last
             && let Row::One(one) = &shelf.rows[place]

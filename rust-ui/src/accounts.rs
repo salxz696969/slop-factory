@@ -110,7 +110,7 @@ impl App {
         let left = area.center().x - width / 2.0;
         let painter = ui.painter().clone();
         let title = pos2(left + 15.0, area.top() + 22.0);
-        let end = title.x + sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, title, "Providers");
+        let end = title.x + sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, title, "Providers").rect.width();
         let plus = square(end + 4.0, title.y, 24.0);
         let mut adds = icon_button(ui, plus, "Add provider", icons::PLUS, 14.0, MUTED).clicked();
         let checked = self.config.providers.iter().filter_map(|it| clock::parse(it["checkedAt"].as_str()?)).max();
@@ -162,9 +162,9 @@ impl App {
                 account_dot(&painter, row.min + vec2(26.0, 22.0), 16.0, color);
             }
             let name = self.config.account_name(&id);
-            let end = sm(TEXT).weight(500.0).within(&painter, row.min + vec2(48.0, 12.0), &name, side - 161.0);
-            let at = row.min + vec2(56.0 + end, 14.0);
-            let wide = xs(MUTED).mono().within(&painter, at, &version_of(provider), 80.0);
+            let title = sm(TEXT).weight(500.0).fit(ui, row.min + vec2(48.0, 12.0), &name, side - 161.0);
+            let at = row.min + vec2(56.0 + title.rect.width(), 14.0);
+            let version = xs(MUTED).mono().fit(ui, at, &version_of(provider), 80.0);
             let dot = if needs_attention(provider) { 12.0 } else { 0.0 };
             if dot > 0.0 {
                 painter.circle_filled(row.min + vec2(51.0, 43.0), 3.0, state_color(provider));
@@ -179,13 +179,13 @@ impl App {
                 break_anywhere: false,
                 overflow_character: Some('…'),
             };
-            painter.galley(row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
+            let status = theme::label(ui, row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
             let on = provider["enabled"] == true;
-            advice_sign(ui, at + vec2(wide + 18.0, 8.0), &id, provider);
+            advice_sign(ui, at + vec2(version.rect.width() + 18.0, 8.0), &id, provider);
             if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, on).clicked() {
                 self.change_account(&id, |instance| instance["enabled"] = (!on).into());
-            } else if response.clicked() {
+            } else if response.clicked() || title.clicked() || version.clicked() || status.clicked() {
                 self.pages.account = Some(id);
                 self.pages.variable = None;
             }
@@ -240,8 +240,8 @@ impl App {
         let (icon, color) = brand(&driver).unwrap_or((icons::BOT, MUTED));
         icon.brand_or_icon(&painter, pos2(left + 8.0, area.top() + 31.0), 16.0, color);
         let name = self.config.account_name(&id);
-        let head = |words: &str, at: egui::Pos2| sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, at, words);
-        head(&name, pos2(left + 27.0, area.top() + 19.0));
+        let head = sm(TEXT).size(16.0, 24.0).weight(600.0);
+        head.label(ui, pos2(left + 27.0, area.top() + 19.0), &name);
         let mut end = right;
         let known = self.config.settings["providerInstances"][&id].is_object();
         let removes = self.removes_account(&id);
@@ -263,8 +263,8 @@ impl App {
             end -= 26.0;
         }
         let version = xs(MUTED).mono().lay(&painter, &version_of(provider), 120.0);
-        painter.galley(pos2(end - 2.0 - version.size().x, area.top() + 22.0), version, MUTED);
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, area.top() + 68.0), "Status");
+        theme::label(ui, pos2(end - 2.0 - version.size().x, area.top() + 22.0), version, MUTED);
+        sm(TEXT).weight(500.0).label(ui, pos2(left, area.top() + 68.0), "Status");
         let mut y = self.account_state(ui, pos2(left, area.top() + 94.0), area.width() - 40.0, provider) + 14.0;
         let instance = self.instance(&id, &driver);
         theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
@@ -273,7 +273,7 @@ impl App {
         y = self.setting(ui, area, y, &id, &instance, &display, &name);
         if matches!(driver.as_str(), "claudeAgent" | "codex") {
             theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
-            sm(TEXT).weight(500.0).at(&painter, pos2(left, y + 12.0), "Usage access");
+            sm(TEXT).weight(500.0).label(ui, pos2(left, y + 12.0), "Usage access");
             let about = match driver.as_str() {
                 "claudeAgent" => {
                     "Reads its session history, and its sign-in to match limits to your account and ask Anthropic for your reset credits."
@@ -282,7 +282,7 @@ impl App {
             };
             let about = xs(MUTED).size(12.0, 18.0).wrap(&painter, about, area.width() - 110.0);
             let height = 48.0 + about.size().y;
-            painter.galley(pos2(left, y + 36.0), about, MUTED);
+            theme::label(ui, pos2(left, y + 36.0), about, MUTED);
             let on = instance["usageAccess"] == "allowed";
             if switch(ui, pos2(right - 30.0, y + height / 2.0 - 9.0), "usage access", on).clicked() {
                 let answer = if on { "denied" } else { "allowed" };
@@ -292,13 +292,13 @@ impl App {
             y += height;
         }
         if provider["setup"]["canAuthenticate"] == true {
-            head("Setup", pos2(left, y + 26.0));
+            head.label(ui, pos2(left, y + 26.0), "Setup");
             let place = Rect::from_min_max(pos2(left, y + 62.0), pos2(right, y + 62.0));
             y = self.sign_in_section(ui, place, y + 62.0, &id, provider);
         }
         let fields = fields_of(&driver);
         if !fields.is_empty() {
-            head("Runtime", pos2(left, y + 24.0));
+            head.label(ui, pos2(left, y + 24.0), "Runtime");
             y += 58.0;
         }
         for (place, field) in fields.iter().enumerate() {
@@ -307,9 +307,9 @@ impl App {
             }
             y = self.setting(ui, area, y, &id, &instance, field, field.usual);
         }
-        head("Environment", pos2(left, y + 24.0));
+        head.label(ui, pos2(left, y + 24.0), "Environment");
         y = self.variables(ui, area, y + 58.0, &id, &instance);
-        head("Models", pos2(left, y + 24.0));
+        head.label(ui, pos2(left, y + 24.0), "Models");
         self.models(ui, area, y + 62.0, &id, provider) + 34.0
     }
 
@@ -339,7 +339,7 @@ impl App {
             theme::selectable(ui, pos2(left, at.y), words, MUTED, id);
             return end;
         };
-        left += look.at(painter, pos2(left, at.y), "Authenticated as") + 4.0;
+        left += look.label(ui, pos2(left, at.y), "Authenticated as").rect.width() + 4.0;
         let room = (at.x + width - left).clamp(20.0, 220.0);
         left += look.selectable(ui, pos2(left, at.y), &mail, room, id.with("email"));
         let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
@@ -399,8 +399,8 @@ impl App {
         let words = 36.0 + about.size().y;
         let height = if field.about.is_empty() { 53.0 } else { words + if below { 50.0 } else { 12.0 } };
         let title = if field.about.is_empty() { y + 16.0 } else { y + 12.0 };
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, title), field.title);
-        painter.galley(pos2(left, y + 36.0), about, MUTED);
+        sm(TEXT).weight(500.0).label(ui, pos2(left, title), field.title);
+        theme::label(ui, pos2(left, y + 36.0), about, MUTED);
         let now = if field.name == "displayName" { &instance["displayName"] } else { &instance["config"][field.name] };
         let now = now.as_str().unwrap_or_default().to_owned();
         let place = if below {
@@ -462,9 +462,9 @@ impl App {
     fn variables(&mut self, ui: &mut Ui, area: Rect, top: f32, id: &str, instance: &Value) -> f32 {
         let painter = ui.painter().clone();
         let (left, right) = (area.left() + 17.0, area.right() - 16.0);
-        sm(TEXT).weight(500.0).at(&painter, pos2(left, top), "Variables");
+        sm(TEXT).weight(500.0).label(ui, pos2(left, top), "Variables");
         let about = "API keys, base URLs, and other per-instance CLI settings.";
-        xs(MUTED).within(&painter, pos2(left, top + 24.0), about, area.width() - 170.0);
+        xs(MUTED).fit(ui, pos2(left, top + 24.0), about, area.width() - 170.0);
         let add = Rect::from_min_size(pos2(right - 118.0, top + 6.0), vec2(118.0, 28.0));
         if button(ui, add, "Add variable", "Add variable", false).clicked() {
             self.pages.variable = Some(Default::default());
@@ -476,7 +476,7 @@ impl App {
         for (place, one) in known.iter().enumerate() {
             let name = one["name"].as_str().unwrap_or_default().to_owned();
             let secret = one["sensitive"] == true;
-            sm(TEXT).size(13.0, 20.0).mono().within(&painter, pos2(left, y + 4.0), &name, wide * 0.4);
+            sm(TEXT).size(13.0, 20.0).mono().fit(ui, pos2(left, y + 4.0), &name, wide * 0.4);
             let field = Rect::from_min_size(pos2(left + wide * 0.42, y), vec2(wide * 0.58, 28.0));
             let now = if secret { "" } else { one["value"].as_str().unwrap_or_default() };
             let usual = if secret { "Stored, and never shown" } else { "value" };
@@ -515,7 +515,7 @@ impl App {
             open &= !icon_button(ui, cross, "Forget the new variable", icons::X, 14.0, MUTED).clicked();
             y += 36.0;
             let fits = is_variable(&name) && !known.iter().any(|one| one["name"] == name.as_str());
-            xs(MUTED).at(&painter, pos2(left, y + 4.0), "The value is stored separately and never shown again.");
+            xs(MUTED).label(ui, pos2(left, y + 4.0), "The value is stored separately and never shown again.");
             let save = Rect::from_min_size(pos2(right - 60.0, y), vec2(60.0, 24.0));
             if button(ui, save, "Save", "Save the variable", fits).clicked() && fits {
                 let mut all = known.clone();
@@ -549,7 +549,7 @@ impl App {
             theme::fill(&painter, all, 6.0, theme::HOVER);
         }
         painter.galley(all.min + vec2(8.0, 4.0), words, TEXT);
-        xs(MUTED).at(&painter, pos2(all.right() + 8.0, top + 4.0), &count);
+        xs(MUTED).label(ui, pos2(all.right() + 8.0, top + 4.0), &count);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             let slugs = models.iter().filter_map(|model| model["slug"].as_str());
             changes.extend(slugs.map(|slug| json!({ "provider": id, "model": slug, "hidden": !all_hidden })));
@@ -564,8 +564,8 @@ impl App {
                 self.set_favorite_model(id, slug, !favorite);
             }
             let name = model["name"].as_str().unwrap_or(slug);
-            let end = xs(TEXT).weight(500.0).within(&painter, pos2(left + 34.0, y + 4.0), name, 200.0);
-            xs(MUTED).mono().within(&painter, pos2(left + 42.0 + end, y + 4.0), slug, right - left - end - 100.0);
+            let end = xs(TEXT).weight(500.0).fit(ui, pos2(left + 34.0, y + 4.0), name, 200.0).rect.width();
+            xs(MUTED).mono().fit(ui, pos2(left + 42.0 + end, y + 4.0), slug, right - left - end - 100.0);
             let on = !hidden.iter().any(|one| one == slug);
             if switch(ui, pos2(right - 30.0, y + 3.0), &format!("model {slug}"), on).clicked() {
                 changes.push(json!({ "provider": id, "model": slug, "hidden": on }));

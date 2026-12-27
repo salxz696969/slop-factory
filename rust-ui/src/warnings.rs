@@ -221,8 +221,8 @@ impl App {
                 let height = gap + title.size().y + 4.0 + about.size().y;
                 let (rect, _) = ui.allocate_exact_size(vec2(PANEL, height), Sense::hover());
                 let below = rect.min + vec2(8.0, gap + title.size().y + 4.0);
-                ui.painter().galley(rect.min + vec2(8.0, gap), title, TEXT);
-                ui.painter().galley(below, about, MUTED);
+                theme::label(ui, rect.min + vec2(8.0, gap), title, TEXT);
+                theme::label(ui, below, about, MUTED);
             }
             self.heaviest_agents(ui, &pressure);
             let (rect, _) = ui.allocate_exact_size(vec2(PANEL, 41.0), Sense::hover());
@@ -283,9 +283,9 @@ impl App {
             }
             let used = xs(MUTED).lay(ui.painter(), &used, 80.0);
             right -= used.size().x;
-            ui.painter().galley(pos2(right, line), used, MUTED);
+            theme::label(ui, pos2(right, line), used, MUTED);
             let room = right - rect.left() - 16.0;
-            let wide = xs(TEXT).within(ui.painter(), pos2(rect.left() + 8.0, line), &name, room);
+            let wide = xs(TEXT).fit(ui, pos2(rect.left() + 8.0, line), &name, room).rect.width();
             let place = Rect::from_min_size(pos2(rect.left() + 8.0, line), vec2(wide, 16.0));
             if let Some(id) = id
                 && ui.interact(place, ui.scope_id().with(("heavy", id)), Sense::click()).clicked()
@@ -412,7 +412,7 @@ pub fn advice_sign(ui: &Ui, center: egui::Pos2, id: &str, provider: &Value) {
     egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).frame(crate::title_menu::frame()).show(|ui| {
         let about = xs(theme::WARNING_TEXT).size(12.0, 16.0).wrap(ui.painter(), &words, PANEL - 24.0);
         let (rect, _) = ui.allocate_exact_size(vec2(PANEL, 44.0 + about.size().y), Sense::hover());
-        sm(TEXT).weight(600.0).at(ui.painter(), rect.min + vec2(12.0, 10.0), title);
+        sm(TEXT).weight(600.0).label(ui, rect.min + vec2(12.0, 10.0), title);
         let id = ui.scope_id().with(("account advice", id));
         theme::selectable(ui, rect.min + vec2(12.0, 30.0), about, theme::WARNING_TEXT, id);
     });

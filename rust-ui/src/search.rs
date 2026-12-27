@@ -273,7 +273,7 @@ impl App {
         if results.is_empty() {
             let (row, _) = ui.allocate_exact_size(vec2(255.0, 48.0), Sense::hover());
             let words = xs(tint(MUTED, 0.6)).lay(ui.painter(), "No threads found", 220.0);
-            ui.painter().galley(row.center() - words.size() / 2.0, words, MUTED);
+            theme::label(ui, row.center() - words.size() / 2.0, words, MUTED);
         }
         let query = self.search.messages.query.clone();
         for (place, (id, hit)) in results.into_iter().enumerate() {

@@ -365,26 +365,26 @@ impl App {
                 None => "Reading your usage…".into(),
             };
             let words = sm(MUTED).wrap(&painter, &words, width);
-            painter.galley(pos2(left, top + 48.0), words, MUTED);
+            theme::label(ui, pos2(left, top + 48.0), words, MUTED);
             return top + 120.0;
         };
         // What stands there is from another period, or is still being read.
         let pale = if spend.loading || sum.days != days { 0.4 } else { 1.0 };
         let whole = format(sum.whole.of(cost));
-        sm(tint(TEXT, pale)).size(36.0, 40.0).weight(600.0).at(&painter, pos2(left, top), &whole);
+        sm(tint(TEXT, pale)).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top), &whole);
         let s = if sum.sessions == 1 { "" } else { "s" };
         let about = if cost { " · estimate at API prices" } else { "" };
         let sessions = format!("{} session{s}{about}", grouped(sum.sessions));
-        xs(tint(MUTED, pale)).at(&painter, pos2(left, top + 44.0), &sessions);
+        xs(tint(MUTED, pale)).label(ui, pos2(left, top + 44.0), &sessions);
         let mut y = top + 92.0;
         if sum.models.is_empty() {
             let words = if spend.loading { "Reading your usage…" } else { "Nothing used in this period." };
             let words = sm(MUTED).lay(&painter, words, width);
-            painter.galley(pos2(place.center().x - words.size().x / 2.0, y + 48.0), words, MUTED);
+            theme::label(ui, pos2(place.center().x - words.size().x / 2.0, y + 48.0), words, MUTED);
             y += 116.0 + 32.0;
         } else {
             y = chart(ui, pos2(left, y), width, sum, cost) + 32.0;
-            sm(TEXT).weight(500.0).at(&painter, pos2(left, y), "Models");
+            sm(TEXT).weight(500.0).label(ui, pos2(left, y), "Models");
             y += 24.0;
             let mut models: Vec<&Model> = sum.models.iter().collect();
             // Models without a price stand in the order of their tokens.
@@ -398,7 +398,7 @@ impl App {
                 let (_, color, driver) = kind(&model.provider);
                 let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
                 icon.brand_or_icon(&painter, pos2(left + 7.0, y + 18.0), 14.0, tone);
-                sm(TEXT).within(&painter, pos2(left + 22.0, y + 8.0), &model.name, width - 260.0);
+                sm(TEXT).fit(ui, pos2(left + 22.0, y + 8.0), &model.name, width - 260.0);
                 let track = Rect::from_min_size(pos2(right - 224.0, y + 15.0), vec2(128.0, 6.0));
                 theme::fill(&painter, track, 3.0, tint(TEXT, 0.1));
                 let share = if most > 0.0 { (model.amount.of(cost) / most) as f32 } else { 0.0 };
@@ -408,7 +408,7 @@ impl App {
                 let unknown = cost && model.records > 0 && model.unpriced >= model.records;
                 let words = if unknown { "No price".into() } else { format(model.amount.of(cost)) };
                 let words = sm(if unknown { MUTED } else { TEXT }).lay(&painter, &words, 90.0);
-                painter.galley(pos2(right - words.size().x, y + 8.0), words, TEXT);
+                theme::label(ui, pos2(right - words.size().x, y + 8.0), words, TEXT);
                 y += 36.0;
             }
             if more {
@@ -433,7 +433,7 @@ impl App {
         for note in notes {
             let words = xs(MUTED).wrap(&painter, note, width);
             let height = words.size().y;
-            painter.galley(pos2(left, y), words, MUTED);
+            theme::label(ui, pos2(left, y), words, MUTED);
             y += height + 8.0;
         }
         y
@@ -445,10 +445,10 @@ impl App {
         let left = area.center().x - 192.0;
         let top = area.top() + ((area.height() - height) / 2.0).max(12.0);
         let painter = ui.painter().clone();
-        sm(TEXT).size(20.0, 27.5).weight(600.0).at(&painter, pos2(left, top), "Show agent usage?");
+        sm(TEXT).size(20.0, 27.5).weight(600.0).label(ui, pos2(left, top), "Show agent usage?");
         let about = "Slop Factory reads these from each agent, system-wide. Pick which agents to allow.";
         let about = sm(MUTED).wrap(&painter, about, 384.0);
-        painter.galley(pos2(left, top + 31.5), about, MUTED);
+        theme::label(ui, pos2(left, top + 31.5), about, MUTED);
         let list = Rect::from_min_size(pos2(left, top + 92.0), vec2(384.0, questions.len() as f32 * 63.0));
         theme::fill(&painter, list, 12.0, theme::POPUP_CARD);
         for (place, (account, driver)) in questions.iter().enumerate() {
@@ -459,9 +459,9 @@ impl App {
             let (icon, tone) = brand(driver).unwrap_or((icons::BOT, MUTED));
             icon.brand_or_icon(&painter, pos2(left + 24.0, row + 31.5), 20.0, tone);
             let name = self.config.account_name(account);
-            sm(TEXT).weight(500.0).within(&painter, pos2(left + 46.0, row + 12.0), &name, 270.0);
+            sm(TEXT).weight(500.0).fit(ui, pos2(left + 46.0, row + 12.0), &name, 270.0);
             let reads = if driver == "claudeAgent" { "Session history and sign-in" } else { "Session history" };
-            xs(MUTED).at(&painter, pos2(left + 46.0, row + 34.0), reads);
+            xs(MUTED).label(ui, pos2(left + 46.0, row + 34.0), reads);
             let on = !self.pages.spend.declined.contains(account);
             if switch(ui, pos2(list.right() - 44.0, row + 22.0), account, on).clicked() {
                 if on {
@@ -504,8 +504,8 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
             let (label, color, _) = kind(name);
             painter.circle_filled(pos2(x + 4.0, top + 8.0), 4.0, color);
             x += 14.0;
-            x += xs(MUTED).at(painter, pos2(x, top), label) + 6.0;
-            x += xs(TEXT).weight(500.0).at(painter, pos2(x, top), &format(*value)) + 20.0;
+            x += xs(MUTED).label(ui, pos2(x, top), label).rect.width() + 6.0;
+            x += xs(TEXT).weight(500.0).label(ui, pos2(x, top), &format(*value)).rect.width() + 20.0;
         }
         top += 32.0;
     }
@@ -524,7 +524,7 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
         let y = height(line);
         theme::rule(painter, plot.left(), plot.right(), y - 0.5, theme::BORDER);
         let words = small(MUTED).lay(painter, &if line == 0.0 { "0".into() } else { format(line) }, LABELS);
-        painter.galley(pos2(plot.left() - 8.0 - words.size().x, y - 7.0), words, MUTED);
+        theme::label(ui, pos2(plot.left() - 8.0 - words.size().x, y - 7.0), words, MUTED);
     }
     let step = plot.width() / (sum.periods.len().max(2) - 1) as f32;
     let curves: Vec<_> = providers
@@ -548,7 +548,7 @@ fn chart(ui: &Ui, at: Pos2, width: f32, sum: &Summary, cost: bool) -> f32 {
     let middle = (plot.left() + words[0].size().x + plot.right() - words[2].size().x - words[1].size().x) / 2.0;
     let places = [plot.left(), middle, plot.right() - words[2].size().x];
     for (words, x) in words.into_iter().zip(places) {
-        painter.galley(pos2(x, plot.bottom() + 4.0), words, MUTED);
+        theme::label(ui, pos2(x, plot.bottom() + 4.0), words, MUTED);
     }
     if let Some(pointer) = ui.input(|input| input.pointer.hover_pos()).filter(|at| plot.contains(*at))
         && ui.rect_contains_pointer(plot)

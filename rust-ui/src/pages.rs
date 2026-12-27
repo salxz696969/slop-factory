@@ -212,7 +212,7 @@ impl App {
                 Sheet::Settings if self.shortcut_page.shown => "Shortcuts",
                 _ => sheet.name(),
             };
-            sm(TEXT).weight(500.0).at(&painter, rect.min + vec2(20.0, 13.5), title);
+            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(20.0, 13.5), title);
             theme::rule(&painter, rect.left(), rect.right(), rect.top() + 48.0, theme::BORDER);
             let cross = Rect::from_min_size(pos2(rect.right() - 36.0, rect.top() + 9.5), vec2(28.0, 28.0));
             if icon_control(ui, cross, "Close", icons::X, 16.0, MUTED).on_hover_text("Close (Esc)").clicked() {
@@ -270,7 +270,6 @@ impl App {
     fn ideas_page(&mut self, ui: &mut Ui, area: Rect) {
         let width = (area.width() - 60.0).min(720.0);
         let left = area.center().x - width / 2.0;
-        let painter = ui.painter().clone();
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
         let enter = !self.editing_idea() && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
@@ -278,7 +277,7 @@ impl App {
             keys if keys.is_empty() => "Press Enter to add it.".to_owned(),
             keys => format!("Press Enter to add it. {keys} opens a box for this from anywhere in the app."),
         };
-        xs(MUTED).at(&painter, field.left_bottom() + vec2(0.0, 6.0), &hint);
+        xs(MUTED).label(ui, field.left_bottom() + vec2(0.0, 6.0), &hint);
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
         }
@@ -377,7 +376,7 @@ impl App {
         let say = |ui: &mut Ui, words: &str| {
             let words = sm(MUTED).wrap(ui.painter(), words, width);
             let space = room(ui, words.size().y + 16.0);
-            ui.painter().galley(pos2(left, space.top()), words, MUTED);
+            theme::label(ui, pos2(left, space.top()), words, MUTED);
         };
         let ideas = match self.pages.ideas.as_ref()? {
             Ok(ideas) => ideas,

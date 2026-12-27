@@ -254,7 +254,7 @@ fn card(ui: &mut Ui, place: Rect, item: &Item, (stage, note): (Stage, &str), cho
     };
     let size = xs(MUTED).lay(&painter, size, 100.0);
     let aside = if size.size().x > 0.0 { size.size().x + 16.0 } else { 0.0 };
-    painter.galley(pos2(place.right() - INSET - size.size().x, place.top() + 14.0), size, MUTED);
+    theme::label(ui, pos2(place.right() - INSET - size.size().x, place.top() + 14.0), size, MUTED);
     write(sm(TEXT).weight(500.0), &item.title, width - aside, 4.0);
     write(sm(TEXT), &item.what, width, 4.0);
     write(xs(MUTED).size(12.0, 18.0), &item.why, width, 4.0);
@@ -400,14 +400,14 @@ impl App {
         let painter = ui.painter();
         let place = Rect::from_min_size(pos2(left, top), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        let title = sm(TEXT).weight(500.0).at(painter, pos2(left + 17.0, top + 12.0), "T3 Code updates");
+        let title = sm(TEXT).weight(500.0).label(ui, pos2(left + 17.0, top + 12.0), "T3 Code updates").rect.width();
         if self.has_upstream_news() {
             painter.circle_filled(pos2(left + 17.0 + title + 10.0, top + 22.0), 3.0, PRIMARY);
         }
         let words = "What its new releases brought, and what of it to rewrite in Rust for this app.";
         let words = xs(MUTED).size(12.0, 18.0).wrap(painter, words, width - 120.0);
         let bottom = top + 48.0 + words.size().y;
-        painter.galley(pos2(left + 17.0, top + 35.0), words, MUTED);
+        theme::label(ui, pos2(left + 17.0, top + 35.0), words, MUTED);
         painter.set(frame, egui::epaint::RectShape::filled(place.with_max_y(bottom), 12.0, theme::POPUP_CARD));
         let middle = (top + bottom) / 2.0;
         let rect = Rect::from_min_size(pos2(left + width - 80.0, middle - 14.0), vec2(64.0, 28.0));
@@ -424,7 +424,7 @@ impl App {
             if self.upstream.failed {
                 let words = "The updates could not be read. Close this page and open it again.";
                 let words = sm(MUTED).wrap(ui.painter(), words, width);
-                ui.painter().galley(pos2(left, area.top() + 24.0), words, MUTED);
+                theme::label(ui, pos2(left, area.top() + 24.0), words, MUTED);
             }
             return;
         };
@@ -450,7 +450,7 @@ impl App {
             let words = look.wrap(ui.painter(), words, width);
             // An empty line keeps its room, so that nothing jumps when there is something to say.
             let height = words.size().y.max(look.line);
-            ui.painter().galley(pos2(left, y), words, look.color);
+            theme::label(ui, pos2(left, y), words, look.color);
             y += height + 4.0;
         };
         match &known.review {
@@ -488,8 +488,8 @@ impl App {
         theme::rule(&painter, left, left + width, y, theme::BORDER);
         y += 20.0;
         let name = sm(TEXT).size(16.0, 24.0).weight(600.0);
-        let mut end = left + name.within(&painter, pos2(left, y), &release.version, width - 160.0) + 10.0;
-        end += xs(MUTED).within(&painter, pos2(end, y + 5.0), &release.date, 120.0) + 6.0;
+        let mut end = left + name.fit(ui, pos2(left, y), &release.version, width - 160.0).rect.width() + 10.0;
+        end += xs(MUTED).fit(ui, pos2(end, y + 5.0), &release.date, 120.0).rect.width() + 6.0;
         if let Some(address) = address_of(&release.url) {
             let rect = Rect::from_min_size(pos2(end, y), vec2(24.0, 24.0));
             let words = format!("Open {} on GitHub", release.version);
@@ -501,7 +501,7 @@ impl App {
         y += 30.0;
         let words = sm(MUTED).wrap(&painter, &release.verdict, width);
         y += words.size().y + 14.0;
-        painter.galley(pos2(left, y - words.size().y - 14.0), words, MUTED);
+        theme::label(ui, pos2(left, y - words.size().y - 14.0), words, MUTED);
 
         let items: Vec<_> = release.items.iter().map(|item| (item, known.stage(&item.id, &TAKEN))).collect();
         for (key, title, open_at_first) in GROUPS {

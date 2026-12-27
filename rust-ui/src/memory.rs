@@ -195,7 +195,7 @@ impl App {
             };
             let words = sm(MUTED).wrap(ui.painter(), words, 286.0);
             let (rect, _) = ui.allocate_exact_size(vec2(286.0, words.size().y), Sense::hover());
-            ui.painter().galley(rect.min, words, MUTED);
+            theme::label(ui, rect.min, words, MUTED);
             return;
         }
         let now = ui.input(|input| input.time);
@@ -213,13 +213,13 @@ impl App {
         let (head, _) = ui.allocate_exact_size(vec2(286.0, 28.0), Sense::hover());
         let gigabytes = |bytes: f64| format!("{:.1}", bytes / GIGABYTE);
         let big = sm(TEXT).size(20.0, 28.0).weight(600.0);
-        let wide = big.at(ui.painter(), head.min, &gigabytes(used));
-        xs(MUTED).at(ui.painter(), head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
+        let wide = big.label(ui, head.min, &gigabytes(used)).rect.width();
+        xs(MUTED).label(ui, head.min + vec2(wide + 3.4, 9.0), &format!("of {} GB", gigabytes(total)));
         let full = (used / total * 100.0).round() >= 90.0;
         let tone = if full { theme::ERROR_TEXT } else { theme::INFO_TEXT };
         let free = format!("{} GB free", gigabytes(total - used));
         let free = xs(tone).weight(500.0).lay(ui.painter(), &free, 140.0);
-        ui.painter().galley(pos2(head.right() - free.size().x, head.top() + 9.0), free, tone);
+        theme::label(ui, pos2(head.right() - free.size().x, head.top() + 9.0), free, tone);
 
         ui.add_space(8.0);
         let (bar, _) = ui.allocate_exact_size(vec2(286.0, 10.0), Sense::hover());
@@ -248,10 +248,10 @@ impl App {
             ui.add_space(12.0);
             let (head, _) = ui.allocate_exact_size(vec2(286.0, 27.0), Sense::hover());
             icon.at(ui.painter(), head.min + vec2(0.0, 2.0), 16.0, theme::INFO);
-            sm(TEXT).weight(600.0).at(ui.painter(), head.min + vec2(24.0, 0.0), title);
+            sm(TEXT).weight(600.0).label(ui, head.min + vec2(24.0, 0.0), title);
             let sum = size(lines.iter().map(|part| part.bytes).sum());
             let sum = sm(TEXT).weight(600.0).lay(ui.painter(), &sum, 140.0);
-            ui.painter().galley(pos2(head.right() - sum.size().x, head.top()), sum, TEXT);
+            theme::label(ui, pos2(head.right() - sum.size().x, head.top()), sum, TEXT);
             theme::rule(ui.painter(), head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
             ui.add_space(4.0);
             for (place, part) in (first..).zip(lines) {
@@ -281,8 +281,8 @@ impl App {
                 let left = mark.right() + 10.0;
                 let bytes = xs(MUTED).weight(500.0).lay(ui.painter(), &size(part.bytes), 100.0);
                 let room = space.right() - bytes.size().x - 16.0 - left;
-                xs(TEXT).within(ui.painter(), pos2(left, space.top() + 4.0), &part.label(inside), room);
-                ui.painter().galley(pos2(space.right() - bytes.size().x, space.top() + 4.0), bytes, MUTED);
+                xs(TEXT).fit(ui, pos2(left, space.top() + 4.0), &part.label(inside), room);
+                theme::label(ui, pos2(space.right() - bytes.size().x, space.top() + 4.0), bytes, MUTED);
                 let track = Rect::from_min_max(pos2(left, space.top() + 24.0), pos2(space.right(), space.top() + 28.0));
                 theme::fill(ui.painter(), track, 2.0, tint(tone, 0.12));
                 let width = ((part.bytes / largest) as f32 * track.width()).max(4.0) * grown;

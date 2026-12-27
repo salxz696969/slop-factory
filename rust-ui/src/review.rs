@@ -270,7 +270,7 @@ impl Draft {
             }
         });
         let line = field.bottom() + 6.0;
-        xs(MUTED).size(11.0, 16.0).at(&painter, pos2(field.left(), line + 4.0), "Ctrl + Enter to send");
+        xs(MUTED).size(11.0, 16.0).label(ui, pos2(field.left(), line + 4.0), "Ctrl + Enter to send");
         let ready = !self.text.trim().is_empty();
         let send = Rect::from_min_size(pos2(field.right() - 78.0, line), vec2(78.0, 24.0));
         done |= button(ui, send, "Comment", "Comment", ready).clicked();

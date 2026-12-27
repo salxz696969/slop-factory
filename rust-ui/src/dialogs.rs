@@ -431,19 +431,19 @@ impl App {
             if let Some((name, icon, title, about)) = &summary {
                 let mut line = top + 8.0;
                 if !name.is_empty() {
-                    xs(MUTED).weight(500.0).at(&painter, pos2(rect.left() + 16.0, line + 6.0), name);
+                    xs(MUTED).weight(500.0).label(ui, pos2(rect.left() + 16.0, line + 6.0), name);
                     line += 28.0;
                 }
                 icon.at(&painter, pos2(rect.left() + 16.0, line + 8.0), 16.0, MUTED);
-                sm(TEXT).within(&painter, pos2(rect.left() + 40.0, line + 7.0), title, sheet - 64.0);
+                sm(TEXT).fit(ui, pos2(rect.left() + 40.0, line + 7.0), title, sheet - 64.0);
                 let dim = MUTED;
-                xs(dim).within(&painter, pos2(rect.left() + 40.0, line + 27.0), about, sheet - 64.0);
+                xs(dim).fit(ui, pos2(rect.left() + 40.0, line + 27.0), about, sheet - 64.0);
                 top += over;
             }
             if dialog.step == Step::Address {
                 let words = "Enter a Git clone URL and press Enter to continue.";
                 let words = sm(MUTED).lay(&painter, words, sheet - 34.0);
-                painter.galley(pos2(rect.center().x - words.size().x / 2.0, top + 40.0), words, MUTED);
+                theme::label(ui, pos2(rect.center().x - words.size().x / 2.0, top + 40.0), words, MUTED);
                 return;
             }
             let list = Rect::from_min_max(pos2(rect.left() + 8.0, top), pos2(rect.right() - 6.0, rect.bottom() - 40.0));
@@ -453,12 +453,12 @@ impl App {
                 ui.add_space(8.0);
                 if !head.is_empty() {
                     let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 28.0), Sense::hover());
-                    xs(MUTED).weight(500.0).at(ui.painter(), line.min + vec2(8.0, 6.0), head);
+                    xs(MUTED).weight(500.0).label(ui, line.min + vec2(8.0, 6.0), head);
                 }
                 if let Some(problem) = &dialog.problem {
                     let (line, _) = ui.allocate_exact_size(vec2(sheet - 22.0, 48.0), Sense::hover());
                     let words = xs(theme::ERROR_TEXT).wrap(ui.painter(), problem, sheet - 44.0);
-                    ui.painter().galley(line.min + vec2(8.0, 4.0), words, theme::ERROR_TEXT);
+                    theme::label(ui, line.min + vec2(8.0, 4.0), words, theme::ERROR_TEXT);
                 }
                 for (number, row) in rows.iter().enumerate() {
                     let (line, response) = ui.allocate_exact_size(vec2(sheet - 16.0, 32.0), Sense::click());
@@ -682,8 +682,8 @@ impl App {
             let _ = ui.interact(card, ui.scope_id().with(("card", &id)), Sense::click());
             theme::float(&painter, card, 12.0);
             icon.at(&painter, card.min + vec2(14.0, 14.0), 16.0, color);
-            sm(TEXT).weight(500.0).within(&painter, card.min + vec2(38.0, 12.0), &title, 280.0);
-            painter.galley(card.min + vec2(14.0, 36.0), words, MUTED);
+            sm(TEXT).weight(500.0).fit(&ui, card.min + vec2(38.0, 12.0), &title, 280.0);
+            theme::label(&ui, card.min + vec2(14.0, 36.0), words, MUTED);
             let cross = Rect::from_min_size(pos2(card.right() - 30.0, card.top() + 8.0), vec2(24.0, 24.0));
             let shut = crate::bar::icon_button(&ui, cross, &format!("Close {id}"), icons::X, 14.0, MUTED).clicked();
             let line = card.bottom() - 36.0;

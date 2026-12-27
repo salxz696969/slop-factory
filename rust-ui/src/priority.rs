@@ -64,19 +64,19 @@ impl App {
     /// The card "Usage limits". Gives where it ends.
     pub fn priority_card(&mut self, ui: &mut Ui, left: f32, width: f32, top: f32) -> f32 {
         let painter = ui.painter().clone();
-        sm(TEXT).size(16.0, 24.0).weight(600.0).at(&painter, pos2(left + 15.0, top), "Usage limits");
+        sm(TEXT).size(16.0, 24.0).weight(600.0).label(ui, pos2(left + 15.0, top), "Usage limits");
         let card = Rect::from_min_size(pos2(left, top + 36.0), vec2(width, 0.0));
         let frame = painter.add(egui::Shape::Noop);
-        sm(TEXT).weight(500.0).at(&painter, pos2(left + 17.0, card.top() + 12.0), "Account priority");
+        sm(TEXT).weight(500.0).label(ui, pos2(left + 17.0, card.top() + 12.0), "Account priority");
         let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, ABOUT, width - 34.0);
         let mut y = card.top() + 35.0 + words.size().y;
-        painter.galley(pos2(left + 17.0, card.top() + 35.0), words, MUTED);
+        theme::label(ui, pos2(left + 17.0, card.top() + 35.0), words, MUTED);
         // The text above says the rest already.
         let id = egui::Id::unique("nobody is in the order");
         let shown = motion::toward(ui.ctx(), id, f32::from(u8::from(self.is_order_empty())), motion::FOLD);
         if shown > 0.0 {
             let look = xs(tint(MUTED, shown)).size(12.0, 18.0);
-            look.within(&painter, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
+            look.fit(ui, pos2(left + 17.0, y + 4.0), crate::order::NOBODY, width - 34.0);
         }
         y += 12.0 + 22.0 * shown;
         painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(y), 12.0, theme::POPUP_CARD));
@@ -99,14 +99,14 @@ impl App {
         if self.config.provider(id).is_none() {
             let words = xs(MUTED).lay(&painter, "Account not found", 140.0);
             end -= words.size().x + 6.0;
-            painter.galley(pos2(end, line + 8.0), words, MUTED);
+            theme::label(ui, pos2(end, line + 8.0), words, MUTED);
         } else if let Some(choice) = &one.choice {
             let (left, chosen) = self.priority_choices(ui, end, line + 2.0, &one.key, choice, &mut drawn.buttons);
             end = left;
             drawn.act = drawn.act.or(chosen.map(Act::Choose));
         }
         let left = row.left() + 46.0;
-        sm(TEXT).within(&painter, pos2(left, line + 6.0), &name, end - left - 8.0);
+        sm(TEXT).fit(ui, pos2(left, line + 6.0), &name, end - left - 8.0);
         drawn
     }
 

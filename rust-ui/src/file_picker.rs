@@ -146,7 +146,7 @@ impl App {
                     (None, false, false) => "No matching files.",
                 };
                 let words = sm(MUTED).wrap(&painter, words, list.width() - 40.0);
-                painter.galley(pos2(list.center().x - words.size().x / 2.0, list.top() + 40.0), words, MUTED);
+                theme::label(ui, pos2(list.center().x - words.size().x / 2.0, list.top() + 40.0), words, MUTED);
                 return;
             }
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
@@ -154,7 +154,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 let (head, _) = ui.allocate_exact_size(vec2(sheet - 16.0, 28.0), Sense::hover());
-                xs(MUTED).weight(500.0).within(ui.painter(), head.min + vec2(8.0, 6.0), &project, sheet - 74.0);
+                xs(MUTED).weight(500.0).fit(ui, head.min + vec2(8.0, 6.0), &project, sheet - 74.0);
                 for (place, path) in picker.found.iter().enumerate() {
                     let (row, response) = ui.allocate_exact_size(vec2(wide, ROW), Sense::click());
                     if response.hovered() && ui.input(|input| input.pointer.is_moving()) {

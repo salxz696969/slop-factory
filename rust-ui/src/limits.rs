@@ -283,20 +283,16 @@ impl App {
         let left = card.left() + 46.0;
         let end = card.right() - 14.0;
         let end = end - self.order_button(ui, pos2(end, card.top() + 18.0), one, &mut drawn);
-        let wide = sm(TEXT).weight(500.0).within(
-            &painter,
-            pos2(left, card.top() + 20.0),
-            &title,
-            // The email is what tells accounts apart, so the rest gives way first.
-            (end - left - 8.0).max(40.0),
-        );
+        // Give the account email as much room as possible.
+        let room = (end - left - 8.0).max(40.0);
+        let wide = sm(TEXT).weight(500.0).fit(ui, pos2(left, card.top() + 20.0), &title, room).rect.width();
         let rest_at = left + wide + 8.0;
         if end - rest_at > 30.0 {
-            sm(MUTED).within(&painter, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
+            sm(MUTED).fit(ui, pos2(rest_at, card.top() + 20.0), &rest, end - rest_at - 8.0);
         }
         if readings.is_empty() {
             let at = pos2(left, card.top() + 48.0);
-            xs(MUTED).within(&painter, at, &self.no_limits(&one.id), card.width() - 66.0);
+            xs(MUTED).fit(ui, at, &self.no_limits(&one.id), card.width() - 66.0);
         }
         let half = (card.width() - 80.0) / 2.0;
         for (place, reading) in readings.iter().enumerate() {
@@ -305,16 +301,16 @@ impl App {
             let number = sm(TEXT).size(24.0, 32.0).weight(600.0).lay(&painter, &format!("{:.0}%", reading.used), 90.0);
             let x = at.x + half - used.size().x;
             let room = x - 15.0 - number.size().x - at.x;
-            sm(MUTED).within(&painter, at + vec2(0.0, 9.0), reading.name(), room);
-            painter.galley(pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
-            painter.galley(pos2(x, at.y + 9.0), used, MUTED);
+            sm(MUTED).fit(ui, at + vec2(0.0, 9.0), reading.name(), room);
+            theme::label(ui, pos2(x - 5.0 - number.size().x, at.y - 1.0), number, TEXT);
+            theme::label(ui, pos2(x, at.y + 9.0), used, MUTED);
             let track = Rect::from_min_size(at + vec2(0.0, 40.0), vec2(half, 8.0));
             theme::fill(&painter, track, 4.0, tint(TEXT, 0.1));
             let id = Id::unique(("used", &one.id, place));
             let part = motion::toward(ui.ctx(), id, reading.used, motion::SLOWER);
             theme::fill(&painter, track.with_max_x(track.left() + half * part / 100.0), 4.0, color_in_popup(part));
             if let Some(left) = &reading.left {
-                xs(MUTED).at(&painter, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
+                xs(MUTED).label(ui, at + vec2(0.0, 56.0), &format!("Resets in {left}"));
             }
         }
         let start = card.top() + if readings.is_empty() { 76.0 } else { 138.0 };
@@ -352,7 +348,7 @@ impl App {
             if newest > 0 {
                 let ago = clock::ago(newest, self.now);
                 let words = if ago == "now" { "Checked just now".into() } else { format!("Checked {ago} ago") };
-                xs(MUTED).at(&painter, pos2(left, y + 6.0), &words);
+                xs(MUTED).label(ui, pos2(left, y + 6.0), &words);
             }
             let button = square(left + width - 28.0, y, 28.0);
             again = icon_button(ui, button, "Refresh limits", icons::REFRESH_CW, 14.0, MUTED).clicked();
@@ -360,15 +356,15 @@ impl App {
             if any {
                 let words = xs(MUTED).wrap(&painter, self.about_order(), width);
                 let tall = words.size().y;
-                painter.galley(pos2(left, y), words, MUTED);
+                theme::label(ui, pos2(left, y), words, MUTED);
                 y = self.order_list(ui, Page::Usage, left, width, y + tall + 10.0);
             } else if notices.is_empty() {
                 let words = sm(MUTED).lay(&painter, "None of your agents reports a plan limit.", width);
-                painter.galley(pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, MUTED);
+                theme::label(ui, pos2(left + (width - words.size().x) / 2.0, y + 48.0), words, MUTED);
                 y += 116.0;
             }
             for notice in &notices {
-                xs(MUTED).within(&painter, pos2(left, y), notice, width);
+                xs(MUTED).fit(ui, pos2(left, y), notice, width);
                 y += 24.0;
             }
             ui.allocate_rect(Rect::from_min_max(pos2(left, top), pos2(left + width, y + 48.0)), Sense::hover());

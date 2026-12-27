@@ -170,9 +170,9 @@ impl App {
         }
         icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
         let title_width = (bar.right() - left - 12.0).max(1.0);
-        xs(TEXT).weight(500.0).within(&painter, pos2(left, middle - 8.0), "Usage limit reached", title_width);
+        xs(TEXT).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", title_width);
         let detail = bar.left() + 12.0;
-        xs(MUTED).within(&painter, pos2(detail, bar.top() + 29.0), &about, (right - detail).max(1.0));
+        xs(MUTED).fit(ui, pos2(detail, bar.top() + 29.0), &about, (right - detail).max(1.0));
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.
@@ -193,7 +193,7 @@ impl App {
             let painter = ui.painter().clone();
             theme::float_in(&painter, bar, 12.0, theme::POPUP, tint(theme::ERROR, 0.32));
             icons::CIRCLE_ALERT.at(&painter, bar.min + vec2(15.0, 17.0), 16.0, theme::ERROR);
-            painter.galley(bar.min + vec2(39.0, 15.0), words, ERROR_TEXT);
+            theme::label(ui, bar.min + vec2(39.0, 15.0), words, ERROR_TEXT);
             let cross = square(bar.right() - 39.0, bar.top() + 13.0, 24.0);
             if icon_button(ui, cross, "Dismiss error", icons::X, 14.0, MUTED).clicked() {
                 self.seen_errors.insert(key);

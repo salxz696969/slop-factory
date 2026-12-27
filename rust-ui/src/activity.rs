@@ -207,7 +207,7 @@ fn from_to(start: i64, end: i64, week: bool) -> String {
 }
 
 fn title(ui: &Ui, at: egui::Pos2, words: &str) {
-    xs(MUTED).weight(500.0).at(ui.painter(), at, words);
+    xs(MUTED).weight(500.0).label(ui, at, words);
 }
 
 /// Names with how much time each took. Gives where the list ends.
@@ -289,7 +289,7 @@ impl App {
             None => return,
             Some(Err(_)) => {
                 let words = "Your activity could not be read. Close this page and open it again.";
-                sm(MUTED).at(ui.painter(), area.min + vec2(24.0, 24.0), words);
+                sm(MUTED).label(ui, area.min + vec2(24.0, 24.0), words);
                 return;
             }
             Some(Ok(events)) => summary(events),
@@ -301,14 +301,14 @@ impl App {
         egui::ScrollArea::vertical().id_salt("activity").auto_shrink(false).show(&mut inside, |ui| {
             let top = ui.max_rect().top();
             let painter = ui.painter().clone();
-            sm(TEXT).size(36.0, 40.0).weight(600.0).at(&painter, pos2(left, top + 24.0), &long(sum.seconds));
+            sm(TEXT).size(36.0, 40.0).weight(600.0).label(ui, pos2(left, top + 24.0), &long(sum.seconds));
             let line = format!("Messages sent: {} · Threads finished: {}", sum.messages, sum.finished);
-            xs(MUTED).at(&painter, pos2(left, top + 68.0), &line);
+            xs(MUTED).label(ui, pos2(left, top + 68.0), &line);
             again = pair(ui, left + width, top + 24.0, ["Today", "This week"], &mut self.pages.week);
             let mut y = top + 116.0;
             if sum.seconds == 0 && sum.messages == 0 && sum.finished == 0 {
                 let words = "Nothing here yet. The app writes down what you do as you use it.";
-                sm(MUTED).at(&painter, pos2(left, y), words);
+                sm(MUTED).label(ui, pos2(left, y), words);
                 y += 40.0;
             } else {
                 let half = (width - 32.0) / 2.0;
@@ -342,7 +342,7 @@ impl App {
                         most(&sum.sites).into_iter().take(12).map(|(name, _)| name.as_str()).collect();
                     let words = sm(MUTED).wrap(&painter, &sites.join(" · "), width);
                     let height = words.size().y;
-                    painter.galley(pos2(left, y + 28.0), words, MUTED);
+                    theme::label(ui, pos2(left, y + 28.0), words, MUTED);
                     y += 52.0 + height;
                 }
                 y = self.times(ui, pos2(left, y), width, &sum.times) + 24.0;
@@ -353,7 +353,7 @@ impl App {
                  While tips are on, counts of the commands you use go to your own Claude or Codex account for tips, at \
                  most once a day. Nothing else does.";
             let words = xs(MUTED).wrap(&painter, words, 448.0);
-            painter.galley(pos2(left, y + 17.0), words, MUTED);
+            theme::label(ui, pos2(left, y + 17.0), words, MUTED);
             let place = Rect::from_min_size(pos2(left + width - 95.0, y + 21.0), vec2(95.0, 24.0));
             let response = button(ui, place, "", "Delete the log", false);
             let words = xs(ERROR_TEXT).weight(500.0).lay(&painter, "Delete the log", 90.0);

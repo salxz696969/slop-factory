@@ -405,6 +405,14 @@ impl Type {
         width
     }
 
+    pub fn label(self, ui: &Ui, at: Pos2, text: &str) -> egui::Response {
+        self.fit(ui, at, text, f32::INFINITY)
+    }
+
+    pub fn fit(self, ui: &Ui, at: Pos2, text: &str, width: f32) -> egui::Response {
+        label(ui, at, self.lay(ui.painter(), text, width), self.color)
+    }
+
     pub fn selectable(self, ui: &Ui, at: Pos2, text: &str, width: f32, id: egui::Id) -> f32 {
         let galley = self.lay(ui.painter(), text, width);
         let used = galley.size().x;
@@ -413,13 +421,21 @@ impl Type {
     }
 }
 
+/// Fixed-layout labels keep their identity relative to the scroll content as it moves.
+pub fn label(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32) -> egui::Response {
+    let offset = at - ui.max_rect().min;
+    let id = ui.scope_id().with(("label", offset.x.round() as i32, offset.y.round() as i32));
+    selectable(ui, at, galley, color, id)
+}
+
 /// Paints read-only text with egui's shared drag selection and clipboard support.
-pub fn selectable(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32, id: egui::Id) {
+pub fn selectable(ui: &Ui, at: Pos2, galley: Arc<Galley>, color: Color32, id: egui::Id) -> egui::Response {
     let rect = Rect::from_min_size(at, galley.size());
+    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
     if rect.is_positive() && ui.is_rect_visible(rect) {
-        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
         egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, at, galley, color, Stroke::NONE);
     }
+    response
 }
 
 /// The icons of Lucide that the screens use.
