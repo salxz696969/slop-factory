@@ -21,7 +21,8 @@ const MOST_BODY: usize = 256 * 1024;
 const MOST_EVENTS: usize = 50_000;
 const LONGEST_IDEA: usize = 10_000;
 
-const INTRO: &str = "# Ideas\n\nWritten in Slop Factory, each with its project. A tick means it is done.\n";
+const INTRO: &str =
+    "# Ideas\n\nWritten in Slop Factory, each with its project. A tick means it is done.\n";
 /// Older ideas have the page they were written on in the place of a project.
 const PAGES: [&str; 4] = ["activity", "settings", "usage", "t3 code updates"];
 

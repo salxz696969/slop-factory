@@ -1306,6 +1306,7 @@ mod tests {
             chord(b'C', true, false, false),
             chord(b'K', true, false, false),
             chord(b'5', false, true, false),
+            chord(b'N', false, true, false),
             chord(b'J', false, false, false),
             chord(0x26, true, false, false),
         ] {
@@ -1313,7 +1314,7 @@ mod tests {
         }
         for ours in [
             chord(b'J', true, false, false),
-            chord(b'N', false, true, false),
+            chord(b'N', false, true, true),
             chord(b'0', false, true, false),
             chord(b'1', false, true, false),
             chord(b'4', false, true, true),
