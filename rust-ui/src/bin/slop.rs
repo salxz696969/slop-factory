@@ -1,0 +1,129 @@
+use serde_json::{Value, json};
+use slop_factory::cli_wire::{self, Action, Input};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HELP: &str = "\
+Usage: slop [--state-dir <folder>] <command>
+  app [path]              Open a folder as a project tab (default: current directory)
+  state                   Read the current project, thread, and open tabs
+  commands                List desktop commands and their availability
+  run <command-id>        Run a command from the desktop command menu
+  thread <id>             Open a thread
+  file <path>              Open a file
+  page <url> [thread-id]   Open an in-app browser tab
+  browser <command> <tab-id> [json]
+                          Use status, snapshot, screen, navigate, or act
+  methods                 List server methods available in the app session
+  rpc [--first] <method> [json]
+                          Call a server method using the app's session
+                          Use --first for the first batch of a subscription
+                          Pass - as JSON to read the payload from standard input
+  screen <png-path>        Capture the app window and print its scale
+  input <json>             Send click, move, button, scroll, key, or text to the app
+  --version               Print the release number";
+
+fn absolute(path: &Path) -> Result<String, String> {
+    let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+    path.into_os_string().into_string().map_err(|_| "The path is not valid Unicode.".into())
+}
+
+fn parse<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
+    if input == "-" { serde_json::from_reader(std::io::stdin().lock()) } else { serde_json::from_str(input) }
+        .map_err(|error| error.to_string())
+}
+
+fn action(args: &[String]) -> Result<Action, String> {
+    let action = match args {
+        [command] if command == "app" => Action::OpenProject { path: absolute(Path::new("."))? },
+        [command, path] if command == "app" => Action::OpenProject { path: absolute(Path::new(path))? },
+        [command] if command == "state" => Action::State,
+        [command] if command == "commands" => Action::Commands,
+        [run, command] if run == "run" => Action::Run { command: command.clone() },
+        [command, id] if command == "thread" => Action::OpenThread { id: id.clone() },
+        [command, path] if command == "file" => Action::OpenFile { path: absolute(Path::new(path))? },
+        [command, url] if command == "page" => Action::OpenPage { url: url.clone() },
+        [command, url, thread] if command == "page" => Action::Rpc {
+            method: "slop.browser".into(),
+            payload: json!({ "command": "open", "threadId": thread, "arguments": { "url": url } }),
+            first: false,
+        },
+        [browser, command, id, rest @ ..] if browser == "browser" && rest.len() <= 1 => {
+            let arguments = rest.first().map(|input| parse(input)).transpose()?.unwrap_or_else(|| json!({}));
+            Action::Rpc {
+                method: "slop.browser".into(),
+                payload: json!({ "command": command, "tabId": id, "arguments": arguments }),
+                first: false,
+            }
+        }
+        [command, _] if command == "screen" => Action::Screen,
+        [command, input] if command == "input" => Action::Input { input: parse::<Input>(input)? },
+        [command] if command == "methods" => {
+            Action::Rpc { method: "slop.methods".into(), payload: json!({}), first: false }
+        }
+        [command, rest @ ..] if command == "rpc" => {
+            let (first, rest) = match rest {
+                [flag, rest @ ..] if flag == "--first" => (true, rest),
+                rest => (false, rest),
+            };
+            let (method, payload) = match rest {
+                [method] => (method, json!({})),
+                [method, payload] => (method, parse(payload)?),
+                _ => return Err(HELP.into()),
+            };
+            Action::Rpc { method: method.clone(), payload, first }
+        }
+        _ => return Err(HELP.into()),
+    };
+    Ok(action)
+}
+
+fn save_screen(answer: &mut Value, path: &str) -> Result<(), String> {
+    let encoded = answer.as_object_mut().and_then(|answer| answer.remove("png"));
+    let hex = encoded.as_ref().and_then(Value::as_str).ok_or("The app returned no screenshot.")?;
+    let source = hex.as_bytes();
+    let bytes: Result<Vec<_>, _> = source
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap_or_default(), 16))
+        .collect();
+    let bytes = bytes.map_err(|error| error.to_string())?;
+    let file = absolute(Path::new(path))?;
+    std::fs::write(&file, bytes).map_err(|error| error.to_string())?;
+    answer["path"] = json!(file);
+    Ok(())
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    let (folder, args) = match args {
+        [flag, folder, rest @ ..] if flag == "--state-dir" => (Some(PathBuf::from(folder)), rest),
+        args => (std::env::var_os("SLOP_FACTORY_CLI_STATE_DIR").map(PathBuf::from).or_else(cli_wire::state_dir), args),
+    };
+    match args {
+        [] => println!("{HELP}"),
+        [help] if help == "--help" || help == "-h" => println!("{HELP}"),
+        [version] if version == "--version" || version == "-V" => {
+            println!("slop {}", env!("SLOP_FACTORY_RELEASE"));
+        }
+        args => {
+            let folder = folder.ok_or("No home directory. Pass --state-dir.")?;
+            let mut answer = cli_wire::connect(&folder, action(args)?)?;
+            if let [command, path] = args
+                && command == "screen"
+            {
+                save_screen(&mut answer, path)?;
+            }
+            println!("{}", serde_json::to_string_pretty(&answer).map_err(|error| error.to_string())?);
+        }
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

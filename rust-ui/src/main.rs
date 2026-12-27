@@ -21,6 +21,7 @@ mod commands;
 mod composer;
 mod contents;
 mod context;
+mod control;
 mod copied;
 mod covers;
 mod dialogs;
@@ -271,6 +272,7 @@ fn main() -> std::process::ExitCode {
         }
         Err(problem) => return show_problem(problem),
     };
+    control::provide_cli(&options.state_dir);
     safe::note_problems(&options.state_dir);
     let stored = stored::Stored::read(&options.state_dir);
     let last = stored.window.unwrap_or(([1440.0, 900.0], false));
@@ -289,7 +291,14 @@ fn main() -> std::process::ExitCode {
                 zoom::begin(&context.egui_ctx, scale, level);
                 let status =
                     status::Status::listen(options.status_port, options.status_key.clone(), &context.egui_ctx)?;
-                Ok(Box::new(windows::Windows::new(app::App::new(&context.egui_ctx, options, status))))
+                let control = control::Control::start(&options.state_dir, windows::waker(&context.egui_ctx))
+                    .unwrap_or_else(|error| {
+                        eprintln!("Could not start the CLI connection: {error}");
+                        control::Control::default()
+                    });
+                let mut windows = windows::Windows::new(app::App::new(&context.egui_ctx, options, status));
+                windows.control = control;
+                Ok(Box::new(windows))
             }),
         )
     };

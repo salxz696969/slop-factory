@@ -153,6 +153,21 @@ impl Registry {
 }
 
 impl Modules {
+    fn names(&self, session: &Session) -> Vec<&'static str> {
+        let mut names: Vec<_> = self
+            .methods
+            .iter()
+            .filter(|(_, method)| {
+                (method.scopes)(&Value::Null)
+                    .iter()
+                    .all(|scope| session.allows(scope))
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     pub fn shared<T: Send + Sync + 'static>(&self) -> Arc<T> {
         self.shared
             .get(&TypeId::of::<T>())
@@ -181,4 +196,11 @@ impl Modules {
             ))
         })
     }
+}
+
+pub fn register(registry: &mut Registry) {
+    registry.method("slop.methods", "orchestration:read", |call| async move {
+        let names = call.app.modules.names(&call.session);
+        Ok(Ok(serde_json::to_string(&names)?))
+    });
 }

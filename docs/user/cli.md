@@ -1,54 +1,49 @@
-# CLI reference (`t3`)
+# Slop Factory CLI
 
-The `t3` command runs and manages Slop Factory servers, background services, remote access, threads, workflows, and diagnostics. Run `t3 --help` or `t3 <command> --help` for full flags.
+Run `slop --help` to control the running Slop Factory desktop app. Agents started by Slop Factory already have `slop` on their path. For a separate terminal, download `slop.exe` from the same release as the app and add its folder to your path. Use `--state-dir <folder>` before the command if your desktop app uses a separate window state directory.
 
-See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL https://t3.codes/install.sh | sh`, `irm https://t3.codes/install.ps1 | iex`, or `npx t3@latest`).
+```powershell
+slop app 'D:\UserData\Coding\snapkh'
+slop state
+slop commands
+slop run layout.files
+slop thread $threadId
+slop file 'D:\UserData\Coding\snapkh\README.md'
+```
 
-## Running and connecting
+`state` returns project and thread IDs and the open project tabs. `commands` lists the actions in the desktop command menu and explains why an action is unavailable. `run` follows the same path as the command menu, including confirmation dialogs.
 
-| Command                  | Description                                                                                                                      |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 [path]` / `t3 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
-| `t3 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
-| `t3 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `t3 up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `t3 connect`             | Manage T3 Connect (`t3 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
-| `t3 status`              | Show how other devices can reach this host (`--json`).                                                                           |
-| `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+## App services
 
-## Background service and updates
+`slop methods` lists methods available to the signed-in app session. `slop rpc <method> [json]` calls a method with that session's permissions. Use `--first` to get the initial batch from a subscription. Use `-` as the JSON argument to read JSON from standard input.
 
-| Command               | Description                                                                                                                                         |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
-| `t3 update [version]` | Update `t3` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
-| `t3 install`          | Install this version as the `t3` command. To install the background service, run `t3 service install`.                                              |
-| `t3 uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.t3/userdata` and `service.env`).                                        |
+```powershell
+slop methods
+slop rpc --first orchestration.subscribeShell
+'{"threadId":"<thread-id>"}' | slop rpc --first orchestration.subscribeThread -
+```
 
-## Threads, projects, and workflows
+The method registrations and handlers in the Rust server define the JSON fields. Server responses are JSON and failed commands return a nonzero exit status. A timeout after a mutation can leave its outcome unknown. Use `state` or the method's read counterpart before retrying.
 
-| Command       | Description                                                                                                                                                                                                                |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `t3 project`  | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                               |
-| `t3 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                     |
+## Desktop controls
 
-## Environments, auth, themes, and policy
+`slop screen <png-path>` captures the app window. Divide pixel coordinates from the screenshot by the returned `pixelsPerPoint` to get coordinates for `slop input`.
 
-| Command          | Description                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 environment` | Name this environment on every device (`t3 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
-| `t3 auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
-| `t3 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
-| `t3 policy`      | Validate, inspect, sign, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`, `sign`).                               |
+```powershell
+slop screen local-app.png
+'{"kind":"click","x":112,"y":48}' | slop input -
+'{"kind":"text","text":"Example"}' | slop input -
+'{"kind":"key","chord":"Ctrl+A"}' | slop input -
+```
 
-## Diagnostics and maintenance
+Use `move` with `x` and `y` to hover. Use `button` with a position, a button name, and `down: true` or `down: false` to hold and release the mouse button. Use `scroll` with a position plus `dx` and `dy` in points. Input affects the Slop Factory window. Native Windows file pickers can be handled through a command that takes the path directly, such as `slop app` or `slop file`.
 
-| Command            | Description                                                                                                |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `t3 doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
-| `t3 browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
-| `t3 browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.   |
-| `t3 trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
-| `t3 triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the Slop Factory triage playbook.          |
-| `t3 feedback`      | Send or inspect agent feedback reports (`list [--json]`, `--kind`, `--subject`, `--expected`, `--actual`). |
+## Browser controls
+
+Open a tab alongside a thread with `slop page <url> <thread-id>`. Use the returned `tabId` with `slop browser status`, `snapshot`, `screen`, `navigate`, and `act`. The browser preserves the user's control of any tab they are using. `snapshot` returns page text and locators. `screen` returns PNG data in base64.
+
+```powershell
+slop page 'http://localhost:3000' $threadId
+slop browser snapshot $tabId
+'{"action":"click","selector":"button[type=submit]"}' | slop browser act $tabId -
+```

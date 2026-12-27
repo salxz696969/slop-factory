@@ -127,6 +127,15 @@ fn same_folder(one: &str, other: &str) -> bool {
     plain(one) == plain(other)
 }
 
+fn project_payload(folder: &str, id: &str) -> Value {
+    let (_, name) = split(folder);
+    let title = if name.is_empty() { folder } else { name };
+    json!({
+        "type": "project.create", "commandId": new_id(), "projectId": id,
+        "title": title, "workspaceRoot": folder, "createdAt": crate::clock::iso_now(),
+    })
+}
+
 /// A dialog of Windows that stays in front of its window, which waits for the answer, as in VS Code.
 #[cfg(windows)]
 pub fn file_dialog(owner: Option<&crate::webview::Owner>) -> rfd::FileDialog {
@@ -550,13 +559,37 @@ impl App {
 
     fn create_project(&mut self, folder: &str) {
         let id = new_id();
-        let payload = json!({
-            "type": "project.create", "commandId": new_id(), "projectId": id,
-            "title": folder.rsplit(['/', '\\']).next().unwrap_or(folder), "workspaceRoot": folder,
-            "createdAt": crate::clock::iso_now(),
-        });
         let page = self.draft_key();
+        let payload = project_payload(folder, &id);
         self.ask("projects.mutate", payload, Topic::NewProject { id, page });
+    }
+
+    pub fn cli_project(&mut self, folder: &str, answer: crate::control::Answer) {
+        let known = self.shell.projects.iter().find(|project| same_folder(&project.workspace_root, folder));
+        if let Some(id) = known.map(|project| project.id.clone()) {
+            self.show_project(Some(id.clone()));
+            let _ = answer.send(Ok(json!({ "projectId": id })));
+            return;
+        }
+        let wanted = new_id();
+        let page = self.draft_key();
+        let payload = project_payload(folder, &wanted);
+        self.ask("projects.mutate", payload, Topic::CliProject { wanted, page, answer });
+    }
+
+    pub fn hear_cli_project(
+        &mut self,
+        wanted: String,
+        page: &str,
+        answer: crate::control::Answer,
+        outcome: Result<Value, String>,
+    ) {
+        let reply = outcome.map(|result| {
+            let id = result["projectId"].as_str().unwrap_or(&wanted).to_owned();
+            self.hear_new_project(wanted, page, Ok(result));
+            json!({ "projectId": id })
+        });
+        let _ = answer.send(reply);
     }
 
     pub fn remove_project(&mut self, id: &str) {

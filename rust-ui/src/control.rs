@@ -1,0 +1,326 @@
+//! Handles CLI requests on the desktop UI thread using the same actions as the window.
+use crate::app::{App, Topic};
+use eframe::egui::{self, Context, Event, Key, Modifiers, PointerButton, RawInput, Ui, ViewportCommand, pos2, vec2};
+use image::ImageEncoder;
+use serde_json::json;
+use slop_factory::cli_wire::{self, Action, Input, Reply, Request};
+use std::io;
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::time::{Duration, Instant};
+
+pub type Answer = Sender<Reply>;
+
+pub fn provide_cli(state: &Path) {
+    const BUNDLED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/slop-cli.exe"));
+    let result = install_cli(BUNDLED).map(|folder| {
+        if let Some(folder) = folder {
+            slop_factory_server::provide_cli(folder, state.to_owned());
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("Could not provide slop to agents: {error}");
+    }
+}
+
+fn install_cli(bundled: &[u8]) -> io::Result<Option<std::path::PathBuf>> {
+    let app = std::env::current_exe()?;
+    let Some(folder) = app.parent() else { return Ok(None) };
+    let name = if cfg!(windows) { "slop.exe" } else { "slop" };
+    if bundled.is_empty() {
+        return Ok(folder.join(name).is_file().then(|| folder.to_owned()));
+    }
+    let folder = folder.join("cli").join(env!("SLOP_FACTORY_RELEASE"));
+    let cli = folder.join(name);
+    if std::fs::read(&cli).as_deref().is_ok_and(|known| known == bundled) {
+        return Ok(Some(folder));
+    }
+    std::fs::create_dir_all(&folder)?;
+    let temp = folder.join(format!("slop-{}.download", std::process::id()));
+    std::fs::write(&temp, bundled)?;
+    let result = std::fs::rename(&temp, cli);
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result.map(|()| Some(folder))
+}
+
+struct Work {
+    action: Action,
+    answer: Answer,
+}
+
+#[derive(Default)]
+pub struct Control {
+    work: Option<Receiver<Work>>,
+    pending: Option<Work>,
+}
+
+impl Control {
+    pub fn start(folder: &Path, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let mut proof = [0; 32];
+        getrandom::fill(&mut proof).map_err(|error| io::Error::other(error.to_string()))?;
+        let port = listener.local_addr()?.port();
+        let (send, work) = mpsc::sync_channel(8);
+        std::thread::Builder::new().name("slop-cli".into()).spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = answer(&stream, &proof, &send, &wake);
+            }
+        })?;
+        cli_wire::publish(folder, port, proof)?;
+        Ok(Self { work: Some(work), pending: None })
+    }
+
+    pub fn input(&mut self, ctx: &Context, raw: &mut RawInput) {
+        let Some(work) = self.work.as_ref().and_then(|work| work.try_recv().ok()) else { return };
+        ctx.request_repaint();
+        match work.action {
+            Action::Input { input } => {
+                let result = events(input).map(|events| {
+                    raw.events.extend(events);
+                    json!({ "accepted": true })
+                });
+                let _ = work.answer.send(result);
+            }
+            Action::Screen => screenshot(ctx, work.answer),
+            _ => self.pending = Some(work),
+        }
+    }
+
+    pub fn handle(&mut self, app: &mut App, ui: &Ui) {
+        if let Some(work) = self.pending.take() {
+            app.cli_action(ui, work.action, work.answer);
+        }
+    }
+}
+
+fn screenshot(ctx: &Context, answer: Answer) {
+    let scale = ctx.pixels_per_point();
+    ctx.request_screenshot(move |image| {
+        let [width, height] = image.size;
+        let mut png = Vec::new();
+        let bytes: Vec<_> = image.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
+        let result = image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&bytes, width as u32, height as u32, image::ExtendedColorType::Rgba8)
+            .map_err(|error| error.to_string())
+            .map(|()| {
+                let png: String = png.iter().map(|byte| format!("{byte:02x}")).collect();
+                json!({ "png": png, "width": width, "height": height, "pixelsPerPoint": scale })
+            });
+        let _ = answer.send(result);
+    });
+}
+
+fn button(name: &str) -> Result<PointerButton, String> {
+    match name {
+        "left" => Ok(PointerButton::Primary),
+        "right" => Ok(PointerButton::Secondary),
+        "middle" => Ok(PointerButton::Middle),
+        _ => Err("Use left, right, or middle for the pointer button.".into()),
+    }
+}
+
+fn events(input: Input) -> Result<Vec<Event>, String> {
+    let pointer = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+    let events = match input {
+        Input::Move { x, y } => vec![Event::PointerMoved(pos2(x, y))],
+        Input::Click { x, y, button: name } => {
+            let pos = pos2(x, y);
+            let button = button(name.as_deref().unwrap_or("left"))?;
+            vec![Event::PointerMoved(pos), pointer(pos, button, true), pointer(pos, button, false)]
+        }
+        Input::Button { x, y, button: name, down } => {
+            let pos = pos2(x, y);
+            vec![Event::PointerMoved(pos), pointer(pos, button(&name)?, down)]
+        }
+        Input::Scroll { x, y, dx, dy } => vec![
+            Event::PointerMoved(pos2(x, y)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(dx, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        Input::Text { text } => vec![Event::Text(text)],
+        Input::Key { chord } => {
+            let mut parts = chord.rsplit('+');
+            let key = parts.next().and_then(Key::from_name).ok_or("Unknown key name.")?;
+            let mut modifiers = Modifiers::NONE;
+            for part in parts {
+                match part.to_ascii_lowercase().as_str() {
+                    "ctrl" | "control" => {
+                        modifiers.ctrl = true;
+                        modifiers.command |= !cfg!(target_os = "macos");
+                    }
+                    "cmd" | "command" => {
+                        modifiers.command = true;
+                        modifiers.mac_cmd = cfg!(target_os = "macos");
+                        modifiers.ctrl |= !cfg!(target_os = "macos");
+                    }
+                    "shift" => modifiers.shift = true,
+                    "alt" => modifiers.alt = true,
+                    _ => return Err(format!("Unknown key modifier {part}.")),
+                }
+            }
+            [true, false]
+                .into_iter()
+                .map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers })
+                .collect()
+        }
+    };
+    Ok(events)
+}
+
+fn answer(stream: &TcpStream, proof: &[u8; 32], send: &SyncSender<Work>, wake: &impl Fn()) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let Request { proof: supplied, action } = cli_wire::read(stream)?;
+    // The comparison takes the same path for each byte, regardless of where the first difference is.
+    let different = supplied.iter().zip(proof).fold(0, |difference, (left, right)| difference | (left ^ right));
+    let reply = if different == 0 {
+        let (answer, response) = mpsc::channel();
+        match send.try_send(Work { action, answer }) {
+            Ok(()) => {
+                wake();
+                response
+                    .recv_timeout(cli_wire::WAIT)
+                    .unwrap_or_else(|_| Err("Timed out waiting for Slop Factory.".into()))
+            }
+            Err(_) => Err("Slop Factory is busy. Try again.".into()),
+        }
+    } else {
+        Err("The CLI credential does not match this Slop Factory window.".into())
+    };
+    cli_wire::send(stream, &reply)
+}
+
+impl App {
+    fn cli_action(&mut self, ui: &Ui, action: Action, answer: Answer) {
+        let reply =
+            match action {
+                Action::State => {
+                    let projects: Vec<_> = self.shell.projects.iter()
+                    .map(|project| json!({ "id": project.id, "title": project.title, "path": project.workspace_root }))
+                    .collect();
+                    let mut threads: Vec<_> = self.shell.threads.values().collect();
+                    threads.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+                    let threads: Vec<_> = threads
+                        .iter()
+                        .map(|thread| json!({ "id": thread.id, "title": thread.title, "project": thread.project_id }))
+                        .collect();
+                    Ok(json!({
+                        "connected": self.connected, "activeProject": self.stored.active, "activeThread": self.open,
+                        "tabs": self.stored.tabs, "projects": projects, "threads": threads,
+                    }))
+                }
+                Action::Commands => Ok(json!(
+                    crate::commands::ACTIONS
+                        .iter()
+                        .map(|command| json!({
+                            "id": command.id, "name": self.action_name(command), "group": command.part.name(),
+                            "unavailable": self.why_not(command.id),
+                        }))
+                        .collect::<Vec<_>>()
+                )),
+                Action::Run { command } => self.cli_run(ui, &command),
+                Action::OpenProject { path } => {
+                    if !self.connected || self.is_covered(ui.ctx()) {
+                        let _ = answer
+                            .send(Err("Connect the app and close any open dialog before opening a project.".into()));
+                        return;
+                    }
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                    self.cli_project(&path, answer);
+                    return;
+                }
+                Action::OpenThread { id } if !self.is_covered(ui.ctx()) && self.shell.threads.contains_key(&id) => {
+                    self.go_to_thread(&id);
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+                    Ok(json!({ "threadId": id }))
+                }
+                Action::OpenThread { .. } => Err("The thread is unavailable in this window.".into()),
+                Action::OpenFile { path } if !self.is_covered(ui.ctx()) => {
+                    self.open_file_link(&path);
+                    Ok(json!({ "requested": path }))
+                }
+                Action::OpenPage { url } if !self.is_covered(ui.ctx()) => {
+                    if let Some(thread) = self.open.clone() {
+                        let payload = json!({ "command": "open", "threadId": thread, "arguments": { "url": url } });
+                        self.cli_rpc(ui, "slop.browser".into(), payload, false, answer);
+                        return;
+                    }
+                    let url = crate::addresses::whole(&url).ok_or(crate::addresses::ONLY_WEB);
+                    url.map_err(str::to_owned).map(|url| {
+                        let page = self.open_page_tab(&url, crate::browser::DEFAULT);
+                        json!({ "localTabId": page })
+                    })
+                }
+                Action::OpenFile { .. } | Action::OpenPage { .. } => Err("Close the open dialog first.".into()),
+                Action::Rpc { method, payload, first } => {
+                    self.cli_rpc(ui, method, payload, first, answer);
+                    return;
+                }
+                Action::Screen | Action::Input { .. } => Err("This action needs an active desktop frame.".into()),
+            };
+        let _ = answer.send(reply);
+    }
+
+    fn cli_rpc(&mut self, ui: &Ui, method: String, payload: serde_json::Value, first: bool, answer: Answer) {
+        let wait = cli_wire::WAIT - Duration::from_secs(1);
+        let deadline = Instant::now() + wait;
+        ui.ctx().request_repaint_after(wait);
+        self.ask(method, payload, Topic::CliReply { answer, first, deadline });
+    }
+
+    fn cli_run(&mut self, ui: &Ui, command: &str) -> Reply {
+        if crate::commands::find(command).is_none() {
+            return Err(format!("Unknown desktop command {command}. Run slop commands to list them."));
+        }
+        if self.is_covered(ui.ctx()) {
+            return Err("Close the open dialog first.".into());
+        }
+        if let Some(why) = self.why_not(command) {
+            return Err(why);
+        }
+        if !self.run_command(ui, command) {
+            return Err("The command is unavailable in the current view.".into());
+        }
+        Ok(json!({ "command": command }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cli_project_goes_through_the_desktop_project_mutation() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        let (answer, result) = mpsc::channel();
+        app.cli_project("/work/snapkh", answer);
+        let (request, payload) = wire.asked("projects.mutate");
+        assert_eq!(payload["type"], "project.create");
+        assert_eq!(payload["workspaceRoot"], "/work/snapkh");
+        assert_eq!(payload["title"], "snapkh");
+        app.finish(request, Ok(json!({ "projectId": "snap" })));
+        assert_eq!(result.try_recv().unwrap().unwrap()["projectId"], "snap");
+        assert_eq!(app.stored.active.as_deref(), Some("snap"));
+    }
+
+    #[test]
+    fn a_click_emits_a_press_and_release_in_the_app() {
+        let events = events(Input::Click { x: 10.0, y: 12.0, button: Some("right".into()) }).unwrap();
+        assert!(matches!(
+            &events[..],
+            [
+                Event::PointerMoved(_),
+                Event::PointerButton { button: PointerButton::Secondary, pressed: true, .. },
+                Event::PointerButton { button: PointerButton::Secondary, pressed: false, .. },
+            ]
+        ));
+    }
+}

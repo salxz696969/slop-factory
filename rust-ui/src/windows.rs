@@ -34,6 +34,7 @@ const TOGETHER: i64 = 120_000;
 
 /// All windows. The first one is that of the program; it lives as long as any of them.
 pub struct Windows {
+    pub control: crate::control::Control,
     main: App,
     extras: Vec<Extra>,
     /// How many were opened, so that no name is used again.
@@ -49,7 +50,16 @@ pub struct Windows {
 impl Windows {
     pub fn new(main: App) -> Self {
         let notices = Notices::default();
-        Windows { main, extras: Vec::new(), count: 0, closed: Vec::new(), restored: false, noted: 0, notices }
+        Windows {
+            control: crate::control::Control::default(),
+            main,
+            extras: Vec::new(),
+            count: 0,
+            closed: Vec::new(),
+            restored: false,
+            noted: 0,
+            notices,
+        }
     }
 
     fn open(&mut self, ctx: &egui::Context, app: App, near: Option<Rect>) {
@@ -169,9 +179,14 @@ impl Windows {
 }
 
 impl eframe::App for Windows {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.control.input(ctx, raw);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let is_hidden = |id| ctx.input_for(id, |input| input.viewport().visible()) == Some(false);
         self.main.listen_hidden();
+        self.main.expire_cli();
         self.main.follow_update();
         // Agents go on using their pages while a window is hidden and nothing is drawn.
         if is_hidden(ViewportId::ROOT) {
@@ -209,6 +224,7 @@ impl eframe::App for Windows {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.control.handle(&mut self.main, ui);
         // For an update all windows close, and the new version opens them again.
         let closes = !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
         if !self.extras.is_empty() && closes {

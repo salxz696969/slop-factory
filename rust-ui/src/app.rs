@@ -97,6 +97,16 @@ pub enum Topic {
         id: String,
         page: String,
     },
+    CliReply {
+        answer: crate::control::Answer,
+        first: bool,
+        deadline: Instant,
+    },
+    CliProject {
+        wanted: String,
+        page: String,
+        answer: crate::control::Answer,
+    },
     /// Costs and tokens: the number of the question, its days and their names, and whether to ask again.
     Spend {
         asked: u64,
@@ -732,7 +742,7 @@ impl App {
 
     /// Asks the server for something. Every request ends in `finish`, also when it cannot be sent, so that
     /// what belongs to it comes back.
-    pub fn ask(&mut self, tag: &'static str, payload: Value, topic: Topic) -> Option<u64> {
+    pub fn ask(&mut self, tag: impl Into<String>, payload: Value, topic: Topic) -> Option<u64> {
         let place = self.place();
         let Some(client) = &self.client else {
             self.conclude(topic, Err(client::AWAY.into()));
@@ -889,6 +899,15 @@ impl App {
     }
 
     fn hear(&mut self, id: u64, values: Vec<Value>) {
+        if let Some(Topic::CliReply { first, .. }) = self.topics.get(&id).map(|asked| &asked.topic) {
+            let result =
+                if *first { Ok(Value::Array(values)) } else { Err("Use rpc --first for a subscription.".into()) };
+            if let Some(client) = &self.client {
+                client.cancel(id);
+            }
+            self.finish(id, result);
+            return;
+        }
         match self.topics.get(&id).map(|asked| &asked.topic) {
             Some(Topic::Shell) => {
                 values.into_iter().for_each(|value| self.shell.apply(value));
@@ -961,6 +980,24 @@ impl App {
         }
     }
 
+    pub fn expire_cli(&mut self) {
+        let now = Instant::now();
+        let expired: Vec<_> = self
+            .topics
+            .iter()
+            .filter_map(|(id, asked)| match &asked.topic {
+                Topic::CliReply { deadline, .. } if now >= *deadline => Some(*id),
+                _ => None,
+            })
+            .collect();
+        for id in expired {
+            if let Some(client) = &self.client {
+                client.cancel(id);
+            }
+            self.finish(id, Err("Timed out waiting for the server.".into()));
+        }
+    }
+
     fn conclude(&mut self, topic: Topic, outcome: Result<Value, String>) {
         match (Some(topic), outcome) {
             (Some(Topic::Laptop), Ok(answer)) => {
@@ -994,6 +1031,12 @@ impl App {
             (Some(Topic::SwitchedBranch(folder)), outcome) => self.hear_switched_branch(&folder, outcome),
             (Some(Topic::Folders(path)), outcome) => self.hear_folders(&path, outcome),
             (Some(Topic::NewProject { id, page }), outcome) => self.hear_new_project(id, &page, outcome),
+            (Some(Topic::CliReply { answer, .. }), outcome) => {
+                let _ = answer.send(outcome);
+            }
+            (Some(Topic::CliProject { wanted, page, answer }), outcome) => {
+                self.hear_cli_project(wanted, &page, answer, outcome);
+            }
             (Some(Topic::Sent { draft, unsent, launch, stays }), outcome) => {
                 self.message_sent(&draft, unsent, launch, stays, outcome);
             }
@@ -1721,7 +1764,7 @@ pub mod fake {
         orders: tokio::sync::mpsc::UnboundedReceiver<Order>,
         _events: mpsc::Sender<Event>,
         /// What the window asked for and got no answer to.
-        pub open: Vec<(u64, &'static str, Value)>,
+        pub open: Vec<(u64, String, Value)>,
     }
 
     impl Wire {

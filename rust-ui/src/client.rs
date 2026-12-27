@@ -29,7 +29,7 @@ pub enum Event {
 pub enum Order {
     Request {
         id: u64,
-        tag: &'static str,
+        tag: String,
         payload: Value,
     },
     Cancel(u64),
@@ -78,9 +78,9 @@ impl Client {
     }
 
     /// Asks the server for something. The answers carry the number this returns.
-    pub fn request(&self, tag: &'static str, payload: Value) -> u64 {
+    pub fn request(&self, tag: impl Into<String>, payload: Value) -> u64 {
         let id = self.next.replace(self.next.get() + 1);
-        let _ = self.orders.send(Order::Request { id, tag, payload });
+        let _ = self.orders.send(Order::Request { id, tag: tag.into(), payload });
         id
     }
 
@@ -162,7 +162,7 @@ async fn connect(url: &str, cookie: &str) -> Result<Socket, Refused> {
 /// Returns `false` when the window is gone.
 async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send: &impl Fn(Event) -> bool) -> bool {
     let (mut sink, mut incoming) = socket.split();
-    let mut open: HashMap<u64, (&'static str, u32)> = HashMap::new();
+    let mut open: HashMap<u64, (String, u32)> = HashMap::new();
     let mut held = String::new();
     let mut ping = tokio::time::interval(PING);
     let mut heard = true;
@@ -171,7 +171,7 @@ async fn talk(socket: Socket, orders: &mut queue::UnboundedReceiver<Order>, send
         tokio::select! {
             order = orders.recv() => match order {
                 Some(Order::Request { id, tag, payload }) => {
-                    open.insert(id, (tag, 0));
+                    open.insert(id, (tag.clone(), 0));
                     out.push(json!({ "_tag": "Request", "id": id, "tag": tag, "payload": payload, "headers": [] }));
                 }
                 Some(Order::Cancel(id)) => {

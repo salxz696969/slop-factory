@@ -21,8 +21,8 @@ pub struct ToolCall {
 /// An answer that says no, in a form that the agent can act on.
 #[derive(Debug)]
 pub struct Refusal {
-    code: &'static str,
-    message: String,
+    pub(super) code: &'static str,
+    pub(super) message: String,
 }
 
 pub fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {

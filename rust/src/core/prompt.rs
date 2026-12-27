@@ -332,8 +332,13 @@ pub fn answers_with_files(
 /// What an agent is told about this app. The original also explains the tools for threads, pull
 /// requests and the browser, which this server does not have yet.
 pub fn about_this_app(harness: &str) -> String {
+    let cli = if super::program::has_cli() {
+        " Use `slop --help` to control this Slop Factory instance from the terminal. Run `slop app <path>` to open a project tab."
+    } else {
+        ""
+    };
     format!(
-        "<runtime_info>In case you're asked: you are running in Slop Factory through the {harness} harness. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Slop Factory's files viewer.</runtime_info>"
+        "<runtime_info>In case you're asked: you are running in Slop Factory through the {harness} harness. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Slop Factory's files viewer.{cli}</runtime_info>"
     )
 }
 

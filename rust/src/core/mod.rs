@@ -26,6 +26,7 @@ mod limits;
 mod models;
 mod moves;
 mod program;
+pub use program::provide_cli;
 mod projects;
 mod prompt;
 mod providers;

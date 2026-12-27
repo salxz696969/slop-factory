@@ -4,6 +4,7 @@
 use super::access::calling_thread;
 use super::tools::{Answer, Refusal, ToolCall, refuse};
 use crate::previews::Tabs;
+use crate::registry::{Call, Registry};
 use crate::time;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -18,6 +19,56 @@ struct Page {
     tabs: Arc<Tabs>,
     id: String,
     end: Instant,
+}
+
+pub(super) fn register_cli(registry: &mut Registry) {
+    registry.method("slop.browser", "preview:operate", |call| async move {
+        match cli_browser(&call).await {
+            Ok(result) => Ok(Ok(result.to_string())),
+            Err(problem) => Ok(Err(crate::rpc::failed(json!({
+                "_tag": problem.code, "message": problem.message
+            })))),
+        }
+    });
+}
+
+async fn cli_browser(call: &Call) -> Result<Value, Refusal> {
+    let tabs = call.app.shared::<Tabs>();
+    let args = &call.payload["arguments"];
+    if call.payload["command"] == "open" {
+        let url = address(args)?.ok_or_else(|| failed("Enter the URL to open."))?;
+        let thread = call.text("threadId");
+        if thread.is_empty() {
+            return Err(failed("A thread ID is required."));
+        }
+        let question = json!({ "url": url, "show": true, "profileId": args["profileId"] });
+        return tabs.open_page(&thread, question).await.map_err(failed);
+    }
+    let id = call.text("tabId");
+    if id.is_empty() {
+        return Err(failed("A browser tab ID is required."));
+    }
+    let page = Page {
+        tabs,
+        id,
+        end: Instant::now() + USUAL,
+    };
+    match call.payload["command"].as_str() {
+        Some("status") => page.state().await,
+        Some("snapshot") => page.run("snapshot()").await,
+        Some("screen") => {
+            page.protocol("Page.captureScreenshot", json!({ "format": "png" }))
+                .await
+        }
+        Some("navigate") => {
+            let url = address(args)?.ok_or_else(|| failed("Enter the URL to open."))?;
+            navigate_to(&page, &url).await?;
+            page.loaded().await?;
+            page.state().await
+        }
+        Some("act") => act_on(&page, args).await,
+        _ => Err(failed("Use status, snapshot, screen, navigate, or act.")),
+    }
 }
 
 fn failed(problem: impl Into<String>) -> Refusal {

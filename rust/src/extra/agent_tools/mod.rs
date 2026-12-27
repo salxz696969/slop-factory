@@ -18,6 +18,7 @@ use axum::routing::MethodFilter;
 use std::sync::Arc;
 
 pub fn register(registry: &mut Registry) {
+    browser::register_cli(registry);
     let credentials = Arc::new(credentials::Credentials::default());
     #[cfg(test)]
     tests::remember(&credentials);

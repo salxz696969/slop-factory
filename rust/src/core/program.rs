@@ -6,7 +6,7 @@ use crate::extra::process;
 use process_wrap::tokio::ChildWrapper;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdout, Command};
@@ -14,6 +14,16 @@ use tokio::sync::{mpsc, watch};
 
 /// One message can hold a whole picture or file, but not more than this.
 const STDERR_KEPT: usize = 4000;
+
+static CLI: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+
+pub fn provide_cli(bin: PathBuf, state: PathBuf) {
+    let _ = CLI.set((bin, state));
+}
+
+pub fn has_cli() -> bool {
+    CLI.get().is_some()
+}
 
 /// Where a program is, as the shell would find it. Windows also has `claude.exe` and `claude.cmd`.
 pub fn find(name: &str) -> Option<PathBuf> {
@@ -97,6 +107,16 @@ pub fn command(program: &Path) -> Command {
         }
         None => Command::new(program),
     };
+    if let Some((bin, state)) = CLI.get() {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        if let Ok(path) = std::env::join_paths(
+            std::iter::once(bin.clone()).chain(std::env::split_paths(&inherited)),
+        ) {
+            command
+                .env("PATH", path)
+                .env("SLOP_FACTORY_CLI_STATE_DIR", state);
+        }
+    }
     process::without_console(&mut command);
     command
 }

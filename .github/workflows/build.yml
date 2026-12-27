@@ -127,7 +127,10 @@ jobs:
         working-directory: rust-ui
         env:
           SLOP_FACTORY_NUMBER: ${{ steps.number.outputs.number }}
-        run: cargo build --release --locked --target "$TARGET"
+        run: |
+          cargo build --release --locked --target "$TARGET" --bin slop
+          SLOP_FACTORY_CLI_BINARY="$PWD/target/$TARGET/release/slop.exe" \
+            cargo build --release --locked --target "$TARGET" --bin slop-factory
       - name: Pack
         env:
           VERSION: ${{ steps.number.outputs.number }}
@@ -144,8 +147,10 @@ jobs:
           P
           mkdir pack
           cp "$program" pack/
+          cp "rust-ui/target/$TARGET/release/slop.exe" pack/
           printf 'slop-factory.exe for Windows (x86_64), version %s\n\nSHA-256: %s\nCommit:  %s of %s\n' \
             "$VERSION" "$(sha256sum "$program" | cut -d' ' -f1)" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee pack/VERSION.txt
+          printf '\nslop.exe SHA-256: %s\n' "$(sha256sum pack/slop.exe | cut -d' ' -f1)" | tee -a pack/VERSION.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: slop-factory
@@ -168,6 +173,8 @@ jobs:
       - name: Start
         shell: pwsh
         run: |
+          & pack/slop.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $program = Start-Process pack/slop-factory.exe -ArgumentList "--data-dir $env:RUNNER_TEMP/slop/userdata --port 14093" -PassThru
           $null = $program.Handle
           if ($program.WaitForExit(15000)) {
@@ -205,7 +212,7 @@ jobs:
               || echo "Commit $GITHUB_SHA"
             printf '\n```\n%s\n```\n' "$(cat pack/VERSION.txt)"
           } > notes.md
-          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/VERSION.txt \
+          gh release create "rust-v$NUMBER" pack/slop-factory.exe pack/slop.exe pack/VERSION.txt \
             --target "$GITHUB_SHA" --title "Slop Factory $NUMBER" --notes-file notes.md --latest
           # The app takes only a program of which GitHub names the hash.
           digest=$(gh release view "rust-v$NUMBER" --json assets \
