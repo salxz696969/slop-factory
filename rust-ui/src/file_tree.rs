@@ -263,16 +263,17 @@ impl App {
                     let place = Rect::from_min_max(row.min + vec2(8.0, 0.0), row.max - vec2(8.0, 0.0));
                     theme::fill(ui.painter(), place, 6.0, if is_shown { theme::CONTROL } else { theme::HOVER });
                 }
-                let left = row.left() + 14.0 + *depth as f32 * STEP;
+                let left = row.left() + 25.0 + *depth as f32 * STEP;
                 // A thin line below each open folder says how far its files go.
                 for step in 0..*depth {
-                    let x = row.left() + 21.0 + step as f32 * STEP;
+                    let x = row.left() + 18.0 + step as f32 * STEP;
                     ui.painter().vline(x, row.y_range(), egui::Stroke::new(1.0, theme::BORDER));
                 }
                 if *folder {
                     let open = self.viewers.open_folders.contains(path);
                     let icon = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-                    icon.at(ui.painter(), pos2(left, row.top() + 4.0), 14.0, MUTED);
+                    icon.at(ui.painter(), pos2(left - 13.0, row.top() + 5.0), 12.0, MUTED);
+                    file_icons::draw_folder(ui.painter(), pos2(left - 1.0, row.top() + 3.0), 16.0, path, open);
                 } else {
                     file_icons::draw(ui.painter(), pos2(left - 1.0, row.top() + 3.0), 16.0, path);
                 }

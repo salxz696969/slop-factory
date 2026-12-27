@@ -1,51 +1,60 @@
-//! The colored icons of files, the same as in the web app. `assets/file-icons.txt` holds the drawings
+//! Material Icon Theme for files and folders. `assets/file-icons.txt` holds the drawings
 //! and which file gets which; `tools/file-icons.mjs` writes it.
 
-use crate::theme::{self, MUTED};
+use crate::theme::{MUTED, icons};
 use eframe::egui::{self, Color32, ColorImage, Painter, Pos2, Rect, vec2};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-type Rules = HashMap<&'static str, (&'static str, &'static str)>;
-
 #[derive(Default)]
 struct Icons {
-    /// By the table a rule is in: whole names and endings, of this app and of the icon set.
-    rules: HashMap<&'static str, Rules>,
-    drawings: HashMap<&'static str, (&'static str, &'static str)>,
+    rules: HashMap<(&'static str, &'static str), &'static str>,
+    drawings: HashMap<&'static str, &'static str>,
 }
 
 static ICONS: LazyLock<Icons> = LazyLock::new(|| {
     let mut icons = Icons::default();
     for line in include_str!("../assets/file-icons.txt").lines() {
-        let mut parts = line.splitn(4, '\t');
-        let mut next = || parts.next().unwrap_or_default();
-        let (table, key, second, third) = (next(), next(), next(), next());
+        let mut parts = line.splitn(3, '\t');
+        let (Some(table), Some(key), Some(value)) = (parts.next(), parts.next(), parts.next()) else { continue };
         if table == "drawing" {
-            icons.drawings.insert(key, (second, third));
+            icons.drawings.insert(key, value);
         } else {
-            icons.rules.entry(table).or_default().insert(key, (second, third));
+            icons.rules.insert((table, key), value);
         }
     }
     icons
 });
 
-/// The name of the icon for a file and its color.
-fn icon_of(path: &str) -> (&'static str, &'static str) {
+fn rule(table: &str, key: &str) -> Option<&'static str> {
+    ICONS.rules.get(&(table, key)).copied()
+}
+
+fn icon_of(path: &str) -> &'static str {
+    let path = path.replace('\\', "/").to_lowercase();
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let parent = parent.rsplit('/').next().unwrap_or_default();
+    rule("name", &format!("{parent}/{name}"))
+        .or_else(|| rule("name", name))
+        // A compound extension takes precedence over its last segment.
+        .or_else(|| {
+            name.match_indices('.').find_map(|(dot, _)| {
+                let end = &name[dot + 1..];
+                rule("end", &format!("{parent}/{end}")).or_else(|| rule("end", end))
+            })
+        })
+        .unwrap_or_else(|| ICONS.rules[&("default", "file")])
+}
+
+fn folder_icon(path: &str, open: bool) -> &'static str {
+    let table = if open { "folder-open" } else { "folder" };
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
-    let find = |table: &str, key: &str| ICONS.rules.get(table)?.get(key).copied();
-    // The longest ending first, so that `a.test.ts` is a test before it is TypeScript.
-    let by_end = |table: &str| name.match_indices('.').find_map(|(dot, _)| find(table, &name[dot + 1..]));
-    find("own-name", &name)
-        .or_else(|| by_end("own-end"))
-        .or_else(|| find("name", &name))
-        .or_else(|| by_end("end"))
-        .unwrap_or(("file-tree-builtin-default", "#adadb1"))
+    rule(table, &name).unwrap_or_else(|| ICONS.rules[&("default", table)])
 }
 
 /// Whether there is more than the plain sheet of paper for this file.
 pub fn is_known(path: &str) -> bool {
-    icon_of(path).0 != "file-tree-builtin-default"
+    icon_of(path) != ICONS.rules[&("default", "file")]
 }
 
 /// A name of a file in the language, for the head of a block of code.
@@ -72,16 +81,12 @@ pub fn file_of_language(language: &str) -> String {
     format!("file.{end}")
 }
 
-fn picture(icon: &str, color: &str, side: u32) -> Option<ColorImage> {
-    let (frame, body) = ICONS.drawings.get(icon)?;
-    render(frame, color, body, side)
+fn picture(icon: &str, side: u32) -> Option<ColorImage> {
+    render(ICONS.drawings.get(icon)?, side)
 }
 
-fn render(frame: &str, color: &str, body: &str, side: u32) -> Option<ColorImage> {
-    let text = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="{color}">{body}</svg>"#
-    );
-    let tree = resvg::usvg::Tree::from_str(&text, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+fn render(svg: &str, side: u32) -> Option<ColorImage> {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
         .ok()?;
     let mut canvas = resvg::tiny_skia::Pixmap::new(side, side)?;
     let scale = side as f32 / 16.0;
@@ -91,30 +96,28 @@ fn render(frame: &str, color: &str, body: &str, side: u32) -> Option<ColorImage>
 
 /// Draws the icon of the file with its top left corner at `at`. Each drawing is made once per size.
 pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
-    let (icon, color) = icon_of(path);
-    if !draw_once(painter, at, side, (icon, color), |pixels| picture(icon, color, pixels)) {
-        theme::icons::FILE.at(painter, at, side, MUTED);
+    let icon = icon_of(path);
+    if !draw_once(painter, at, side, ("material", icon), |pixels| picture(icon, pixels)) {
+        icons::FILE.at(painter, at, side, MUTED);
     }
 }
 
-/// The same on a ground with a color, where some icons need a lighter one.
-pub fn draw_on(painter: &Painter, at: Pos2, side: f32, path: &str, ground: Color32) {
-    let (icon, color) = icon_of(path);
-    let usual = Color32::from_hex(color).unwrap_or(MUTED);
-    let lighter = theme::readable(usual, ground, theme::FOR_ICONS);
-    if lighter == usual {
-        return draw(painter, at, side, path);
-    }
-    let [red, green, blue, _] = lighter.to_array();
-    let color = format!("#{red:02x}{green:02x}{blue:02x}");
-    if !draw_once(painter, at, side, (icon, &color), |pixels| picture(icon, &color, pixels)) {
-        theme::icons::FILE.at(painter, at, side, theme::readable(MUTED, ground, theme::FOR_ICONS));
+pub fn draw_folder(painter: &Painter, at: Pos2, side: f32, path: &str, open: bool) {
+    let icon = folder_icon(path, open);
+    if !draw_once(painter, at, side, ("material", icon), |pixels| picture(icon, pixels)) {
+        let fallback = if open { icons::FOLDER_OPEN } else { icons::FOLDER };
+        fallback.at(painter, at, side, MUTED);
     }
 }
 
 /// Draws what stands inside of an SVG with colors of its own.
 pub fn draw_svg(painter: &Painter, at: Pos2, side: f32, frame: &'static str, body: &'static str) {
-    draw_once(painter, at, side, (frame, body), |pixels| render(frame, "#fff", body, pixels));
+    draw_once(painter, at, side, (frame, body), |pixels| {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="#fff">{body}</svg>"##
+        );
+        render(&svg, pixels)
+    });
 }
 
 fn draw_once(
@@ -148,22 +151,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn files_get_the_icons_of_the_web_app() {
-        let name = |path| icon_of(path).0;
-        assert_eq!(icon_of("src/main.rs"), ("file-tree-builtin-rust", "#ffa359"));
-        assert_eq!(name("a/Package.json"), "file-tree-builtin-npm");
-        assert_eq!(name("a.test.ts"), "t3-file-icon-typescript-test");
-        assert_eq!(name("a.b.tsx"), "file-tree-builtin-react");
-        assert_eq!(name("AGENTS.md"), "t3-file-icon-agents");
-        assert_eq!(name("C:\\work\\letter.docx"), "t3-file-icon-word");
-        assert_eq!(name("without"), "file-tree-builtin-default");
-        assert_eq!(name("a.constructor"), "file-tree-builtin-default");
+    fn files_and_folders_get_material_icons() {
+        assert_eq!(icon_of("src/main.rs"), "rust");
+        assert_eq!(icon_of("a/Package.json"), "nodejs");
+        assert_eq!(icon_of("a.test.ts"), "test-ts");
+        assert_eq!(icon_of("a.b.tsx"), "react_ts");
+        assert_eq!(icon_of("AGENTS.md"), "agent");
+        assert_eq!(icon_of("C:\\work\\letter.docx"), "word");
+        assert_eq!(icon_of("without"), "file");
+        assert_eq!(icon_of("a.constructor"), "file");
+        assert_eq!(folder_icon("project/src", false), "folder-src");
+        assert_eq!(folder_icon("C:\\work\\src", true), "folder-src-open");
+        assert_eq!(folder_icon("project/unknown", true), "folder-open");
     }
 
     #[test]
     fn every_icon_can_be_drawn() {
-        for (icon, color) in ICONS.rules.values().flat_map(HashMap::values) {
-            let image = picture(icon, color, 16).unwrap_or_else(|| panic!("{icon} is broken"));
+        for icon in ICONS.drawings.keys() {
+            let image = picture(icon, 16).unwrap_or_else(|| panic!("{icon} is broken"));
             assert!(image.pixels().iter().any(|pixel| pixel.a() > 60), "{icon} is empty");
         }
     }

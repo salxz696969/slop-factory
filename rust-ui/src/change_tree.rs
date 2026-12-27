@@ -120,8 +120,15 @@ impl App {
                 let sign = place.right_center() - vec2(29.0, 0.0);
                 match row.file {
                     None => {
-                        let open = f32::from(u8::from(!closed.contains(&row.path)));
-                        crate::motion::chevron(painter, pos2(left + 8.0, place.center().y), 16.0, MUTED, open);
+                        let open = !closed.contains(&row.path);
+                        crate::motion::chevron(
+                            painter,
+                            pos2(left - 6.0, place.center().y),
+                            12.0,
+                            MUTED,
+                            f32::from(u8::from(open)),
+                        );
+                        crate::file_icons::draw_folder(painter, pos2(left, place.top() + 4.0), 16.0, &row.path, open);
                         words(TEXT).within(painter, at, &row.name, sign.x - at.x - 12.0);
                         painter.circle_filled(sign, 3.0, rgb(0x09657e));
                     }

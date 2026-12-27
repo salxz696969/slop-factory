@@ -1,59 +1,42 @@
-// Writes assets/file-icons.txt from the icons of @pierre/trees and own-file-icons.mjs:
-// npm install --no-save --prefix . @pierre/trees@1.0.0
-// node rust-ui/tools/file-icons.mjs
-// Remove node_modules afterwards: nothing else needs it.
-import * as NodeFS from "node:fs";
+// node rust-ui/tools/file-icons.mjs <installed Material Icon Theme extension folder>
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 
-import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "./own-file-icons.mjs";
+const [extension] = process.argv.slice(2);
+if (!extension) throw new Error("Pass the installed Material Icon Theme extension folder");
+const read = (path) => readFileSync(resolve(extension, path), "utf8");
+const theme = JSON.parse(read("dist/material-icons.json"));
+const rows = [];
+const used = new Set();
 
-const root = new URL("../../", import.meta.url);
-const trees = NodeFS.realpathSync(new URL("node_modules/@pierre/trees", root));
-const source = NodeFS.readFileSync(`${trees}/dist/builtInIcons.js`, "utf8");
-const inside = source.replace(
-  /export \{[^}]*\};/,
-  "export { BUILT_IN_FILE_NAME_TOKENS as names, BUILT_IN_FILE_EXTENSION_TOKENS as ends, COMPLETE_EXTENSION_OVERRIDES as over, getBuiltInSpriteSheet };",
-);
-const load = (text) => import(`data:text/javascript,${encodeURIComponent(text)}`);
-const { names, ends, over, getBuiltInSpriteSheet } = await load(inside);
-const component = NodeFS.readFileSync(new URL("file-icon-colors.txt", import.meta.url), "utf8");
-const colors = Object.fromEntries(
-  [...component.matchAll(/^ {2}(\w+): \["#\w+", "(#\w+)"\]/gm)].map((it) => [it[1], it[2]]),
-);
-
-const rules = [];
-const used = new Set(["file-tree-builtin-default"]);
-const rule = (table, key, icon, token) => {
+function rule(table, name, icon) {
+  rows.push([table, name.toLowerCase(), icon]);
   used.add(icon);
-  rules.push([table, key.toLowerCase(), icon, colors[token] ?? colors.default].join("\t"));
-};
-const own = (table, map) => {
-  for (const [key, icon] of Object.entries(map))
-    rule(table, key, icon, icon.endsWith("builtin-image") ? "image" : "default");
-};
-const builtIn = (table, map) => {
-  for (const [key, token] of Object.entries(map))
-    rule(table, key, `file-tree-builtin-${token}`, token);
-};
-own("own-name", T3_PIERRE_ICONS.byFileName);
-own("own-end", T3_PIERRE_ICONS.byFileExtension);
-builtIn("name", names);
-builtIn("end", { ...ends, ...over });
-
-const drawings = [];
-for (const [, id, box, body] of (getBuiltInSpriteSheet("complete") + T3_FILE_ICON_SPRITE).matchAll(
-  /<symbol\s+id="([^"]+)"\s+viewBox="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g,
-)) {
-  if (!used.delete(id)) continue;
-  const dark = body
-    .replace(/light-dark\([^,]+,\s*([^)]+)\)/g, "$1")
-    .replace(/var\([^,]+,\s*([^)]+)\)/g, "$1")
-    .replace(/<!--[\s\S]*?-->/g, "");
-  drawings.push(
-    ["drawing", id, box, dark.replace(/\s+/g, " ").replace(/> </g, "><").trim()].join("\t"),
-  );
 }
-if (used.size) throw new Error(`No drawing for ${[...used].join(", ")}`);
-NodeFS.writeFileSync(
-  new URL("rust-ui/assets/file-icons.txt", root),
-  `${[...rules, ...drawings].join("\n")}\n`,
-);
+
+rule("default", "file", theme.file);
+rule("default", "folder", theme.folder);
+rule("default", "folder-open", theme.folderExpanded);
+for (const [table, entries] of [
+  ["name", theme.fileNames],
+  ["end", theme.fileExtensions],
+  ["folder", theme.folderNames],
+  ["folder-open", theme.folderNamesExpanded],
+]) {
+  for (const [name, icon] of Object.entries(entries)) rule(table, name, icon);
+}
+
+for (const icon of [...used].sort()) {
+  const path = theme.iconDefinitions[icon].iconPath;
+  const svg = read(resolve(extension, "dist", path))
+    .trim()
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/<svg\b([^>]*)>/, (_, attributes) => {
+      const size = /\s+(?:width|height)=(?:"[^"]*"|'[^']*')/g;
+      return `<svg width="16" height="16"${attributes.replace(size, "")}>`;
+    });
+  rows.push(["drawing", icon, svg]);
+}
+
+writeFileSync(new URL("../assets/file-icons.txt", import.meta.url), rows.map((row) => row.join("\t")).join("\n") + "\n");
+writeFileSync(new URL("../assets/file-icons-LICENSE.txt", import.meta.url), read("LICENSE.txt"));

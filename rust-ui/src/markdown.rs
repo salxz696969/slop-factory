@@ -103,20 +103,20 @@ pub fn clicked_command() -> egui::Id {
 
 struct Block {
     source: String,
-    heading: bool,
+    gap: f32,
     height: f32,
     parts: Vec<Part>,
     order: OnceCell<Order>,
 }
 
 impl Block {
-    fn new(source: &str, heading: bool, height: f32, parts: Vec<Part>) -> Self {
-        Block { source: source.to_owned(), heading, height, parts, order: OnceCell::new() }
+    fn new(source: &str, gap: f32, height: f32, parts: Vec<Part>) -> Self {
+        Block { source: source.to_owned(), gap, height, parts, order: OnceCell::new() }
     }
 
     /// The space above it when it is not the first one.
     fn gap(&self) -> f32 {
-        if self.heading { 20.0 } else { GAP }
+        self.gap
     }
 
     fn order(&self) -> &Order {
@@ -225,6 +225,7 @@ pub struct Known {
 #[derive(Default)]
 pub struct Document {
     width: f32,
+    page: bool,
     blocks: Vec<Block>,
     pub height: f32,
     /// Tags of HTML are shown as they were typed, as in a message of the person. In other texts only
@@ -289,21 +290,33 @@ impl Document {
     /// Lays the text out again. Blocks that did not change are kept, so that a growing reply costs
     /// only its last block.
     pub fn update(&mut self, painter: &Painter, text: &str, width: f32) {
+        self.lay_out(painter, text, width, false);
+    }
+
+    pub fn update_page(&mut self, painter: &Painter, text: &str, width: f32) {
+        self.lay_out(painter, text, width, true);
+    }
+
+    fn lay_out(&mut self, painter: &Painter, text: &str, width: f32, page: bool) {
         let mut old = std::mem::take(&mut self.blocks);
-        let builder =
-            || Builder { all_pictures: self.all_pictures, ..Builder::new(painter, width, self.keep_tags, &self.known) };
+        let builder = || Builder {
+            all_pictures: self.all_pictures,
+            page,
+            ..Builder::new(painter, width, self.keep_tags, &self.known)
+        };
         if std::mem::replace(&mut self.wraps, wrap_changes(painter.ctx())) != self.wraps {
             old.clear();
         }
-        if self.width != width {
+        if self.width != width || self.page != page {
             old.clear();
         }
         self.width = width;
+        self.page = page;
         self.height = 0.0;
         for (place, source) in blocks(text).into_iter().enumerate() {
             let kept = old.get_mut(place).filter(|block| block.source == source);
             let block = match kept {
-                Some(block) => std::mem::replace(block, Block::new("", false, 0.0, Vec::new())),
+                Some(block) => std::mem::replace(block, Block::new("", 0.0, 0.0, Vec::new())),
                 None => safe::tried(|| builder().block(source)).unwrap_or_else(|| builder().plain(source)),
             };
             if place > 0 {
@@ -799,6 +812,7 @@ struct Builder<'a> {
     width: f32,
     keep_tags: bool,
     all_pictures: bool,
+    page: bool,
     known: &'a Known,
     parts: Vec<Part>,
     top: f32,
@@ -908,15 +922,38 @@ impl Words {
 
 impl<'a> Builder<'a> {
     fn new(painter: &'a Painter, width: f32, keep_tags: bool, known: &'a Known) -> Self {
-        Builder { painter, width, keep_tags, all_pictures: false, known, parts: Vec::new(), top: 0.0, depth: 0 }
+        Builder {
+            painter,
+            width,
+            keep_tags,
+            all_pictures: false,
+            page: false,
+            known,
+            parts: Vec::new(),
+            top: 0.0,
+            depth: 0,
+        }
+    }
+
+    fn prose(&self) -> Type {
+        if self.page { body(rgb(0xdfe2eb)).size(15.5, 24.0) } else { body(TEXT) }
+    }
+
+    fn gap(&self, heading: bool) -> f32 {
+        match (self.page, heading) {
+            (true, true) => 28.0,
+            (true, false) => 15.0,
+            (false, true) => 20.0,
+            (false, false) => GAP,
+        }
     }
 
     /// The source as it is, for a text that cannot be laid out.
     fn plain(mut self, source: &str) -> Block {
-        let mut words = Words::new(body(TEXT), self.width);
+        let mut words = Words::new(self.prose(), self.width);
         words.push(source.trim_end(), Inline::default());
         self.place(words, 0.0);
-        Block::new(source, false, self.top, self.parts)
+        Block::new(source, self.gap(false), self.top, self.parts)
     }
 
     fn block(mut self, source: &str) -> Block {
@@ -926,7 +963,7 @@ impl<'a> Builder<'a> {
         let heading = matches!(events.first(), Some(Event::Start(Tag::Heading { .. })));
         let mut events = events.into_iter().peekable();
         self.flow(&mut events, 0.0, true);
-        Block::new(source, heading, self.top, self.parts)
+        Block::new(source, self.gap(heading), self.top, self.parts)
     }
 
     fn place(&mut self, words: Words, left: f32) {
@@ -973,7 +1010,7 @@ impl<'a> Builder<'a> {
             if matches!(part.first(), Some(Event::SoftBreak | Event::HardBreak)) {
                 part.remove(0);
             }
-            let words = self.words(&mut part.into_iter().peekable(), body(TEXT), self.room(left));
+            let words = self.words(&mut part.into_iter().peekable(), self.prose(), self.room(left));
             self.place(words, left);
         }
     }
@@ -990,7 +1027,7 @@ impl<'a> Builder<'a> {
 
     /// The words up to the end of what holds them, without the lists and quotes in them.
     fn flat(&mut self, events: Events, left: f32) {
-        let mut words = Words::new(body(TEXT), self.room(left));
+        let mut words = Words::new(self.prose(), self.room(left));
         let mut open = 0;
         while let Some(event) = events.next_if(|event| open > 0 || !matches!(event, Event::End(_))) {
             match event {
@@ -1018,21 +1055,30 @@ impl<'a> Builder<'a> {
                 return;
             }
             if !first && spaced {
-                self.top += if matches!(event, Event::Start(Tag::Heading { .. })) { 20.0 } else { GAP };
+                self.top += self.gap(matches!(event, Event::Start(Tag::Heading { .. })));
             }
             first = false;
             match events.next() {
                 Some(Event::Start(Tag::Heading { level, .. })) => {
-                    let (size, line) = match level {
-                        HeadingLevel::H1 => (20.0, 26.0),
-                        HeadingLevel::H2 => (18.0, 23.4),
-                        HeadingLevel::H3 => (16.0, 20.8),
+                    let (size, line) = match (self.page, level) {
+                        (true, HeadingLevel::H1) => (30.0, 37.0),
+                        (true, HeadingLevel::H2) => (23.0, 30.0),
+                        (true, HeadingLevel::H3) => (19.0, 26.0),
+                        (true, _) => (16.0, 23.0),
+                        (false, HeadingLevel::H1) => (20.0, 26.0),
+                        (false, HeadingLevel::H2) => (18.0, 23.4),
+                        (false, HeadingLevel::H3) => (16.0, 20.8),
                         _ => (14.0, 18.2),
                     };
                     let base = body(TEXT).size(size, line).weight(600.0);
                     let words = self.words(events, base, self.room(left));
                     events.next();
                     self.place(words, left);
+                    if self.page && matches!(level, HeadingLevel::H1 | HeadingLevel::H2) {
+                        let rect = Rect::from_min_size(pos2(left, self.top + 6.0), vec2(self.room(left), 1.0));
+                        self.parts.push(Part::Box { rect, radius: 0.0, fill: theme::EDGE, line: Color32::TRANSPARENT });
+                        self.top += 7.0;
+                    }
                 }
                 Some(Event::Start(Tag::Paragraph)) => {
                     let inside = events.by_ref().take_while(|event| !matches!(event, Event::End(TagEnd::Paragraph)));
@@ -1081,7 +1127,7 @@ impl<'a> Builder<'a> {
                 }
                 // HTML is never run.
                 Some(Event::Start(Tag::HtmlBlock)) => {
-                    let words = self.words(events, body(TEXT), self.room(left));
+                    let words = self.words(events, self.prose(), self.room(left));
                     events.next();
                     self.place(words, left);
                 }
@@ -1302,7 +1348,7 @@ impl<'a> Builder<'a> {
                 text = left + 21.6;
                 events.next();
             } else if let Some(value) = &mut number {
-                let label = body(TEXT).lay(self.painter, &format!("{value}."), 80.0);
+                let label = self.prose().lay(self.painter, &format!("{value}."), 80.0);
                 let at = vec2(left + 16.0 - label.size().x, top);
                 self.parts.push(Part::Text { at, galley: label, links: Vec::new(), by: By::Words });
                 *value += 1;
@@ -1331,7 +1377,7 @@ impl<'a> Builder<'a> {
                 Event::Start(Tag::TableRow) => rows.push(Vec::new()),
                 Event::End(TagEnd::TableHead) => head = false,
                 Event::Start(Tag::TableCell) => {
-                    let base = if head { body(TEXT).weight(600.0) } else { body(TEXT) };
+                    let base = if head { self.prose().weight(600.0) } else { self.prose() };
                     let words = self.words(events, base, f32::INFINITY);
                     events.next();
                     if let Some(row) = rows.last_mut() {
@@ -1732,6 +1778,23 @@ pub mod tests {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| document.update(ui.painter(), text, 728.0));
         out.textures_delta.clear();
         document
+    }
+
+    #[test]
+    fn a_markdown_page_reflows_with_reading_styles() {
+        let ctx = egui::Context::default();
+        let mut document = Document::default();
+        let text = "# A heading\n\nParagraph text.";
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            theme::install(ui.ctx());
+            document.update(ui.painter(), text, 600.0);
+            let chat_height = document.height;
+            document.update_page(ui.painter(), text, 600.0);
+            assert!(document.height > chat_height);
+            assert!(document.blocks[0].parts.iter().any(|part| matches!(part, Part::Box { .. })));
+            document.update(ui.painter(), text, 600.0);
+            assert_eq!(document.height, chat_height);
+        });
     }
 
     #[test]

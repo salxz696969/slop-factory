@@ -663,8 +663,7 @@ impl App {
             }
             let color = if on || near { TEXT } else { MUTED };
             if let View::File(path) = &view {
-                let ground = if on { shades.front } else { shades.band };
-                file_icons::draw_on(&painter, tab.min + vec2(6.0, 6.0), 12.0, path, ground);
+                file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
             } else if let View::Page(id) = &view {
                 self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
@@ -883,15 +882,16 @@ impl App {
                 sizes.insert(address.clone(), texture.resolution_vec2());
             }
         }
-        let width = (body.width() - 48.0).min(848.0);
-        let left = ((body.width() - 48.0 - width) / 2.0).max(0.0) + 24.0;
+        let margin = (body.width() * 0.06).clamp(12.0, 40.0);
+        let width = (body.width() - margin * 2.0).clamp(1.0, 720.0);
+        let left = (body.width() - width) * 0.5;
         let mut document = self.viewers.documents.remove(path).unwrap_or_default();
         document.know_pictures(Known { sizes, ..Known::default() });
-        document.update(ui.painter(), &text, width);
+        document.update_page(ui.painter(), &text, width);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         egui::ScrollArea::vertical().id_salt(("page", path)).auto_shrink(false).show(&mut inside, |ui| {
-            let (space, _) = ui.allocate_exact_size(vec2(left + width, document.height + 48.0), Sense::hover());
-            let at = space.min + vec2(left, 20.0);
+            let (space, _) = ui.allocate_exact_size(vec2(left + width, document.height + 72.0), Sense::hover());
+            let at = space.min + vec2(left, 32.0);
             document.show(ui, at, ui.scope_id().with(path));
             for (rect, address) in document.pictures(at) {
                 let key = keys.get(address).map(|file| self.picture_key(file)).unwrap_or_default();

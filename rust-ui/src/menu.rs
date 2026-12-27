@@ -409,7 +409,7 @@ impl App {
             theme::row(&painter, row, 8.0, lit);
             let at = row.min + vec2(8.0, 6.0);
             match word.kind {
-                Kind::Path if choice.folder => icons::FOLDER.at(&painter, at, 16.0, theme::row_icon(lit)),
+                Kind::Path if choice.folder => crate::file_icons::draw_folder(&painter, at, 16.0, &choice.name, false),
                 Kind::Path => crate::file_icons::draw(&painter, at, 16.0, &choice.name),
                 Kind::Skill => icons::PUZZLE.at(&painter, at, 16.0, theme::row_icon(lit)),
                 // The slash says enough.
