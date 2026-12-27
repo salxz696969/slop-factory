@@ -398,7 +398,8 @@ impl App {
                 Some(project) => self.project_icon(ui, sign, &project),
                 None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 14.0, MUTED),
             }
-            sm(TEXT).weight(500.0).within(ui.painter(), pos2(left + 28.0, line + 1.0), name, width - 28.0);
+            let id = ui.scope_id().with(("ideas project", name));
+            sm(TEXT).weight(500.0).selectable(ui, pos2(left + 28.0, line + 1.0), name, width - 28.0, id);
             for idea in ideas {
                 let source = idea["source"].as_str().unwrap_or_default();
                 let text = idea["text"].as_str().unwrap_or_default();

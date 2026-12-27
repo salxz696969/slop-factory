@@ -332,16 +332,21 @@ impl App {
     fn no_page(&mut self, ui: &mut Ui, area: Rect, id: &str, title: &str, words: &str, reason: Option<&str>) {
         let width = (area.width() - 64.0).clamp(120.0, 512.0);
         let left = area.center().x - width / 2.0;
+        let clip = ui.clip_rect();
+        ui.shrink_clip_rect(area);
         let painter = ui.painter().with_clip_rect(area);
+        let text_id = ui.scope_id().with(("browser error", id));
         let mut top = area.top() + if area.height() > 420.0 { 64.0 } else { 24.0 };
         broken_page(&painter, pos2(left, top), 48.0, tint(MUTED, 0.7));
         top += 72.0;
         let title = sm(TEXT).size(24.0, 30.0).weight(600.0).wrap(&painter, title, width);
-        painter.galley(pos2(left, top), title.clone(), TEXT);
-        top += title.size().y + 12.0;
+        let title_height = title.size().y;
+        theme::selectable(ui, pos2(left, top), title, TEXT, text_id.with("title"));
+        top += title_height + 12.0;
         let words = sm(MUTED).size(14.0, 22.75).wrap(&painter, words, width);
-        painter.galley(pos2(left, top), words.clone(), MUTED);
-        top += words.size().y;
+        let words_height = words.size().y;
+        theme::selectable(ui, pos2(left, top), words, MUTED, text_id.with("message"));
+        top += words_height;
         let details = self.browser.tabs.get(id).is_some_and(|tab| tab.details);
         if let Some(reason) = reason {
             if details {
@@ -361,9 +366,10 @@ impl App {
                 }
                 top = frame.bottom();
             }
-            xs(tint(MUTED, 0.7)).at(&painter, pos2(left, top + 32.0), reason);
+            xs(tint(MUTED, 0.7)).selectable(ui, pos2(left, top + 32.0), reason, width, text_id.with("reason"));
             top += 48.0;
         }
+        ui.set_clip_rect(clip);
         let buttons = (area.bottom() - 60.0).max(top + 24.0);
         if reason.is_some() {
             let name = if details { "Hide details" } else { "Details" };

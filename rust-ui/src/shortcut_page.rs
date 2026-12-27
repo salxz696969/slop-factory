@@ -117,7 +117,7 @@ impl App {
                 let hint = "Type the keys as words, such as ctrl+shift+s or alt up, and Enter. A comma stands between two shortcuts, and an empty box means none. Escape leaves a box as it was.";
                 let hint = xs(MUTED).size(12.0, 18.0).wrap(ui.painter(), hint, width - 34.0);
                 let height = hint.size().y;
-                ui.painter().galley(pos2(left + 17.0, y), hint, MUTED);
+                theme::selectable(ui, pos2(left + 17.0, y), hint, MUTED, ui.scope_id().with("shortcuts help"));
                 y += height + 20.0;
             }
             for part in Part::ALL {

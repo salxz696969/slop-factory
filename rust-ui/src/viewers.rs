@@ -1249,7 +1249,7 @@ pub fn offset_of(line: usize, high: f32, room: f32) -> f32 {
 
 fn middle_words(ui: &Ui, area: Rect, words: &str) {
     let text = sm(MUTED).wrap(ui.painter(), words, (area.width() - 40.0).clamp(80.0, 420.0));
-    ui.painter().galley(area.center() - text.size() / 2.0, text, MUTED);
+    theme::selectable(ui, area.center() - text.size() / 2.0, text, MUTED, ui.scope_id().with(("file status", words)));
 }
 
 /// A picture in the middle of its place, never larger than it is.

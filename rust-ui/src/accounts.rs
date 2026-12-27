@@ -316,6 +316,7 @@ impl App {
     /// Whether the account works, and who is signed in. Gives where it ends.
     fn account_state(&self, ui: &Ui, at: egui::Pos2, width: f32, provider: &Value) -> f32 {
         let painter = ui.painter();
+        let id = ui.scope_id().with(("account status", provider["instanceId"].as_str()));
         let look = xs(MUTED).size(12.0, 16.0);
         let mut left = at.x;
         if needs_attention(provider) {
@@ -334,20 +335,23 @@ impl App {
         let Some(mail) = mail.map(str::to_owned) else {
             let words = [Some(state), more].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let words = look.wrap(painter, &words, width - (left - at.x));
-            painter.galley(pos2(left, at.y), words.clone(), MUTED);
-            return at.y + words.size().y;
+            let end = at.y + words.size().y;
+            theme::selectable(ui, pos2(left, at.y), words, MUTED, id);
+            return end;
         };
         left += look.at(painter, pos2(left, at.y), "Authenticated as") + 4.0;
-        left += look.within(painter, pos2(left, at.y), &mail, (at.x + width - left).clamp(20.0, 220.0));
+        let room = (at.x + width - left).clamp(20.0, 220.0);
+        left += look.selectable(ui, pos2(left, at.y), &mail, room, id.with("email"));
         let label = auth_label(provider).map(|label| format!(" · {label}")).unwrap_or_default();
-        left += look.within(painter, pos2(left, at.y), &label, at.x + width - left);
+        left += look.selectable(ui, pos2(left, at.y), &label, at.x + width - left, id.with("label"));
         let Some(more) = more else { return at.y + 16.0 };
         let words = look.wrap(painter, &format!(" · {more}"), width);
         let below = words.rows.len() > 1 || left + words.size().x > at.x + width;
         let words = if below { look.wrap(painter, &more, width) } else { words };
         let place = if below { pos2(at.x, at.y + 16.0) } else { pos2(left, at.y) };
-        painter.galley(place, words.clone(), MUTED);
-        place.y + words.size().y
+        let end = place.y + words.size().y;
+        theme::selectable(ui, place, words, MUTED, id.with("details"));
+        end
     }
 
     /// Takes an account out of the settings, or puts back the usual settings of one that is always there.

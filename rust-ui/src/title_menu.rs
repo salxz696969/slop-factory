@@ -71,7 +71,7 @@ impl App {
         };
         let words = sm(TEXT).weight(500.0).lay(ui.painter(), &thread.title, width);
         let place = Rect::from_min_size(at - vec2(8.0, 4.0), words.size() + vec2(16.0, 8.0));
-        let response = ui.interact(place, ui.scope_id().with("title"), Sense::click());
+        let response = ui.interact(place, ui.scope_id().with(("title", &thread.id)), Sense::click_and_drag());
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         let near = response.hovered() || open;
         let end = pos2(place.right() - 4.0, at.y + 3.0);
@@ -82,9 +82,16 @@ impl App {
         if shown > 0.0 {
             icons::CHEVRON_DOWN.at(ui.painter(), end, 14.0, tint(MUTED, shown));
         }
-        ui.painter().galley(at, words, TEXT);
+        egui::text_selection::LabelSelectionState::label_text_selection(
+            ui,
+            &response,
+            at,
+            words,
+            TEXT,
+            egui::Stroke::NONE,
+        );
         egui::Popup::menu(&response).frame(frame()).gap(4.0).show(|ui| self.title_menu(ui));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Thread menu");
+        response.on_hover_text("Click for the thread menu, or drag to select the title");
     }
 
     fn title_menu(&mut self, ui: &mut Ui) {

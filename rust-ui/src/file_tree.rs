@@ -151,10 +151,15 @@ impl App {
             }
         }
         let project = self.project_id().map(|id| self.project_name(&id)).unwrap_or_default();
-        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(area.with_max_x(right - 32.0)));
+        let clip = ui.clip_rect();
+        ui.shrink_clip_rect(area.with_max_x(right - 32.0));
+        let painter = ui.painter().clone();
+        let id = ui.scope_id().with(("file breadcrumb", path));
         if external {
             let name = path.rsplit('/').next().unwrap_or(path);
-            xs(TEXT).weight(500.0).within(&painter, area.min + vec2(16.0, 6.0), name, right - area.left() - 48.0);
+            let at = area.min + vec2(16.0, 6.0);
+            xs(TEXT).weight(500.0).selectable(ui, at, name, right - area.left() - 48.0, id);
+            ui.set_clip_rect(clip);
             return right;
         }
         let parts: Vec<&str> = std::iter::once(project.as_str()).chain(path.split('/')).collect();
@@ -164,13 +169,14 @@ impl App {
             let look = if last { xs(TEXT).weight(500.0) } else { xs(MUTED) };
             let words = look.lay(&painter, part, 160.0);
             let width = words.size().x;
-            painter.galley(pos2(left, area.top() + 6.0), words, TEXT);
+            theme::selectable(ui, pos2(left, area.top() + 6.0), words, look.color, id.with(place));
             left += width + 4.0;
             if !last {
                 icons::CHEVRON_RIGHT.at(&painter, pos2(left, area.top() + 7.0), 14.0, tint(MUTED, 0.6));
                 left += 18.0;
             }
         }
+        ui.set_clip_rect(clip);
         right
     }
 
