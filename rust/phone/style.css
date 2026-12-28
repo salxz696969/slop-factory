@@ -2386,11 +2386,25 @@ img.brand {
 .draft-photo.failed {
   box-shadow: inset 0 0 0 1.5px var(--danger);
 }
-.draft-photo img {
+.draft-photo img,
+.draft-photo video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+}
+.draft-photo .ph-video {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
 }
 .draft-photo .ph-veil {
   position: absolute;

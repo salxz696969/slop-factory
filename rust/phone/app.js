@@ -1204,6 +1204,10 @@ const modelKey = (place) => ({ mainbox: S.open, sidebox: btwOf(S.open).sideId ??
 
 const draftPhotos = new Map();
 const PHOTO_LIMIT = 10 * 1024 * 1024;
+/** A video goes as a file, which the server takes up to 2 GB, as the desktop does (MAX_FILE in rust/src/attachments.rs). */
+const VIDEO_LIMIT = 2 * 1024 * 1024 * 1024;
+const isVideo = (file) => file.type.startsWith("video/") || /\.(mov|mp4|m4v|webm|3gp)$/i.test(file.name);
+const VIDEO_TYPES = { mov: "video/quicktime", mp4: "video/mp4", m4v: "video/x-m4v", webm: "video/webm", "3gp": "video/3gpp" };
 const photoTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 
 function photosChanged(key) {
@@ -1216,7 +1220,7 @@ function photosChanged(key) {
 function addPhotos(place, files) {
   if (place === "mainbox" && main?.open.request()) return false;
   const images = [...files].filter(
-    (file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name),
+    (file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name) || isVideo(file),
   );
   if (!images.length) return false;
   const { key } = boxes[place]();
@@ -1227,7 +1231,11 @@ function addPhotos(place, files) {
       toast("A message can have up to 100 photos.");
       break;
     }
-    const photo = { key: uuid(), file, url: URL.createObjectURL(file) };
+    if (isVideo(file) && file.size > VIDEO_LIMIT) {
+      toast(`${file.name || "This video"} is larger than 2 GB, so it cannot be attached.`);
+      continue;
+    }
+    const photo = { key: uuid(), file, url: URL.createObjectURL(file), video: isVideo(file) };
     photos.push(photo);
     void uploadPhoto(key, photo);
   }
@@ -1262,9 +1270,17 @@ async function uploadPhoto(key, photo) {
   photo.state = "uploading";
   photosChanged(key);
   try {
-    const file = await photoBody(photo);
+    const file = photo.video ? photo.file : await photoBody(photo);
     if (!present()) return;
-    const info = { type: "image", name: (file.name.trim() || "Photo").slice(0, 255), mimeType: file.type, sizeBytes: file.size };
+    const ending = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const info = photo.video
+      ? {
+          type: "file",
+          name: (file.name.trim() || "Video.mov").slice(0, 255),
+          mimeType: file.type || VIDEO_TYPES[ending] || "application/octet-stream",
+          sizeBytes: file.size,
+        }
+      : { type: "image", name: (file.name.trim() || "Photo").slice(0, 255), mimeType: file.type, sizeBytes: file.size };
     const { attachmentId, relativeUrl } = await net.ask("attachments.createUploadUrl", info);
     if (!present()) return;
     const sent = await fetch(relativeUrl, { method: "POST", body: file });
@@ -1290,14 +1306,17 @@ function showPhotos(element, photos) {
             : photo.state === "failed"
               ? `<button type="button" class="ph-veil" data-retry-photo="${photo.key}" aria-label="Retry photo upload">${icon("refresh-cw", 18)}</button>`
               : "";
-        return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}"><img src="${esc(photo.url)}" alt="">${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 12)}</button></div>`;
+        const view = photo.video
+          ? `<video src="${esc(photo.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="ph-video">${icon("play", 12)}</span>`
+          : `<img src="${esc(photo.url)}" alt="">`;
+        return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}">${view}${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 12)}</button></div>`;
       })
       .join(""),
   );
 }
 
 function box(place, hint) {
-  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*,video/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos or videos">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
