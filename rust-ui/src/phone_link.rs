@@ -1,9 +1,12 @@
 use crate::app::App;
+use crate::bar::icon_button;
 use crate::client;
 use crate::clock;
+use crate::composer::{button, take_shortcut};
 use crate::pages::Sheet;
 use crate::palette::sheet_frame;
-use eframe::egui::{self, Color32, Rect, Sense, Ui, vec2};
+use crate::theme::{self, MUTED, TEXT, icons, sm, tint};
+use eframe::egui::{self, Color32, Key, Modifiers, Rect, Ui, pos2, vec2};
 use qrcode::{Color, QrCode};
 use serde_json::{Value, json};
 use std::process::{Command, Output};
@@ -143,36 +146,64 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        let mut close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let mut retry = false;
-        let shown = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16)).show(ui, |ui| {
-            ui.set_width(294.0);
-            ui.heading("Connect iPhone");
-            ui.add_space(8.0);
-            match state {
-                PhoneLink::Looking(_) => {
-                    ui.spinner();
-                    ui.label("Checking Tailscale…");
+        let now = clock::now();
+        let modal = egui::Modal::new(egui::Id::unique("connect iphone")).frame(sheet_frame(16));
+        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+            let wide = crate::room::width(ui.ctx(), 360.0);
+            let side = wide - 48.0;
+            let painter = ui.painter().clone();
+            let about = "Connect your iPhone to Tailscale, then scan this code with its camera.";
+            let about = sm(MUTED).wrap(&painter, about, side);
+            let top = 60.0 + about.size().y + 20.0;
+            // What went wrong, and the words of the button that helps.
+            let problem = match state {
+                PhoneLink::Failed(problem) => Some((problem.as_str(), "Try again")),
+                PhoneLink::Ready(scan) if scan.expires <= now => Some(("This code expired.", "New QR code")),
+                _ => None,
+            };
+            let problem = problem.map(|(words, again)| {
+                let mut job = egui::text::LayoutJob::single_section(words.to_owned(), sm(TEXT).format());
+                job.wrap.max_width = side - 48.0;
+                job.halign = egui::Align::Center;
+                (painter.layout_job(job), again)
+            });
+            let high = problem.as_ref().map_or(side + 36.0, |(words, _)| words.size().y + 136.0);
+            crate::room::dialog(ui, vec2(wide, top + high + 24.0), |ui, rect| {
+                let painter = ui.painter().clone();
+                let left = rect.left() + 24.0;
+                sm(TEXT).size(20.0, 26.0).weight(600.0).label(ui, pos2(left, rect.top() + 24.0), "Connect iPhone");
+                theme::label(ui, pos2(left, rect.top() + 60.0), about, MUTED);
+                let cross = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), vec2(28.0, 28.0));
+                close |= icon_button(ui, cross, "Close", icons::X, 16.0, MUTED).clicked();
+                let card = Rect::from_min_size(pos2(left, rect.top() + top), vec2(side, side));
+                if let Some((words, again)) = problem {
+                    let card = card.with_max_y(card.top() + high);
+                    theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
+                    let middle = card.center().x;
+                    icons::CIRCLE_ALERT.draw(&painter, pos2(middle, card.top() + 34.0), 20.0, theme::WARNING);
+                    painter.galley(pos2(middle, card.top() + 56.0), words, TEXT);
+                    let place = Rect::from_center_size(pos2(middle, card.bottom() - 40.0), vec2(120.0, 32.0));
+                    retry = button(ui, place, again, again, true).clicked();
+                    return;
                 }
-                PhoneLink::Ready(scan) if scan.expires > clock::now() => {
-                    ui.label("Connect your iPhone to Tailscale, then scan with its camera.");
-                    ui.add_space(8.0);
-                    draw_qr(ui, &scan.code);
-                    ui.label("Works once and expires five minutes after creation.");
-                    ui.ctx().request_repaint_after(Duration::from_millis((scan.expires - clock::now()).max(0) as u64));
+                let below = pos2(left, card.bottom() + 16.0);
+                if let PhoneLink::Ready(scan) = state {
+                    draw_qr(ui, card, &scan.code);
+                    let words = format!("Works once. Expires in {}.", time_left(scan.expires - now));
+                    sm(MUTED).label(ui, below, &words);
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                } else {
+                    theme::fill(&painter, card, 12.0, theme::POPUP_CARD);
+                    let place = Rect::from_center_size(card.center(), vec2(24.0, 24.0));
+                    ui.put(place, egui::Spinner::new().size(24.0).color(MUTED));
+                    sm(MUTED).label(ui, below, "Checking Tailscale…");
                 }
-                PhoneLink::Ready(_) => {
-                    ui.label("This code expired.");
-                    retry = ui.button("New QR code").on_hover_text("New QR code").clicked();
-                }
-                PhoneLink::Failed(problem) => {
-                    ui.label(problem.as_str());
-                    retry = ui.button("Try again").on_hover_text("Try again").clicked();
-                }
-            }
-            ui.add_space(8.0);
-            ui.button("Close").on_hover_text("Close").clicked()
+            });
         });
-        if shown.inner || shown.should_close() {
+        close |= shown.backdrop_response.clicked();
+        if close {
             self.machine.phone = None;
         } else if retry {
             self.connect_iphone();
@@ -180,25 +211,32 @@ impl App {
     }
 }
 
-fn draw_qr(ui: &mut Ui, code: &QrCode) {
+/// Minutes and seconds, such as 4:07. A second that has begun still counts.
+fn time_left(milliseconds: i64) -> String {
+    let seconds = (milliseconds.max(0) + 999) / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The code in the middle of a white card. Each module covers whole pixels, and at least four stay free around the code,
+/// which cameras need.
+fn draw_qr(ui: &Ui, card: Rect, code: &QrCode) {
+    let painter = ui.painter();
+    theme::fill(painter, card, 12.0, Color32::WHITE);
     let width = code.width();
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let module = (280.0 * pixels_per_point / (width + 8) as f32).floor().max(1.0) / pixels_per_point;
-    let size = (width + 8) as f32 * module;
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let module = (card.width() * pixels_per_point / (width + 8) as f32).floor().max(1.0) / pixels_per_point;
     let round = |value: f32| (value * pixels_per_point).round() / pixels_per_point;
-    let origin = egui::pos2(round(rect.left()), round(rect.top()));
-    ui.painter().rect_filled(Rect::from_min_size(origin, rect.size()), 0.0, Color32::WHITE);
+    let start = card.center() - vec2(1.0, 1.0) * (width as f32 * module / 2.0);
+    let origin = pos2(round(start.x), round(start.y));
     for y in 0..width {
         for x in 0..width {
             if code[(x, y)] == Color::Dark {
-                let corner = origin + vec2((x + 4) as f32 * module, (y + 4) as f32 * module);
-                ui.painter().rect_filled(Rect::from_min_size(corner, vec2(module, module)), 0.0, Color32::BLACK);
+                let corner = origin + vec2(x as f32 * module, y as f32 * module);
+                painter.rect_filled(Rect::from_min_size(corner, vec2(module, module)), 0.0, Color32::BLACK);
             }
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +254,45 @@ mod tests {
         let routes = private_routes(&status, 14093);
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].as_str(), "https://laptop.example.ts.net:8443/pair");
+    }
+
+    #[test]
+    fn the_time_left_counts_down_to_zero() {
+        assert_eq!([300_000, 299_001, 67_000, 1, -5].map(time_left), ["5:00", "5:00", "1:07", "0:01", "0:00"]);
+    }
+
+    #[test]
+    fn escape_closes_the_code_and_leaves_the_settings_open() {
+        let (mut app, _wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.sheet = Some(Sheet::Settings);
+        let draw = |app: &mut App, events: Vec<egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0)));
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.sheet_window(ui)).textures_delta.clear();
+        };
+        let escape = |pressed| egui::Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let scan = |expires| Scan { code: QrCode::new(b"https://a.ts.net/pair").unwrap(), expires };
+        let (_send, receive) = mpsc::channel();
+        for phone in [
+            PhoneLink::Looking(receive),
+            PhoneLink::Ready(scan(clock::now() + 60_000)),
+            PhoneLink::Ready(scan(0)),
+            PhoneLink::Failed(NO_ROUTE.into()),
+        ] {
+            app.machine.phone = Some(phone);
+            draw(&mut app, vec![]);
+            draw(&mut app, vec![]);
+            assert!(app.machine.phone.is_some());
+            draw(&mut app, vec![escape(true)]);
+            draw(&mut app, vec![escape(false)]);
+            assert!(app.machine.phone.is_none() && app.sheet == Some(Sheet::Settings));
+        }
     }
 }
