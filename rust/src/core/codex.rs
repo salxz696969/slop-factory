@@ -1462,6 +1462,7 @@ impl Active {
             "maxTokens": usage["modelContextWindow"],
             "inputTokens": last["inputTokens"],
             "cachedInputTokens": last["cachedInputTokens"],
+            "cacheWriteInputTokens": last["cacheWriteInputTokens"],
             "outputTokens": last["outputTokens"],
             "reasoningOutputTokens": last["reasoningOutputTokens"],
             "updatedAt": time::now(),

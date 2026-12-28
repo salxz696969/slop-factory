@@ -189,10 +189,17 @@ impl App {
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("context"), Sense::click());
         let used = self.context_used();
-        let name = match used {
+        let mut name = match used {
             Some(used) => format!("Context window: {} of {} tokens used", spaced(used), spaced(size)),
             None => format!("Context window: {} tokens", spaced(size)),
         };
+        if let Some(thread) = self.open_thread()
+            && thread.model_selection == self.chosen_model()
+            && let Some(detail) = crate::cache_warning::detail(thread)
+        {
+            name.push('\n');
+            name.push_str(&detail);
+        }
         named(ui, &response, &name);
         self.open_menu(&response, "context");
         if response.clicked() {

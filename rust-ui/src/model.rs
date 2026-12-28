@@ -66,6 +66,7 @@ pub struct Thread {
     pub worktree_path: Option<String>,
     pub lineage: Lineage,
     pub latest_run_id: Option<String>,
+    pub last_provider_usage: Value,
     #[serde(deserialize_with = "time")]
     pub latest_run_requested_at: Option<i64>,
     #[serde(deserialize_with = "time")]

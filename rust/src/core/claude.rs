@@ -1389,6 +1389,8 @@ impl Active {
             "maxTokens": self.window,
             "inputTokens": input,
             "cachedInputTokens": cached,
+            "cacheWrite5m": usage["cache_creation"]["ephemeral_5m_input_tokens"],
+            "cacheWrite1h": usage["cache_creation"]["ephemeral_1h_input_tokens"],
             "outputTokens": output,
             "reasoningOutputTokens": 0,
             "updatedAt": time::now(),

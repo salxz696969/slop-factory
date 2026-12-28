@@ -82,7 +82,16 @@ fn threads_sql() -> String {
              FROM orchestration_v2_projection_provider_session_bindings b
              CROSS JOIN orchestration_v2_projection_provider_sessions session USING (provider_session_id)
              WHERE b.thread_id = t.thread_id AND session.provider_instance_id = t.provider_instance_id
-             ORDER BY session.updated_at DESC LIMIT 1)
+             ORDER BY session.updated_at DESC LIMIT 1),
+           (SELECT json_object(
+              'model', coalesce(json_extract(pt.payload_json, '$.model'), json_extract(latest.payload_json, '$.modelSelection.model')),
+              'instance', json_extract(latest.payload_json, '$.modelSelection.instanceId'),
+              'driver', json_extract(pt.payload_json, '$.nativeTurnRef.driver'),
+              'usage', json_extract(pt.payload_json, '$.tokenUsage'))
+            FROM orchestration_v2_projection_provider_turns pt
+            WHERE pt.run_attempt_id = json_extract(latest.payload_json, '$.activeAttemptId')
+              AND pt.thread_id = t.thread_id
+            ORDER BY pt.ordinal DESC LIMIT 1)
          FROM orchestration_v2_projection_threads t
          LEFT JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
            SELECT r.run_id FROM orchestration_v2_projection_runs r
@@ -175,6 +184,9 @@ fn thread_shell(row: &Row) -> Result<ShellThread, Failure> {
         if let Some(value) = thread.raw(name) {
             let _ = write!(out, r#""{name}":{value},"#);
         }
+    }
+    if let Some(cache) = row.get::<_, Option<String>>(19)? {
+        let _ = write!(out, r#""lastProviderUsage":{cache},"#);
     }
     let failure: Option<String> = row.get(11)?;
     let session_error: Option<String> = row.get(18)?;
