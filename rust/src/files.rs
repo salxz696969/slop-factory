@@ -389,7 +389,12 @@ fn refused(reading: bool, cwd: &str, relative: &str, refusal: Refusal) -> Value 
             ("resolved_path_outside_root", Some(path))
         }
         Refusal::NotFile(path) => ("path_not_file", Some(path)),
-        Refusal::Binary(path) => ("binary_file", Some(path)),
+        Refusal::Binary(path) => {
+            if reading {
+                error["message"] = "No preview for this binary file.".into();
+            }
+            ("binary_file", Some(path))
+        }
         Refusal::Changed(path) => ("changed_on_disk", Some(path)),
         Refusal::Failed(operation, path) => {
             error["operation"] = operation.into();

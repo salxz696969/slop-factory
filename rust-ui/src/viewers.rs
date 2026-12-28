@@ -551,7 +551,7 @@ impl App {
         self.refresh_edit(&path, whole);
         let content = match outcome {
             Ok(answer) => match answer["contents"].as_str() {
-                Some(text) if text.contains('\0') => Content::Problem("This file is not text.".into()),
+                Some(text) if text.contains('\0') => Content::Problem("No preview for this binary file.".into()),
                 Some(text) => code(text.to_owned(), &path, answer["truncated"] == true),
                 None => Content::Problem("This file is unavailable.".into()),
             },
