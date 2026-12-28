@@ -703,6 +703,10 @@ impl App {
                 right -= size.x + 8.0;
             }
         });
+        // A newly opened sheet can otherwise sit above a previously shown update dialog.
+        if self.sheet.is_some() {
+            ui.ctx().move_to_top(shown.response.layer_id);
+        }
         if pressed.is_none() && shown.backdrop_response.clicked() {
             pressed = Some("Later");
         }
@@ -951,6 +955,7 @@ mod tests {
 
         // Clicking outside the dialog hides it too, leaving an open sheet behind it untouched.
         app.open_sheet(crate::pages::Sheet::Settings);
+        draw(&mut app, Vec::new());
         app.update.open = true;
         draw(&mut app, Vec::new());
         let side = pos2(20.0, 20.0);
@@ -963,6 +968,8 @@ mod tests {
         draw(&mut app, vec![egui::Event::PointerMoved(side)]);
         draw(&mut app, vec![button(true)]);
         draw(&mut app, vec![button(false)]);
-        assert!(!app.update.open && app.update.state().wanted && app.sheet == Some(crate::pages::Sheet::Settings));
+        assert!(!app.update.open);
+        assert!(app.update.state().wanted);
+        assert_eq!(app.sheet, Some(crate::pages::Sheet::Settings));
     }
 }
