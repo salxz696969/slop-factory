@@ -193,7 +193,8 @@ impl Speech {
         let center = panel.center();
         let painter = ui.painter().clone();
         theme::float(&painter, panel, 16.0);
-        let at = center - vec2(0.0, 12.0);
+        let at = center + vec2(0.0, 12.0);
+        let progress_at = center - vec2(0.0, 21.0);
         let compact = width < 260.0;
         let inset = if compact { 24.0 } else { 38.0 };
         let size = if compact { 44.0 } else { 56.0 };
@@ -244,10 +245,10 @@ impl Speech {
         }
         if player.duration == 0 {
             let label = xs(MUTED).lay(&painter, "Preparing audio...", 200.0);
-            painter.galley(center + vec2(0.0, 21.0) - label.size() / 2.0, label, MUTED);
+            painter.galley(progress_at - label.size() / 2.0, label, MUTED);
             return area.with_min_y(panel.bottom() + 8.0);
         }
-        let track = Rect::from_center_size(center + vec2(0.0, 21.0), vec2(width - 118.0, 4.0));
+        let track = Rect::from_center_size(progress_at, vec2(width - 118.0, 4.0));
         let hit = ui.interact(track.expand(7.0), ui.scope_id().with("seek speech"), Sense::click_and_drag());
         if (hit.clicked() || hit.dragged())
             && let Some(point) = hit.interact_pointer_pos()
