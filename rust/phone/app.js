@@ -426,8 +426,7 @@ const nameOf = (id) => (id === laptop ? "Home" : (shell.project(id)?.title ?? ""
 
 let strength = "strong";
 function connDot() {
-  if (strength === "strong") return "";
-  const label = strength === "weak" ? "Reconnecting" : "Offline";
+  const label = strength === "strong" ? "Connected" : strength === "weak" ? "Weak connection" : "Poor or lost connection";
   return `<i class="conn-dot ${strength}" role="img" aria-label="${label}"></i>`;
 }
 
@@ -439,7 +438,7 @@ function colorHeader(element, id) {
 }
 
 function badge(id, size = 28, withConn = false) {
-  const dot = withConn ? connDot() : "";
+  const dot = withConn && strength !== "strong" ? connDot() : "";
   const xs = size <= 16 ? " xs" : "";
   const project = shell.project(id);
   if (id === "all") return `<span class="pi plain${xs}" style="--s:${size}px">${icon("layers", Math.round(size * 0.58))}${dot}</span>`;
@@ -603,6 +602,11 @@ function mostUsedAccount() {
   return { id: best.instanceId, pct: bestPct };
 }
 
+function usageButton(id, pct) {
+  const value = pct == null ? "" : `<span class="pct num" style="color:${usageColor(pct)}">${pct}%</span>`;
+  return `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage${value ? `, ${pct}% used` : ""}">${ringBadge(id, 24, 12)}${value}</button>`;
+}
+
 function home() {
   if (S.project !== "all" && shell.loaded && !shell.project(S.project)) S.project = "all";
   syncAppGroup();
@@ -613,10 +617,7 @@ function home() {
   // Header
   colorHeader($("head"), only);
   const topAcc = mostUsedAccount();
-  const showPct = topAcc && topAcc.pct >= 70;
-  const usageBtn = topAcc
-    ? `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage">${ringBadge(topAcc.id, 24, 12)}${showPct ? `<span class="pct num" style="color:${usageColor(topAcc.pct)}">${topAcc.pct}%</span>` : ""}</button>`
-    : "";
+  const usageBtn = topAcc ? usageButton(topAcc.id, topAcc.pct >= 70 ? topAcc.pct : undefined) : "";
   fill(
     $("head"),
     `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><small class="cut">${esc(searchQuery ? "Search" : groupTitle)}</small></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
@@ -1079,9 +1080,7 @@ function renderToBottom() {
 function measureStack() {
   const stack = $("stack");
   if (!stack) return;
-  const acc = $("accessory");
-  const hasAcc = acc && [...acc.children].some((el) => !el.hidden);
-  const h = stack.offsetHeight + (hasAcc ? 48 : 0);
+  const h = stack.offsetHeight + 48;
   document.documentElement.style.setProperty("--stack-h", `${Math.max(88, h)}px`);
 }
 
@@ -1765,22 +1764,16 @@ function thead() {
     subStatus = ` · <span class="st-input">Needs input</span>`;
   }
 
-  const btwSt = btwOf(S.open);
-  const btwHas = !isBtwEmpty(S.open);
-  const btwClasses = ["icon-btn", "tap"];
-  if (btwHas || btwSt.mode !== "none") btwClasses.push("btw-active");
-  if (btwSt.status === "working") btwClasses.push("btw-working");
-  else if (btwSt.unseen && btwSt.mode !== "open") btwClasses.push("btw-unseen");
+  const account = chosen(S.open)?.instanceId ?? thread?.modelSelection?.instanceId;
 
   fill(
     $("thead"),
     `<button type="button" class="icon-btn plain tap" data-do="back" aria-label="Back to list" style="color:var(--t1)">${icon("chevron-left", 24)}</button>
     <button type="button" class="thead-title" data-do="rename-open" aria-label="Rename chat">
       <b class="cut">${esc(title(S.open))}</b>
-      <small>${badge(project, 14, true)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${subStatus}</small>
+      <small>${badge(project, 14)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${connDot()}${subStatus}</small>
     </button>
-    <button type="button" id="btw-btn" class="${btwClasses.join(" ")}" data-do="btw-toggle" aria-label="Btw side chat">${icon("messages-square", 19)}</button>
-    <button type="button" class="icon-btn tap" data-do="menu" aria-label="Chat options">${icon("ellipsis", 19)}</button>`,
+    ${account ? usageButton(account, topUsageOf(account)?.used) : ""}`,
   );
 }
 
@@ -1951,7 +1944,6 @@ function syncBtwState(parentId) {
 
 function renderBtwChrome(hop = false) {
   if (!S.open) return;
-  thead();
   const st = btwOf(S.open);
   const pill = $("btw-pill");
   const showPill = st.mode === "collapsed" && !isBtwEmpty(S.open);
@@ -2614,6 +2606,7 @@ function choose(choice) {
   S.models[modelKey(forBox)] = choice;
   keep();
   refresh(forBox);
+  if (forBox === "mainbox") thead();
   sheet("model", true);
 }
 
@@ -2906,10 +2899,6 @@ const DO = {
     toggleArchiveThread(id, id === S.open);
   },
   close: closeAll,
-  "btw-toggle"() {
-    if (isBtwOpen()) collapseBtw();
-    else openBtw(isBtwEmpty(S.open));
-  },
   "btw-expand": () => openBtw(false),
   "btw-collapse": () => collapseBtw(),
   "btw-close-sheet": () => void requestCloseBtw("sheet"),
@@ -3543,6 +3532,7 @@ async function begin() {
   const place = history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
+  fill($("chat-options"), icon("ellipsis", 20));
   fill($("new-thread"), icon("square-pen", 22));
   home();
   const problem = code ? await signIn(code) : "";

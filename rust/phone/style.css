@@ -1192,35 +1192,15 @@ img.brand {
   white-space: nowrap;
 }
 
-/* Btw header trigger button with 4 visual states */
-#btw-btn.btw-active {
-  color: var(--btw);
-}
-#btw-btn.btw-active::before {
-  background: color-mix(in srgb, var(--btw) 16%, transparent);
-  box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--btw) 38%, transparent);
-}
-#btw-btn.btw-working::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
+.thead-title .conn-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  border: 1.5px solid transparent;
-  border-top-color: var(--btw);
-  border-right-color: color-mix(in srgb, var(--btw) 45%, transparent);
-  animation: spin 1.1s linear infinite;
 }
-#btw-btn.btw-unseen::after {
-  content: "";
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--btw);
-  box-shadow: 0 0 0 2px var(--bg);
+.conn-dot.strong {
+  background: var(--done);
 }
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1864,7 +1844,7 @@ img.brand {
 /* Collapsed Btw Mini-Pill (ChatGPT-style persistent companion bar) */
 #btw-pill {
   height: 40px;
-  max-width: calc(100% - 50px);
+  min-width: 0;
   border-radius: 20px;
   display: flex;
   align-items: center;
@@ -2022,9 +2002,9 @@ img.brand {
   pointer-events: none;
 }
 
-/* Scroll-to-bottom floating pill */
-#to-bottom {
-  margin-left: auto;
+#to-bottom,
+#chat-options {
+  flex: none;
   height: 40px;
   min-width: 40px;
   padding: 0 11px;
@@ -2042,6 +2022,14 @@ img.brand {
     inset 0 0 0 var(--hair) var(--line-2);
   font: 600 13px/18px var(--font);
   animation: fadeUp 180ms var(--ease-out);
+}
+#chat-options {
+  width: 40px;
+  padding: 0;
+}
+#to-bottom,
+#to-bottom[hidden] + #chat-options {
+  margin-left: auto;
 }
 #to-bottom .new-dot {
   width: 6px;
