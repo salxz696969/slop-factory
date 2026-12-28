@@ -1698,7 +1698,13 @@ impl App {
                 let id = self.conversation.items[*item].id.clone();
                 let Some((.., document)) = self.timeline.documents.get(&id) else { return };
                 let at = rect.min + vec2(4.0, 0.0);
-                document.show(ui, at, ui.scope_id().with(&id));
+                let key = ui.scope_id().with(&id);
+                document.show(ui, at, key);
+                if let Some(mark) = crate::copied::passage(ui.ctx(), rect.intersect(ui.clip_rect()))
+                    && let Some(words) = document.read_from(key, &mark)
+                {
+                    self.speech.selection = Some((mark.at, id.clone(), words));
+                }
                 // While a reply is written out, a picture comes when the words before it are there.
                 let end = at.y + document.height_now() + 1.0;
                 let places = document.pictures(at).into_iter().filter(|(place, _)| place.bottom() <= end);
@@ -1981,7 +1987,7 @@ impl App {
         x += 32.0;
         let reply = &self.conversation.items[item];
         let (label, icon) = if self.speech.playing(&reply.id) {
-            ("Stop reading", icons::VOLUME_X)
+            ("Stop reading", icons::CIRCLE_STOP)
         } else {
             ("Read aloud", icons::VOLUME_2)
         };

@@ -64,6 +64,7 @@ struct Window {
     doubled: bool,
     /// A selection was copied there and then.
     selected: Option<(Pos2, f64)>,
+    passage: Option<Passage>,
 }
 
 #[derive(Default)]
@@ -93,9 +94,29 @@ impl Plugin for Copied {
         if let Some(text) = text.filter(|_| marked || window.doubled) {
             commands.push(OutputCommand::CopyText(without_signs(&text)));
             window.selected = Some((at, time));
+            if let Some((from, to)) = window.pressed.1.zip(window.released_on) {
+                window.passage = Some(Passage { at, from, to, text: without_signs(&text) });
+            }
             ctx.request_repaint();
         }
     }
+}
+
+pub struct Passage {
+    pub at: Pos2,
+    pub from: (Id, usize),
+    pub to: (Id, usize),
+    pub text: String,
+}
+
+pub fn passage(ctx: &Context, rect: Rect) -> Option<Passage> {
+    of(ctx, |window| {
+        if window.passage.as_ref().is_some_and(|p| rect.contains(p.at)) {
+            window.passage.take()
+        } else {
+            None
+        }
+    })
 }
 
 pub fn install(ctx: &Context) {
@@ -111,7 +132,7 @@ fn of<R>(ctx: &Context, look: impl FnOnce(&mut Window) -> R) -> R {
 }
 
 /// The text without the pictures of its links, which are letters of a font of icons between two hard spaces.
-fn without_signs(text: &str) -> String {
+pub fn without_signs(text: &str) -> String {
     let is_icon = |letter: char| ('\u{e000}'..='\u{f8ff}').contains(&letter);
     let mut words = String::with_capacity(text.len());
     let mut letters = text.chars().peekable();
@@ -157,6 +178,7 @@ pub fn begin(ctx: &Context) {
     }
     of(ctx, |window| {
         if pressed {
+            window.passage = None;
             window.pressed = (at.unwrap_or_default(), None);
         }
         if released {

@@ -1,34 +1,62 @@
-//! Keep reply text out of process arguments and off the network.
-use eframe::egui;
-use std::io::Write;
+//! Windows synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
+use crate::bar::{icon_button, menu_choice};
+use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, xs};
+use eframe::egui::{self, Pos2, Rect, Sense, Ui, pos2, vec2};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
 
-const SCRIPT: &str = r#"
-$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Speech
-[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false)
-$text=[Security.SecurityElement]::Escape([Console]::In.ReadToEnd())
-$s=New-Object System.Speech.Synthesis.SpeechSynthesizer
-try {
-    $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female)
-    $s.SpeakSsml("<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><prosody pitch='+9%' rate='+12%'>$text</prosody></speak>")
-} finally { $s.Dispose() }
-"#;
+struct Player {
+    id: String,
+    child: Child,
+    commands: Sender<String>,
+    times: Receiver<(i64, i64)>,
+    position: i64,
+    duration: i64,
+    paused: bool,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Player {
+    fn send(&self, command: String) {
+        let _ = self.commands.send(command);
+    }
+
+    fn seek(&mut self, position: i64) {
+        self.position = position.clamp(0, self.duration);
+        self.send(format!("seek {}", self.position));
+    }
+}
 
 #[derive(Default)]
-pub struct Speech(Option<(String, Child)>);
+pub struct Speech {
+    player: Option<Player>,
+    speed: Option<u16>,
+    pub selection: Option<(Pos2, String, String)>,
+}
 
 impl Speech {
     pub fn playing(&self, id: &str) -> bool {
-        self.0.as_ref().is_some_and(|(key, _)| key == id)
+        self.player.as_ref().is_some_and(|player| player.id == id)
     }
 
     pub fn toggle(&mut self, id: &str, text: &str) -> std::io::Result<()> {
-        let stop = self.playing(id);
-        self.stop();
-        if stop {
+        if self.playing(id) {
+            self.player = None;
             return Ok(());
         }
+        self.start(id, text)
+    }
+
+    fn start(&mut self, id: &str, text: &str) -> std::io::Result<()> {
+        self.player = None;
         let mut command = Command::new("powershell.exe");
         #[cfg(windows)]
         {
@@ -36,48 +64,184 @@ impl Speech {
             command.creation_flags(0x0800_0000);
         }
         let mut child = command
-            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", include_str!("speech.ps1")])
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
         let mut pipe = child.stdin.take().expect("piped input");
-        let words = text.replace("**", "").replace('`', "");
+        let lines = BufReader::new(child.stdout.take().expect("piped output"));
+        let words = serde_json::to_string(&text.replace("**", "").replace('`', ""))?;
+        let (commands, input) = mpsc::channel::<String>();
+        let (output, times) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = pipe.write_all(words.as_bytes());
+            if writeln!(pipe, "{words}\ntime").is_err() {
+                return;
+            }
+            for line in lines.lines().map_while(Result::ok) {
+                let Some((at, end)) = line.split_once(' ') else { break };
+                let (Ok(at), Ok(end)) = (at.parse::<i64>(), end.parse::<i64>()) else { break };
+                if output.send((at, end)).is_err() || at >= end {
+                    break;
+                }
+                let action = match input.recv_timeout(Duration::from_millis(200)) {
+                    Ok(action) => action,
+                    Err(RecvTimeoutError::Timeout) => "time".into(),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                if writeln!(pipe, "{action}").is_err() {
+                    break;
+                }
+            }
         });
-        self.0 = Some((id.to_owned(), child));
+        let speed = self.speed.unwrap_or(100);
+        let player = Player { id: id.into(), child, commands, times, position: 0, duration: 0, paused: false };
+        player.send(format!("rate {speed}"));
+        self.player = Some(player);
         Ok(())
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
-        let Some((_, child)) = &mut self.0 else { return true };
-        match child.try_wait() {
-            Ok(None) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-                true
+        let Some(player) = &mut self.player else { return true };
+        for (at, end) in player.times.try_iter() {
+            if player.duration == 0 && !player.paused {
+                player.send("play".into());
             }
-            Ok(Some(status)) => {
-                self.0 = None;
-                status.success()
-            }
-            Err(_) => {
-                self.stop();
-                false
-            }
+            player.position = at;
+            player.duration = end;
         }
-    }
-
-    fn stop(&mut self) {
-        if let Some((_, mut child)) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let ended = player.duration > 0 && player.position >= player.duration;
+        if ended || !matches!(player.child.try_wait(), Ok(None)) {
+            self.player = None;
+            return ended;
         }
+        ctx.request_repaint_after(Duration::from_millis(200));
+        true
     }
 }
 
-impl Drop for Speech {
-    fn drop(&mut self) {
-        self.stop();
+fn stamp(ms: i64) -> String {
+    format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)
+}
+
+fn rate(speed: u16) -> String {
+    format!("{}×", f32::from(speed) / 100.0)
+}
+
+fn control(ui: &Ui, rect: Rect, name: &str) -> egui::Response {
+    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    crate::keyboard::named(ui, &response, name);
+    if response.hovered() {
+        theme::fill(ui.painter(), rect, 8.0, theme::CONTROL_HOVER);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
+}
+
+fn skip(ui: &Ui, center: Pos2, forward: bool) -> bool {
+    let name = if forward { "Forward 5 seconds" } else { "Back 5 seconds" };
+    let response = control(ui, Rect::from_center_size(center, vec2(34.0, 34.0)), name);
+    let painter = ui.painter();
+    let sign = if forward { 1.0 } else { -1.0 };
+    let tip = center + vec2(sign, -10.0);
+    let mut points = vec![tip + vec2(-4.0 * sign, -3.0), tip, tip + vec2(-4.0 * sign, 3.0), tip];
+    for step in 0..=30 {
+        let angle = step as f32 * 0.18;
+        points.push(center + vec2(-sign * angle.sin(), -angle.cos()) * 10.0);
+    }
+    painter.add(egui::Shape::line(points, egui::Stroke::new(1.6, TEXT)));
+    let five = xs(TEXT).weight(600.0).lay(painter, "5", 12.0);
+    painter.galley(center - five.size() / 2.0 + vec2(0.0, 1.0), five, TEXT);
+    response.clicked()
+}
+
+impl Speech {
+    pub fn read_here(&mut self, ui: &Ui) -> std::io::Result<()> {
+        let Some((at, _, _)) = &self.selection else { return Ok(()) };
+        let popup = egui::Area::new(egui::Id::unique("read selection")).order(egui::Order::Foreground);
+        let response = popup.fixed_pos(*at - vec2(60.0, 48.0)).show(ui.ctx(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(136.0, 32.0), Sense::hover());
+            crate::composer::button(ui, rect, "Read from here", "Read from here", false)
+        });
+        if response.inner.clicked() {
+            if let Some((_, id, text)) = self.selection.take() {
+                self.start(&id, &text)?;
+            }
+        } else if response.inner.clicked_elsewhere()
+            || ui.input(|input| input.key_pressed(egui::Key::Escape) || input.smooth_scroll_delta != egui::Vec2::ZERO)
+        {
+            self.selection = None;
+        }
+        Ok(())
+    }
+
+    pub fn bar(&mut self, ui: &mut Ui, area: Rect) -> Rect {
+        let Some(player) = &mut self.player else { return area };
+        let width = (area.width() - 16.0).min(380.0);
+        let center = area.center_top() + vec2(0.0, 44.0);
+        let panel = Rect::from_center_size(center, vec2(width, 80.0));
+        let painter = ui.painter().clone();
+        theme::float_in(&painter, panel, 16.0, theme::COMPOSER, theme::BORDER);
+        let at = center - vec2(0.0, 12.0);
+        let speed = Rect::from_center_size(pos2(panel.left() + 38.0, at.y), vec2(56.0, 32.0));
+        let response = control(ui, speed, "Playback speed");
+        let label = sm(TEXT).weight(600.0).lay(&painter, &rate(self.speed.unwrap_or(100)), 56.0);
+        painter.galley(speed.center() - label.size() / 2.0, label, TEXT);
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_width(110.0);
+            for value in [50, 75, 100, 125, 150, 175, 200, 250, 300] {
+                if menu_choice(ui, None, &rate(value), self.speed.unwrap_or(100) == value).clicked() {
+                    self.speed = Some(value);
+                    player.send(format!("rate {value}"));
+                    ui.close();
+                }
+            }
+        });
+        let play = Rect::from_center_size(at, vec2(36.0, 36.0));
+        let name = if player.paused { "Resume reading" } else { "Pause reading" };
+        let hit = ui.interact(play, ui.scope_id().with("pause speech"), Sense::click());
+        crate::keyboard::named(ui, &hit, name);
+        if hit.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            player.paused = !player.paused;
+            player.send(if player.paused { "pause" } else { "play" }.into());
+        }
+        painter.circle_filled(at, 18.0, TEXT);
+        if player.paused {
+            icons::PLAY.draw(&painter, at, 18.0, theme::PANEL);
+        } else {
+            for x in [-4.0, 4.0] {
+                let bar = Rect::from_center_size(at + vec2(x, 0.0), vec2(4.0, 15.0));
+                theme::fill(&painter, bar, 1.5, theme::PANEL);
+            }
+        }
+        let gap = vec2(width * 0.17, 0.0);
+        if skip(ui, at - gap, false) {
+            player.seek(player.position - 5000);
+        }
+        if skip(ui, at + gap, true) {
+            player.seek(player.position + 5000);
+        }
+        let track = Rect::from_center_size(center + vec2(0.0, 21.0), vec2(width - 118.0, 4.0));
+        let hit = ui.interact(track.expand(7.0), ui.scope_id().with("seek speech"), Sense::click_and_drag());
+        if (hit.clicked() || hit.dragged())
+            && let Some(point) = hit.interact_pointer_pos()
+        {
+            let fraction = (point.x - track.left()) / track.width();
+            player.seek((fraction * player.duration as f32) as i64);
+        }
+        theme::fill(&painter, track, 2.0, theme::CONTROL_HOVER);
+        let progress = player.position as f32 / player.duration.max(1) as f32;
+        let end = track.left() + progress * track.width();
+        theme::fill(&painter, track.with_max_x(end), 2.0, PRIMARY);
+        painter.circle_filled(pos2(end, track.center().y), 5.0, PRIMARY);
+        let duration = if player.duration == 0 { "--:--".into() } else { stamp(player.duration) };
+        for (x, text) in [(panel.left() + 30.0, stamp(player.position)), (panel.right() - 30.0, duration)] {
+            let label = xs(MUTED).lay(&painter, &text, 54.0);
+            painter.galley(pos2(x, track.center().y) - label.size() / 2.0, label, MUTED);
+        }
+        let close = Rect::from_center_size(pos2(panel.right() - 28.0, at.y), vec2(32.0, 32.0));
+        if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
+            self.player = None;
+        }
+        area.with_min_y(panel.bottom() + 8.0)
     }
 }

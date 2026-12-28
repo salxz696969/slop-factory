@@ -1427,6 +1427,10 @@ impl App {
     /// What happened, above the Settings gear. Returns the edge for any notice stacked above it.
     pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let bottom = area.bottom() - FOOTER - 8.0;
+        let hidden = egui::Id::unique("dismissed status");
+        if self.connected && self.update_check_notice().is_none() {
+            ui.data_mut(|data| data.remove::<egui::Id>(hidden));
+        }
         let (words, since) = match (&self.notice, self.update_check_notice()) {
             (Some((words, since)), _) => (words.as_str(), *since),
             (None, Some((words, since))) => (words, since),
@@ -1436,9 +1440,12 @@ impl App {
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
         let text = theme::sm(theme::TEXT).wrap(&painter, words, 420f32.min(area.width() - 80.0));
         let saved = words == SAVED;
-        let sides = if saved { 72.0 } else { 32.0 };
+        let sides = if saved { 72.0 } else { 52.0 };
         let size = text.size() + egui::vec2(sides, 20.0);
         let id = egui::Id::unique(("notice slide", words, since));
+        if self.notice.is_none() && ui.data(|data| data.get_temp::<egui::Id>(hidden)) == Some(id) {
+            return bottom;
+        }
         let rect = notice_rect(ui.ctx(), area, bottom, size, id);
         theme::float(&painter, rect, 12.0);
         let left = if saved { 36.0 } else { 16.0 };
@@ -1447,10 +1454,11 @@ impl App {
         theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::TEXT, id.with("text"));
         if saved {
             theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
-            let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
-            if crate::bar::icon_button(&above, cross, "Close", theme::icons::X, 14.0, theme::MUTED).clicked() {
-                self.notice = None;
-            }
+        }
+        let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
+        let dismiss = crate::bar::icon_button(&above, cross, "Dismiss", theme::icons::X, 14.0, theme::MUTED);
+        if dismiss.clicked() && self.notice.take().is_none() {
+            ui.data_mut(|data| data.insert_temp(hidden, id));
         }
         rect.top() - 8.0
     }
@@ -1683,6 +1691,7 @@ impl App {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
             self.header(ui, header);
+            let content = self.speech.bar(ui, content);
             let box_top = content.bottom() - self.room;
             let since = crate::motion::mark(ui);
             if self.open.is_none() {
@@ -1749,6 +1758,9 @@ impl App {
         self.update_window(ui);
         self.rewind_window(ui);
         crate::copied::show(ui);
+        if self.speech.read_here(ui).is_err() {
+            self.say("Could not start Windows speech.");
+        }
         self.follow_thread_links(ui.ctx());
         let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();
         self.put_sides_away(|id| kept.iter().any(|kept| kept == id));

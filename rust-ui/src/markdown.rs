@@ -380,6 +380,35 @@ impl Document {
         }
     }
 
+    pub fn read_from(&self, id: egui::Id, selection: &crate::copied::Passage) -> Option<String> {
+        let mut words = String::new();
+        let mut found = false;
+        for (place, block) in self.blocks.iter().enumerate() {
+            for (number, part) in block.parts.iter().enumerate() {
+                let key = id.with((place, number));
+                let (key, text) = match part {
+                    Part::Text { galley, .. } => (key, galley.text()),
+                    Part::Wide { galley, .. } => (key.with("words"), galley.text()),
+                    _ => continue,
+                };
+                if !found {
+                    let ends = [selection.from, selection.to];
+                    let start = ends.into_iter().filter(|p| p.0 == key).map(|p| p.1).min();
+                    let Some(start) = start else { continue };
+                    let byte = text.char_indices().nth(start).map_or(text.len(), |(i, _)| i);
+                    let first = selection.text.lines().next().unwrap_or("").trim();
+                    let near = text.match_indices(first).min_by_key(|(i, _)| i.abs_diff(byte));
+                    words.push_str(&text[near.map_or(byte, |(i, _)| i)..]);
+                    found = true;
+                } else {
+                    words.push_str(text);
+                }
+                words.push('\n');
+            }
+        }
+        found.then(|| crate::copied::without_signs(&words))
+    }
+
     /// How many letters it shows, without the signs of Markdown.
     pub fn letters(&self) -> usize {
         self.blocks.iter().map(Block::letters).sum()
