@@ -1964,21 +1964,13 @@ img.brand {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* A card above the box, as approval_card in rust-ui/src/composer.rs: PANEL with corners of 12, no shadow or line. */
 .dock-card {
   margin: 0 12px 8px;
-  background: var(--s2);
-  border-radius: var(--r-lg);
-  padding: 14px;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.36),
-    inset 0 0 0 var(--hair) var(--line-2);
-  animation: fadeUp 180ms var(--ease-out);
-}
-.dock-card.approve {
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.36),
-    inset 0 2px 0 color-mix(in srgb, var(--input) 62%, transparent),
-    inset 0 0 0 var(--hair) var(--line-2);
+  background: var(--composer);
+  border-radius: 12px;
+  padding: 13px;
+  animation: fadeUp 150ms var(--ease-out);
 }
 .dock-head {
   display: flex;
@@ -1988,7 +1980,7 @@ img.brand {
 }
 .dock-head h3 {
   margin: 0;
-  font: 600 15px/20px var(--font);
+  font: 500 14px/20px var(--font);
   color: var(--t1);
   flex: 1;
 }
@@ -2004,12 +1996,11 @@ img.brand {
 }
 .dock-card pre {
   margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--s1);
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
-  font: 400 12.5px/18px var(--mono);
-  color: #dcdce2;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--control);
+  font: 400 12px/20px var(--mono);
+  color: var(--t1);
   max-height: 132px;
   overflow: auto;
   white-space: pre;
@@ -2031,15 +2022,16 @@ img.brand {
   gap: 8px;
 }
 .dock-btn {
-  height: 44px;
-  border-radius: 12px;
+  /* The buttons of composer.rs: corners of 8, 14 in 500, gray or blue. Taller than its 28 to fit a finger. */
+  height: 40px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font: 600 14.5px/18px var(--font);
+  font: 500 14px/20px var(--font);
   padding: 0 12px;
-  background: var(--s3);
+  background: var(--control);
   color: var(--t1);
 }
 .dock-btn.primary {
@@ -2286,20 +2278,24 @@ img.brand {
 }
 
 .model-pill {
+  /* model_button in rust-ui/src/composer.rs: no ground until it is pressed, the name in 14 and 500, how much it thinks
+     in the quiet color beside it, no arrow. */
   height: 34px;
   margin-left: auto;
-  padding: 0 10px 0 4px;
-  border-radius: 17px;
-  background: var(--control);
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
+  padding: 0 9px 0 4px;
+  border-radius: 8px;
+  background: transparent;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font: 500 13px/16px var(--font);
+  gap: 4px;
+  font: 500 14px/20px var(--font);
   color: var(--t1);
 }
 .model-pill:active {
   background: var(--s4);
+}
+.model-pill .ring-badge {
+  margin-right: 2px;
 }
 .model-pill .m-eff {
   color: var(--t2);
@@ -2307,12 +2303,11 @@ img.brand {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.model-pill .m-chev {
+  display: none;
+}
 .model-pill .m-pct {
   font: 600 12px/16px var(--font);
-  flex: none;
-}
-.model-pill .m-chev {
-  color: var(--t3);
   flex: none;
 }
 

@@ -1061,12 +1061,13 @@ if (typeof ResizeObserver !== "undefined") {
 
 /* ---------- Dock Cards (Approvals, Questions, Limits, Queue) ---------- */
 
+// The words of the desktop's approval card (approval_card in rust-ui/src/composer.rs).
 const TITLES = {
-  command: "Run this command?",
-  "file-read": "Allow file read?",
-  "file-change": "Allow file change?",
-  "apply-patch": "Allow file change?",
-  "mcp-elicitation": "Allow app access?",
+  command: "Command approval",
+  "file-read": "File read approval",
+  "file-change": "File change approval",
+  "apply-patch": "File change approval",
+  "mcp-elicitation": "App access approval",
 };
 
 function dock() {
@@ -1081,9 +1082,9 @@ function dock() {
     html = questionCard(open, request);
   } else if (request) {
     const prompt = open.entryOf(request)?.prompt ?? "";
-    const heading = TITLES[request.kind] ?? "Permission approval";
+    const heading = TITLES[request.kind] ?? "App permission approval";
     html = `<div class="dock-card approve collapsible">
-      <div class="dock-head"><span style="color:var(--input)">${icon("shield-alert", 18)}</span><h3>${esc(heading)}</h3></div>
+      <div class="dock-head"><span style="color:var(--input)">${icon("shield", 16)}</span><h3>${esc(heading)}</h3></div>
       ${prompt ? `<pre>${esc(prompt)}</pre>` : ""}
       <div class="dock-actions">
         <button type="button" class="dock-btn tap" data-decide="decline">Decline</button>
@@ -1396,7 +1397,7 @@ function refresh(place) {
   const pctBadge = top && top.used >= 80 ? `<span class="m-pct num" style="color:${usageColor(top.used)}">${top.used}%</span>` : "";
   fill(
     element.querySelector(".model-pill"),
-    `${ringBadge(choice?.instanceId, 24, 12)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">· ${esc(effort)}</span>` : ""}${pctBadge}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
+    `${ringBadge(choice?.instanceId, 24, 12)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}${pctBadge}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
   );
   if (place === "mainbox") keepLimits(choice?.instanceId);
 
