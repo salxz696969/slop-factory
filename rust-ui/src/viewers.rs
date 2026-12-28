@@ -344,6 +344,19 @@ impl App {
     }
 
     pub fn open_view(&mut self, view: View) {
+        if let View::File(path) = &view
+            && crate::links::audio(path)
+        {
+            let file = std::path::Path::new(&self.view_folder()).join(path);
+            if !file.is_file() {
+                return self.say("Audio file not found.");
+            }
+            self.viewers.full = false;
+            if self.speech.audio(&file.to_string_lossy()).is_err() {
+                self.say("Could not start audio playback.");
+            }
+            return;
+        }
         self.settle_folder();
         self.area = Area::View;
         self.viewers.show_again();

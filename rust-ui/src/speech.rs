@@ -56,6 +56,15 @@ impl Speech {
     }
 
     fn start(&mut self, id: &str, text: &str) -> std::io::Result<()> {
+        let words = text.replace("**", "").replace('`', "");
+        self.launch(id, "speech", &words)
+    }
+
+    pub fn audio(&mut self, path: &str) -> std::io::Result<()> {
+        self.launch(path, "file", path)
+    }
+
+    fn launch(&mut self, id: &str, kind: &'static str, value: &str) -> std::io::Result<()> {
         self.player = None;
         let mut command = Command::new("powershell.exe");
         #[cfg(windows)]
@@ -71,11 +80,11 @@ impl Speech {
             .spawn()?;
         let mut pipe = child.stdin.take().expect("piped input");
         let lines = BufReader::new(child.stdout.take().expect("piped output"));
-        let words = serde_json::to_string(&text.replace("**", "").replace('`', ""))?;
+        let words = serde_json::to_string(value)?;
         let (commands, input) = mpsc::channel::<String>();
         let (output, times) = mpsc::channel();
         std::thread::spawn(move || {
-            if writeln!(pipe, "{words}\ntime").is_err() {
+            if writeln!(pipe, "{kind}\n{words}\ntime").is_err() {
                 return;
             }
             for line in lines.lines().map_while(Result::ok) {
@@ -94,7 +103,8 @@ impl Speech {
                 }
             }
         });
-        let speed = self.speed.unwrap_or(100);
+        let speed = if kind == "file" { 100 } else { self.speed.unwrap_or(100) };
+        self.speed = Some(speed);
         let player = Player { id: id.into(), child, commands, times, position: 0, duration: 0, paused: false };
         player.send(format!("rate {speed}"));
         self.player = Some(player);

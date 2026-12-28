@@ -6,30 +6,43 @@ $player = [Windows.Media.Playback.MediaPlayer,Windows.Media.Playback,ContentType
 $player.CommandManager.IsEnabled = $false
 $player.AutoPlay = $false
 try {
-    $female = $voice.GetType()::AllVoices | Where-Object { $_.Language -eq 'en-US' -and $_.Gender -eq 'Female' } | Select-Object -First 1
-    if ($female) { $voice.Voice = $female }
+    $kind = [Console]::ReadLine()
     $text = [Console]::ReadLine() | ConvertFrom-Json
-    $folder = Join-Path $env:LOCALAPPDATA 'SlopFactoryVoice'
-    $python = Join-Path $folder 'Scripts/python.exe'
-    if (Test-Path $python) {
-        try {
-            $OutputEncoding = [Text.UTF8Encoding]::new($false)
-            $encoded = $text | & $python -I (Join-Path $folder 'voice.py')
-            $bytes = [Convert]::FromBase64String($encoded)
-            if ($bytes.Length -gt 44) {
-                $memory = [IO.MemoryStream]::new($bytes)
-                $stream = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)
-            }
-        } catch { $stream = $null }
+    if ($kind -eq 'file') {
+        $file = [IO.File]::OpenRead($text)
+        $stream = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($file)
+        $mime = switch ([IO.Path]::GetExtension($text).ToLowerInvariant()) {
+            '.mp3' { 'audio/mpeg' }
+            '.m4a' { 'audio/mp4' }
+            '.wma' { 'audio/x-ms-wma' }
+            default { 'audio/' + [IO.Path]::GetExtension($text).Substring(1).ToLowerInvariant() }
+        }
+        $player.Source = [Windows.Media.Core.MediaSource,Windows.Media.Core,ContentType=WindowsRuntime]::CreateFromStream($stream,$mime)
+    } else {
+        $female = $voice.GetType()::AllVoices | Where-Object { $_.Language -eq 'en-US' -and $_.Gender -eq 'Female' } | Select-Object -First 1
+        if ($female) { $voice.Voice = $female }
+        $folder = Join-Path $env:LOCALAPPDATA 'SlopFactoryVoice'
+        $python = Join-Path $folder 'Scripts/python.exe'
+        if ((Test-Path $python) -and (Test-Path (Join-Path $folder 'voice.py'))) {
+            try {
+                $OutputEncoding = [Text.UTF8Encoding]::new($false)
+                $encoded = $text | & $python -I (Join-Path $folder 'voice.py')
+                $bytes = [Convert]::FromBase64String($encoded)
+                if ($bytes.Length -gt 44) {
+                    $memory = [IO.MemoryStream]::new($bytes)
+                    $stream = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)
+                }
+            } catch { $stream = $null }
+        }
+        if (!$stream) {
+            $op = $voice.SynthesizeTextToStreamAsync($text)
+            $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+                $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+            } | Select-Object -First 1
+            $stream = $asTask.MakeGenericMethod([Windows.Media.SpeechSynthesis.SpeechSynthesisStream]).Invoke($null,@($op)).GetAwaiter().GetResult()
+        }
+        $player.Source = [Windows.Media.Core.MediaSource,Windows.Media.Core,ContentType=WindowsRuntime]::CreateFromStream($stream,'audio/wav')
     }
-    if (!$stream) {
-        $op = $voice.SynthesizeTextToStreamAsync($text)
-        $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-            $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-        } | Select-Object -First 1
-        $stream = $asTask.MakeGenericMethod([Windows.Media.SpeechSynthesis.SpeechSynthesisStream]).Invoke($null,@($op)).GetAwaiter().GetResult()
-    }
-    $player.Source = [Windows.Media.Core.MediaSource,Windows.Media.Core,ContentType=WindowsRuntime]::CreateFromStream($stream,'audio/wav')
     $session = $player.PlaybackSession
     for ($i=0; $session.NaturalDuration.Ticks -eq 0; $i++) {
         if ($i -gt 200) { throw 'Audio did not open' }

@@ -1559,7 +1559,7 @@ impl App {
     /// Draws the window. If that fails the program goes on, with the server and the agents in it.
     pub fn window(&mut self, ui: &mut Ui) {
         if !self.speech.poll(ui.ctx()) {
-            self.say("Read aloud failed. Check the Windows speech voice.");
+            self.say("Could not play the audio. Check the file or Windows voice.");
         }
         if safe::tried(|| self.whole_window(ui)).is_none() {
             // The state it failed in can fail again, so that is not tried without a net either.

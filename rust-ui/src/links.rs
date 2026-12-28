@@ -39,6 +39,11 @@ pub fn file_of(link: &str) -> Option<(String, Option<usize>)> {
     (!rest.trim_matches('/').is_empty() && !rest.contains([':', '\0'])).then_some((path, line))
 }
 
+pub fn audio(path: &str) -> bool {
+    let Some((_, extension)) = path.rsplit_once('.') else { return false };
+    matches!(extension.to_ascii_lowercase().as_str(), "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "wma")
+}
+
 /// The sign and the color of a link, by what a click on it does. A link that opens nothing is gray.
 pub fn look_of(link: &str) -> (Icon, Color32) {
     if thread_of(link).is_some() {
@@ -48,7 +53,7 @@ pub fn look_of(link: &str) -> (Icon, Color32) {
     } else if link.starts_with("mailto:") {
         (icons::MAIL_OPEN, theme::LINK_MAIL)
     } else if file_of(link).is_some() {
-        (icons::FILE, theme::LINK_FILE)
+        if audio(link) { (icons::PLAY, theme::PRIMARY) } else { (icons::FILE, theme::LINK_FILE) }
     } else {
         (icons::LINK, theme::MUTED)
     }
@@ -161,6 +166,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_links_use_the_player() {
+        let (path, _) = file_of("file:///C:/Temp/voice%20sample.WAV").unwrap();
+        assert!(audio(&path));
+        assert!(look_of(&path).0 == icons::PLAY);
+        assert!(!audio("notes.wav.md"));
+    }
 
     #[test]
     fn links_name_files_and_lines() {
