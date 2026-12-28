@@ -272,12 +272,17 @@ pub const AWAY: &str = "Not connected to the server.";
 /// Nobody knows whether a request arrived.
 pub const LOST: &str = "The connection to the server was lost.";
 
+pub const BINARY_FILE: &str = "No preview for this binary file.";
+
 /// A file was not saved, because it is not what it was when it was read.
 pub const CHANGED_ON_DISK: &str = "Another program changed the file.";
 
 /// The words for a person out of a failed answer.
 fn reason(cause: &Value) -> String {
     let first = cause.get(0).unwrap_or(cause);
+    if first["error"]["_tag"] == "ProjectReadFileError" && first["error"]["failure"] == "binary_file" {
+        return BINARY_FILE.into();
+    }
     // Its message names only the file and the folder.
     if first.pointer("/error/failure").is_some_and(|failure| failure == "changed_on_disk") {
         return CHANGED_ON_DISK.into();

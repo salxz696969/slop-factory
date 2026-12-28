@@ -363,12 +363,12 @@ impl App {
     }
 
     pub fn open_document(&mut self, path: &str) -> bool {
-        if !document(path) {
+        if !document(path) || path.starts_with("//") || path.starts_with(r"\\") {
             return false;
         }
         let file = std::path::Path::new(&self.view_folder()).join(path);
         let Ok(real) = file.canonicalize() else { return false };
-        if !real.is_file() || !document(&real.to_string_lossy()) {
+        if !file.is_absolute() || !real.is_file() || !document(&real.to_string_lossy()) {
             return false;
         }
         if !std::path::Path::new(path).is_absolute()
@@ -423,6 +423,9 @@ impl App {
                 let external = crate::links::absolute(&path);
                 if !external && path.len() <= 400 {
                     self.log(json!({ "type": "file", "path": path }));
+                }
+                if matches!(self.viewers.files.get(&path), Some(Content::Problem(_))) {
+                    self.viewers.files.remove(&path);
                 }
                 self.viewers.opening = Some(path.clone());
                 self.load_file(&path);
@@ -594,7 +597,7 @@ impl App {
         self.refresh_edit(&path, whole);
         let content = match outcome {
             Ok(answer) => match answer["contents"].as_str() {
-                Some(text) if text.contains('\0') => Content::Problem("No preview for this binary file.".into()),
+                Some(text) if text.contains('\0') => Content::Problem(crate::client::BINARY_FILE.into()),
                 Some(text) => code(text.to_owned(), &path, answer["truncated"] == true),
                 None => Content::Problem("This file is unavailable.".into()),
             },
@@ -650,6 +653,9 @@ impl App {
         // Its view was closed meanwhile.
         if self.pictures.get(&key).is_none() {
             return;
+        }
+        if outcome.is_err() && self.viewers.opening.as_ref().is_some_and(|path| self.picture_key(path) == key) {
+            self.viewers.opening = None;
         }
         match outcome.as_ref().map(|answer| answer["relativeUrl"].as_str()) {
             Ok(Some(relative)) => {
@@ -854,7 +860,7 @@ impl App {
             failed
         } else {
             match self.viewers.files.get(path) {
-                Some(Content::Problem(_)) => true,
+                Some(Content::Problem(problem)) => problem == crate::client::BINARY_FILE,
                 Some(Content::Code { .. }) => false,
                 _ => return,
             }
