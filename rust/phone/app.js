@@ -3274,7 +3274,9 @@ function fit() {
   const typing = Math.max(roomy, innerHeight) - view.height > 120;
   // Without a keyboard nothing can pan, and in a Safari tab the page scrolls on its own for pull-to-refresh.
   if (typing && (view.offsetTop > 0.5 || scrollY > 0.5)) scrollTo(0, 0);
-  const height = Math.round(view.height);
+  // In a Home Screen app iOS can report the visible part short by the status bar, which left an empty band under
+  // the tabs. Without a keyboard nothing covers the page, so it takes the whole window.
+  const height = Math.round(typing ? view.height : Math.max(view.height, innerHeight, document.documentElement.clientHeight));
   const top = typing ? Math.max(0, Math.round(view.offsetTop)) : 0;
   const now = `${height} ${top} ${typing}`;
   if (now === laid) return;
