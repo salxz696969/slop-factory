@@ -100,6 +100,8 @@
   --fab: 56px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  /* The floating tabs sit down in the home bar's band, as iOS's own tab bars do, not above it. */
+  --dock-b: max(8px, calc(var(--safe-b) - 12px));
   --stack-h: 112px;
   --vvh: 100dvh;
 
@@ -588,7 +590,7 @@ img.brand {
 
 #list {
   padding-top: calc(var(--bar-h) + var(--safe-t));
-  padding-bottom: calc(var(--tab-h) + var(--safe-b) + 84px);
+  padding-bottom: calc(var(--tab-h) + var(--dock-b) + 92px);
 }
 
 .large-title {
@@ -982,7 +984,7 @@ img.brand {
   z-index: var(--z-float);
   left: 12px;
   right: calc(12px + var(--fab) + 8px);
-  bottom: calc(var(--safe-b) + 8px);
+  bottom: var(--dock-b);
   height: var(--tab-h);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1075,7 +1077,7 @@ img.brand {
   position: absolute;
   z-index: var(--z-float);
   left: 12px;
-  bottom: calc(var(--safe-b) + 8px + var(--tab-h) + 10px);
+  bottom: calc(var(--dock-b) + var(--tab-h) + 10px);
   max-width: calc(100% - 24px - var(--fab) - 8px);
   height: 40px;
   padding: 0 12px 0 8px;
@@ -1120,7 +1122,7 @@ img.brand {
   position: absolute;
   z-index: var(--z-float);
   right: 12px;
-  bottom: calc(var(--safe-b) + 10px);
+  bottom: calc(var(--dock-b) + 2px);
   width: var(--fab);
   height: var(--fab);
   border-radius: 50%;
@@ -3507,7 +3509,7 @@ img.brand {
   position: absolute;
   left: 50%;
   /* A notice of the desktop (dialogs.rs): POPUP with a line of 12% and corners of 12, the words in 14 and 500. */
-  bottom: calc(var(--tab-h) + var(--safe-b) + 68px);
+  bottom: calc(var(--tab-h) + var(--dock-b) + 76px);
   transform: translate(-50%, 14px);
   max-width: calc(100% - 32px);
   min-height: 44px;
