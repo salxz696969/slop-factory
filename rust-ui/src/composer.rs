@@ -168,6 +168,25 @@ fn short(name: &str) -> &str {
     name.trim_start_matches("Claude ").trim_start_matches("GPT-")
 }
 
+/// Splits a trailing parenthesized effort like `Gemini Neon (High)` into `("Gemini Neon", Some("High"))`
+/// when a model does not expose a separate effort option.
+fn split_trailing_effort(name: &str) -> (&str, Option<&str>) {
+    let trimmed = name.trim();
+    let Some(rest) = trimmed.strip_suffix(')') else { return (trimmed, None) };
+    let Some((head, tail)) = rest.rsplit_once(" (") else { return (trimmed, None) };
+    let label = match tail.trim().to_ascii_lowercase().as_str() {
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" | "extra high" => "Extra High",
+        "max" => "Max",
+        _ => return (trimmed, None),
+    };
+    let head = head.trim();
+    if head.is_empty() { (trimmed, None) } else { (head, Some(label)) }
+}
+
 pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     match driver {
         "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
@@ -216,7 +235,16 @@ impl App {
 
     pub fn model_entry(&self, choice: &ModelSelection) -> Option<&Value> {
         let models = self.config.provider(&choice.instance_id)?["models"].as_array()?;
-        models.iter().find(|model| model["slug"] == choice.model.as_str())
+        let has_alias = |model: &Value| {
+            model["aliases"].as_array().is_some_and(|all| all.iter().any(|alias| alias == choice.model.as_str()))
+        };
+        models.iter().find(|model| model["slug"] == choice.model.as_str() || has_alias(model))
+    }
+
+    /// The canonical slug of a chosen model, resolving aliases such as legacy effort-suffixed slugs.
+    pub fn canonical_model(&self, choice: &ModelSelection) -> String {
+        let slug = self.model_entry(choice).and_then(|model| model["slug"].as_str());
+        slug.map_or_else(|| choice.model.clone(), str::to_owned)
     }
 
     pub fn model_name(&self, choice: &ModelSelection) -> String {
@@ -231,11 +259,20 @@ impl App {
     }
 
     pub fn chosen_option(choice: &ModelSelection, option: &Value) -> Option<String> {
+        let values = option["options"].as_array()?;
+        let has = |id: &str| values.iter().any(|value| value["id"] == id);
         let set = choice.options.as_ref().and_then(Value::as_array).into_iter().flatten();
         let set = set.clone().find(|one| one["id"] == option["id"]).and_then(|one| one["value"].as_str());
-        let values = option["options"].as_array()?;
+        let set = set.filter(|id| has(id));
+        let from_slug = || {
+            if option["id"] != "effort" && option["id"] != "reasoningEffort" {
+                return None;
+            }
+            let mut ids = values.iter().filter_map(|value| value["id"].as_str());
+            ids.find(|id| choice.model.strip_suffix(id).is_some_and(|head| head.ends_with('-')))
+        };
         let usual = || values.iter().find(|value| value["isDefault"] == true).and_then(|value| value["id"].as_str());
-        Some(set.or_else(usual)?.to_owned())
+        Some(set.or_else(from_slug).or_else(usual)?.to_owned())
     }
 
     pub fn effort_name(&self, choice: &ModelSelection) -> Option<String> {
@@ -1263,10 +1300,21 @@ impl App {
         height
     }
 
+    /// The model name and effort label for the button in the message box.
+    fn model_button_parts(&self, choice: &ModelSelection) -> (String, String) {
+        let name = self.model_name(choice);
+        if let Some(effort) = self.effort_name(choice) {
+            return (short(&name).to_owned(), effort);
+        }
+        let (base, effort) = split_trailing_effort(&name);
+        (short(base).to_owned(), effort.unwrap_or_default().to_owned())
+    }
+
     /// How wide the button of the model is when nothing of it is cut.
     fn model_width(&self, ui: &Ui) -> f32 {
         let choice = self.chosen_model();
-        let words = [short(&self.model_name(&choice)).to_owned(), self.effort_name(&choice).unwrap_or_default()];
+        let (name, effort) = self.model_button_parts(&choice);
+        let words = [name, effort];
         let wide = words.iter().map(|words| sm(TEXT).weight(500.0).lay(ui.painter(), words, 260.0).size().x);
         44.0 + wide.sum::<f32>() + self.toggles(&choice).iter().filter(|(.., on)| *on).count() as f32 * 18.0
     }
@@ -1285,22 +1333,18 @@ impl App {
 
     fn model_button(&mut self, ui: &mut Ui, right: f32, line: f32, room: f32) -> f32 {
         let choice = self.chosen_model();
-        let name = self.model_name(&choice);
+        let (name, effort) = self.model_button_parts(&choice);
         let painter = ui.painter().clone();
-        let effort = self.effort_name(&choice).unwrap_or_default();
         let ultra = |id: &str, on: bool| id == "ultracode" && on;
-        let wanted = sm(TEXT).weight(500.0).lay(&painter, short(&name), 260.0).size().x.min(70.0);
+        let wanted = sm(TEXT).weight(500.0).lay(&painter, &name, 260.0).size().x.min(70.0);
         let effort = sm(MUTED).weight(500.0).lay(&painter, &effort, 120.0);
         // With very little room the name of the model says more than how much it thinks.
         let effort = if room - 44.0 - effort.size().x < wanted { sm(MUTED).lay(&painter, "", 0.0) } else { effort };
         let ultracode = self.toggles(&choice).iter().any(|(id, _, on)| ultra(id, *on));
         let more = if ultracode { 18.0 } else { 0.0 };
         let space = (room - 44.0 - more - effort.size().x).clamp(0.0, 260.0);
-        let name = sm(TEXT).weight(500.0).lay(
-            &painter,
-            if choice.model.is_empty() { "No agent found" } else { short(&name) },
-            space,
-        );
+        let label = if choice.model.is_empty() { "No agent found" } else { &name };
+        let name = sm(TEXT).weight(500.0).lay(&painter, label, space);
         let width = 31.0 + name.size().x + 4.0 + effort.size().x + more + 9.0;
         let rect = Rect::from_min_size(pos2(right - width, line), vec2(width, 28.0));
         let response = ui.interact(rect, ui.scope_id().with("model"), Sense::click());
@@ -1373,7 +1417,8 @@ impl App {
         let other = |one: &Value| option["id"] == "contextWindow" && one["id"] == "contextLimit";
         options.retain(|one| one["id"] != option["id"] && !other(one));
         options.push(json!({ "id": option["id"], "value": value.into() }));
-        self.choose(ModelSelection { options: Some(options.into()), ..choice.clone() });
+        let model = self.canonical_model(choice);
+        self.choose(ModelSelection { model, options: Some(options.into()), ..choice.clone() });
     }
 
     /// Whether the model lets the person choose an effort.
@@ -1448,7 +1493,8 @@ impl App {
         let shown = self.provider_rail(ui, area, choice);
         let of_provider = shown != FAVORITES;
         let accounts = if of_provider { self.accounts_of(&shown) } else { Vec::new() };
-        let model = if of_provider { self.picked_model(&shown, &accounts, choice) } else { choice.model.clone() };
+        let model =
+            if of_provider { self.picked_model(&shown, &accounts, choice) } else { self.canonical_model(choice) };
 
         // The models of a provider open from a button, which is the field to search in too. The favorites stay open.
         let head = Rect::from_min_size(area.min + vec2(57.0, 9.0), vec2(wide, if of_provider { 36.0 } else { 33.0 }));
@@ -2504,5 +2550,58 @@ mod tests {
         assert_eq!(App::chosen_option(&choice, &option).as_deref(), Some("medium"));
         choice.options = Some(json!([{ "id": "effort", "value": "low" }]));
         assert_eq!(App::chosen_option(&choice, &option).as_deref(), Some("low"));
+        choice.options = Some(json!([{ "id": "effort", "value": "max" }]));
+        assert_eq!(App::chosen_option(&choice, &option).as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn gemini_effort_splits_and_resolves_legacy_aliases() {
+        assert_eq!(split_trailing_effort("Gemini Neon (High)"), ("Gemini Neon", Some("High")));
+        assert_eq!(split_trailing_effort("Gemini Neon (XHigh)"), ("Gemini Neon", Some("Extra High")));
+        assert_eq!(split_trailing_effort("Orchestrator (Neon)"), ("Orchestrator (Neon)", None));
+
+        let (mut app, _wire) = crate::app::fake::window();
+        app.config.providers = vec![json!({
+            "instanceId": "antigravity",
+            "driver": "antigravity",
+            "enabled": true,
+            "models": [
+                {
+                    "slug": "gemini-4-neon",
+                    "name": "Gemini Neon",
+                    "aliases": ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon-xhigh"],
+                    "capabilities": {
+                        "optionDescriptors": [{
+                            "id": "effort",
+                            "label": "Reasoning",
+                            "type": "select",
+                            "options": [
+                                { "id": "low", "label": "Low" },
+                                { "id": "high", "label": "High", "isDefault": true },
+                                { "id": "xhigh", "label": "Extra High" }
+                            ]
+                        }]
+                    }
+                },
+                { "slug": "gemini-legacy", "name": "Gemini Legacy (High)", "capabilities": null }
+            ]
+        })];
+
+        let grouped =
+            ModelSelection { instance_id: "antigravity".into(), model: "gemini-4-neon".into(), options: None };
+        assert_eq!(app.model_button_parts(&grouped), ("Gemini Neon".into(), "High".into()));
+
+        let legacy_low =
+            ModelSelection { instance_id: "antigravity".into(), model: "gemini-4-neon-low".into(), options: None };
+        assert_eq!(app.canonical_model(&legacy_low), "gemini-4-neon");
+        assert_eq!(app.model_button_parts(&legacy_low), ("Gemini Neon".into(), "Low".into()));
+
+        let legacy_xhigh =
+            ModelSelection { instance_id: "antigravity".into(), model: "gemini-4-neon-xhigh".into(), options: None };
+        assert_eq!(app.model_button_parts(&legacy_xhigh), ("Gemini Neon".into(), "Extra High".into()));
+
+        let ungrouped =
+            ModelSelection { instance_id: "antigravity".into(), model: "gemini-legacy".into(), options: None };
+        assert_eq!(app.model_button_parts(&ungrouped), ("Gemini Legacy".into(), "High".into()));
     }
 }

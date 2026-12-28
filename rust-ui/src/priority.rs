@@ -44,10 +44,11 @@ impl App {
         let id = &now.instance_id;
         ui.set_width(260.0);
         ui.spacing_mut().item_spacing.y = 0.0;
+        let now_slug = self.canonical_model(now);
         egui::ScrollArea::vertical().id_salt("models").max_height(320.0).show(ui, |ui| {
             for model in self.config.provider(id).and_then(|it| it["models"].as_array()).into_iter().flatten() {
                 let slug = model["slug"].as_str().unwrap_or_default();
-                let is_now = now.model == slug;
+                let is_now = now_slug == slug;
                 let old = model["isLegacy"] == true && !self.is_favorite_model(id, slug);
                 if !is_now && (old || self.is_hidden_model(id, slug)) {
                     continue;
@@ -174,7 +175,8 @@ impl App {
                 let mut options = one.options.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
                 options.retain(|one| one["id"] != option["id"]);
                 options.push(json!({ "id": option["id"], "value": chosen }));
-                out = Some(ModelSelection { options: Some(options.into()), ..one.clone() });
+                let model = self.canonical_model(one);
+                out = Some(ModelSelection { model, options: Some(options.into()), ..one.clone() });
             }
         }
         let words = self.model_name(one);

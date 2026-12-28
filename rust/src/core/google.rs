@@ -24,25 +24,231 @@ const GEMINI_WINDOW: i64 = 1_000_000;
 const LEAST_WINDOW: i64 = 100_000;
 const MAX_TOOL_OUTPUT: usize = 16_000;
 
+/// Effort levels recognized on `agy models` entries, in display order.
+const EFFORTS: [(&str, &str, &str, &[&str]); 6] = [
+    ("minimal", "Minimal", "-minimal", &["(Minimal)"]),
+    ("low", "Low", "-low", &["(Low)"]),
+    ("medium", "Medium", "-medium", &["(Medium)"]),
+    ("high", "High", "-high", &["(High)"]),
+    (
+        "xhigh",
+        "Extra High",
+        "-xhigh",
+        &["(XHigh)", "(Extra High)"],
+    ),
+    ("max", "Max", "-max", &["(Max)"]),
+];
+
+fn strip_ascii_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = text.len().checked_sub(suffix.len())?;
+    let (head, tail) = text.split_at_checked(split)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(head)
+}
+
+fn parse_effort_variant<'a>(slug: &'a str, name: &'a str) -> Option<(&'a str, &'a str, usize)> {
+    let trimmed = name.trim();
+    for (rank, &(_, _, slug_suffix, name_suffixes)) in EFFORTS.iter().enumerate() {
+        let Some(base_slug) = slug.strip_suffix(slug_suffix) else {
+            continue;
+        };
+        if !base_slug.starts_with("gemini-") || base_slug == "gemini-" {
+            continue;
+        }
+        for &name_suffix in name_suffixes {
+            if let Some(head) = strip_ascii_suffix(trimmed, name_suffix) {
+                let base_name = head.trim();
+                if !base_name.is_empty() {
+                    return Some((base_slug, base_name, rank));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn context_sizes() -> Value {
+    json!({
+        "recommended": GEMINI_WINDOW,
+        "offered": [GEMINI_WINDOW],
+        "least": LEAST_WINDOW,
+        "most": GEMINI_WINDOW,
+    })
+}
+
 fn models(list: &str) -> Vec<Value> {
-    list.lines()
-        .filter_map(|line| {
-            let (slug, name) = line.split_once('\t')?;
-            slug.starts_with("gemini-").then(|| {
+    struct Group {
+        slug: String,
+        name: String,
+        default_rank: usize,
+        variants: Vec<(usize, String)>,
+    }
+
+    enum Entry {
+        Plain { slug: String, name: String },
+        Grouped(Group),
+    }
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut group_at: HashMap<String, usize> = HashMap::new();
+    let mut plain_slugs: HashMap<String, usize> = HashMap::new();
+
+    for line in list.lines() {
+        let Some((slug, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let slug = slug.trim();
+        let name = name.trim();
+        if !slug.starts_with("gemini-") {
+            continue;
+        }
+        if let Some((base_slug, base_name, rank)) = parse_effort_variant(slug, name)
+            && !plain_slugs.contains_key(base_slug)
+        {
+            if let Some(&index) = group_at.get(base_slug) {
+                if let Entry::Grouped(group) = &mut entries[index]
+                    && !group.variants.iter().any(|(seen, _)| *seen == rank)
+                {
+                    group.variants.push((rank, slug.to_owned()));
+                }
+            } else {
+                let index = entries.len();
+                group_at.insert(base_slug.to_owned(), index);
+                entries.push(Entry::Grouped(Group {
+                    slug: base_slug.to_owned(),
+                    name: base_name.to_owned(),
+                    default_rank: rank,
+                    variants: vec![(rank, slug.to_owned())],
+                }));
+            }
+            continue;
+        }
+        if !plain_slugs.contains_key(slug) && !group_at.contains_key(slug) {
+            plain_slugs.insert(slug.to_owned(), entries.len());
+            entries.push(Entry::Plain {
+                slug: slug.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+    }
+
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Plain { slug, name } => json!({
+                "slug": slug,
+                "name": name,
+                "capabilities": null,
+                "contextSizes": context_sizes(),
+            }),
+            Entry::Grouped(mut group) => {
+                let aliases: Vec<String> = group
+                    .variants
+                    .iter()
+                    .map(|(_, slug)| slug.clone())
+                    .collect();
+                group.variants.sort_by_key(|(rank, _)| *rank);
+                let default_id = EFFORTS[group.default_rank].0;
+                let options: Vec<Value> = group
+                    .variants
+                    .iter()
+                    .map(|&(rank, _)| {
+                        let (id, label, _, _) = EFFORTS[rank];
+                        let mut out = json!({ "id": id, "label": label });
+                        if rank == group.default_rank {
+                            out["isDefault"] = json!(true);
+                        }
+                        out
+                    })
+                    .collect();
                 json!({
-                    "slug": slug,
-                    "name": name.trim(),
-                    "capabilities": null,
-                    "contextSizes": {
-                        "recommended": GEMINI_WINDOW,
-                        "offered": [GEMINI_WINDOW],
-                        "least": LEAST_WINDOW,
-                        "most": GEMINI_WINDOW,
-                    }
+                    "slug": group.slug,
+                    "name": group.name,
+                    "aliases": aliases,
+                    "capabilities": {
+                        "optionDescriptors": [{
+                            "id": "effort",
+                            "label": "Reasoning",
+                            "type": "select",
+                            "options": options,
+                            "currentValue": default_id,
+                        }]
+                    },
+                    "contextSizes": context_sizes(),
                 })
-            })
+            }
         })
         .collect()
+}
+
+fn resolve_model(selection: &Value, discovered: &[Value]) -> Result<String, Failure> {
+    let raw = text(selection, "model");
+    if !raw.starts_with("gemini-") {
+        return Err("Choose a Gemini model for Google.".into());
+    }
+    let explicit = selection["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|option| option["id"] == "effort")
+        .and_then(|option| option["value"].as_str());
+    if let Some(entry) = discovered.iter().find(|model| {
+        model["slug"] == raw
+            || model["aliases"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|alias| alias == raw))
+    }) {
+        let base = entry["slug"].as_str().unwrap_or(raw);
+        let descriptor = entry["capabilities"]["optionDescriptors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|option| option["id"] == "effort");
+        let Some(descriptor) = descriptor else {
+            return Ok(base.to_owned());
+        };
+        let options = descriptor["options"].as_array();
+        let offered = |id: &str| options.into_iter().flatten().any(|value| value["id"] == id);
+        let implied = raw
+            .strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .filter(|id| offered(id));
+        let first = options
+            .into_iter()
+            .flatten()
+            .find_map(|value| value["id"].as_str());
+        let usual = options
+            .into_iter()
+            .flatten()
+            .find(|value| value["isDefault"] == true)
+            .and_then(|value| value["id"].as_str())
+            .or_else(|| descriptor["currentValue"].as_str())
+            .or(first);
+        let chosen = explicit.filter(|id| offered(id)).or(implied).or(usual);
+        if let Some(effort) = chosen {
+            let candidate = format!("{base}-{effort}");
+            if let Some(alias) = entry["aliases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|alias| *alias == candidate)
+            {
+                return Ok(alias.to_owned());
+            }
+            return Ok(candidate);
+        }
+        return Ok(base.to_owned());
+    }
+    if let Some(effort) = explicit
+        && let Some(&(_, _, suffix, _)) = EFFORTS.iter().find(|&&(id, ..)| id == effort)
+    {
+        let base = EFFORTS
+            .iter()
+            .find_map(|&(_, _, known, _)| raw.strip_suffix(known))
+            .unwrap_or(raw);
+        return Ok(format!("{base}{suffix}"));
+    }
+    Ok(raw.to_owned())
 }
 
 fn parse_version(output: &str) -> Option<String> {
@@ -647,10 +853,21 @@ async fn start_acp(
 pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
     let account = accounts::find(app, &plan.turn.instance).ok_or(accounts::GONE)?;
     let program_path = account.program()?;
-    let model = text(&plan.run["modelSelection"], "model").to_owned();
-    if !model.starts_with("gemini-") {
+    if !text(&plan.run["modelSelection"], "model").starts_with("gemini-") {
         return Err("Choose a Gemini model for Google.".into());
     }
+    let mut discovered: Vec<Value> = app
+        .shared::<super::Core>()
+        .providers
+        .all()
+        .into_iter()
+        .find(|one| one["instanceId"] == account.id)
+        .and_then(|one| one["models"].as_array().cloned())
+        .unwrap_or_default();
+    if discovered.is_empty() {
+        discovered = discover(&program_path, &account).await.unwrap_or_default();
+    }
+    let model = resolve_model(&plan.run["modelSelection"], &discovered)?;
     let (mode, full_access) = mode_of(plan)?;
     let mut plan = plan.clone();
     plan.without_copy();
@@ -1696,6 +1913,103 @@ mod tests {
         assert_eq!(list[0]["slug"], "gemini-example");
         assert_eq!(list[0]["name"], "Gemini Example");
         assert_eq!(list[0]["contextSizes"]["recommended"], GEMINI_WINDOW);
+    }
+
+    #[test]
+    fn groups_gemini_effort_variants_into_reasoning_options() {
+        let raw = "\
+Fetching available models...
+gemini-4-neon-high\tGemini Neon (High)
+gemini-4-neon-xhigh\tGemini Neon (XHigh)
+gemini-4-neon-medium\tGemini Neon (Medium)
+gemini-4-neon-low\tGemini Neon (Low)
+gemini-4-carbon-medium\tGemini Carbon (Medium)
+gemini-4-carbon-high\tGemini Carbon (High)
+gemini-4-carbon-low\tGemini Carbon (Low)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+";
+        let list = models(raw);
+        assert_eq!(list.len(), 3);
+
+        assert_eq!(list[0]["slug"], "gemini-4-neon");
+        assert_eq!(list[0]["name"], "Gemini Neon");
+        let neon_opt = &list[0]["capabilities"]["optionDescriptors"][0];
+        assert_eq!(neon_opt["id"], "effort");
+        assert_eq!(neon_opt["currentValue"], "high");
+        let neon_ids: Vec<&str> = neon_opt["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect();
+        assert_eq!(neon_ids, ["low", "medium", "high", "xhigh"]);
+        assert_eq!(neon_opt["options"][2]["isDefault"], true);
+        assert_eq!(neon_opt["options"][3]["label"], "Extra High");
+
+        assert_eq!(list[1]["slug"], "gemini-4-carbon");
+        assert_eq!(list[1]["name"], "Gemini Carbon");
+        assert_eq!(
+            list[1]["capabilities"]["optionDescriptors"][0]["currentValue"],
+            "medium"
+        );
+
+        assert_eq!(list[2]["slug"], "gemini-pro-orchestrator-neon");
+        assert_eq!(list[2]["name"], "Orchestrator (Neon)");
+        assert!(list[2]["capabilities"].is_null());
+
+        assert_eq!(
+            resolve_model(&json!({ "model": "gemini-4-neon" }), &list).unwrap(),
+            "gemini-4-neon-high"
+        );
+        assert_eq!(
+            resolve_model(
+                &json!({
+                    "model": "gemini-4-neon",
+                    "options": [{ "id": "effort", "value": "xhigh" }]
+                }),
+                &list
+            )
+            .unwrap(),
+            "gemini-4-neon-xhigh"
+        );
+        assert_eq!(
+            resolve_model(
+                &json!({
+                    "model": "gemini-4-neon",
+                    "options": [{ "id": "effort", "value": "max" }]
+                }),
+                &list
+            )
+            .unwrap(),
+            "gemini-4-neon-high"
+        );
+        assert_eq!(
+            resolve_model(&json!({ "model": "gemini-4-neon-low" }), &list).unwrap(),
+            "gemini-4-neon-low"
+        );
+        assert_eq!(
+            resolve_model(
+                &json!({
+                    "model": "gemini-4-neon-low",
+                    "options": [{ "id": "effort", "value": "medium" }]
+                }),
+                &list
+            )
+            .unwrap(),
+            "gemini-4-neon-medium"
+        );
+        assert_eq!(
+            resolve_model(
+                &json!({
+                    "model": "gemini-pro-orchestrator-neon",
+                    "options": [{ "id": "effort", "value": "high" }]
+                }),
+                &list
+            )
+            .unwrap(),
+            "gemini-pro-orchestrator-neon"
+        );
     }
 
     #[test]

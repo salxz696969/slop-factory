@@ -82,7 +82,7 @@ impl App {
             return slug.clone();
         }
         if accounts.contains(&choice.instance_id) {
-            return choice.model.clone();
+            return self.canonical_model(choice);
         }
         accounts.iter().find_map(|id| self.usual_model(id)).map(|usual| usual.model).unwrap_or_default()
     }
