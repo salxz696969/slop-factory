@@ -66,6 +66,7 @@ const EASE_OUT: Curve = Curve(0.0, 0.0, 0.58, 1.0);
 
 const OPEN: Motion = motion(250, POPUP);
 const CLOSE: Motion = motion(150, POPUP);
+const RISE_CLOSE: Motion = motion(100, POPUP);
 const BACKDROP: Motion = motion(200, USUAL);
 const MEDIA: Motion = motion(200, Curve(0.4, 0.0, 0.2, 1.0));
 const TOOLTIP: Motion = motion(100, LINEAR);
@@ -143,6 +144,7 @@ impl Glide {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Popup,
+    Rise,
     Media,
     Tooltip,
     Toast,
@@ -156,7 +158,7 @@ fn loose() -> [(LayerId, Kind); 14] {
         (layer(Order::Foreground, "notice"), Kind::Toast),
         (layer(Order::Foreground, crate::zoom::LAYER), Kind::Appears),
         (layer(Order::Foreground, "clones"), Kind::Toast),
-        (layer(Order::Foreground, "menu"), Kind::Popup),
+        (layer(Order::Foreground, "menu"), Kind::Rise),
         (layer(Order::Tooltip, "thread card"), Kind::Popup),
         (layer(Order::Tooltip, "turn preview"), Kind::Popup),
         (layer(Order::Tooltip, crate::copied::CARD), Kind::Popup),
@@ -177,6 +179,8 @@ struct Layer {
     closing: bool,
     /// Where it grows from.
     origin: Pos2,
+    /// Its resting rect, for layers that rise out of their lower edge.
+    bounds: Rect,
     shapes: Vec<ClippedShape>,
     /// Names the picture of what is behind it, which is taken as it opens.
     behind: u64,
@@ -540,14 +544,25 @@ fn place(shapes: &[ClippedShape], screen: Rect) -> Rect {
 impl Layer {
     fn new(kind: Kind, now: f64) -> Self {
         let shown = Glide::from(0.0, 1.0, Self::timing(kind, true), now);
-        let backdrop = Glide::from(0.0, 1.0, BACKDROP, now);
-        Layer { kind, shown, backdrop, closing: false, origin: Pos2::ZERO, shapes: Vec::new(), behind: 0 }
+        let backdrop = if kind == Kind::Popup { Glide::from(0.0, 1.0, BACKDROP, now) } else { Glide::at(1.0) };
+        Layer {
+            kind,
+            shown,
+            backdrop,
+            closing: false,
+            origin: Pos2::ZERO,
+            bounds: Rect::NOTHING,
+            shapes: Vec::new(),
+            behind: 0,
+        }
     }
 
     fn timing(kind: Kind, open: bool) -> Motion {
         match (kind, open) {
             (Kind::Popup, true) => OPEN,
             (Kind::Popup, false) => CLOSE,
+            (Kind::Rise, true) => ROOM,
+            (Kind::Rise, false) => RISE_CLOSE,
             (Kind::Media, _) => MEDIA,
             (Kind::Tooltip, _) => TOOLTIP,
             (Kind::Toast, _) => TOAST,
@@ -559,7 +574,9 @@ impl Layer {
         self.closing = !open;
         let goal = f32::from(u8::from(open));
         self.shown.go(goal, Self::timing(self.kind, open), now);
-        self.backdrop.go(goal, BACKDROP, now);
+        if self.kind == Kind::Popup {
+            self.backdrop.go(goal, BACKDROP, now);
+        }
     }
 
     fn moves(&self, now: f64) -> bool {
@@ -567,7 +584,7 @@ impl Layer {
     }
 
     /// Where its parts are now, and how much they show.
-    fn change(&self, now: f64, screen: Rect) -> (TSTransform, f32) {
+    fn change(&self, now: f64, screen: Rect, scale: f32) -> (TSTransform, f32) {
         let shown = self.shown.value(now);
         match self.kind {
             Kind::Popup | Kind::Media => {
@@ -577,6 +594,11 @@ impl Layer {
                     _ => 0.98,
                 };
                 (about(self.origin, least + (1.0 - least) * shown), shown)
+            }
+            Kind::Rise => {
+                // Comes up out of the top edge of the message box and tucks back down when it goes.
+                let away = (self.bounds.height() * (1.0 - shown) * scale).round() / scale;
+                (TSTransform::from_translation(vec2(0.0, away)), shown)
             }
             Kind::Tooltip | Kind::Appears => (TSTransform::IDENTITY, shown),
             Kind::Toast => {
@@ -597,7 +619,10 @@ impl Layer {
             fade(&mut it.shape, shown);
         }
         if change != TSTransform::IDENTITY {
-            it.clip_rect = change.mul_rect(it.clip_rect);
+            it.clip_rect = match self.kind {
+                Kind::Rise => it.clip_rect.intersect(self.bounds),
+                _ => change.mul_rect(it.clip_rect),
+            };
             it.transform_after_tessellation = change * it.transform_after_tessellation;
         }
     }
@@ -636,7 +661,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
     kinds.extend(loose());
     let pressed = moving.pressed.filter(|(_, at)| now - at < 0.5).map(|(pos, _)| pos);
     let mut again = passed(ctx, &mut moving, now);
-    let ctx_window = ctx.viewport_id();
+    let (ctx_window, scale) = (ctx.viewport_id(), ctx.pixels_per_point());
     ctx.graphics_mut(|graphics| {
         for (layer, kind) in kinds {
             let list = graphics.get(layer);
@@ -654,16 +679,14 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 }
                 known.go(true, now);
                 known.shapes = list.map(|list| list.all_entries().cloned().collect()).unwrap_or_default();
+                if kind == Kind::Rise {
+                    known.bounds = place(&known.shapes, screen);
+                }
                 if new {
                     let place = place(&known.shapes, screen);
                     let has_backdrop = known.shapes.iter().any(|it| is_backdrop(&it.shape, screen));
-                    let menu = Id::unique("menu");
                     known.origin = match kind {
                         Kind::Toast => place.min,
-                        // The slash/@/$ menu grows upward out of the message box.
-                        Kind::Popup if !has_backdrop && layer.order == Order::Foreground && layer.id == menu => {
-                            pos2(place.center().x, place.bottom())
-                        }
                         // A menu grows out of the button that was pressed.
                         Kind::Popup if !has_backdrop && layer.order == Order::Foreground => {
                             pressed.map_or(place.center(), |at| place.clamp(at))
@@ -677,7 +700,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 }
                 if known.moves(now) {
                     again = true;
-                    let (change, shown) = known.change(seen, screen);
+                    let (change, shown) = known.change(seen, screen, scale);
                     let list = graphics.entry(layer);
                     for place in 0..list.next_idx().0 {
                         list.mutate_shape(ShapeIdx(place), |it| known.move_shape(it, seen, screen, change, shown));
@@ -699,7 +722,7 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                     continue;
                 }
                 again = true;
-                let (change, shown) = known.change(seen, screen);
+                let (change, shown) = known.change(seen, screen, scale);
                 let list = graphics.entry(layer);
                 for mut it in known.shapes.iter().cloned() {
                     known.move_shape(&mut it, seen, screen, change, shown);
@@ -914,13 +937,15 @@ mod tests {
         let menu_layer = LayerId::new(Order::Foreground, Id::unique("menu"));
         let place = Rect::from_min_size(pos2(100.0, 200.0), vec2(300.0, 120.0));
         let show_menu = |ui: &mut Ui| {
-            let child = ui.new_child(egui::UiBuilder::new().layer_id(menu_layer).max_rect(place));
+            let mut child = ui.new_child(egui::UiBuilder::new().layer_id(menu_layer).max_rect(place));
+            child.set_clip_rect(place);
             child.painter().rect_filled(place, 12.0, Color32::WHITE);
         };
         let panel = |shapes: &[ClippedShape]| {
             shapes.iter().find_map(|it| match &it.shape {
                 Shape::Rect(rect) if rect.rect == place => {
-                    Some((it.transform_after_tessellation.scaling, rect.fill.a()))
+                    let shift = it.transform_after_tessellation;
+                    Some((shift.translation.y, shift.scaling, it.clip_rect.bottom(), rect.fill.a()))
                 }
                 _ => None,
             })
@@ -928,17 +953,23 @@ mod tests {
         draw(&ctx, 0.0, |_| {});
         draw(&ctx, 1.0, show_menu);
         let (shapes, again) = draw(&ctx, 1.02, show_menu);
-        let (scale, alpha) = panel(&shapes).unwrap();
-        assert!(again && scale > 0.97 && scale < 1.0 && alpha > 0 && alpha < 255, "{scale} {alpha}");
-        draw(&ctx, 1.35, show_menu);
-        let (shapes, again) = draw(&ctx, 1.4, show_menu);
-        assert_eq!((panel(&shapes), again), (Some((1.0, 255)), false));
+        let (down, scale, bottom, alpha) = panel(&shapes).unwrap();
+        assert!(
+            again && down > 0.0 && down < place.height() && scale == 1.0 && bottom <= place.bottom() && alpha > 0,
+            "{down} {scale} {bottom} {alpha}"
+        );
+        draw(&ctx, 1.15, show_menu);
+        let (shapes, again) = draw(&ctx, 1.2, show_menu);
+        assert_eq!((panel(&shapes), again), (Some((0.0, 1.0, place.bottom(), 255)), false));
         draw(&ctx, 2.0, |_| {});
-        let (shapes, again) = draw(&ctx, 2.03, |_| {});
-        let (scale, alpha) = panel(&shapes).unwrap();
-        assert!(again && (0.99..1.0).contains(&scale) && alpha < 255, "{scale} {alpha}");
-        draw(&ctx, 2.35, |_| {});
-        let (shapes, again) = draw(&ctx, 2.4, |_| {});
+        let (shapes, again) = draw(&ctx, 2.02, |_| {});
+        let (down, scale, bottom, alpha) = panel(&shapes).unwrap();
+        assert!(
+            again && down > 0.0 && down < place.height() && scale == 1.0 && bottom <= place.bottom() && alpha < 255,
+            "{down} {scale} {bottom} {alpha}"
+        );
+        draw(&ctx, 2.12, |_| {});
+        let (shapes, again) = draw(&ctx, 2.16, |_| {});
         assert_eq!((panel(&shapes), again), (None, false));
     }
 }
