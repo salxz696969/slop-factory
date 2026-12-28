@@ -409,7 +409,11 @@ impl App {
             self.set_settled(&thread.id, false);
             return;
         }
-        self.set_settled(&thread.id, true);
+        if self.set_settled(&thread.id, true)
+            && let Some(next) = self.shell.after_archive(&thread).map(|row| row.id.clone())
+        {
+            self.show_thread(&next);
+        }
     }
 
     /// Moves a thread to Archive or out of it. Gives whether that is under way.

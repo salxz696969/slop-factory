@@ -408,6 +408,23 @@ impl Shell {
         threads
     }
 
+    pub fn after_archive(&self, current: &Thread) -> Option<&Thread> {
+        let group = current.group();
+        let other = match group {
+            Group::Done => Group::Input,
+            Group::Input => Group::Done,
+            _ => return None,
+        };
+        let project = &current.project_id;
+        let rows = self.in_group(project, group);
+        let index = rows.iter().position(|row| row.id == current.id)?;
+        rows.get(index + 1)
+            .copied()
+            .or_else(|| self.in_group(project, other).pop())
+            .or_else(|| rows[..index].last().copied())
+            .or_else(|| self.in_group(project, Group::Working).into_iter().next())
+    }
+
     pub fn waiting(&self, project: &str) -> usize {
         self.in_group(project, Group::Input).len()
     }
@@ -782,6 +799,25 @@ mod tests {
         assert_eq!(thread(question).status(), Status::Input);
         assert_eq!(thread(json!({ "activityRunStatus": "running" })).group(), Group::Working);
         assert_eq!(thread(json!({ "settledAt": "2026-01-02T00:00:00.000Z" })).group(), Group::Archive);
+    }
+
+    #[test]
+    fn archiving_moves_down_then_to_the_other_group_then_to_work() {
+        let mut shell = Shell::default();
+        for (id, state) in [("a", ended("done")), ("b", ended("done")), ("c", ended("asks")), ("d", ended("asks"))] {
+            let mut row = thread(state);
+            row.id = id.to_owned();
+            shell.threads.insert(row.id.clone(), row);
+        }
+        let next = |shell: &Shell, id: &str| shell.after_archive(&shell.threads[id]).map(|row| row.id.clone());
+        assert_eq!(next(&shell, "a").as_deref(), Some("b"));
+        assert_eq!(next(&shell, "b").as_deref(), Some("d"));
+        assert_eq!(next(&shell, "d").as_deref(), Some("b"));
+        shell.threads.retain(|id, _| id == "a");
+        let mut work = thread(json!({ "activityRunStatus": "running" }));
+        work.id = "w".into();
+        shell.threads.insert(work.id.clone(), work);
+        assert_eq!(next(&shell, "a").as_deref(), Some("w"));
     }
 
     fn ended(kind: &str) -> Value {
