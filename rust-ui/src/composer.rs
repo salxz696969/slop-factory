@@ -2315,7 +2315,7 @@ fn soft_arrow(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
 }
 
 /// "play" of Lucide at 16, filled and with its line of 2 around it: each corner is a part of a circle.
-fn soft_triangle(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+pub fn soft_triangle(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
     const STEPS: usize = 8;
     let part = 16.0 / 24.0;
     let corners = [(-5.0, -7.0, 180.0_f32), (7.0, 0.0, 300.0), (-5.0, 7.0, 60.0)];

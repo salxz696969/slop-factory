@@ -255,13 +255,13 @@ impl Speech {
             }
         });
 
-        // White, so that only the line is blue.
+        // The round button of the message box, with its triangle.
         let play = Rect::from_center_size(middle, Vec2::splat(36.0));
         let paused = player.paused;
         let response = control(ui, play, if paused { "Play" } else { "Pause" }, 18.0, |painter, near| {
-            painter.circle_filled(middle, 18.0, motion::blend(TEXT, theme::POPUP_ROW_SMALL, near));
+            painter.circle_filled(middle, 18.0, motion::blend(PRIMARY, theme::PRIMARY_HOVER, near));
             if paused {
-                icons::PLAY.draw(painter, Icon::settled(painter, middle, 18.0), 18.0, theme::POPUP);
+                crate::composer::soft_triangle(painter, middle, TEXT);
             } else {
                 symbol(painter, middle, 22.0, include_str!("../assets/pause.svg"));
             }
