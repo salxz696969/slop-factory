@@ -40,6 +40,7 @@ mod folds;
 mod hands;
 mod highlight;
 mod inside;
+mod install;
 mod keyboard;
 mod keys;
 mod launcher;
@@ -122,6 +123,7 @@ Usage:
   slop-factory [options]                  Start with the server inside
   slop-factory --server <address>         Use a server that runs already
   slop-factory import <from> <to>         Copy a data folder; the original is only read
+  slop-factory uninstall                  Remove the program and its Windows shortcuts
 
 Options:
   --data-dir <folder>    Where the server inside keeps its data. Default: .slop-factory-rust-full/userdata in your home folder
@@ -149,11 +151,14 @@ pub struct Options {
     pub status_port: Option<u16>,
     /// Who knows it gets the session from that port.
     pub status_key: Option<String>,
+    /// True when started with the default folders, not a trial or remote server.
+    default_install: bool,
 }
 
 enum Command {
     Window(Options),
     Import(PathBuf, PathBuf),
+    Uninstall,
 }
 
 fn command() -> Result<Command, String> {
@@ -162,6 +167,9 @@ fn command() -> Result<Command, String> {
         arguments.remove(0);
         let [from, to] = <[String; 2]>::try_from(arguments).map_err(|_| USAGE)?;
         return Ok(Command::Import(from.into(), to.into()));
+    }
+    if arguments.len() == 1 && arguments[0] == "uninstall" {
+        return Ok(Command::Uninstall);
     }
     let (mut server, mut data_dir, mut state_dir) = (None, None, None);
     let mut port = 14073;
@@ -188,6 +196,7 @@ fn command() -> Result<Command, String> {
             _ => return Err(USAGE.into()),
         }
     }
+    let default_install = server.is_none() && data_dir.is_none() && state_dir.is_none();
     let home = std::env::home_dir().map(|home| home.join(".slop-factory-rust-full"));
     let missing = "No home folder was found, so name the folders with --data-dir and --state-dir.";
     let (server, usual) = match server {
@@ -204,7 +213,7 @@ fn command() -> Result<Command, String> {
     }
     // A link can lead there under another name, and the system knows the real one.
     let state_dir = slop_factory_server::check_allowed(&state_dir).map_err(|error| error.to_string())?;
-    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port, status_key }))
+    Ok(Command::Window(Options { server, state_dir, size, text_scale, status_port, status_key, default_install }))
 }
 
 /// Says in a window why the program cannot start, because on Windows it has no console.
@@ -274,9 +283,13 @@ fn main() -> std::process::ExitCode {
                 Err(error) => show_problem(error.to_string()),
             };
         }
+        Ok(Command::Uninstall) => return install::uninstall(),
         Err(problem) => return show_problem(problem),
     };
     control::provide_cli(&options.state_dir);
+    if options.default_install {
+        install::register();
+    }
     safe::note_problems(&options.state_dir);
     let stored = stored::Stored::read(&options.state_dir);
     let last = stored.window.unwrap_or(([1440.0, 900.0], false));
