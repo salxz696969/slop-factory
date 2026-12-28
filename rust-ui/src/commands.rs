@@ -274,7 +274,7 @@ pub const ACTIONS: &[Action] = &[
         "web page show hide view",
         &[("ctrl+shift+j", ""), ("alt+shift+2", "")],
     ),
-    action("layout.files", Views, "Files", FILES, "tree show hide view", &[("alt+shift+3", "")]),
+    action("layout.files", Views, "Files", FOLDER, "tree show hide view", &[("alt+shift+3", "")]),
     action(
         "diff.toggle",
         Views,

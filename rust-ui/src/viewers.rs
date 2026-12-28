@@ -37,7 +37,7 @@ pub enum View {
 impl View {
     fn look(&self) -> (Icon, String) {
         match self {
-            View::Files => (icons::FILES, "Files".into()),
+            View::Files => (icons::FOLDER, "Files".into()),
             View::Changes => (icons::FILE_DIFF, "Diff".into()),
             View::Browser | View::Page(_) => (icons::GLOBE, "Browser".into()),
             View::Side(_) => (icons::MESSAGES_SQUARE, "Side chat".into()),

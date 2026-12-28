@@ -21,7 +21,7 @@ enum Opens {
 
 const ALL: [(Opens, Icon, &str, &str); 4] = [
     (Opens::Browser, icons::GLOBE, "Browser", "B"),
-    (Opens::Files, icons::FILES, "Files", "F"),
+    (Opens::Files, icons::FOLDER, "Files", "F"),
     (Opens::Diff, icons::FILE_DIFF, "Diff", "D"),
     (Opens::Side, icons::MESSAGES_SQUARE, "Side chat", "S"),
 ];
@@ -29,7 +29,7 @@ const WIDTH: f32 = 320.0;
 
 /// The buttons in the bar, with the commands whose keys do the same.
 const BUTTONS: [(Opens, Icon, &str, &str); 5] = [
-    (Opens::Files, icons::FILES, "Files", "layout.files"),
+    (Opens::Files, icons::FOLDER, "Files", "layout.files"),
     (Opens::Browser, icons::GLOBE, "Browser", "preview.toggle"),
     (Opens::Diff, icons::FILE_DIFF, "Diff", "diff.toggle"),
     (Opens::Terminal, icons::SQUARE_TERMINAL, "Terminal", "terminal.toggle"),

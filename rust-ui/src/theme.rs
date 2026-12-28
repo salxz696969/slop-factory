@@ -460,7 +460,6 @@ pub mod icons {
         CHEVRONS_UP_DOWN '\u{e211}'
         PLAY '\u{e13c}'
         CHEVRONS_DOWN_UP '\u{e228}'
-        FILES '\u{e0cf}'
         LINK '\u{e102}'
         TEXT_SEARCH '\u{e5ad}'
         MESSAGE_SQUARE_DASHED '\u{e40b}'
