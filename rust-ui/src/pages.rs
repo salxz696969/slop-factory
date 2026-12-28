@@ -279,7 +279,7 @@ impl App {
         let menu_open = egui::Popup::is_any_open(ui.ctx());
         let enter = !self.editing_idea() && !menu_open && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
-        let bar_y = field.bottom() + 8.0;
+        let bar_y = field.bottom() + 12.0;
         xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Enter saves in");
         self.idea_picker(ui, pos2(field.left() + 86.0, bar_y), (width - 90.0).clamp(80.0, 280.0));
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
@@ -287,7 +287,7 @@ impl App {
         }
         let mut change = None;
         let footer_top = area.bottom() - IDEA_FOOTER;
-        let list = area.with_min_y(field.bottom() + 40.0).with_max_y(footer_top - 4.0);
+        let list = area.with_min_y(field.bottom() + 48.0).with_max_y(footer_top - 4.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("ideas").auto_shrink(false).show(&mut inside, |ui| {
             change = self.idea_list(ui, left, width, false);

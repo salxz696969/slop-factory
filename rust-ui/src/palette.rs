@@ -996,7 +996,7 @@ impl App {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let wide = room::width(ui.ctx(), 400.0);
             let most = (ui.ctx().content_rect().height() - IDEAS_TOP - 12.0).min(560.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(wide, 152.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, 164.0), Sense::hover());
             let painter = ui.painter().clone();
             icons::LIGHTBULB.draw(&painter, rect.min + vec2(23.0, 22.0), 15.0, MUTED);
             sm(TEXT).weight(500.0).label(ui, rect.min + vec2(37.0, 12.0), "Ideas");
@@ -1007,20 +1007,18 @@ impl App {
             close |= cross.on_hover_text("Close (Esc)").clicked();
             let field = Rect::from_min_size(rect.min + vec2(16.0, 44.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
-            let bar_y = field.bottom() + 8.0;
+            let bar_y = field.bottom() + 12.0;
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";
                 xs(theme::ERROR_TEXT).fit(ui, pos2(field.left(), bar_y + 4.0), words, wide - 32.0);
             } else {
                 xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Save to");
-                let enter_w = (xs(MUTED).weight(500.0).lay(ui.painter(), "Enter", 80.0).size().x + 8.0).max(20.0);
-                let picker_max = (wide - 32.0 - 48.0 - enter_w - 10.0).max(72.0);
+                let picker_max = (wide - 32.0 - 48.0).max(72.0);
                 self.idea_picker(ui, pos2(field.left() + 48.0, bar_y), picker_max);
-                key_cap(ui, pos2(field.right() - enter_w, bar_y + 2.0), "Enter", MUTED);
             }
             theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 8.0, theme::BORDER);
             let footer_height = crate::pages::IDEA_FOOTER;
-            let list_height = (most - 156.0 - footer_height).max(40.0);
+            let list_height = (most - 168.0 - footer_height).max(40.0);
             let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, list_height));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 let list = egui::ScrollArea::vertical().id_salt("ideas").max_height(below.height());
