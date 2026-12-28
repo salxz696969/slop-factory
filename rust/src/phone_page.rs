@@ -6,6 +6,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::MethodFilter;
 
 const PAGE: &[u8] = include_bytes!("../phone/index.html");
+const GEMINI: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 -14 324 326">"#,
+    include_str!("../../rust-ui/assets/gemini-body.svg"),
+    "</svg>",
+);
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
     img-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -19,6 +24,7 @@ pub fn register(registry: &mut Registry) {
 async fn serve(http: Http) -> Response {
     let (kind, bytes): (&str, &[u8]) = match http.request.uri().path() {
         "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
+        "/phone/gemini.svg" => ("image/svg+xml", GEMINI.as_bytes()),
         "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
         "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
         "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),

@@ -573,28 +573,7 @@ pub mod icons {
 }
 
 const GEMINI_FRAME: &str = "-14 -14 324 326";
-const GEMINI_COLOR_SVG: &str = concat!(
-    r##"<defs>"##,
-    r##"<mask id="m" maskUnits="userSpaceOnUse" x="-14" y="-14" width="324" height="326">"##,
-    r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z"/>"##,
-    r##"</mask>"##,
-    r##"<radialGradient id="gr" gradientUnits="userSpaceOnUse" cx="110" cy="14" r="126">"##,
-    r##"<stop offset="0%" stop-color="#FA4340"/><stop offset="48%" stop-color="#FA4340" stop-opacity="0.82"/><stop offset="100%" stop-color="#FA4340" stop-opacity="0"/>"##,
-    r##"</radialGradient>"##,
-    r##"<radialGradient id="gy" gradientUnits="userSpaceOnUse" cx="10" cy="149" r="108">"##,
-    r##"<stop offset="0%" stop-color="#F6C013"/><stop offset="50%" stop-color="#F6C013" stop-opacity="0.85"/><stop offset="100%" stop-color="#F6C013" stop-opacity="0"/>"##,
-    r##"</radialGradient>"##,
-    r##"<radialGradient id="gg" gradientUnits="userSpaceOnUse" cx="110" cy="284" r="126">"##,
-    r##"<stop offset="0%" stop-color="#14BB69"/><stop offset="48%" stop-color="#14BB69" stop-opacity="0.82"/><stop offset="100%" stop-color="#14BB69" stop-opacity="0"/>"##,
-    r##"</radialGradient>"##,
-    r##"</defs>"##,
-    r##"<g mask="url(#m)">"##,
-    r##"<rect x="-14" y="-14" width="324" height="326" fill="#3186FF"/>"##,
-    r##"<rect x="-14" y="-14" width="324" height="326" fill="url(#gr)"/>"##,
-    r##"<rect x="-14" y="-14" width="324" height="326" fill="url(#gg)"/>"##,
-    r##"<rect x="-14" y="-14" width="324" height="326" fill="url(#gy)"/>"##,
-    r##"</g>"##,
-);
+const GEMINI_COLOR_SVG: &str = include_str!("../assets/gemini-body.svg");
 const GEMINI_MONO_SVG: &str = r##"<path fill="#fff" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z"/>"##;
 
 /// The rounded 4-point Google Gemini sparkle, in Google's four colors (or muted monochrome).

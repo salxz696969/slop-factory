@@ -147,7 +147,11 @@ const tell = (what, payload) => void command(what, payload).catch(() => {});
 const provider = (id) => config.providers.find((one) => one.instanceId === id);
 const isClaude = (id) => provider(id)?.driver === "claudeAgent";
 const logo = (id, size = 16) => {
-  const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[provider(id)?.driver];
+  const driver = provider(id)?.driver;
+  if (driver === "antigravity") {
+    return `<img class="brand" src="/phone/gemini.svg" width="${size}" height="${size}" alt="Gemini">`;
+  }
+  const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
   if (!sign) return `<span class="muted">${icon("bot", size)}</span>`;
   return `<span class="brand" style="--s:${size}px;color:${isClaude(id) ? "var(--claude)" : "#fff"}">${sign}</span>`;
 };
