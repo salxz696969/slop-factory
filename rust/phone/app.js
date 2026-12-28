@@ -1,45 +1,38 @@
-// The page for the phone: the threads in their four groups, one thread, its btw chat, and the sheets.
+// Slop Factory Mobile: Home, Thread, ChatGPT-style collapsible Btw side chat, Sheets & Gestures.
 import { ICONS } from "./icons.js";
 import { LOST, Net } from "./net.js";
-import { esc, markdown, plain } from "./words.js";
+import { esc, highlightMatch, markdown, plain, plainSnippet } from "./words.js";
 import * as model from "./model.js";
-import { ReplyReveal } from "./writing.js";
+import { ReplyReveal, visibleProse } from "./writing.js";
+import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
+import { attachSheetDrag, setupEdgeBack, setupRowGestures } from "./gestures.js";
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const colors = { duration: 150, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
-const fold = { duration: 150, easing: "ease-out" };
-const popup = "cubic-bezier(0.22, 1, 0.36, 1)";
-
-function appear(element) {
-  if (!reducedMotion.matches)
-    element.animate({ opacity: [0.55, 1], translate: ["0 4px", "0 0"] }, fold);
-}
-
-function highlight(element) {
-  if (reducedMotion.matches || !element) return;
-  element.animate([{ backgroundColor: "transparent" }, {}], colors);
-  element.querySelector(".tick")?.animate({ opacity: [0, 1], scale: [0.6, 1] }, {
-    duration: 200, easing: "cubic-bezier(0, 0, 0.2, 1)",
-  });
-}
-
 const { at } = model;
+
+// Enable :active press feedback on iOS Safari.
+document.addEventListener("touchstart", () => {}, { passive: true });
+
 const uuid = () =>
   crypto.randomUUID?.() ??
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (digit) =>
     (digit ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (digit / 4)))).toString(16),
   );
+
 const icon = (name, size = 18) =>
   `<svg class="i" style="--s:${size}px" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ICONS.zap}</svg>`;
+
 const STAR =
   '<svg class="star" viewBox="-9 -9 18 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M0-7.5V7.5M-6.5-3.75 6.5 3.75M-6.5 3.75 6.5-3.75"/></svg>';
+
 const GROUPS = {
-  done: ["Recently done", "check", "Done", "Nothing finished recently."],
-  input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you right now."],
-  working: ["Working", "loader", "Working", "No agent is working."],
-  archive: ["Archive", "archive", "Archive", "The archive is empty."],
+  done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here."],
+  input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you", "Approvals and questions land here."],
+  working: ["Working", "loader", "Working", "Nothing running", "Start a chat with the button below."],
+  archive: ["Archive", "archive", "Archive", "Archive is empty", "Read chats move here after a while."],
 };
+
 const HUES = {
   terminal: "#a684ff",
   "square-pen": "#05df72",
@@ -49,11 +42,11 @@ const HUES = {
   bot: "#9ae600",
   wrench: "#ffe45c",
 };
+
 const ARCHIVE_PAGE = 60;
 const LIMITS_OLD = 120_000;
-
-/** What stays on this phone. The words of a message that is not sent yet must survive everything. */
 const KEPT = "slop-factory";
+
 function saved() {
   try {
     return JSON.parse(localStorage.getItem(KEPT) ?? "{}");
@@ -70,66 +63,79 @@ const S = {
   drafts: {},
   chips: {},
   models: {},
+  idea: "",
   ...saved(),
 };
 S.tab = "input";
 S.open = undefined;
+let searchQuery = "";
+let searchFocused = false;
+let projectFilter = "";
+
 function keep() {
   const { project, last, drafts, chips, models, idea } = S;
   try {
     localStorage.setItem(KEPT, JSON.stringify({ project, last, drafts, chips, models, idea }));
   } catch {
-    // A private tab keeps nothing, and works without it.
+    // Private browsing ignores storage errors.
   }
 }
 
 const shell = new model.Shell();
 const config = { providers: [], settings: {}, environment: "" };
 let laptop;
-let main, side;
-let sideId;
+let main;
+let side;
 let kind = null;
 let forBox;
+let menuThreadId;
 let fresh = { project: undefined };
 let more = 0;
-/** Answers to the open question, by request: the number of the question and what was picked. */
+let approveAlways = false;
+let doneIdeasOpen = false;
 const answers = new Map();
 
-/* ---------- Small helpers ---------- */
+/** Per-parent-thread Btw UI state: { sideId, mode: "none"|"open"|"collapsed", status, unseen, snippet, messageCount, dismissed } */
+const btwMap = new Map();
+function btwOf(parentId) {
+  if (!parentId) return { sideId: undefined, mode: "none", status: "idle", unseen: false, snippet: "", messageCount: 0, dismissed: false };
+  let st = btwMap.get(parentId);
+  if (!st) {
+    st = { sideId: undefined, mode: "none", status: "idle", unseen: false, snippet: "", messageCount: 0, dismissed: false };
+    btwMap.set(parentId, st);
+  }
+  return st;
+}
+
+const isBtwOpen = () => !!S.open && btwOf(S.open).mode === "open";
+const btwDraftKey = (parentId) => `side:${parentId}`;
+
+function isBtwEmpty(parentId) {
+  const st = btwOf(parentId);
+  const draft = (S.drafts[btwDraftKey(parentId)] ?? "").trim();
+  const photos = draftPhotos.get(btwDraftKey(parentId)) ?? [];
+  return !st.sideId && !draft && photos.length === 0;
+}
+
+function hasThreadBtw(parentId) {
+  if (!parentId) return false;
+  const st = btwMap.get(parentId);
+  if (st?.dismissed && !shell.sideOf(parentId)) return false;
+  const serverSide = shell.sideOf(parentId);
+  const draft = (S.drafts[btwDraftKey(parentId)] ?? "").trim();
+  const photos = draftPhotos.get(btwDraftKey(parentId)) ?? [];
+  return !!serverSide || !!st?.sideId || !!draft || photos.length > 0;
+}
+
+/* ---------- Small DOM & Clipboard Helpers ---------- */
 
 function fill(element, html) {
-  if (element.told === html) return false;
+  if (!element || element.told === html) return false;
   element.told = html;
   element.innerHTML = html;
   return true;
 }
 
-// Only measure when the list changes order or someone folds a section.
-// Lay out at the final size immediately so scrolling still uses the real content.
-function moveRows(element, update) {
-  if (reducedMotion.matches || !element.rows) return update();
-  const positions = () => {
-    const result = new Map();
-    for (const [key, { node }] of element.rows) {
-      const { top, bottom } = node.getBoundingClientRect();
-      if (bottom >= 0 && top <= innerHeight) result.set(key, top);
-    }
-    return result;
-  };
-  const before = positions();
-  update();
-  for (const { node } of element.rows.values()) node.slide?.cancel();
-  for (const [key, top] of positions()) {
-    const { node } = element.rows.get(key);
-    const distance = before.has(key) ? before.get(key) - top : Infinity;
-    if (distance === 0) continue;
-    const from = Math.abs(distance) <= 80 ? { translate: "0 " + distance + "px" }
-      : { opacity: 0, translate: "0 -40px" };
-    node.slide = node.animate([from, { opacity: 1, translate: "0 0" }], fold);
-  }
-}
-
-/** Brings the rows of an element up to date and leaves those alone that did not change. */
 function patch(element, rows) {
   const known = element.rows ?? new Map();
   const next = new Map();
@@ -142,9 +148,13 @@ function patch(element, rows) {
       const template = document.createElement("template");
       template.innerHTML = html;
       const node = template.content.firstElementChild;
-      // Preserve focus and let the chevron rotate when only the fold state changes.
-      if (one && node.hasAttribute("data-fold") && one.node.hasAttribute("data-fold") &&
-          one.node.textContent === node.textContent && one.node.ariaExpanded !== node.ariaExpanded) {
+      if (
+        one &&
+        node.hasAttribute("data-fold") &&
+        one.node.hasAttribute("data-fold") &&
+        one.node.textContent === node.textContent &&
+        one.node.ariaExpanded !== node.ariaExpanded
+      ) {
         one.node.ariaExpanded = node.ariaExpanded;
         one.html = html;
       } else {
@@ -163,14 +173,63 @@ function patch(element, rows) {
   element.rows = next;
 }
 
-let toastTimer, undo;
-function toast(words, back) {
-  undo = back;
-  $("toast").innerHTML =
-    `<span class="grow">${esc(words)}</span>${back ? '<button type="button" data-do="undo">Undo</button>' : ""}`;
-  $("toast").classList.add("on");
+function execCopy(value) {
+  const ta = document.createElement("textarea");
+  ta.value = value;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, value.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+async function copyText(text) {
+  const value = String(text ?? "");
+  if (!window.isSecureContext || !navigator.clipboard?.writeText) {
+    return execCopy(value);
+  }
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    return execCopy(value);
+  }
+}
+
+function flashCopied(button, origHtml) {
+  if (button._copyTimer) clearTimeout(button._copyTimer);
+  button.classList.add("ok");
+  button.innerHTML = `${icon("check", 14)}<span>Copied</span>`;
+  button._copyTimer = setTimeout(() => {
+    button.classList.remove("ok");
+    button.innerHTML = origHtml;
+    button._copyTimer = undefined;
+  }, 1600);
+}
+
+/* ---------- Toasts ---------- */
+
+let toastTimer;
+let toastAction;
+
+function toast(words, options) {
+  const opts = typeof options === "function" ? { action: "Undo", onAction: options } : (options ?? {});
+  toastAction = opts.onAction;
+  const label = opts.action ?? (opts.onAction ? "Undo" : "");
+  const el = $("toast");
+  el.innerHTML = `<span>${esc(words)}</span>${label ? `<button type="button" class="tap" data-do="toast-act">${esc(label)}</button>` : ""}`;
+  el.classList.add("on");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").classList.remove("on"), back ? 5000 : 4000);
+  const ms = opts.ms ?? (label ? 6000 : 3500);
+  toastTimer = setTimeout(() => el.classList.remove("on"), ms);
 }
 
 const command = (what, payload) =>
@@ -178,24 +237,29 @@ const command = (what, payload) =>
     toast(`${what}. ${error.message}`);
     throw error;
   });
-/** The same for what needs nothing afterwards. */
+
 const tell = (what, payload) => void command(what, payload).catch(() => {});
 
-/* ---------- Accounts and models ---------- */
+/* ---------- Accounts, Providers & Usage ---------- */
 
 const provider = (id) => config.providers.find((one) => one.instanceId === id);
 const isClaude = (id) => provider(id)?.driver === "claudeAgent";
+
 const logo = (id, size = 16) => {
   const driver = provider(id)?.driver;
   if (driver === "antigravity") {
-    return `<img class="brand" src="/phone/gemini.svg" width="${size}" height="${size}" alt="Gemini">`;
+    return `<img class="brand" style="--s:${size}px" src="/phone/gemini.svg" width="${size}" height="${size}" alt="Gemini">`;
   }
   const sign = { claudeAgent: "\ue001", codex: "\ue000", cursor: "\ue002" }[driver];
   if (!sign) return `<span class="muted">${icon("bot", size)}</span>`;
   return `<span class="brand" style="--s:${size}px;color:${isClaude(id) ? "var(--claude)" : "#fff"}">${sign}</span>`;
 };
 
-/** What an account is called: its email, then its own name and its plan. */
+function providerShortName(id) {
+  const driver = provider(id)?.driver;
+  return { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini", cursor: "Cursor" }[driver] ?? "";
+}
+
 function titleOf(id) {
   const one = provider(id);
   const name = one?.displayName ?? id ?? "";
@@ -208,7 +272,6 @@ function titleOf(id) {
 const hidden = (id) => config.settings.providerModelPreferences?.[id]?.hiddenModels ?? [];
 const modelsOf = (id) => (provider(id)?.models ?? []).filter((one) => !hidden(id).includes(one.slug));
 
-/** The accounts that can work, in the order of the person. */
 function accounts() {
   const list = (config.settings.accountPriority ?? []).map((one) => one.instanceId);
   const place = (one) => (list.includes(one.instanceId) ? list.indexOf(one.instanceId) : list.length);
@@ -225,13 +288,11 @@ function usualModel(id) {
   return found && { instanceId: id, model: found.slug };
 }
 
-/** An own size of the context belongs to the thread it was set in. */
 function withoutSize(choice) {
   if (!Array.isArray(choice?.options)) return choice;
   return { ...choice, options: choice.options.filter((one) => one.id !== "contextLimit") };
 }
 
-/** The first account of the order that has something left, and is another one than this. */
 function spareFor(choice, most) {
   for (const next of config.settings.accountPriority ?? []) {
     const one = provider(next.instanceId);
@@ -244,7 +305,6 @@ function spareFor(choice, most) {
   return undefined;
 }
 
-/** What a new thread of a project starts with. */
 function newModel(project) {
   const usable = (choice) => (choice && provider(choice.instanceId)?.enabled ? choice : undefined);
   const latest = [...shell.threads.values()].reduce(
@@ -270,10 +330,12 @@ function chosen(key) {
 const entryOf = (choice) => provider(choice?.instanceId)?.models?.find((one) => one.slug === choice.model);
 const effortOf = (choice) =>
   entryOf(choice)?.capabilities?.optionDescriptors?.find((option) => option.type === "select" && option.id !== "contextWindow");
+
 function effortValue(choice, option) {
   const set = (Array.isArray(choice.options) ? choice.options : []).find((one) => one.id === option.id)?.value;
   return set ?? option.options?.find((one) => one.isDefault)?.id;
 }
+
 function modelWords(choice) {
   if (!choice) return ["No model", ""];
   const name = (entryOf(choice)?.name ?? choice.model).replace(/^(Claude |GPT-)/, "");
@@ -282,32 +344,28 @@ function modelWords(choice) {
   return [name, option?.options?.find((one) => one.id === value)?.label ?? ""];
 }
 
-const warm = (used) => {
-  const [low, high] = used <= 50 ? [[0, 188, 125], [255, 185, 0]] : [[255, 185, 0], [255, 100, 103]];
-  const share = used <= 50 ? used / 50 : used / 50 - 1;
-  return `rgb(${low.map((part, place) => Math.round(part + (high[place] - part) * share))})`;
-};
-const ring = (used) => `<span class="ring" style="--u:${used};--c:${warm(used)}"></span>`;
-
-function chatUsage(choice) {
-  const id = choice?.instanceId;
-  const plan = provider(id)?.usageLimits;
-  const name = titleOf(id)[0];
-  const readings = model.readings(plan, Date.now());
-  const windows = readings.map(({ name, used, left, resets }) =>
-    `<span class="usage-window" title="${esc(name)}">${ring(used)}<strong>${used}%</strong>${left ? `<span class="muted" data-reset="${resets}">${left}</span>` : ""}</span>`,
-  );
-  const account = `<span class="usage-account"><span aria-hidden="true">${logo(id, 14)}</span><span class="muted cut" title="${esc(name)}">${esc(name)}</span></span>`;
-  const status = windows.join("") || `<span class="muted cut">${esc(model.noLimits(plan))}</span>`;
-  fill($("chat-usage"), plan ? account + status : '<span class="muted">Usage</span>');
-  keepLimits(id);
+function usageColor(pct) {
+  const lvl = model.usageLevel(pct);
+  return lvl === "crit" ? "var(--u-crit)" : lvl === "warn" ? "var(--u-warn)" : "var(--u-ok)";
 }
 
-/* ---------- Projects ---------- */
+function topUsageOf(id) {
+  const list = model.readings(provider(id)?.usageLimits, Date.now());
+  if (!list.length) return undefined;
+  return list.reduce((a, b) => (b.used > a.used ? b : a), list[0]);
+}
+
+function ringBadge(id, size = 24, glyphSize = 12) {
+  const top = topUsageOf(id);
+  const used = top?.used ?? 0;
+  const col = top ? usageColor(used) : "rgba(255,255,255,0.22)";
+  return `<span class="ring-badge" style="--rs:${size}px;--u:${used};--rc:${col}">${logo(id, glyphSize)}</span>`;
+}
+
+/* ---------- Projects & Connection Dot ---------- */
 
 let glyphs;
 const pictures = new Map();
-/** Asks once for the address of a picture that the server signs, and draws again when it is there. */
 function picture(key, resource) {
   if (!pictures.has(key) && net.connected) {
     pictures.set(key, "");
@@ -324,19 +382,23 @@ function picture(key, resource) {
 
 const nameOf = (id) => (id === laptop ? "Home" : (shell.project(id)?.title ?? ""));
 
-/** How good the connection is, as a dot beside the name of the project. */
-let strength = "weak";
-const signal = () =>
-  `<i class="signal ${strength}" role="img" aria-label="${{ strong: "Strong", weak: "Weak", bad: "Bad" }[strength]} connection"></i>`;
+let strength = "strong";
+function connDot() {
+  if (strength === "strong") return "";
+  const label = strength === "weak" ? "Reconnecting" : "Offline";
+  return `<i class="conn-dot ${strength}" role="img" aria-label="${label}"></i>`;
+}
 
-function badge(id, size = 18) {
+function badge(id, size = 28, withConn = false) {
+  const dot = withConn ? connDot() : "";
+  const xs = size <= 16 ? " xs" : "";
   const project = shell.project(id);
-  if (id === "all") return `<span class="pi" style="--s:${size}px">${icon("layers", size)}</span>`;
-  if (id === laptop || !project) return `<span class="pi" style="--s:${size}px">${icon("laptop", size)}</span>`;
+  if (id === "all") return `<span class="pi plain${xs}" style="--s:${size}px">${icon("layers", Math.round(size * 0.58))}${dot}</span>`;
+  if (id === laptop || !project) return `<span class="pi plain${xs}" style="--s:${size}px">${icon("laptop", Math.round(size * 0.58))}${dot}</span>`;
   const style = `--s:${size}px;--p:${model.colorOf(project)}`;
-  const letters = (text) => `<span class="pi letters" style="${style}">${esc(text)}</span>`;
+  const letters = (text) => `<span class="pi letters${xs}" style="${style}">${esc(text)}${dot}</span>`;
   const own = project.projectIcon;
-  if (own?.kind === "emoji") return `<span class="pi emoji" style="${style}">${esc(own.emoji)}</span>`;
+  if (own?.kind === "emoji") return `<span class="pi emoji${xs}" style="${style}">${esc(own.emoji)}${dot}</span>`;
   const text = own?.kind === "monogram" ? own.text : (own?.monogramText ?? own?.monogram);
   if (text) return letters(text);
   if (own?.kind === "lucide") {
@@ -348,160 +410,287 @@ function badge(id, size = 18) {
       })
       .catch(() => {});
     const code = glyphs instanceof Map && glyphs.get(own.name.replaceAll("-", ""));
-    const sign = code ? `<i>&#x${code};</i>` : icon("folder-code", size);
-    return `<span class="pi" style="${style}">${sign}</span>`;
+    const sign = code ? `<i>&#x${code};</i>` : icon("folder-code", Math.round(size * 0.58));
+    return `<span class="pi${xs}" style="${style}">${sign}${dot}</span>`;
   }
   const address = picture(`project ${project.workspaceRoot} ${project.faviconPath ?? ""}`, {
     _tag: "project-favicon",
     cwd: project.workspaceRoot,
     ...(project.faviconPath ? { path: project.faviconPath } : {}),
   });
-  if (address) return `<span class="pi" style="${style}"><img alt="" src="${esc(address)}"></span>`;
+  if (address) return `<span class="pi${xs}" style="${style}"><img alt="" src="${esc(address)}">${dot}</span>`;
   return letters(model.monogram(project.title));
 }
 
-function band(element, project) {
-  const plainBand = project === "all" || project === laptop || !shell.project(project);
-  element.className = `band${plainBand ? " all" : ""}`;
-  element.style.setProperty("--p", plainBand ? "#a8aec9" : model.colorOf(shell.project(project)));
+function syncAppGroup() {
+  let g = S.tab;
+  if (S.open) {
+    const thread = shell.threads.get(S.open) ?? main?.open.thread;
+    if (thread) g = model.group(thread);
+  }
+  $("app").dataset.group = g;
 }
 
-/* ---------- The list ---------- */
+/* ---------- Home Screen ---------- */
 
-const sign = (letter) => `<i class="sign" data-s="${letter}"></i>`;
-const timer = (since) => (since ? `<time data-from="${since}"></time>` : "");
-
-function state(thread) {
+function rowStatus(thread) {
   const now = model.status(thread);
-  const line = (color, mark, words) =>
-    `<span class="st" style="color:${color}">${mark}<span class="cut">${words}</span></span>`;
   const why = esc(thread.ending?.why?.trim() ?? "");
   const since = at(thread.activityRunStartedAt) ?? at(thread.latestRunStartedAt);
   switch (now) {
     case "approval":
-      return line("var(--warn)", icon("shield-alert", 14), "Approval");
+      return `<span class="st input"><span class="cut">Approval needed</span></span>`;
     case "input":
-      return line("var(--input)", sign("?"), "Question for you");
+      return `<span class="st input"><span class="cut">Asked a question</span></span>`;
     case "action":
-      return line("var(--input)", sign("?"), "Action");
+      return `<span class="st input"><span class="cut">Action needed</span></span>`;
     case "request":
-      return line("var(--input)", sign("?"), "Request");
+      return `<span class="st input"><span class="cut">Request waiting</span></span>`;
     case "failed":
-      return line("var(--err)", sign("!"), "Failed");
+      return `<span class="st danger"><span class="cut">Failed</span></span>`;
     case "limited":
-      return line("var(--warn)", sign("!"), "Limited");
+      return `<span class="st input"><span class="cut">Usage limit</span></span>`;
     case "stopped":
-      return line("var(--input)", sign("!"), "Stopped");
+      return `<span class="st input"><span class="cut">Stopped</span></span>`;
     case "asks":
-      return line("var(--input)", sign("?"), why || "Asks you");
+      return `<span class="st input"><span class="cut">${why || "Asks you"}</span></span>`;
     case "unfinished":
-      return line("var(--input)", sign("!"), why || "Not finished");
+      return `<span class="st input"><span class="cut">${why || "Not finished"}</span></span>`;
     case "unchecked":
-      return line("var(--input)", sign("?"), "Not checked");
+      return `<span class="st input"><span class="cut">Needs review</span></span>`;
     case "checking":
-      return line("var(--muted)", icon("clock", 14), "Checking");
+      return `<span class="st"><span class="cut">Checking…</span></span>`;
     case "waiting":
-      return line("var(--muted)", icon("clock", 14), "Waiting");
+      return `<span class="st"><span class="cut">Waiting…</span></span>`;
     case "working":
-      return line("var(--info)", icon("circle-dashed", 14), `Working ${timer(since)}`);
+      return `<span class="st working"><i class="live-dot"></i><span class="cut">Running <time class="num" data-clock="${since ?? Date.now()}"></time></span></span>`;
     case "preparing":
-      return line("var(--info)", icon("circle-dashed", 14), `Preparing ${timer(since)}`);
+      return `<span class="st working"><i class="live-dot"></i><span class="cut">Preparing <time class="num" data-clock="${since ?? Date.now()}"></time></span></span>`;
     default:
-      if (model.hasPlan(thread)) return line("var(--input)", sign("?"), "Plan ready");
-      return `<time data-ago="${model.activeAt(thread)}"></time>`;
+      if (model.hasPlan(thread)) return `<span class="st input"><span class="cut">Plan ready</span></span>`;
+      return `<span class="st"><span class="cut">Done</span></span>`;
   }
+}
+
+function renderSearchRow() {
+  const container = $("search-row");
+  if (!container.querySelector("input")) {
+    container.innerHTML = `<div class="search-wrap">${icon("search", 16)}<input id="home-search" type="search" placeholder="Search chats" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search chats"><button type="button" class="search-clear" data-do="search-clear" aria-label="Clear search" hidden>${icon("x", 13)}</button></div><button type="button" class="search-cancel" data-do="search-cancel" hidden>Cancel</button>`;
+    const input = $("home-search");
+    input.oninput = () => {
+      searchQuery = input.value;
+      updateSearchControls();
+      home();
+    };
+    input.onfocus = () => {
+      searchFocused = true;
+      updateSearchControls();
+    };
+    input.onblur = () => {
+      searchFocused = false;
+      updateSearchControls();
+    };
+  }
+  updateSearchControls();
+}
+
+function updateSearchControls() {
+  const clearBtn = $("search-row").querySelector('[data-do="search-clear"]');
+  const cancelBtn = $("search-row").querySelector('[data-do="search-cancel"]');
+  if (clearBtn) clearBtn.hidden = !searchQuery;
+  if (cancelBtn) cancelBtn.hidden = !searchFocused && !searchQuery;
+}
+
+function threadRowHtml(thread, groupName, allProjects, query) {
+  const isNew = model.isUnread(thread) && groupName !== "archive" && groupName !== "working";
+  const archived = model.isArchived(thread);
+  const pinned = !!thread.pinnedAt;
+  const proj = shell.project(thread.projectId);
+  const projName = nameOf(thread.projectId);
+  const projDot = proj ? `<i class="proj-dot" style="--p:${model.colorOf(proj)}"></i>` : "";
+  const where = allProjects
+    ? `${projDot}<span class="of cut">${query ? highlightMatch(projName, query) : esc(projName)}</span><span>·</span>`
+    : "";
+  const btwTag = hasThreadBtw(thread.id) ? `<span class="btw-tag">Btw</span>` : "";
+  const pinMark = pinned ? `<span class="pin-ic" aria-label="Pinned">${icon("pin", 12)}</span>` : "";
+  const titleHtml = query ? highlightMatch(thread.title || "New thread", query) : esc(thread.title || "New thread");
+  const canUnread = model.canBeUnread(thread);
+  const unreadLabel = isNew ? "Read" : "Unread";
+  return `<div class="swipe-row" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
+    <div class="swipe-bg" aria-hidden="true">
+      ${canUnread ? `<button type="button" class="swipe-act unread" data-row-unread="${esc(thread.id)}">${icon("circle-dot", 18)}<span>${unreadLabel}</span></button>` : "<span></span>"}
+      <div class="swipe-left-acts">
+        <button type="button" class="swipe-act pin" data-row-pin="${esc(thread.id)}">${icon(pinned ? "pin-off" : "pin", 18)}<span>${pinned ? "Unpin" : "Pin"}</span></button>
+        <button type="button" class="swipe-act arch" data-row-arch="${esc(thread.id)}">${icon(archived ? "archive-restore" : "archive", 18)}<span>${archived ? "Restore" : "Archive"}</span></button>
+      </div>
+    </div>
+    <div class="swipe-face">
+      <button type="button" class="row${isNew ? " new" : ""}${thread.id === S.last ? " last" : ""}" data-open="${esc(thread.id)}">
+        <span class="unread-col">${isNew ? '<i class="unread-dot"></i>' : ""}</span>
+        <span class="provider-tile">${logo(thread.modelSelection?.instanceId, 18)}</span>
+        <span class="row-body">
+          <span class="row-title cut">${titleHtml}</span>
+          <span class="row-sub">${where}${rowStatus(thread)}${btwTag}</span>
+        </span>
+        <span class="row-meta">${pinMark}<time class="num" data-ago="${model.activeAt(thread)}"></time></span>
+      </button>
+    </div>
+  </div>`;
+}
+
+function mostUsedAccount() {
+  const list = accounts();
+  if (!list.length) return undefined;
+  let best = list[0];
+  let bestPct = -1;
+  for (const acc of list) {
+    const top = topUsageOf(acc.instanceId);
+    const pct = top?.used ?? -1;
+    if (pct > bestPct) {
+      bestPct = pct;
+      best = acc;
+    }
+  }
+  return { id: best.instanceId, pct: bestPct };
 }
 
 function home() {
   if (S.project !== "all" && shell.loaded && !shell.project(S.project)) S.project = "all";
+  syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
-  band($("head"), S.project);
-  const choice = newModel(only ?? laptop);
-  const first = model.readings(provider(choice?.instanceId)?.usageLimits, Date.now())[0];
-  const usage = choice
-    ? `<button class="rings" data-do="usage" aria-label="AI usage">${logo(choice.instanceId, 15)}${first ? `${ring(first.used)}<span>${first.used}%</span>` : ""}</button>`
+  const [groupTitle, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
+
+  // Header
+  const topAcc = mostUsedAccount();
+  const showPct = topAcc && topAcc.pct >= 70;
+  const usageBtn = topAcc
+    ? `<button type="button" class="usage-trigger tap" data-do="usage" aria-label="AI usage">${ringBadge(topAcc.id, 24, 12)}${showPct ? `<span class="pct num" style="color:${usageColor(topAcc.pct)}">${topAcc.pct}%</span>` : ""}</button>`
     : "";
   fill(
     $("head"),
-    `<div><button class="switch" data-do="projects">${badge(S.project, 19)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${signal()}${icon("chevron-down", 16)}</button><span class="grow"></span><button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button>${usage}</div>`,
+    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="bar-center-title cut">${esc(searchQuery ? "Search" : groupTitle)}</span><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
   );
+
+  // Large title
   const lists = Object.fromEntries(model.GROUPS.map((name) => [name, shell.inGroup(name, only)]));
-  const [name, sign_, , empty] = GROUPS[S.tab];
-  const list = lists[S.tab];
-  const most = ARCHIVE_PAGE + more;
-  $("group").style.setProperty("--g", `var(--${S.tab})`);
-  const rows = [[`head ${S.tab}`, `<h2>${icon(sign_, 17)}${name}<span>${shell.loaded ? list.length : ""}</span></h2>`]];
-  for (const thread of list.slice(0, most)) {
-    const where = all
-      ? `${badge(thread.projectId, 14)}<span class="of cut">${esc(nameOf(thread.projectId))}</span>`
-      : `${logo(thread.modelSelection?.instanceId, 13)}<span class="of cut">${esc(titleOf(thread.modelSelection?.instanceId)[0])}</span>`;
-    const isNew = model.isUnread(thread) && S.tab !== "archive" && S.tab !== "working";
-    rows.push([
-      thread.id,
-      `<button class="row${isNew ? " new" : ""}${thread.id === S.last ? " last" : ""}" data-open="${esc(thread.id)}"><b class="cut">${esc(thread.title || "New thread")}</b><span class="sub">${where}<span>·</span>${state(thread)}</span></button>`,
-    ]);
+  const currentList = lists[S.tab];
+  const q = searchQuery.trim();
+  if (q) {
+    const found = shell.searchThreads(q, only, nameOf);
+    const total = found.reduce((sum, g) => sum + g.threads.length, 0);
+    fill($("htitle"), `<h1>Search</h1><span class="num">${total}</span>`);
+    const rows = [];
+    for (const { group: gName, threads } of found) {
+      const col = gName === "working" ? "var(--work)" : gName === "archive" ? "var(--arch)" : `var(--${gName})`;
+      rows.push([
+        `cap:${gName}`,
+        `<div class="search-cap" style="--cg:${col}"><i></i><span>${esc(GROUPS[gName][0])} · <span class="num">${threads.length}</span></span></div>`,
+      ]);
+      for (const t of threads) rows.push([t.id, threadRowHtml(t, gName, true, q)]);
+    }
+    if (!rows.length) {
+      rows.push([
+        "empty-search",
+        `<div class="empty-state"><span class="empty-ic">${icon("search", 26)}</span><b>No matches</b><p>Try a different title or project name.</p></div>`,
+      ]);
+    }
+    patch($("group"), rows);
+  } else {
+    fill($("htitle"), `<h1>${esc(groupTitle)}</h1><span class="num">${shell.loaded ? currentList.length : ""}</span>`);
+    const most = ARCHIVE_PAGE + more;
+    const rows = currentList.slice(0, most).map((t) => [t.id, threadRowHtml(t, S.tab, all, "")]);
+    if (!currentList.length) {
+      rows.push([
+        `empty-${S.tab}`,
+        `<div class="empty-state"><span class="empty-ic">${icon(groupIcon, 26)}</span><b>${shell.loaded ? esc(emptyTitle) : "Loading…"}</b><p>${shell.loaded ? esc(emptySub) : "Connecting to your laptop."}</p></div>`,
+      ]);
+    }
+    if (currentList.length > most) {
+      rows.push(["more", `<button type="button" class="load-more tap" data-do="more">Show more</button>`]);
+    }
+    patch($("group"), rows);
   }
-  if (!list.length) rows.push(["empty", `<div class="empty">${shell.loaded ? empty : "Loading…"}</div>`]);
-  if (list.length > most) rows.push(["more", `<button class="always" data-do="more">Show more</button>`]);
-  const group = $("group");
-  const sameList = group.project === S.project && group.tab === S.tab && group.loaded;
-  const keys = group.rows && [...group.rows.keys()];
-  const draw = () => patch(group, rows);
-  if (!S.open && sameList && (keys.length !== rows.length || rows.some(([key], i) => key !== keys[i])))
-    moveRows(group, draw);
-  else draw();
-  group.project = S.project;
-  group.tab = S.tab;
-  group.loaded = shell.loaded;
+
+  renderSearchRow();
+
+  // Floating bottom group bar
   const bar = $("tabs");
+  const counts = shell.badgeCounts(only);
+  const tabIndex = model.GROUPS.indexOf(S.tab);
   if (!bar.children.length) {
-    bar.innerHTML = model.GROUPS.map((one) => {
-      const [title, mark, short] = GROUPS[one];
-      return `<button role="tab" aria-label="${title}" aria-selected="${one === S.tab}" data-tab="${one}" style="--g:var(--${one})"><span>${icon(mark, 19)}<em>${lists[one].length || ""}</em></span>${short}</button>`;
+    const buttons = model.GROUPS.map((one) => {
+      const [label, mark, short] = GROUPS[one];
+      const badgeCls = one === "archive" ? "" : one;
+      return `<button type="button" class="tab tap" role="tab" aria-label="${esc(label)}" aria-selected="${one === S.tab}" data-tab="${one}">${icon(mark, 20)}<span>${esc(short)}</span><em class="badge num ${badgeCls}"></em></button>`;
     }).join("");
+    bar.innerHTML = `<div class="tab-pill" style="--i:${tabIndex}"></div>${buttons}`;
   }
-  for (const button of bar.children) {
+  const pill = bar.querySelector(".tab-pill");
+  if (pill) pill.style.setProperty("--i", String(tabIndex));
+  for (const button of bar.querySelectorAll(".tab")) {
     const name = button.dataset.tab;
     button.setAttribute("aria-selected", String(name === S.tab));
-    const count = button.querySelector("em");
-    const value = String(lists[name].length || "");
-    if (count.textContent !== value) {
-      count.textContent = value;
-      if (value && !S.open) appear(count);
+    const badgeEl = button.querySelector(".badge");
+    const count = counts[name] ?? 0;
+    const nextText = count > 0 ? String(count) : "";
+    if (badgeEl.textContent !== nextText) {
+      badgeEl.textContent = nextText;
+      if (nextText && !S.open) {
+        badgeEl.classList.remove("pop");
+        void badgeEl.offsetWidth;
+        badgeEl.classList.add("pop");
+      }
     }
   }
   tick();
 }
 
-/* ---------- A conversation ---------- */
+/* ---------- Conversation Renderer (Talk) ---------- */
 
 const recentTalks = new Map();
 
 class Talk {
-  constructor(id, element, painted) {
-    Object.assign(this, { id, element, painted });
+  constructor(id, element, painted, isSide = false) {
+    Object.assign(this, { id, element, painted, isSide });
     this.open = new model.Conversation();
-    const cached = recentTalks.get(id);
+    const cached = id && recentTalks.get(id);
     if (cached) {
       this.preview = new model.Conversation();
       this.preview.apply(cached);
       this.ready = true;
     }
     this.opened = new Set();
-    /** Messages that were sent and that the server has not shown yet. */
     this.pending = [];
     this.words = new Map();
+    this.rawText = new Map();
     this.instant = new WeakSet();
     this.reveals = new Map();
     this.motion = reducedMotion;
     this.stick = true;
+    this.showToBottom = false;
+    this.hasNewContent = false;
     element.rows = undefined;
     element.innerHTML = "";
+    let scrollRaf = 0;
     element.onscroll = () => {
-      const left = element.scrollHeight - element.clientHeight - element.scrollTop;
-      this.stick = left < 70;
-      if (element.scrollTop < 500) this.older();
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        if (this.closed) return;
+        const left = element.scrollHeight - element.clientHeight - element.scrollTop;
+        this.stick = left < 80;
+        const shouldShow = left > 240;
+        if (this.stick) this.hasNewContent = false;
+        if (!this.isSide) {
+          $("thead").classList.toggle("scrolled", element.scrollTop > 6);
+          if (shouldShow !== this.showToBottom || this.stick) {
+            this.showToBottom = shouldShow;
+            renderToBottom();
+          }
+        }
+        if (element.scrollTop < 500) this.older();
+      });
     };
     this.follow();
   }
@@ -524,6 +713,9 @@ class Talk {
           recentTalks.delete(this.id);
           recentTalks.set(this.id, change);
           if (recentTalks.size > 6) recentTalks.delete(recentTalks.keys().next().value);
+        } else if (!this.stick && !this.isSide && (change.kind === "text-delta" || change.kind === "event")) {
+          this.hasNewContent = true;
+          renderToBottom();
         }
         this.changed(!wasLoaded && this.open.loaded);
       },
@@ -542,7 +734,6 @@ class Talk {
     this.element.onscroll = null;
   }
 
-  /** Draws soon, and not for each letter of a reply. */
   changed(firstSnapshot = false) {
     if (firstSnapshot) {
       clearTimeout(this.timer);
@@ -595,60 +786,75 @@ class Talk {
     return html;
   }
 
-  paint(folding = false) {
+  paint() {
     const { element } = this;
     const open = this.preview ?? this.open;
     const { items } = open;
     const root = shell.project(open.thread?.projectId)?.workspaceRoot;
-    const accent = isClaude(open.thread?.modelSelection?.instanceId) ? "var(--claude)" : "var(--info)";
     const visible = model.rows(open, this.opened);
-    const rows = visible.map((row) => [row.key, this.html(row, items, root, accent)]);
+
+    // Find the last assistant text row of each finished run so we attach copy + timestamp actions.
+    const lastTextByRun = new Map();
+    for (const row of visible) {
+      if (row.kind === "text") {
+        const item = items[row.place];
+        const run = open.runs.get(item.runId);
+        const live = run && ["preparing", "starting", "running", "waiting"].includes(run.status);
+        if (!live && !item.streaming) lastTextByRun.set(item.runId ?? row.key, row.key);
+      }
+    }
+    const footerRows = new Set(lastTextByRun.values());
+
+    this.rawText.clear();
+    const rows = visible.map((row) => [row.key, this.html(row, items, root, open, footerRows.has(row.key))]);
     this.pending = this.pending.filter(
       ({ id }) => !items.some((item) => item.messageId === id) && ![...open.runs.values()].some((run) => run.userMessageId === id),
     );
-    for (const one of this.pending)
+    for (const one of this.pending) {
       rows.push([`sent ${one.id}`, `<div class="me waits"><p>${plain(one.text)}</p></div>`]);
+    }
     const loading = this.id && !open.loaded;
     if (!rows.length) {
       if (loading) rows.push(["loading", '<p class="chat-loading" role="status">Loading…</p>']);
-      else if (this !== main)
-        rows.push(["hint", '<p class="hint">Ask a side question without interrupting this thread. Tap <strong>Add to chat</strong> to attach the conversation to your next message.</p>']);
+      else if (this.isSide) {
+        rows.push([
+          "hint",
+          `<div class="btw-empty"><span class="ic">${icon("messages-square", 26)}</span><b>Ask on the side</b><p>The main chat keeps going. Collapse anytime, or add this back when you're ready.</p></div>`,
+        ]);
+      }
     }
+
     const before = element.rows;
     const heights = new Map();
     if (!this.motion.matches && this.ready && !this.preview) {
       for (const [key, html] of rows) {
         const old = before?.get(key);
-        if (old && old.html !== html && !this.reveals.has(key) && old.node.classList.contains("ai"))
+        if (old && old.html !== html && !this.reveals.has(key) && old.node.classList.contains("ai")) {
           heights.set(key, old.node.getBoundingClientRect().height);
+        }
       }
     }
     patch(element, rows);
-    if (before && this.ready && !this.preview && !folding && !this.motion.matches) {
-      for (const { kind, key, place } of visible) {
-        if (before.has(key) || this.instant.has(items[place])) continue;
-        if (kind === "entry" || kind === "failure" || kind === "live") appear(element.rows.get(key).node);
-      }
-    }
     this.reveal(visible, items, before, heights);
     if (open.loaded && !this.ready) {
       this.ready = true;
-      if (!this.motion.matches)
+      if (!this.motion.matches) {
         this.arrival = element.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: 100,
+          duration: 120,
           easing: "cubic-bezier(0.4, 0, 0.2, 1)",
         });
+      }
     }
     if (this.stick) element.scrollTop = element.scrollHeight;
     tick();
-    this.painted();
+    this.painted?.();
   }
 
   reveal(rows, items, before, heights) {
     const now = performance.now() / 1000;
     const next = new Map();
-    for (const { key, kind, place } of rows) {
-      if (kind !== "text") continue;
+    for (const { key, kind: rowKind, place } of rows) {
+      if (rowKind !== "text") continue;
       const node = this.element.rows.get(key)?.node;
       if (!node) continue;
       const active = this.reveals.get(key);
@@ -656,7 +862,7 @@ class Talk {
       if (node === old) {
         if (active) next.set(key, active);
       } else if (!this.motion.matches && this.ready && !this.preview && !this.instant.has(items[place])) {
-        const baseline = active ?? (old && { text: old.textContent, height: heights.get(key) });
+        const baseline = active ?? (old && { text: visibleProse(old), height: heights.get(key) });
         const reveal = new ReplyReveal(node, baseline, now);
         if (reveal.parts.length) next.set(key, reveal);
       }
@@ -677,55 +883,76 @@ class Talk {
     if (this.reveals.size) this.frame = requestAnimationFrame(this.animate);
   };
 
-  html(row, items, root, accent) {
+  html(row, items, root, open, showFooter) {
     const item = items[row.place];
-    const line = (name, words, inset) =>
-      `<span style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 15)}</span><span class="grow">${words}</span>`;
     switch (row.kind) {
       case "person": {
         const label = model.delivery(items, row.place);
+        const pendingSteer = item.status === "pending" && label === "Read at the next step";
         const now =
-          item.status === "pending" && item.runId && label === "Read at the next step"
-            ? `<button data-now="${esc(item.runId)}">Read now</button>`
+          pendingSteer && item.runId
+            ? `<button type="button" class="read-now" data-now="${esc(item.runId)}">Read now</button>`
             : "";
-        const files = (item.attachments ?? []).map((file) => {
+        const imgs = [];
+        const fileLabels = [];
+        for (const file of item.attachments ?? []) {
           const address = file.type === "image" && picture(`file ${file.id}`, { _tag: "attachment", attachmentId: file.id });
-          return address
-            ? `<img alt="${esc(file.name)}" src="${esc(address)}">`
-            : `<small>${esc(file.name ?? "File")}</small>`;
-        });
-        const words = item.text?.trim() ? `<p>${plain(item.text)}</p>` : "";
-        return `<div class="me">${label ? `<small${item.status === "failed" ? ' class="bad"' : ""}>${label}${now}</small>` : ""}${files.join("")}${words}</div>`;
+          if (address) imgs.push(`<img alt="${esc(file.name)}" src="${esc(address)}">`);
+          else fileLabels.push(`<small class="muted">${esc(file.name ?? "File")}</small>`);
+        }
+        const imgGrid = imgs.length ? `<div class="me-imgs${imgs.length === 1 ? " one" : ""}">${imgs.join("")}</div>` : "";
+        const text = item.text?.trim() ?? "";
+        if (text) this.rawText.set(row.key, text);
+        const words = text ? `<p data-me-bubble="1">${plain(text)}</p>` : "";
+        const meta = label
+          ? `<div class="me-meta${item.status === "failed" ? " bad" : ""}"><span>${esc(label === "Read at the next step" ? "Waits for the next step" : label)}</span>${now ? `<span>·</span>${now}` : ""}</div>`
+          : "";
+        const time = model.clockTime(item.createdAt ?? item.startedAt);
+        const tools = text
+          ? `<div class="me-tools">${time ? `<span class="num">${esc(time)}</span>` : ""}<button type="button" class="me-copy tap" data-copy-msg="${esc(row.key)}">${icon("copy", 13)}<span>Copy</span></button></div>`
+          : "";
+        return `<div class="me${pendingSteer ? " pending-steer" : ""}">${imgGrid}${fileLabels.join("")}${words}${meta}${tools}</div>`;
       }
-      case "text":
-        return `<div class="ai">${this.markdown(item, item.text)}</div>`;
+      case "text": {
+        this.rawText.set(row.key, item.text ?? "");
+        let footer = "";
+        if (showFooter) {
+          const run = open.runs.get(item.runId);
+          const time = model.clockTime(item.completedAt ?? run?.completedAt ?? item.createdAt);
+          const from = at(run?.startedAt) ?? at(run?.requestedAt);
+          const to = at(run?.completedAt);
+          const dur = from && to && to > from ? model.took(to - from) : "";
+          const stamp = [time, dur].filter(Boolean).join(" · ");
+          footer = `<div class="reply-actions"><button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
+        }
+        return `<div class="ai">${this.markdown(item, item.text)}${footer}</div>`;
+      }
       case "failure":
         return `<div class="oops">${icon("circle-alert", 18)}<span class="grow">${esc(errorWords(item.failure?.message || item.text || item.message))}</span></div>`;
       case "fold":
-        return `<button class="fold" data-fold="${esc(row.key)}" aria-expanded="${row.open}"><span style="color:${accent};display:flex">${STAR}</span>${esc(row.label)}${icon("chevron-right", 15)}</button>`;
+        return `<button type="button" class="fold" data-fold="${esc(row.key)}" aria-expanded="${row.open}"><span class="fold-ic">${STAR}</span><span class="num cut">${esc(row.label)}</span><span class="fold-chev">${icon("chevron-right", 14)}</span></button>`;
       case "group": {
         const [name, words] = model.summary(row.places.map((place) => items[place]));
         const [begin, ...rest] = words.split(" ");
-        return `<button class="step" data-fold="${esc(row.key)}" aria-expanded="${row.open}">${line(name, `<b>${esc(begin)}</b> ${esc(rest.join(" "))}`)}${icon("chevron-right", 15)}</button>`;
+        return `<button type="button" class="step" data-fold="${esc(row.key)}" aria-expanded="${row.open}"><span class="step-node" style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 12)}</span><span class="grow cut"><b>${esc(begin)}</b> ${esc(rest.join(" "))}</span><span class="step-chev">${icon("chevron-right", 14)}</span></button>`;
       }
-      case "live": {
-        return `<div class="live" style="--a:${accent}">${STAR}<span data-word="${esc(row.run)}" data-since="${row.since ?? Date.now()}"></span><time data-long="${row.since ?? Date.now()}"></time></div>`;
-      }
+      case "live":
+        return `<div class="live">${STAR}<span class="shimmer" data-word="${esc(row.run)}" data-since="${row.since ?? Date.now()}"></span><time class="num" data-clock="${row.since ?? Date.now()}"></time></div>`;
       default: {
-        if (item.type === "proposed_plan" && item.markdown)
+        if (item.type === "proposed_plan" && item.markdown) {
           return `<div class="ai plan">${this.markdown(item, item.markdown)}</div>`;
+        }
         const [name, words] = model.describe(item, root);
         const [begin, ...rest] = words.split(" ");
         let shown = item.type === "file_change" ? `<b>${esc(begin)}</b> ${esc(rest.join(" "))}` : esc(words);
         if (item.type === "user_input_request" && model.answerOf(item)) shown += `<br><b>${esc(model.answerOf(item))}</b>`;
         if (item.type === "run_interrupt_result" && item.message) shown += `<br>${esc(item.message)}`;
-        return `<div class="step${row.inset ? " inset" : ""}"><span style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 15)}</span><span class="grow few">${shown}</span></div>`;
+        return `<div class="step${row.inset ? " inset" : ""}"><span class="step-node" style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 12)}</span><span class="grow few">${shown}</span></div>`;
       }
     }
   }
 }
 
-/** The words of an error, also when they are inside of JSON. */
 function errorWords(text) {
   try {
     return JSON.parse(text)?.error?.message ?? text;
@@ -734,36 +961,92 @@ function errorWords(text) {
   }
 }
 
-/* ---------- What stands above the message box ---------- */
+/* ---------- Scroll-to-Bottom Pill & Stack Measurement ---------- */
+
+function renderToBottom() {
+  const btn = $("to-bottom");
+  if (!btn) return;
+  const show = !!main && main.showToBottom;
+  btn.hidden = !show;
+  if (show) {
+    const html = main.hasNewContent
+      ? `${icon("arrow-down", 15)}<i class="new-dot"></i><span class="to-label">New reply</span>`
+      : icon("arrow-down", 18);
+    fill(btn, html);
+  }
+  measureStack();
+}
+
+function measureStack() {
+  const stack = $("stack");
+  if (!stack) return;
+  const acc = $("accessory");
+  const hasAcc = acc && [...acc.children].some((el) => !el.hidden);
+  const h = stack.offsetHeight + (hasAcc ? 48 : 0);
+  document.documentElement.style.setProperty("--stack-h", `${Math.max(88, h)}px`);
+}
+
+if (typeof ResizeObserver !== "undefined") {
+  const ro = new ResizeObserver(measureStack);
+  ro.observe($("stack"));
+}
+
+/* ---------- Dock Cards (Approvals, Questions, Limits, Queue) ---------- */
 
 const TITLES = {
-  command: "Command approval",
-  "file-read": "File read approval",
-  "file-change": "File change approval",
-  "apply-patch": "File change approval",
-  "mcp-elicitation": "App access approval",
+  command: "Run this command?",
+  "file-read": "Allow file read?",
+  "file-change": "Allow file change?",
+  "apply-patch": "Allow file change?",
+  "mcp-elicitation": "Allow app access?",
 };
 
 function dock() {
+  if (!main) return;
   const { open } = main;
   const request = open.request();
   const isQuestion = request?.kind === "user_input";
   let html = "";
-  if (isQuestion) html = questionCard(open, request);
-  else if (request) {
+  let summary = "";
+
+  if (isQuestion) {
+    html = questionCard(open, request);
+  } else if (request) {
     const prompt = open.entryOf(request)?.prompt ?? "";
-    html = `<div class="approve"><h3>${icon("shield", 17)}${TITLES[request.kind] ?? "App permission approval"}</h3>${prompt ? `<pre>${esc(prompt)}</pre>` : ""}<div class="two"><button class="btn" data-decide="decline">Decline</button><button class="btn go" data-decide="accept">Approve</button></div><button class="always" data-decide="acceptForSession">Always allow this session</button></div>`;
-  } else if (open.limit()) html = limitCard(open, open.limit());
+    const heading = TITLES[request.kind] ?? "Permission approval";
+    html = `<div class="dock-card approve collapsible">
+      <div class="dock-head"><span style="color:var(--input)">${icon("shield-alert", 18)}</span><h3>${esc(heading)}</h3></div>
+      ${prompt ? `<pre>${esc(prompt)}</pre>` : ""}
+      <div class="dock-actions">
+        <button type="button" class="dock-btn tap" data-decide="decline">Decline</button>
+        <button type="button" class="dock-btn primary tap" data-decide="accept">Approve</button>
+      </div>
+      <button type="button" class="toggle-row" data-do="toggle-always" aria-pressed="${approveAlways}"><span>Always allow this session</span><span class="switch"></span></button>
+    </div>`;
+    summary = `<button type="button" class="dock-summary tap" data-do="review-dock"><span style="color:var(--input)">${icon("shield-alert", 17)}</span><span class="grow cut">Approval needed</span><span class="act-lbl">Review ${icon("chevron-right", 14)}</span></button>`;
+  } else if (open.limit()) {
+    html = limitCard(open, open.limit());
+    summary = `<button type="button" class="dock-summary tap" data-do="review-dock"><span style="color:var(--u-crit)">${icon("gauge", 17)}</span><span class="grow cut">Usage limit reached</span><span class="act-lbl">Review ${icon("chevron-right", 14)}</span></button>`;
+  }
+
   const queued = open.queued();
   if (queued.length) {
-    const rows = queued.map(
-      (run) =>
-        `<div><span class="grow cut">${esc(open.messages.get(run.userMessageId) ?? "Message")}</span><button class="sq" data-start="${esc(run.id)}" aria-label="Send now">${icon("arrow-up", 17)}</button><button class="sq" data-cancel="${esc(run.id)}" aria-label="Remove">${icon("x", 17)}</button></div>`,
-    );
-    html = `<div class="queue">${rows.join("")}</div>${html}`;
+    const rows = queued
+      .map(
+        (run) =>
+          `<div class="queue-row"><span class="q-txt cut">${esc(open.messages.get(run.userMessageId) ?? "Message")}</span><button type="button" class="send-now-pill tap" data-start="${esc(run.id)}">${icon("arrow-up", 13)}Send now</button><button type="button" class="sq" data-cancel="${esc(run.id)}" aria-label="Remove">${icon("x", 16)}</button></div>`,
+      )
+      .join("");
+    const qCard = `<div class="dock-card collapsible"><div class="dock-cap"><span>Queued · <span class="num">${queued.length}</span></span></div>${rows}</div>`;
+    html = qCard + html;
+    if (!summary) {
+      summary = `<button type="button" class="dock-summary tap" data-do="review-dock"><span class="subtle">${icon("clock", 16)}</span><span class="grow cut">${queued.length} queued message${queued.length > 1 ? "s" : ""}</span><span class="act-lbl">View ${icon("chevron-right", 14)}</span></button>`;
+    }
   }
-  if (fill($("dock"), html) && html) appear($("dock"));
+
+  fill($("dock"), summary + html);
   refresh("mainbox");
+  measureStack();
 }
 
 function questionCard(open, request) {
@@ -773,18 +1056,32 @@ function questionCard(open, request) {
   const question = questions[mine.number];
   if (!question) return "";
   const picked = mine.picked[question.id] ?? [];
-  const count = questions.length > 1 ? `${mine.number + 1}/${questions.length}` : "";
+  const dots =
+    questions.length > 1
+      ? `<span class="q-dots">${questions.map((_, i) => `<i class="${i < mine.number ? "done" : i === mine.number ? "now" : ""}"></i>`).join("")}</span>`
+      : "";
   const cross = open.canDismiss(request)
-    ? `<button class="sq" data-do="dismiss" aria-label="Dismiss the question">${icon("x", 17)}</button>`
+    ? `<button type="button" class="sq" style="width:32px;height:32px;margin:-6px -6px -6px 0" data-do="dismiss" aria-label="Dismiss question">${icon("x", 16)}</button>`
     : "";
-  const options = (question.options ?? []).map(
-    (option, place) =>
-      `<button class="opt" data-answer="${place}" aria-pressed="${picked.includes(option.label)}"><i></i><span class="grow"><b>${esc(option.label)}</b>${option.description ? `<span>${esc(option.description)}</span>` : ""}</span></button>`,
-  );
-  const next = question.multiSelect
-    ? `<button class="btn go" data-do="answered"${picked.length ? "" : " disabled style=opacity:.5"}>${mine.number + 1 < questions.length ? "Next" : "Send answer"}</button>`
-    : "";
-  return `<div class="ask"><small><span class="grow">${esc(question.header ?? "Question")}</span>${count}${cross}</small><p>${esc(question.question)}</p>${options.join("")}${next}</div>`;
+  const options = (question.options ?? [])
+    .map((option, place) => {
+      const selected = picked.includes(option.label);
+      return `<button type="button" class="opt tap${question.multiSelect ? " multi" : ""}" data-answer="${place}" aria-pressed="${selected}"><i>${selected ? icon("check", 12) : ""}</i><span class="grow"><b>${esc(option.label)}</b>${option.description ? `<span>${esc(option.description)}</span>` : ""}</span></button>`;
+    })
+    .join("");
+  const backBtn = mine.number > 0 ? `<button type="button" class="dock-btn tap" data-do="q-back">Back</button>` : "";
+  const nextBtn =
+    question.multiSelect || mine.number > 0
+      ? `<button type="button" class="dock-btn primary tap" data-do="answered"${picked.length ? "" : " disabled"}>${mine.number + 1 < questions.length ? "Next" : "Send"}</button>`
+      : "";
+  const footer = backBtn || nextBtn ? `<div class="dock-actions">${backBtn}${nextBtn}</div>` : "";
+  const stepLabel = questions.length > 1 ? `Question ${mine.number + 1} of ${questions.length}` : question.header || "Question";
+  return `<div class="dock-card">
+    <div class="dock-cap"><span class="grow">${esc(stepLabel)}</span>${dots}${cross}</div>
+    <p class="ask-q">${esc(question.question)}</p>
+    <div class="ask-opts">${options}</div>
+    ${footer}
+  </div>`;
 }
 
 function limitCard(open, limit) {
@@ -795,31 +1092,46 @@ function limitCard(open, limit) {
   const resumes = known.autoResume && known.runId === limit.runId && known.resetAt === limit.failure?.resetAt;
   const passed = resets !== null && resets <= Date.now();
   const spare = spareFor(choice, 100);
-  const when = resets === null ? "Nobody knows when it resets." : passed ? "It has reset." : `It resets in <time data-left="${resets}"></time>.`;
-  const other = spare ? `${titleOf(spare.instanceId)[0]}` : "";
+  const countdown =
+    resets === null
+      ? "Reset time unknown"
+      : passed
+        ? "Limit has reset"
+        : `Resets in <time class="num" data-left="${resets}"></time>`;
+  const note = resumes && !passed ? "Will continue automatically at reset." : spare ? `${titleOf(spare.instanceId)[0]} has capacity.` : "";
   const buttons = [];
-  if (passed || resets === null) buttons.push(`<button class="btn" data-do="goon">Resume now</button>`);
-  else buttons.push(`<button class="btn" data-do="resume">${resumes ? "Do not wait" : "Go on at the reset"}</button>`);
-  if (spare) buttons.push(`<button class="btn go" data-do="switch">Use another account</button>`);
-  const words = [resumes && !passed ? `It goes on by itself in <time data-left="${resets}"></time>.` : when];
-  if (spare) words.push(`${esc(other)} has something left.`);
-  return `<div class="approve"><h3>${icon("gauge", 17)}Usage limit reached</h3><p>${words.join(" ")}</p><div class="two">${buttons.join("")}</div></div>`;
+  if (passed || resets === null) {
+    buttons.push(`<button type="button" class="dock-btn primary tap" data-do="goon">Resume now</button>`);
+  } else {
+    buttons.push(`<button type="button" class="dock-btn tap" data-do="goon">Resume now</button>`);
+    buttons.push(`<button type="button" class="dock-btn primary tap" data-do="resume">${resumes ? "Cancel auto-resume" : "Go on at reset"}</button>`);
+  }
+  const otherBtn = spare
+    ? `<button type="button" class="dock-link tap" data-do="switch">Use ${esc(titleOf(spare.instanceId)[0])}</button>`
+    : `<button type="button" class="dock-link tap" data-model="mainbox">Use another account</button>`;
+  return `<div class="dock-card collapsible">
+    <div class="dock-head"><span style="color:var(--u-crit)">${icon("gauge", 18)}</span><h3>Usage limit reached</h3></div>
+    <div class="dock-countdown">${countdown}</div>
+    ${note ? `<p class="desc">${esc(note)}</p>` : ""}
+    <div class="dock-actions">${buttons.join("")}</div>
+    ${otherBtn}
+  </div>`;
 }
 
-/* ---------- Message boxes ---------- */
+/* ---------- Message Boxes, Photos & Slash Popover ---------- */
 
-/** Which draft a box holds, and the conversation it belongs to. */
 const boxes = {
   mainbox: () => ({ key: boxKey(), thread: S.open, talk: main }),
-  sidebox: () => ({ key: `side:${S.open}`, thread: sideId, talk: side }),
+  sidebox: () => ({ key: btwDraftKey(S.open), thread: btwOf(S.open).sideId, talk: side }),
   newbox: () => ({ key: "new", thread: undefined, talk: undefined }),
 };
-/** The words of an answer are no message of the thread. */
+
 function boxKey() {
   const request = main?.open.request();
   return request?.kind === "user_input" ? `answer:${request.id}` : S.open;
 }
-const modelKey = (place) => ({ mainbox: S.open, sidebox: sideId ?? `side:${S.open}`, newbox: "new" })[place];
+
+const modelKey = (place) => ({ mainbox: S.open, sidebox: btwOf(S.open).sideId ?? btwDraftKey(S.open), newbox: "new" })[place];
 
 const draftPhotos = new Map();
 const PHOTO_LIMIT = 10 * 1024 * 1024;
@@ -829,11 +1141,14 @@ function photosChanged(key) {
   for (const place of Object.keys(boxes)) {
     if ($(place)?.querySelector("textarea")?.dataset.key === key) refresh(place);
   }
+  if (S.open && key === btwDraftKey(S.open)) renderBtwChrome();
 }
 
 function addPhotos(place, files) {
   if (place === "mainbox" && main?.open.request()) return false;
-  const images = [...files].filter((file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name));
+  const images = [...files].filter(
+    (file) => file.type.startsWith("image/") || /\.(heic|heif|avif|jpe?g|png|webp|gif)$/i.test(file.name),
+  );
   if (!images.length) return false;
   const { key } = boxes[place]();
   const photos = draftPhotos.get(key) ?? [];
@@ -859,10 +1174,10 @@ async function photoBody(photo) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.87));
   if (!blob || blob.size > PHOTO_LIMIT) throw Error("Choose a smaller photo.");
   const name = photo.file.name.replace(/\.[^.]+$/, "") || "Photo";
@@ -896,22 +1211,24 @@ async function uploadPhoto(key, photo) {
 
 function showPhotos(element, photos) {
   const strip = element.querySelector(".draft-photos");
-  const previous = strip.childElementCount;
-  fill(strip, photos.map((photo) => {
-    const name = esc(photo.file.name || "Photo");
-    const state = photo.state === "uploading"
-      ? '<span role="status">Uploading…</span>'
-      : photo.state === "failed"
-        ? `<button class="sq" data-retry-photo="${photo.key}" aria-label="Retry photo upload" title="Retry upload">${icon("refresh-cw", 15)}</button>`
-        : "";
-    return `<div class="draft-photo"><img src="${esc(photo.url)}" alt=""><span class="cut" title="${name}">${name}</span>${state}<button class="sq" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 15)}</button></div>`;
-  }).join(""));
-  for (let i = previous; i < photos.length; i++) appear(strip.children[i]);
+  fill(
+    strip,
+    photos
+      .map((photo) => {
+        const veil =
+          photo.state === "uploading"
+            ? '<span class="ph-veil" role="status" aria-label="Uploading"><i class="ph-spin"></i></span>'
+            : photo.state === "failed"
+              ? `<button type="button" class="ph-veil" data-retry-photo="${photo.key}" aria-label="Retry photo upload">${icon("refresh-cw", 18)}</button>`
+              : "";
+        return `<div class="draft-photo${photo.state === "failed" ? " failed" : ""}"><img src="${esc(photo.url)}" alt="">${veil}<button type="button" class="ph-rm tap" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 12)}</button></div>`;
+      })
+      .join(""),
+  );
 }
 
 function box(place, hint) {
-  $(place).innerHTML =
-    `<div class="chips"></div><div class="draft-photos"></div><div class="slash" aria-label="Slash commands" hidden></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button class="sq" data-photos="${place}" aria-label="Add photos">${icon("plus", 20)}</button><span class="grow"></span><button class="model" data-model="${place}"></button><button class="send" data-send="${place}" aria-label="Send"><i></i></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("plus", 19)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><span class="grow"></span><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
@@ -924,21 +1241,24 @@ function box(place, hint) {
     const files = data.files.length ? data.files : [...data.items].map((item) => item.getAsFile()).filter(Boolean);
     if (addPhotos(place, files)) event.preventDefault();
   };
+  text.onfocus = () => window.scrollTo(0, 0);
   text.oninput = () => {
     S.drafts[text.dataset.key] = text.value;
     if (!text.value) delete S.drafts[text.dataset.key];
     keep();
     size(text);
     refresh(place);
+    if (place === "sidebox" && S.open) renderBtwChrome();
   };
   refresh(place);
 }
 
 const OWN_SLASH = {
-  model: "Switch response model",
-  btw: "Ask a side question",
+  btw: "Ask a side question without leaving",
   side: "Ask a side question",
+  model: "Switch account, model or effort",
   fork: "Fork from the last response",
+  idea: "Open Ideas checklist",
 };
 
 function slashMenu(place, element, text, choice, request) {
@@ -950,33 +1270,34 @@ function slashMenu(place, element, text, choice, request) {
   }
   const commands = new Map();
   for (const [name, description] of Object.entries(OWN_SLASH)) {
-    if (place === "mainbox" || name === "model") commands.set(name, description);
+    if (place === "mainbox" || name === "model" || name === "idea") commands.set(name, description);
   }
   for (const { name, description } of provider(choice?.instanceId)?.slashCommands ?? []) {
     if (/^[\w-]+$/.test(name) && !commands.has(name)) commands.set(name, description);
   }
   const matches = [...commands].filter(([name]) => name.toLowerCase().startsWith(prefix));
   menu.hidden = !matches.length;
-  fill(menu, matches.map(([name, description]) =>
-    `<button type="button" data-slash="${esc(name)}"><b>/${esc(name)}</b><span class="cut">${esc(description ?? "")}</span></button>`,
-  ).join(""));
+  fill(
+    menu,
+    matches
+      .map(
+        ([name, description]) =>
+          `<button type="button" data-slash="${esc(name)}"><b>/${esc(name)}</b><span class="cut">${esc(description ?? "")}</span></button>`,
+      )
+      .join(""),
+  );
 }
 
 function size(text) {
-  const previous = text.style.height;
-  const height = previous && text.offsetHeight;
-  text.resizeMotion?.cancel();
   text.style.height = "auto";
-  const next = Math.min(130, text.scrollHeight);
-  if (!next) return;
-  text.style.height = next + "px";
-  if (previous && height !== next && !reducedMotion.matches)
-    text.resizeMotion = text.animate({ height: [height + "px", next + "px"] }, { duration: 130, easing: popup });
+  const max = document.documentElement.classList.contains("typing") ? Math.round(innerHeight * 0.22) : Math.round(innerHeight * 0.34);
+  const next = Math.min(Math.max(40, max), text.scrollHeight);
+  if (next) text.style.height = `${next}px`;
+  measureStack();
 }
 
 const isBusy = (talk) => !!talk?.open.liveRun() || (!!talk?.id && model.isRunning(shell.threads.get(talk.id) ?? {}));
 
-/** Brings the parts of a box up to date that depend on the thread, and leaves its text alone. */
 function refresh(place) {
   const element = $(place);
   const text = element?.querySelector("textarea");
@@ -988,8 +1309,9 @@ function refresh(place) {
     size(text);
   }
   const request = place === "mainbox" ? talk?.open.request() : undefined;
-  if (place === "mainbox")
-    text.placeholder = !request ? "Ask anything" : request.kind === "user_input" ? "Or type your own answer" : "Tell it what to do instead";
+  if (place === "mainbox") {
+    text.placeholder = !request ? "Ask anything…" : request.kind === "user_input" ? "Or type your own answer…" : "Tell it what to do instead…";
+  }
   const chip = place === "mainbox" && S.chips[S.open];
   const photos = request ? [] : (draftPhotos.get(key) ?? []);
   showPhotos(element, photos);
@@ -997,14 +1319,22 @@ function refresh(place) {
   fill(
     element.querySelector(".chips"),
     chip
-      ? `<span class="tag">${icon("messages-square", 14)}<span class="cut">${esc(chip.label)}</span><button class="sq" data-do="unchip" aria-label="Remove">${icon("x", 15)}</button></span>`
+      ? `<span class="tag">${icon("corner-down-left", 13)}<span class="cut">${esc(chip.label)}</span><button type="button" class="tag-x tap" data-do="unchip" aria-label="Remove Btw context">${icon("x", 13)}</button></span>`
       : "",
   );
+
+  // Integrated Model + Effort + Usage Ring pill
   const choice = chosen(modelKey(place));
   slashMenu(place, element, text.value, choice, request);
   const [name, effort] = modelWords(choice);
-  fill(element.querySelector(".model"), `${logo(choice?.instanceId, 15)}<span class="cut" style="color:#fff">${esc(name)}</span><span>${esc(effort)}</span>`);
-  if (place === "mainbox") chatUsage(choice);
+  const top = topUsageOf(choice?.instanceId);
+  const pctBadge = top && top.used >= 80 ? `<span class="m-pct num" style="color:${usageColor(top.used)}">${top.used}%</span>` : "";
+  fill(
+    element.querySelector(".model-pill"),
+    `${ringBadge(choice?.instanceId, 24, 12)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">· ${esc(effort)}</span>` : ""}${pctBadge}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
+  );
+  if (place === "mainbox") keepLimits(choice?.instanceId);
+
   const full = !!text.value.trim() || !!chip || photos.length > 0;
   const does = full || !talk || request ? "send" : isBusy(talk) ? "stop" : talk.open.canGoOn() && !talk.open.limit() ? "play" : "send";
   const button = element.querySelector(".send");
@@ -1012,12 +1342,12 @@ function refresh(place) {
   button.dataset.does = does;
   button.classList.toggle("idle", does === "send" && !full);
   button.setAttribute("aria-label", { send: "Send", stop: "Stop", play: "Go on" }[does]);
-  if (changedAction && !reducedMotion.matches)
-    button.firstElementChild.animate({ scale: [0.7, 1], opacity: [0.4, 1] }, colors);
-  fill(button.firstElementChild, { send: icon("arrow-up", 19), stop: '<span class="stop"></span>', play: icon("play", 16) }[does]);
+  fill(button, { send: icon("arrow-up", 18), stop: '<span class="stop"></span>', play: icon("play", 15) }[does]);
+  if (changedAction && !reducedMotion.matches) {
+    button.animate({ scale: [0.8, 1], opacity: [0.5, 1] }, { duration: 120, easing: "cubic-bezier(0.22,1,0.36,1)" });
+  }
 }
 
-/** Takes the words out of a box. The function it gives puts them back in front of what was typed since. */
 function take(place, withPhotos = true) {
   const { key } = boxes[place]();
   const text = S.drafts[key] ?? "";
@@ -1043,6 +1373,7 @@ function take(place, withPhotos = true) {
     },
   };
 }
+
 function redraw(place) {
   keep();
   const text = $(place)?.querySelector("textarea");
@@ -1071,13 +1402,14 @@ async function dispatch(talk, thread, words, choice, taken) {
       : { dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" }),
   };
   if (model.titleFrom(words)) payload.titleSeed = model.titleFrom(words);
-  if (context)
+  if (context) {
     payload.context = {
       version: 1,
       records: [
         { version: 1, kind: "thread", contextId: context, label, title: label, environmentId: config.environment, threadId: taken.chip.id },
       ],
     };
+  }
   talk.pending.push({ id, text });
   talk.stick = true;
   talk.changed();
@@ -1094,8 +1426,8 @@ async function dispatch(talk, thread, words, choice, taken) {
 
 function photoProblem(photos) {
   if (photos.some((photo) => photo.state === "uploading")) return "Wait for the photos to finish uploading.";
-  if (photos.some((photo) => photo.state === "failed")) return "Retry or remove the photos that did not upload.";
-  if (photos.reduce((size, photo) => size + photo.attachment.sizeBytes, 0) > 8 * PHOTO_LIMIT)
+  if (photos.some((photo) => photo.state === "failed")) return "Retry or remove failed photos.";
+  if (photos.reduce((sum, photo) => sum + photo.attachment.sizeBytes, 0) > 8 * PHOTO_LIMIT)
     return "Photos in one message can total up to 80 MB.";
 }
 
@@ -1107,21 +1439,29 @@ async function send(place) {
   const words = (S.drafts[key] ?? "").trim();
   const chip = place === "mainbox" && S.chips[S.open];
   const request = place === "mainbox" ? talk?.open.request() : undefined;
+
   if (!request && words === "/model") {
     delete S.drafts[key];
     redraw(place);
     return TAPS.model(place);
   }
-  const btw = !request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words);
-  const photos = request || btw ? [] : (draftPhotos.get(key) ?? []);
+  if (!request && words === "/idea") {
+    delete S.drafts[key];
+    redraw(place);
+    return DO.ideas();
+  }
+  const btwCmd = !request && place === "mainbox" && /^\/(btw|side)(\s|$)/.test(words);
+  const photos = request || btwCmd ? [] : (draftPhotos.get(key) ?? []);
   if (!words && !chip && !photos.length) return;
-  if (!net.connected) return toast("Not connected, so nothing was sent. Your text is still here.");
-  if (talk?.id && !talk.open.loaded) return toast("The chat is still loading. Your text is still here.");
+  if (!net.connected) return toast("Not connected. Your text is still here.");
+  if (talk?.id && !talk.open.loaded) return toast("Chat is still loading. Your text is still here.");
   if (!request && place === "mainbox" && words === "/fork") return forkFromPhone(talk, key);
-  if (place === "sidebox") return ask();
+  if (place === "sidebox") return askSide();
+
   const problem = photoProblem(photos);
   if (problem) return toast(problem);
   if (place === "newbox") return launch();
+
   if (request?.kind === "user_input") {
     const mine = answers.get(request.id);
     const question = talk.open.questions(request)[mine?.number ?? 0];
@@ -1130,42 +1470,43 @@ async function send(place) {
     take(place, false);
     return answer(request, mine);
   }
-  if (btw) {
-    const question = words.replace(/^\/\w+\s*/, "");
-    const sideKey = `side:${S.open}`;
-    if (question && (S.drafts[sideKey] || draftPhotos.get(sideKey)?.length)) {
-      pullTo(true);
-      return toast("Btw already has a draft. Your new question is still in the main chat.");
-    }
+
+  if (btwCmd) {
+    const question = words.replace(/^\/\w+\s*/, "").trim();
     delete S.drafts[key];
-    if (question) S.drafts[sideKey] = question;
     redraw(place);
-    pullTo(true);
-    if (question) return ask();
-    focusSide();
+    if (!question) {
+      openBtw(true);
+      return;
+    }
+    // ChatGPT-style `/btw <question>`: send in background and stay in main chat with collapsed pill!
+    await sendBtwQuick(S.open, question);
     return;
   }
+
   const taken = take(place, !request);
   try {
-    if (request)
+    if (request) {
       await command("The answer did not reach the agent", { ...respond(request), decision: "decline", feedback: words });
-    else await dispatch(talk, thread, words, chosen(thread), taken);
+    } else {
+      await dispatch(talk, thread, words, chosen(thread), taken);
+    }
     taken.done();
   } catch (error) {
     taken.back();
-    if (!request) toast(`The message was not sent. ${error.message}`);
+    if (!request) toast(`Message not sent. ${error.message}`);
   }
 }
 
 const forking = new Set();
 async function forkFromPhone(talk, key) {
-  if (forking.has(key)) return;
-  const run = talk?.open.newest((run) => !!run.completedAt);
-  if (!run) return toast("There is no finished response to fork from yet.");
+  if (!talk || forking.has(key)) return;
+  const run = talk.open.newest((r) => !!r.completedAt);
+  if (!run) return toast("No finished response to fork from yet.");
   const target = uuid();
   forking.add(key);
   try {
-    await command("The thread could not be forked", {
+    await command("Could not fork chat", {
       type: "thread.fork",
       createdBy: "user",
       creationSource: "web",
@@ -1175,9 +1516,10 @@ async function forkFromPhone(talk, key) {
     });
     if (S.drafts[key]?.trim() === "/fork") delete S.drafts[key];
     keep();
-    if (S.open === talk.id) openThread(target);
-  } catch {
-    // The command reports the error and the draft stays available.
+    if (S.open === talk.id) {
+      replaceThread(target);
+      toast("Forked chat");
+    }
   } finally {
     forking.delete(key);
   }
@@ -1185,7 +1527,6 @@ async function forkFromPhone(talk, key) {
 
 const respond = (request) => ({ type: "runtime-request.respond", threadId: S.open, requestId: request.id });
 
-/** Goes to the next question, or sends all answers after the last one. */
 function answer(request, mine) {
   const { open } = main;
   const questions = open.questions(request);
@@ -1222,7 +1563,6 @@ function pick(place) {
   dock();
 }
 
-/** Goes on with a reply that was stopped or ended at a limit, and with the messages behind it. */
 async function goOn(choice) {
   const { id, open } = main;
   const run = open.unfinished();
@@ -1278,88 +1618,525 @@ async function launch() {
     }
   } catch (error) {
     taken.back();
-    toast(`The thread did not start. ${error.message}`);
+    toast(`Could not start chat. ${error.message}`);
   }
 }
 
-/* ---------- One thread ---------- */
+/* ---------- Thread View & Navigation ---------- */
 
 const title = (id) => shell.threads.get(id)?.title || main?.open.thread?.title || "New thread";
 
 function thead() {
+  if (!S.open) return;
+  syncAppGroup();
   const thread = shell.threads.get(S.open) ?? main?.open.thread;
   const project = thread?.projectId;
-  const btw = shell.sideOf(S.open)
-    ? `<button class="sq" data-do="pull" aria-label="Open btw chat">${icon("messages-square", 20)}</button>`
-    : "";
-  band($("thead"), project);
+  const prov = providerShortName(thread?.modelSelection?.instanceId);
+  const st = thread ? model.status(thread) : "";
+  const since = at(thread?.activityRunStartedAt) ?? at(thread?.latestRunStartedAt);
+  let subStatus = "";
+  if (st === "working" || st === "preparing") {
+    subStatus = ` · <span class="st-live">Running <time class="num" data-clock="${since ?? Date.now()}"></time></span>`;
+  } else if (["approval", "input", "action", "request", "asks", "unfinished", "limited", "stopped", "failed"].includes(st)) {
+    subStatus = ` · <span class="st-input">Needs input</span>`;
+  }
+
+  const btwSt = btwOf(S.open);
+  const btwHas = !isBtwEmpty(S.open);
+  const btwClasses = ["icon-btn", "tap"];
+  if (btwHas || btwSt.mode !== "none") btwClasses.push("btw-active");
+  if (btwSt.status === "working") btwClasses.push("btw-working");
+  else if (btwSt.unseen && btwSt.mode !== "open") btwClasses.push("btw-unseen");
+
   fill(
     $("thead"),
-    `<div><button class="sq" data-do="back" aria-label="Back to the list" style="color:#fff">${icon("chevron-left", 24)}</button><span class="title grow"><b class="cut">${esc(title(S.open))}</b><small>${badge(project, 12)}<span class="cut">${esc(nameOf(project))}</span>${signal()}</small></span>${btw}<button class="sq" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 20)}</button></div>`,
+    `<button type="button" class="icon-btn plain tap" data-do="back" aria-label="Back to list" style="color:var(--t1)">${icon("chevron-left", 24)}</button>
+    <button type="button" class="thead-title" data-do="rename-open" aria-label="Rename chat">
+      <b class="cut">${esc(title(S.open))}</b>
+      <small>${badge(project, 14, true)}<span class="cut">${esc(nameOf(project))}${prov ? ` · ${esc(prov)}` : ""}</span>${subStatus}</small>
+    </button>
+    <button type="button" id="btw-btn" class="${btwClasses.join(" ")}" data-do="btw-toggle" aria-label="Btw side chat">${icon("messages-square", 19)}</button>
+    <button type="button" class="icon-btn tap" data-do="menu" aria-label="Chat options">${icon("ellipsis", 19)}</button>`,
   );
 }
 
 function show(id) {
   main?.close();
+  teardownSide();
   if (!id) limitsSeen = undefined;
   S.open = id;
   watched = undefined;
+  approveAlways = false;
+  $("thead").classList.remove("scrolled");
   if (id) {
     S.last = id;
-    main = new Talk(id, $("talk"), dock);
+    main = new Talk(id, $("talk"), dock, false);
     fill($("dock"), "");
-    box("mainbox", "Ask anything");
+    box("mainbox", "Ask anything…");
+    restoreBtwForThread(id);
     thead();
-  } else main = undefined;
-  $("thread").classList.toggle("on", !!id);
+    renderToBottom();
+    measureStack();
+  } else {
+    main = undefined;
+    $("btw-pill").hidden = true;
+    $("to-bottom").hidden = true;
+  }
+  $("app").classList.toggle("pushed", !!id);
+  $("app").classList.remove("btw-open");
   $("thread").inert = !id;
   $("home").inert = !!id;
+  syncAppGroup();
   keep();
   home();
 }
 
 function openThread(id) {
+  if (!id) return;
   history.pushState({ thread: id }, "");
+  show(id);
+}
+
+function replaceThread(id) {
+  history.replaceState({ thread: id }, "");
   show(id);
 }
 
 addEventListener("popstate", ({ state: place, hasUAVisualTransition }) => {
   document.activeElement?.blur();
   if (hasUAVisualTransition) {
-    document.body.classList.add("still");
-    setTimeout(() => document.body.classList.remove("still"), 100);
+    $("app").classList.add("still");
+    setTimeout(() => $("app").classList.remove("still"), 120);
   }
+  if (isDialogOpen()) closeDialog(null);
   closeSheet();
-  if (isPulled) pullTo(false);
+  if (isBtwOpen()) collapseBtw(true);
   show(place?.thread);
 });
 
-const back = () => history.back();
+const back = () => {
+  if (history.state?.thread) history.back();
+  else show(undefined);
+};
 
-/** Something about the threads, the projects or the accounts is new. */
+/* ---------- ChatGPT-Style Collapsible Btw Side Chat ---------- */
+
+function teardownSide() {
+  side?.close();
+  side = undefined;
+  const sheetEl = $("btw");
+  sheetEl.classList.remove("on", "drag");
+  sheetEl.inert = true;
+  sheetEl.style.transform = "";
+  $("app").classList.remove("btw-open");
+  if (!kind) $("scrim").classList.remove("on");
+}
+
+function restoreBtwForThread(parentId) {
+  const st = btwOf(parentId);
+  const serverSide = shell.sideOf(parentId);
+  if (serverSide && !st.dismissed) {
+    st.sideId = serverSide.id;
+  } else if (!serverSide && st.sideId && shell.loaded) {
+    st.sideId = undefined;
+  }
+  const hasDraft = !!(S.drafts[btwDraftKey(parentId)] ?? "").trim() || (draftPhotos.get(btwDraftKey(parentId))?.length ?? 0) > 0;
+  if (st.sideId || hasDraft) {
+    st.dismissed = false;
+    st.mode = "collapsed";
+    ensureSideMounted(parentId);
+  } else {
+    st.mode = "none";
+  }
+  renderBtwChrome();
+}
+
+function ensureSideMounted(parentId) {
+  const st = btwOf(parentId);
+  if (side && side._parentId === parentId && side.id === st.sideId) return;
+  drawSideSheet(parentId);
+}
+
+function drawSideSheet(parentId) {
+  const st = btwOf(parentId);
+  const sheetEl = $("btw");
+  sheetEl.innerHTML = `<button type="button" class="grip" aria-label="Collapse Btw"><span class="bar-pill"></span></button>
+    <header>
+      <button type="button" class="icon-btn plain tap" data-do="btw-collapse" aria-label="Collapse Btw">${icon("chevron-down", 22)}</button>
+      <div class="btw-title-col">
+        <span class="btw-title-line"><i class="btw-dot"></i><span>Btw</span></span>
+        <span class="btw-sub" id="btw-sub">Side chat</span>
+      </div>
+      <button type="button" class="icon-btn plain tap" data-do="btw-new" aria-label="New Btw chat">${icon("square-pen", 18)}</button>
+      <button type="button" class="icon-btn plain btw-close-btn tap" data-do="btw-close-sheet" aria-label="Close Btw completely">${icon("x", 20)}</button>
+    </header>
+    <div class="btw-context">
+      ${icon("corner-down-right", 14)}
+      <span class="grow cut">From <strong>${esc(title(parentId))}</strong></span>
+      <button type="button" class="add-chat-pill tap" id="btw-add-btn" data-do="btw-add" hidden>${icon("corner-down-left", 13)}Add to chat</button>
+    </div>
+    <div class="talk" id="sidetalk"></div>
+    <div id="sidefoot"><div class="box" id="sidebox"></div></div>`;
+  side?.close();
+  side = new Talk(st.sideId, $("sidetalk"), () => syncBtwState(parentId), true);
+  side._parentId = parentId;
+  box("sidebox", "Ask on the side…");
+  attachSheetDrag({
+    sheet: sheetEl,
+    scrim: $("scrim"),
+    thread: $("thread"),
+    baseScrim: 0.52,
+    scaleThread: true,
+    onDismiss: () => collapseBtw(),
+    reducedMotion,
+  });
+  syncBtwState(parentId);
+}
+
+function syncBtwState(parentId) {
+  if (!parentId || parentId !== S.open) return;
+  const st = btwOf(parentId);
+  const serverThread = st.sideId ? shell.threads.get(st.sideId) : undefined;
+  const prevStatus = st.status;
+  st.status = model.deriveBtwStatus(serverThread, side?.open);
+  st.messageCount = model.messageCount(side?.open);
+  const lastText = model.lastAssistantText(side?.open);
+  st.snippet = plainSnippet(lastText, 64);
+
+  let justFinished = false;
+  if (prevStatus === "working" && st.status === "ready" && st.mode !== "open") {
+    st.unseen = true;
+    justFinished = true;
+  }
+
+  // Update open sheet header + Add to chat button
+  const sub = $("btw-sub");
+  if (sub) {
+    sub.classList.toggle("working", st.status === "working");
+    sub.textContent =
+      st.status === "working"
+        ? "Thinking…"
+        : st.messageCount > 0
+          ? `${st.messageCount} message${st.messageCount === 1 ? "" : "s"}`
+          : "Side chat";
+  }
+  const addBtn = $("btw-add-btn");
+  if (addBtn) addBtn.hidden = !(st.sideId && st.messageCount > 0);
+  refresh("sidebox");
+  renderBtwChrome(justFinished);
+}
+
+function renderBtwChrome(hop = false) {
+  if (!S.open) return;
+  thead();
+  const st = btwOf(S.open);
+  const pill = $("btw-pill");
+  const showPill = st.mode === "collapsed" && !isBtwEmpty(S.open);
+  pill.hidden = !showPill;
+  if (showPill) {
+    const draft = (S.drafts[btwDraftKey(S.open)] ?? "").trim();
+    let statusText = "Side chat";
+    if (st.status === "working") statusText = "Thinking…";
+    else if (st.unseen) statusText = "Reply ready";
+    else if (st.snippet) statusText = st.snippet;
+    else if (draft) statusText = `Draft · ${plainSnippet(draft, 36)}`;
+    else if (st.status === "error") statusText = "Stopped";
+
+    pill.dataset.status = st.status;
+    pill.classList.toggle("unseen", st.unseen);
+    fill(
+      pill,
+      `<button type="button" class="pill-main tap" data-do="btw-expand" aria-label="Open Btw chat"><span class="ic">${icon("messages-square", 15)}</span><span class="pill-text"><span class="lbl">Btw</span><span class="st" aria-live="polite">· ${esc(statusText)}</span></span></button><button type="button" class="pill-x tap" data-do="btw-close-pill" aria-label="Close Btw chat">${icon("x", 15)}</button>`,
+    );
+    if (hop && !reducedMotion.matches) {
+      pill.classList.remove("hop");
+      void pill.offsetWidth;
+      pill.classList.add("hop");
+    }
+  }
+  measureStack();
+}
+
+function openBtw(shouldFocus = false) {
+  if (!S.open) return;
+  if (kind) closeSheet();
+  const parentId = S.open;
+  const st = btwOf(parentId);
+  st.dismissed = false;
+  st.unseen = false;
+  ensureSideMounted(parentId);
+  st.mode = "open";
+  const sheetEl = $("btw");
+  sheetEl.classList.remove("drag");
+  sheetEl.style.transform = "";
+  sheetEl.inert = false;
+  $("scrim").classList.add("on");
+  $("app").classList.add("btw-open");
+  requestAnimationFrame(() => {
+    sheetEl.classList.add("on");
+    if (shouldFocus || isBtwEmpty(parentId)) {
+      $("sidebox")?.querySelector("textarea")?.focus({ preventScroll: true });
+    }
+  });
+  renderBtwChrome();
+}
+
+function collapseBtw(silent = false) {
+  if (!S.open) return;
+  const parentId = S.open;
+  const st = btwOf(parentId);
+  document.activeElement?.blur();
+  const sheetEl = $("btw");
+  sheetEl.classList.remove("on", "drag");
+  sheetEl.inert = true;
+  sheetEl.style.transform = "";
+  $("app").classList.remove("btw-open");
+  if (!kind) $("scrim").classList.remove("on");
+
+  if (isBtwEmpty(parentId)) {
+    st.mode = "none";
+    side?.close();
+    side = undefined;
+  } else {
+    st.mode = "collapsed";
+    // Keep `side` subscribed in background so live working/reply-ready updates the pill in real time!
+  }
+  if (!silent) renderBtwChrome();
+}
+
+async function requestCloseBtw(from) {
+  if (!S.open) return;
+  const parentId = S.open;
+  const st = btwOf(parentId);
+  if (isBtwEmpty(parentId)) {
+    st.mode = "none";
+    teardownSide();
+    renderBtwChrome();
+    return;
+  }
+  const hasThread = !!st.sideId;
+  const draft = (S.drafts[btwDraftKey(parentId)] ?? "").trim();
+  const photoCount = draftPhotos.get(btwDraftKey(parentId))?.length ?? 0;
+  const offlineBlocked = hasThread && !net.connected;
+
+  let titleText = "Close Btw chat?";
+  let bodyText = "";
+  let dangerLabel = "Close completely";
+  let iconName = "trash-2";
+  let tone = "danger";
+
+  if (hasThread) {
+    const n = st.messageCount;
+    const msgPart = n > 0 ? ` (${n} message${n === 1 ? "" : "s"})` : "";
+    const draftPart = draft ? " and its unsent draft" : "";
+    bodyText = `Closing completely will permanently delete this side chat${msgPart}${draftPart}. You can collapse it instead to keep it handy, or add it to the main chat first.`;
+    if (st.status === "working") bodyText += " It is still working; closing stops it.";
+    if (offlineBlocked) bodyText += " Reconnect to delete it.";
+  } else {
+    titleText = "Discard Btw draft?";
+    iconName = "triangle-alert";
+    tone = "warn";
+    dangerLabel = "Discard";
+    const photoPart = photoCount > 0 ? ` and ${photoCount} photo${photoCount === 1 ? "" : "s"}` : "";
+    bodyText = `Your unsent message${photoPart} will be lost. Collapse instead to keep it handy.`;
+  }
+
+  const actions = [{ label: dangerLabel, kind: "danger", value: "close", disabled: offlineBlocked }];
+  if (from === "sheet") actions.push({ label: "Collapse instead", kind: "secondary", value: "collapse" });
+  actions.push({ label: "Cancel", kind: "ghost", value: "cancel" });
+
+  const choice = await confirmDialog({
+    iconSvg: icon(iconName, 24),
+    tone,
+    title: titleText,
+    body: bodyText,
+    actions,
+  });
+
+  if (choice === "collapse") return collapseBtw();
+  if (choice !== "close") return;
+  await closeBtwCompletely(parentId);
+}
+
+async function closeBtwCompletely(parentId) {
+  const st = btwOf(parentId);
+  const oldSideId = st.sideId;
+  const wasWorking = st.status === "working";
+  const key = btwDraftKey(parentId);
+  const savedDraft = S.drafts[key];
+  const photos = draftPhotos.get(key) ?? [];
+
+  // Optimistic teardown
+  delete S.drafts[key];
+  draftPhotos.delete(key);
+  for (const ph of photos) {
+    URL.revokeObjectURL(ph.url);
+    deleteUpload(ph.attachment?.id);
+  }
+  keep();
+  st.sideId = undefined;
+  st.mode = "none";
+  st.status = "idle";
+  st.unseen = false;
+  st.snippet = "";
+  st.messageCount = 0;
+  st.dismissed = true;
+  if (S.open === parentId) {
+    teardownSide();
+    renderBtwChrome();
+  }
+  home();
+
+  if (!oldSideId) {
+    toast("Btw draft discarded");
+    return;
+  }
+
+  try {
+    if (wasWorking) {
+      await net.ask("orchestration.dispatchCommand", { commandId: uuid(), type: "thread.stop", threadId: oldSideId }).catch(() => {});
+    }
+    await net.ask("orchestration.dispatchCommand", { commandId: uuid(), type: "thread.delete", threadId: oldSideId });
+    toast("Btw closed");
+  } catch {
+    // Restore collapsed pill on failure and offer retry.
+    st.sideId = oldSideId;
+    st.dismissed = false;
+    st.mode = "collapsed";
+    if (savedDraft) S.drafts[key] = savedDraft;
+    keep();
+    if (S.open === parentId) {
+      ensureSideMounted(parentId);
+      renderBtwChrome();
+    }
+    toast("Couldn't close Btw", { action: "Retry", onAction: () => void closeBtwCompletely(parentId) });
+  }
+}
+
+async function newBtwChat() {
+  if (!S.open) return;
+  const parentId = S.open;
+  if (!isBtwEmpty(parentId)) {
+    const choice = await confirmDialog({
+      iconSvg: icon("square-pen", 22),
+      tone: "danger",
+      title: "Start a new Btw?",
+      body: "This permanently deletes the current side chat.",
+      actions: [
+        { label: "Start new", kind: "danger", value: "new", disabled: !!btwOf(parentId).sideId && !net.connected },
+        { label: "Cancel", kind: "ghost", value: "cancel" },
+      ],
+    });
+    if (choice !== "new") return;
+    await closeBtwCompletely(parentId);
+  }
+  btwOf(parentId).dismissed = false;
+  openBtw(true);
+}
+
+async function ensureSideThread(parentId, talk, previewText) {
+  const st = btwOf(parentId);
+  if (talk.id) return talk.id;
+  const id = uuid();
+  const early = { id: "early", text: previewText };
+  talk.pending.push(early);
+  talk.changed();
+  try {
+    await net.ask("orchestration.dispatchCommand", {
+      type: "thread.fork",
+      commandId: uuid(),
+      createdBy: "user",
+      creationSource: "web",
+      sourceThreadId: parentId,
+      targetThreadId: id,
+      sourcePoint: { type: "latest_stable" },
+      title: "Side chat",
+      sideChat: true,
+    });
+  } finally {
+    talk.pending = talk.pending.filter((one) => one !== early);
+  }
+  talk.id = id;
+  st.sideId = id;
+  st.dismissed = false;
+  delete S.models[btwDraftKey(parentId)];
+  if (!talk.closed) talk.follow();
+  return id;
+}
+
+async function askSide() {
+  const parent = S.open;
+  const talk = side;
+  if (!parent || !talk) return;
+  const problem = photoProblem(draftPhotos.get(btwDraftKey(parent)) ?? []);
+  if (problem) return toast(problem);
+  const choice = chosen(modelKey("sidebox"));
+  const taken = take("sidebox");
+  if (!taken.text && !taken.attachments.length) return;
+  try {
+    const id = await ensureSideThread(parent, talk, taken.text);
+    await dispatch(talk, id, taken.text, choice, taken);
+    taken.done();
+    syncBtwState(parent);
+  } catch (error) {
+    talk.changed();
+    taken.back();
+    toast(`Btw failed. ${error.message}`);
+  }
+}
+
+async function sendBtwQuick(parentId, question) {
+  const st = btwOf(parentId);
+  st.dismissed = false;
+  ensureSideMounted(parentId);
+  st.mode = "collapsed";
+  st.status = "working";
+  renderBtwChrome();
+  const talk = side;
+  const choice = chosen(modelKey("sidebox"));
+  try {
+    const id = await ensureSideThread(parentId, talk, question);
+    await dispatch(talk, id, question, choice, { text: question, attachments: [] });
+    syncBtwState(parentId);
+  } catch (error) {
+    st.status = "error";
+    renderBtwChrome();
+    toast(`Btw failed. ${error.message}`);
+  }
+}
+
+/* ---------- Live Updates, Reading Timer & Ticks ---------- */
+
 let waiting;
 function changed() {
   waiting ??= setTimeout(() => {
     waiting = undefined;
     if (!S.open) home();
     if (S.open) {
+      const st = btwOf(S.open);
+      const serverSide = shell.sideOf(S.open);
+      if (serverSide && !st.sideId && !st.dismissed) {
+        st.sideId = serverSide.id;
+        st.mode = "collapsed";
+        ensureSideMounted(S.open);
+      }
       thead();
       main?.changed();
+      if (side) {
+        side.changed();
+        syncBtwState(S.open);
+      }
     }
-    if (isPulled) side?.changed();
     if (["projects", "usage"].includes(kind)) sheet(kind, true);
     if (kind === "ideas") drawIdeas();
   }, 60);
 }
 
-/* ---------- Reading ---------- */
-
-/** A reply counts as read after the thread was on the screen for ten seconds, as in the window. */
 const READ_AFTER = 10_000;
 let watched;
 function read() {
   const thread = shell.threads.get(S.open);
-  const covered = document.hidden || kind || isPulled || !main?.open.loaded;
+  const covered = document.hidden || kind || isBtwOpen() || isDialogOpen() || !main?.open.loaded;
   const waits = !thread || !model.isUnread(thread) || model.status(thread) === "checking" || !!S.drafts[S.open];
   if (covered || waits) return void (watched = undefined);
   const done = thread.latestRunCompletedAt;
@@ -1371,7 +2148,6 @@ function read() {
   tell("The thread was not marked as read", { type: "thread.visit", threadId: thread.id, visitedAt, opened: true });
 }
 
-/** Times go on without drawing anything else again. */
 function tick() {
   const now = Date.now();
   const say = (name, words) => {
@@ -1380,153 +2156,290 @@ function tick() {
       if (element.textContent !== text) element.textContent = text;
     }
   };
-  say("from", (from) => model.running(from, now));
+  say("clock", (from) => model.runningClock(from, now));
   say("ago", (time) => model.ago(time, now));
-  say("long", (from) => {
-    const seconds = Math.max(0, Math.floor((now - from) / 1000));
-    return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  });
   say("left", (time) => model.timeLeft(time - now));
-  say("reset", (time) => time > now ? model.timeLeft(time - now) : "");
   say("word", (_, element) => `${model.word(element.dataset.word, Math.floor((now - Number(element.dataset.since)) / 1000))}…`);
 }
 
 /* ---------- Sheets ---------- */
 
-const GRIP = '<button class="grip" aria-label="Close"><span class="bar"></span></button>';
-const top_ = (name, buttons = "") =>
-  `${GRIP}<header><h2 class="cut">${esc(name)}</h2>${buttons}<button class="sq" data-do="close" aria-label="Close">${icon("x", 20)}</button></header>`;
+const GRIP = '<button type="button" class="grip" aria-label="Close"><span class="bar-pill"></span></button>';
+const sheetHead = (name, right = "") =>
+  `${GRIP}<header class="centered"><h2 class="cut">${esc(name)}</h2><span class="grow"></span>${right || `<button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`}</header>`;
 
-let desktop, askingDesktop = false;
+let desktop;
+let askingDesktop = false;
 async function readDesktop(start = false) {
-  if (askingDesktop || kind !== "desktopUpdate") return;
+  if (askingDesktop) return;
   askingDesktop = true;
   if (start) {
     desktop = { ...desktop, busy: true, message: "Requesting update…" };
-    sheet(kind, true);
+    if (kind === "desktopUpdate") sheet(kind, true);
   }
   try {
     desktop = await net.ask("slop.update", { start });
   } catch (error) {
-    desktop = { message: net.connected ? error.message : "Waiting for your laptop to reconnect…" };
+    desktop = { message: net.connected ? error.message : "Waiting for your laptop…" };
   } finally {
     askingDesktop = false;
-    if (kind === "desktopUpdate") sheet(kind, true);
+    if (kind === "desktopUpdate" || kind === "projects") sheet(kind, true);
   }
 }
 
 const SHEETS = {
-  desktopUpdate() {
-    const version = desktop?.version ? `Version ${esc(desktop.version)}` : "";
-    const target = desktop?.target ? `Update to ${esc(desktop.target)}` : "Check and install";
-    const action = desktop?.available && !desktop.busy
-      ? `<button class="pick" data-do="installDesktop">${icon("refresh-cw", 20)}${target}</button>`
-      : "";
-    const status = desktop?.message || (desktop?.available === false ? "Desktop updates are unavailable." : "");
-    return `${top_("Update desktop")}<div class="body"><p class="note" role="status">${version} ${esc(desktop ? status : "Connecting…")}</p><p class="note">If an update is available, the app will restart when active threads finish. This closes terminals and their running commands. Your phone will reconnect automatically.</p>${action}</div>`;
-  },
   projects() {
-    const list = ["all", laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
-    const rows = [...new Set(list)].map((id) => {
+    const recent = shell.recentProjects().filter((p) => p.id !== laptop);
+    const showFilter = recent.length > 8;
+    const q = projectFilter.trim().toLowerCase();
+    const filtered = q ? recent.filter((p) => (p.title ?? "").toLowerCase().includes(q)) : recent;
+
+    const makeRow = (id, label) => {
       const wait = shell.inGroup("input", id === "all" ? undefined : id).length;
-      const count = wait ? `<span class="badge" aria-label="${wait} need you">${wait}</span>` : "";
-      return `<button class="pick${S.project === id ? " on" : ""}" data-project="${esc(id)}">${badge(id, 20)}<span class="grow cut">${esc(id === "all" ? "All projects" : nameOf(id))}</span>${count}</button>`;
-    });
-    return `${top_("Projects")}<div class="body">${rows.join("")}<p class="note">The number shows how many threads need you.</p><button class="pick" data-do="desktopUpdate">${icon("refresh-cw", 20)}Update desktop</button></div>`;
+      const pill = wait ? `<span class="input-pill num" aria-label="${wait} need you">${wait}</span>` : "";
+      const tick = S.project === id ? `<span class="tick">${icon("check", 18)}</span>` : "";
+      return `<button type="button" class="list-row" data-project="${esc(id)}">${badge(id, 28)}<span class="grow cut">${esc(label)}</span>${pill}${tick}</button>`;
+    };
+
+    const g1 = [laptop ? makeRow(laptop, "Home") : "", makeRow("all", "All projects")].filter(Boolean).join("");
+    const g2 = filtered.map((p) => makeRow(p.id, p.title)).join("");
+
+    let deskStatus = `<span class="subtle" style="font-size:13px">Up to date</span>`;
+    if (desktop?.busy) deskStatus = `<span class="subtle" style="font-size:13px">Installing…</span>`;
+    else if (desktop?.available && desktop?.target) deskStatus = `<span class="update-pill num">Update ${esc(desktop.target)}</span>`;
+
+    const filterHtml = showFilter
+      ? `<div class="search-row" style="padding:0 16px 10px"><div class="search-wrap">${icon("search", 15)}<input id="proj-search" type="search" value="${esc(projectFilter)}" placeholder="Filter projects" autocomplete="off"></div></div>`
+      : "";
+
+    return `${sheetHead("Projects")}<div class="body">
+      ${filterHtml}
+      <div class="list">${g1}</div>
+      ${g2 ? `<div class="cap">Projects</div><div class="list">${g2}</div>` : ""}
+      <div class="cap">Laptop</div>
+      <div class="list">
+        <button type="button" class="list-row" data-do="desktopUpdate">
+          <span class="row-ic">${icon("factory", 16)}</span>
+          <span class="grow cut">Desktop app</span>
+          ${deskStatus}
+          <span class="subtle">${icon("chevron-right", 16)}</span>
+        </button>
+      </div>
+    </div>`;
   },
+
+  desktopUpdate() {
+    const cur = desktop?.version ? `v${desktop.version}` : "";
+    const arrow = desktop?.target ? ` → v${desktop.target}` : "";
+    const heading = cur ? `${cur}${arrow}` : "Desktop app";
+    const status = desktop?.message || (desktop?.available === false ? "Up to date." : "Checking for updates…");
+    const busy = !!desktop?.busy;
+    const btnLabel = busy ? "Installing…" : desktop?.target ? `Update to ${desktop.target}` : "Check and install";
+    const disabled = busy || desktop?.available === false;
+    return `${sheetHead("Desktop app")}<div class="body">
+      <div class="update-hero">
+        <span class="u-ic">${icon("factory", 30)}</span>
+        <h3 class="num">${esc(heading)}</h3>
+        <p role="status">${esc(desktop ? status : "Connecting…")}</p>
+        ${busy ? '<div class="indeterminate"><i></i></div>' : ""}
+      </div>
+      <button type="button" class="full-primary tap" data-do="installDesktop"${disabled ? " disabled" : ""}>${esc(btnLabel)}</button>
+      <p class="sheet-note" style="text-align:center;margin-top:12px">Restarts the laptop app once active threads finish. Your phone reconnects automatically.</p>
+    </div>`;
+  },
+
   usage() {
+    const activeId = S.open ? chosen(S.open)?.instanceId : newModel(S.project === "all" ? laptop : S.project)?.instanceId;
     let newest = 0;
     const cards = accounts().map((one) => {
       const [name, rest] = titleOf(one.instanceId);
       const limits = model.readings(one.usageLimits, Date.now());
       if (limits.length) newest = Math.max(newest, at(one.usageLimits?.checkedAt) ?? 0);
-      const bars = limits.map(({ name: what, used, left }) => {
-        const color = used >= 100 ? "var(--err)" : used >= 80 ? "var(--warn)" : "var(--blue)";
-        return `<div class="lim"><div><span class="cut">${esc(what)}</span><strong>${used}%</strong>used</div><div class="track"><i style="width:${used}%;background:${color}"></i></div>${left ? `Resets in ${left}` : "&nbsp;"}</div>`;
-      });
-      const body = bars.length ? `<div class="two">${bars.join("")}</div>` : `<p>${esc(model.noLimits(one.usageLimits))}</p>`;
-      return `<div class="acct"><h3>${logo(one.instanceId)}<span class="cut">${esc(name)}</span><span class="muted cut">${esc(rest)}</span></h3>${body}</div>`;
+      const bars = limits
+        .map(({ name: what, used, left }) => {
+          const col = usageColor(used);
+          return `<div class="metric">
+            <div class="metric-lbl">${esc(what)}</div>
+            <div class="metric-top">
+              <span class="metric-pct num" style="color:${col}">${used}%</span>
+              <span class="metric-reset num">${left ? `resets in ${esc(left)}` : ""}</span>
+            </div>
+            <div class="track"><i style="transform:scaleX(${used / 100});background:${col}"></i></div>
+          </div>`;
+        })
+        .join("");
+      const inUse = one.instanceId === activeId ? `<span class="in-use-tag">In use</span>` : "";
+      return `<div class="acct-card">
+        <div class="acct-head">
+          ${logo(one.instanceId, 18)}
+          <span class="acct-name cut">${esc(name)}${rest ? ` · ${esc(rest)}` : ""}</span>
+          ${inUse}
+        </div>
+        ${bars || `<p class="subtle" style="margin:0;font-size:13.5px">${esc(model.noLimits(one.usageLimits))}</p>`}
+      </div>`;
     });
     const ago = newest ? model.ago(newest, Date.now()) : "";
-    const checked = ago ? `<p class="note">Checked ${ago === "now" ? "just now" : `${ago} ago`}.</p>` : "";
-    const again = `<button class="sq" data-do="refresh" aria-label="Refresh limits">${icon("refresh-cw", 18)}</button>`;
-    return `${top_("AI usage", again)}<div class="body">${cards.join("") || '<p class="note">No account is switched on.</p>'}${checked}</div>`;
+    const checked = ago ? `<p class="sheet-note">Checked ${ago === "now" ? "just now" : `${ago} ago`}.</p>` : "";
+    const right = `<button type="button" class="icon-btn plain tap" data-do="refresh" aria-label="Refresh limits">${icon("refresh-cw", 18)}</button><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`;
+    return `${sheetHead("AI usage", right)}<div class="body">${cards.join("") || '<p class="sheet-note">No account is switched on.</p>'}${checked}</div>`;
   },
+
   model() {
     const choice = chosen(modelKey(forBox));
     const own = choice?.instanceId;
-    const people = accounts().map((one) => {
-      const id = one.instanceId;
-      const [name, rest] = titleOf(id);
-      const first = model.readings(one.usageLimits, Date.now())[0];
-      return `<button class="pick${id === own ? " on" : ""}" data-account="${esc(id)}">${logo(id, 18)}<span class="grow"><span class="cut" style="display:block">${esc(name)}</span>${rest ? `<small class="cut">${esc(rest)}</small>` : ""}</span>${first ? `${ring(first.used)}<span class="muted" style="font-size:13px">${first.used}%</span>` : ""}</button>`;
-    });
-    const list = modelsOf(own).filter((one) => !one.isLegacy || one.slug === choice.model);
+    const people = accounts()
+      .map((one) => {
+        const id = one.instanceId;
+        const [name, rest] = titleOf(id);
+        const top = topUsageOf(id);
+        const pct = top ? `<span class="num" style="font-size:13px;font-weight:600;color:${usageColor(top.used)}">${top.used}%</span>` : "";
+        const tick = id === own ? `<span class="tick">${icon("check", 18)}</span>` : "";
+        return `<button type="button" class="list-row" data-account="${esc(id)}">${ringBadge(id, 28, 14)}<span class="grow cut"><span class="cut" style="display:block">${esc(name)}</span>${rest ? `<small class="cut">${esc(rest)}</small>` : ""}</span>${pct}${tick}</button>`;
+      })
+      .join("");
+    const list = modelsOf(own).filter((one) => !one.isLegacy || one.slug === choice?.model);
     if (choice && !list.some((one) => one.slug === choice.model)) list.unshift({ slug: choice.model, name: modelWords(choice)[0] });
-    const models = list.map(
-      (one) =>
-        `<button class="pick${one.slug === choice.model ? " on" : ""}" data-slug="${esc(one.slug)}"><span class="grow cut">${esc(one.name ?? one.slug)}</span><span class="tick">${one.slug === choice.model ? icon("check", 18) : ""}</span></button>`,
-    );
+    const models = list
+      .map(
+        (one) =>
+          `<button type="button" class="list-row no-icon" data-slug="${esc(one.slug)}"><span class="grow cut">${esc(one.name ?? one.slug)}</span><span class="tick">${one.slug === choice?.model ? icon("check", 18) : ""}</span></button>`,
+      )
+      .join("");
+
     const option = choice && effortOf(choice);
     const value = option && effortValue(choice, option);
-    const efforts = (option?.options ?? []).map(
-      (one) => `<button data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`,
-    );
-    const effort = efforts.length ? `<h4>${esc(option.label ?? "Effort")}</h4><div class="seg">${efforts.join("")}</div>` : "";
-    return `${top_("Account and model")}<div class="body"><h4>Account</h4>${people.join("")}<h4>Model</h4>${models.join("")}${effort}</div>`;
+    const opts = option?.options ?? [];
+    const activeIdx = Math.max(0, opts.findIndex((o) => o.id === value));
+    const effort = opts.length
+      ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap" style="--n:${opts.length}"><div class="seg-thumb" style="--i:${activeIdx}"></div>${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
+      : "";
+
+    const doneBtn = `<button type="button" class="done-btn tap" data-do="close">Done</button>`;
+    return `${sheetHead("Model", doneBtn)}<div class="body">
+      <div class="cap">Account</div>
+      <div class="list">${people}<button type="button" class="list-row no-icon" data-do="usage"><span class="grow muted">View usage</span><span class="subtle">${icon("chevron-right", 16)}</span></button></div>
+      <div class="cap">Model</div>
+      <div class="list">${models}</div>
+      ${effort}
+    </div>`;
   },
+
+  menu() {
+    const id = menuThreadId ?? S.open;
+    const thread = shell.threads.get(id) ?? (id === S.open ? main?.open.thread : undefined) ?? {};
+    const archived = model.isArchived(thread);
+    const pinned = !!thread.pinnedAt;
+    const unread = model.isUnread(thread);
+    const hasSide = hasThreadBtw(id);
+    const prov = providerShortName(thread.modelSelection?.instanceId);
+    const row = (does, ic, words, icCls = "") =>
+      `<button type="button" class="list-row" data-do="${does}"><span class="row-ic${icCls ? ` ${icCls}` : ""}">${icon(ic, 16)}</span><span class="grow cut">${esc(words)}</span></button>`;
+
+    const g1 = [
+      id === S.open ? row("menu-btw", "messages-square", hasSide ? "Open Btw" : "Start Btw", "violet") : "",
+      row("menu-pin", pinned ? "pin-off" : "pin", pinned ? "Unpin chat" : "Pin chat"),
+      model.canBeUnread(thread) ? row("menu-unread", "circle-dot", unread ? "Mark as read" : "Mark as unread") : "",
+      row("menu-rename", "pencil", "Rename chat"),
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const g2 = [
+      id === S.open ? row("menu-fork", "git-fork", "Fork chat") : "",
+      row("ideas", "lightbulb", "Ideas"),
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const g3 = row("menu-shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive");
+
+    return `${GRIP}<div class="menu-head"><b>${esc(thread.title || "New thread")}</b><small>${badge(thread.projectId, 14)}<span class="cut">${esc(nameOf(thread.projectId))}${prov ? ` · ${esc(prov)}` : ""}</span></small></div>
+    <div class="body">
+      <div class="list">${g1}</div>
+      <div class="list">${g2}</div>
+      <div class="list">${g3}</div>
+    </div>`;
+  },
+
   new() {
-    return `${top_("New thread")}<div class="body"><button class="wherechip" data-do="where">${badge(fresh.project, 18)}<span class="grow cut">${esc(nameOf(fresh.project))}</span>${icon("chevron-down", 16)}</button><div class="box" id="newbox"></div></div>`;
+    return `${sheetHead("New chat")}<div class="body">
+      <div class="where-row"><span>In</span><button type="button" class="where-chip tap" data-do="where">${badge(fresh.project, 22)}<span class="cut">${esc(nameOf(fresh.project))}</span>${icon("chevron-down", 14)}</button></div>
+      <div class="new-composer-wrap"><div class="box" id="newbox"></div></div>
+    </div>`;
   },
+
   where() {
     const list = [laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
-    const rows = [...new Set(list)].map(
-      (id) =>
-        `<button class="pick${fresh.project === id ? " on" : ""}" data-where="${esc(id)}">${badge(id, 20)}<span class="grow cut">${esc(nameOf(id))}</span></button>`,
-    );
-    return `${top_("Where should it work?")}<div class="body">${rows.join("")}</div>`;
+    const rows = [...new Set(list)]
+      .map(
+        (id) =>
+          `<button type="button" class="list-row" data-where="${esc(id)}">${badge(id, 28)}<span class="grow cut">${esc(nameOf(id))}</span>${fresh.project === id ? `<span class="tick">${icon("check", 18)}</span>` : ""}</button>`,
+      )
+      .join("");
+    return `${sheetHead("Choose project")}<div class="body"><div class="list">${rows}</div></div>`;
   },
+
   ideas() {
     const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
-    const options = [...new Set(list)].map((id) => `<option value="${esc(id)}">${esc(nameOf(id))}</option>`);
-    const bigger = `<button class="sq" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon("maximize-2", 18)}</button>`;
-    return `${top_("Ideas", bigger)}<div class="body"><div class="box" id="ideabox"><textarea rows="1" aria-label="Idea" placeholder="Write down an idea"></textarea><div class="tools"><select aria-label="Project">${options.join("")}</select><span class="grow"></span><button class="send" data-do="keepIdea" aria-label="Save"><i>${icon("arrow-up", 19)}</i></button></div></div><div id="ideas"></div></div>`;
-  },
-  menu() {
-    const thread = shell.threads.get(S.open) ?? {};
-    const archived = model.isArchived(thread);
-    const row = (does, name, words) => `<button class="pick" data-do="${does}"><span class="muted">${icon(name, 20)}</span>${words}</button>`;
-    const rows = [row("shelve", archived ? "archive-restore" : "archive", archived ? "Take out of Archive" : "Move to Archive")];
-    if (model.canBeUnread(thread)) rows.push(row("unread", "message-circle-question-mark", "Mark as unread"));
-    return `${top_(title(S.open))}<div class="body">${rows.join("")}</div>`;
+    const chips = [...new Set(list)]
+      .map((id) => {
+        const proj = shell.project(id);
+        const pColor = proj ? model.colorOf(proj) : "var(--work)";
+        return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
+      })
+      .join("");
+    const right = `<button type="button" class="icon-btn plain tap" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon(wide ? "minimize-2" : "maximize-2", 18)}</button><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`;
+    return `${sheetHead("Ideas", right)}<div class="body">
+      <div class="idea-box-wrap">
+        <div class="idea-composer" id="ideabox">
+          <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
+          <div class="idea-bar">
+            <div class="idea-chips">${chips}</div>
+            <button type="button" class="idea-add tap" data-do="keepIdea">Add</button>
+          </div>
+        </div>
+      </div>
+      <div id="ideas"></div>
+    </div>`;
   },
 };
 
-/** Opens a sheet, or draws the open one again. */
 function sheet(name, again) {
   const element = $("sheet");
-  const previous = kind;
   const down = again || kind === name ? (element.querySelector(".body")?.scrollTop ?? 0) : 0;
   kind = name;
   const html = SHEETS[name]();
   if (again && element.told === html) return;
-  const resize = previous && (!again || name === "model") && !reducedMotion.matches;
-  const height = resize && element.querySelector(".body").offsetHeight;
   element.told = html;
   element.innerHTML = html;
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
   if (name === "ideas") ideaBox();
-  element.classList.toggle("full", name === "ideas" && wide);
-  if (resize) {
-    const next = body.offsetHeight;
-    if (height !== next)
-      body.animate({ height: [`${height}px`, `${next}px`] }, { duration: 200, easing: colors.easing });
-    if (previous !== name) appear(body);
+  if (name === "projects") {
+    const filterInput = $("proj-search");
+    if (filterInput) {
+      filterInput.oninput = () => {
+        projectFilter = filterInput.value;
+        sheet("projects", true);
+        const againInput = $("proj-search");
+        if (againInput) {
+          againInput.focus();
+          againInput.setSelectionRange(againInput.value.length, againInput.value.length);
+        }
+      };
+    }
   }
-  body.scrollTop = down;
-  drag(element, closeAll);
+  element.classList.toggle("full", name === "ideas" && wide);
+  if (body) body.scrollTop = down;
+  attachSheetDrag({
+    sheet: element,
+    scrim: $("scrim"),
+    baseScrim: 0.56,
+    scaleThread: false,
+    onDismiss: closeAll,
+    reducedMotion,
+  });
   if (again) return;
   $("scrim").classList.add("on");
   element.inert = false;
@@ -1534,37 +2447,41 @@ function sheet(name, again) {
     element.style.transform = "";
     element.classList.add("on");
     const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
-    if (text) size(text);
+    if (text) {
+      size(text);
+      if (name === "new") text.focus({ preventScroll: true });
+    }
   });
 }
 
 function closeSheet() {
   kind = null;
+  projectFilter = "";
   document.activeElement?.blur();
-  $("sheet").classList.remove("on");
-  $("sheet").inert = true;
-  $("sheet").style.transform = "";
-  if (!isPulled) $("scrim").classList.remove("on");
+  const el = $("sheet");
+  el.classList.remove("on", "drag");
+  el.inert = true;
+  el.style.transform = "";
+  if (!isBtwOpen()) $("scrim").classList.remove("on");
 }
 
-/** The sheets of a new thread go back to it. */
 function closeAll() {
   if (kind === "where" || (kind === "model" && forBox === "newbox")) return sheet("new");
   closeSheet();
 }
 
-function choose(choice, selector) {
+function choose(choice) {
   S.models[modelKey(forBox)] = choice;
   keep();
   refresh(forBox);
   sheet("model", true);
-  highlight($("sheet").querySelector(selector));
 }
 
 /* ---------- Ideas ---------- */
 
-/** What the owner wants to remember, by project: the same list as in the window. */
-let ideas, ideaFor, savesIdea;
+let ideas;
+let ideaFor;
+let savesIdea;
 let wide = false;
 const OTHER = "Other";
 
@@ -1579,37 +2496,49 @@ async function askIdeas(body) {
   ideas = (await answer.json()).ideas;
   drawIdeas();
 }
-/** The same for a list that is on the screen already. */
+
 const tellIdeas = (body, problem) => void askIdeas(body).catch(() => toast(problem));
 
 function ideaBox() {
   const text = $("ideabox").querySelector("textarea");
   text.value = S.idea ?? "";
-  const idle = () => $("ideabox").querySelector(".send").classList.toggle("idle", !text.value.trim());
+  const syncAdd = () => {
+    $("ideabox").querySelector(".idea-add").disabled = !text.value.trim();
+  };
   text.oninput = () => {
     S.idea = text.value;
     keep();
     size(text);
-    idle();
+    syncAdd();
   };
-  const place = $("ideabox").querySelector("select");
-  place.value = ideaFor ?? "";
-  place.onchange = () => {
-    ideaFor = place.value;
-    drawIdeas();
-  };
-  idle();
+  syncAdd();
   drawIdeas();
+}
+
+function ideaRowHtml({ source, text, done, written, place }) {
+  const time = written ? `<small>${esc(written.split(", in ")[0])}</small>` : "";
+  return `<div class="swipe-row" data-idea-place="${place}">
+    <div class="swipe-bg" aria-hidden="true"><span></span><div class="swipe-left-acts"><button type="button" class="swipe-act del" data-forget="${place}">${icon("trash-2", 18)}<span>Delete</span></button></div></div>
+    <div class="swipe-face">
+      <div class="idea-row${done ? " done" : ""}">
+        <button type="button" class="idea-check tap" role="checkbox" aria-checked="${done}" data-finish="${place}" aria-label="Done">${done ? icon("check", 13) : ""}</button>
+        <p class="idea-txt">${esc(text)}${time}</p>
+        <button type="button" class="idea-del-btn tap" data-forget="${place}" aria-label="Delete idea">${icon("trash-2", 15)}</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function drawIdeas() {
   const element = $("ideas");
   if (kind !== "ideas" || !element) return;
-  if (!ideas) return patch(element, [["none", '<p class="note">Loading…</p>']]);
-  const groups = new Map();
-  // The newest first, and what is done below the rest.
+  if (!ideas) return patch(element, [["none", '<p class="sheet-note">Loading…</p>']]);
   const list = ideas.map((idea, place) => ({ ...idea, place })).reverse();
-  for (const idea of [...list.filter((one) => !one.done), ...list.filter((one) => one.done && wide)]) {
+  const openList = list.filter((one) => !one.done);
+  const doneList = list.filter((one) => one.done);
+
+  const groups = new Map();
+  for (const idea of openList) {
     const name = idea.project ?? OTHER;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(idea);
@@ -1619,17 +2548,35 @@ function drawIdeas() {
   const rows = [];
   for (const [name, mine] of [...groups].sort(([a], [b]) => order(a) - order(b))) {
     const id = name === "Home" ? laptop : shell.projects.find((one) => one.title === name)?.id;
-    rows.push([`head ${name}`, `<h4 class="idea-head">${id ? badge(id, 16) : icon("lightbulb", 16)}<span class="cut">${esc(name)}</span></h4>`]);
-    for (const { source, text, done, written, place } of mine) {
-      const time = wide && written ? `<small>${esc(written.split(", in ")[0])}</small>` : "";
-      rows.push([
-        source,
-        `<div class="idea${done ? " done" : ""}"><button class="sq" role="checkbox" aria-checked="${done}" data-finish="${place}" aria-label="Done"><i>${done ? icon("check", 14) : ""}</i></button><p>${esc(text)}${time}</p><button class="sq" data-forget="${place}" aria-label="Delete idea">${icon("trash-2", 16)}</button></div>`,
-      ]);
+    rows.push([
+      `head ${name}`,
+      `<div class="idea-group-cap">${id ? badge(id, 16) : icon("lightbulb", 15)}<span class="cut">${esc(name)}</span><span class="num">${mine.length}</span></div>`,
+    ]);
+    for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
+  }
+  if (!openList.length) {
+    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one above."}</p>`]);
+  }
+  if (doneList.length) {
+    rows.push([
+      "done-head",
+      `<button type="button" class="done-toggle" data-do="toggle-done-ideas" aria-expanded="${doneIdeasOpen}">${icon("chevron-right", 14)}<span>Done · <span class="num">${doneList.length}</span></span></button>`,
+    ]);
+    if (doneIdeasOpen) {
+      for (const item of doneList) rows.push([item.source, ideaRowHtml(item)]);
     }
   }
-  if (!rows.length) rows.push(["none", `<p class="note">${ideas.length ? "No open ideas. The full screen has the done ones." : "No ideas yet."}</p>`]);
   patch(element, rows);
+  if (!element._swipeBound) {
+    element._swipeBound = true;
+    setupRowGestures({
+      container: element,
+      scrollContainer: $("sheet").querySelector(".body"),
+      leftWidth: 76,
+      enableRight: false,
+      onFullLeft: (row) => TAPS.forget(row.dataset.ideaPlace),
+    });
+  }
 }
 
 async function keepIdea() {
@@ -1638,7 +2585,6 @@ async function keepIdea() {
   savesIdea = true;
   try {
     await askIdeas({ op: "idea.add", text, where: nameOf(ideaFor) });
-    // What was typed meanwhile is another idea.
     if ((S.idea ?? "").trim() !== text) return;
     delete S.idea;
     keep();
@@ -1647,149 +2593,87 @@ async function keepIdea() {
     field.value = "";
     field.oninput();
   } catch {
-    toast("The idea was not saved. Your text is still here, so try again.");
+    toast("Idea not saved. Your text is still here.");
   } finally {
     savesIdea = false;
   }
 }
 
-/* ---------- The btw chat ---------- */
+/* ---------- Thread Mutations (with Undo Toasts) ---------- */
 
-let isPulled = false;
-
-function prepareSide() {
-  sideId = shell.sideOf(S.open)?.id;
-  drawSide();
+function togglePinThread(id) {
+  const thread = shell.threads.get(id);
+  if (!thread) return;
+  const pinned = !!thread.pinnedAt;
+  const nextType = pinned ? "thread.unpin" : "thread.pin";
+  const undoType = pinned ? "thread.pin" : "thread.unpin";
+  tell(pinned ? "Could not unpin chat" : "Could not pin chat", { type: nextType, threadId: id });
+  toast(pinned ? "Unpinned" : "Pinned", () => tell("Could not undo pin", { type: undoType, threadId: id }));
 }
 
-function drawSide() {
-  $("btw").innerHTML =
-    `${GRIP}<header><h2>Btw</h2><button class="add" data-do="add">Add to chat</button><button class="sq" data-do="anew" aria-label="New btw chat">${icon("square-pen", 18)}</button><button class="sq" data-do="unpull" aria-label="Close btw chat">${icon("x", 20)}</button></header><div class="from"><span>${icon("messages-square", 14)}</span><span class="cut">Context from ${esc(title(S.open))}</span></div><div class="talk" id="sidetalk"></div><div id="sidefoot"><div class="box" id="sidebox"></div></div>`;
-  side?.close();
-  side = new Talk(sideId, $("sidetalk"), sidePainted);
-  box("sidebox", "Ask something on the side");
-  drag($("btw"), () => pullTo(false));
-}
-
-function focusSide() {
-  $("sidebox").querySelector("textarea").focus({ preventScroll: true });
-}
-
-function sidePainted() {
-  const none = !sideId;
-  document.querySelector("[data-do=add]").disabled = none;
-  document.querySelector("[data-do=anew]").style.display = none ? "none" : "";
-  refresh("sidebox");
-}
-
-/** Sends a question to the btw chat. The first one makes the chat, a copy of the thread. */
-async function ask() {
-  const parent = S.open;
-  const talk = side;
-  const problem = photoProblem(draftPhotos.get(`side:${parent}`) ?? []);
-  if (problem) return toast(problem);
-  const choice = chosen(modelKey("sidebox"));
-  const taken = take("sidebox");
-  if (!taken.text && !taken.attachments.length) return;
-  try {
-    if (!talk.id) {
-      const id = uuid();
-      const early = { id: "early", text: taken.text };
-      talk.pending.push(early);
-      talk.changed();
-      await net
-        .ask("orchestration.dispatchCommand", {
-          type: "thread.fork",
-          commandId: uuid(),
-          createdBy: "user",
-          creationSource: "web",
-          sourceThreadId: parent,
-          targetThreadId: id,
-          sourcePoint: { type: "latest_stable" },
-          title: "Side chat",
-          sideChat: true,
-        })
-        .finally(() => (talk.pending = talk.pending.filter((one) => one !== early)));
-      talk.id = id;
-      if (side === talk && S.open === parent) sideId = id;
-      delete S.models[`side:${parent}`];
-      if (!talk.closed) talk.follow();
-    }
-    await dispatch(talk, talk.id, taken.text, choice, taken);
-    taken.done();
-  } catch (error) {
-    talk.changed();
-    taken.back();
-    toast(`The btw chat got nothing. ${error.message}`);
+function toggleUnreadThread(id, leaveIfOpen = false) {
+  const thread = shell.threads.get(id);
+  if (!thread || !model.canBeUnread(thread)) return;
+  const unread = model.isUnread(thread);
+  if (leaveIfOpen && S.open === id) back();
+  if (unread) {
+    const visitedAt = new Date(Math.max(Date.now(), at(thread.latestRunCompletedAt) ?? 0)).toISOString();
+    tell("Could not mark as read", { type: "thread.visit", threadId: id, visitedAt, opened: true });
+    toast("Marked as read", () => tell("Could not mark as unread", { type: "thread.mark-unread", threadId: id }));
+  } else {
+    if (thread.settledAt) tell("Could not move chat", { type: "thread.unsettle", threadId: id, reason: "user" });
+    tell("Could not mark as unread", { type: "thread.mark-unread", threadId: id });
+    toast("Marked as unread", () => {
+      const visitedAt = new Date(Math.max(Date.now(), at(thread.latestRunCompletedAt) ?? 0)).toISOString();
+      tell("Could not mark as read", { type: "thread.visit", threadId: id, visitedAt, opened: true });
+    });
   }
 }
 
-function pullTo(up) {
-  const element = $("btw");
-  if (up && !isPulled) prepareSide();
-  isPulled = up;
-  element.classList.remove("drag");
-  element.style.transform = "";
-  element.classList.toggle("on", up);
-  element.inert = !up;
-  $("scrim").classList.toggle("on", up || !!kind);
-  if (up) return;
-  document.activeElement?.blur();
-  side?.close();
-  side = undefined;
+function toggleArchiveThread(id, leaveIfOpen = false) {
+  const thread = shell.threads.get(id);
+  if (!thread) return;
+  const archived = model.isArchived(thread);
+  const failed = "Could not move chat";
+  if (!archived && model.group(thread) === "working") return toast("This chat is still running. Stop it first.");
+  if (leaveIfOpen && S.open === id) back();
+  const restore = () => tell(failed, { type: "thread.unsettle", threadId: id, reason: "user" });
+  if (archived) {
+    restore();
+    toast("Restored from Archive", () => tell(failed, { type: "thread.settle", threadId: id }));
+    return;
+  }
+  const settle = () => tell(failed, { type: "thread.settle", threadId: id });
+  toast("Moved to Archive", restore);
+  if (!["approval", "input", "action"].includes(model.status(thread))) return settle();
+  command("Could not stop chat", { type: "thread.stop", threadId: id })
+    .then(() => settleOnceStopped(id, settle, Date.now() + 10_000))
+    .catch(() => {});
 }
 
-/** Follows a finger on a handle. `end` gets how far it went and how fast it was. */
-function moves(handle, { begin, move, end }) {
-  let from = null;
-  let [far, last, speed, time] = [0, 0, 0, 0];
-  handle.onpointerdown = (event) => {
-    const button = event.target.closest("button");
-    if (button && button !== handle && !button.matches(".grip")) return;
-    [from, last, far, speed, time] = [event.clientY, event.clientY, 0, 0, event.timeStamp];
-    handle.setPointerCapture(event.pointerId);
-  };
-  handle.onpointermove = (event) => {
-    if (from === null) return;
-    const now = event.clientY - from;
-    if (!far && Math.abs(now) < 6) return;
-    if (!far) begin();
-    far = now || 0.1;
-    speed = (event.clientY - last) / Math.max(1, event.timeStamp - time);
-    [last, time] = [event.clientY, event.timeStamp];
-    move(now);
-  };
-  handle.onpointerup = handle.onpointercancel = () => {
-    if (from === null) return;
-    from = null;
-    if (!far) return;
-    end(far, speed);
-    handle.dataset.dragged = 1;
-    setTimeout(() => delete handle.dataset.dragged, 60);
-  };
+function settleOnceStopped(id, settle, limit) {
+  const thread = shell.threads.get(id);
+  if (!thread) return;
+  if (!["approval", "input", "action", "working", "preparing"].includes(model.status(thread))) return settle();
+  if (Date.now() > limit) return toast("Chat did not stop, so it was not archived.");
+  setTimeout(() => settleOnceStopped(id, settle, limit), 250);
 }
 
-function drag(element, shut) {
-  for (const handle of [element.querySelector(".grip"), element.querySelector("header")])
-    moves(handle, {
-      begin: () => element.classList.add("drag"),
-      move: (far) => (element.style.transform = `translateY(${Math.max(0, far)}px)`),
-      end(far, speed) {
-        element.classList.remove("drag");
-        if (far > 120 || speed > 0.5) shut();
-        else element.style.transform = "";
-      },
-    });
-  const grip = element.querySelector(".grip");
-  grip.onclick = () => grip.dataset.dragged || shut();
+async function renameThread(id) {
+  const thread = shell.threads.get(id) ?? (id === S.open ? main?.open.thread : undefined);
+  if (!thread) return;
+  const next = await promptDialog({ title: "Rename chat", value: thread.title || "", placeholder: "Chat title", confirmLabel: "Save" });
+  if (!next || next === thread.title) return;
+  await command("Could not rename chat", { type: "thread.metadata.update", threadId: id, title: next });
+  toast("Renamed");
 }
 
-/* ---------- What the buttons do ---------- */
+/* ---------- Limits ---------- */
 
 function limits(id, again) {
   net.ask("server.refreshProviders", { limitsOnly: true, fresh: again, ...(id ? { instanceId: id } : {}) }).then(
-    () => again && toast("Limits are up to date"),
-    (error) => again && toast(`The limits could not be read. ${error.message}`),
+    () => again && toast("Usage updated"),
+    (error) => again && toast(`Could not refresh usage. ${error.message}`),
   );
 }
 
@@ -1803,14 +2687,20 @@ function keepLimits(id) {
   if (oldLimits(one)) limits(id, false);
 }
 
+/* ---------- Actions (DO & TAPS) ---------- */
+
 const DO = {
-  projects: () => sheet("projects"),
+  projects() {
+    projectFilter = "";
+    sheet("projects");
+    if (net.connected) void readDesktop(false);
+  },
   desktopUpdate() {
     desktop = undefined;
     sheet("desktopUpdate");
-    void readDesktop();
+    void readDesktop(false);
   },
-  installDesktop: () => readDesktop(true),
+  installDesktop: () => void readDesktop(true),
   usage() {
     sheet("usage");
     if (accounts().some(oldLimits)) limits(undefined, false);
@@ -1822,130 +2712,224 @@ const DO = {
     sheet("new");
   },
   ideas() {
-    // In a thread, an idea is for the project of the thread.
     const here = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : S.project === "all" ? undefined : S.project;
     ideaFor = here ?? ideaFor ?? laptop;
     if (!ideaFor) return toast("Still loading. Try again in a moment.");
     wide = false;
     sheet("ideas");
     askIdeas({ op: "ideas" }).catch(() => {
-      if (kind === "ideas" && !ideas) fill($("ideas"), '<p class="note">Your ideas could not be read. Close this and open it again.</p>');
+      if (kind === "ideas" && !ideas) fill($("ideas"), '<p class="sheet-note">Could not load ideas. Close and try again.</p>');
     });
   },
   wide() {
     wide = !wide;
-    $("sheet").classList.toggle("full", wide);
-    $("sheet").querySelector('[data-do="wide"]').setAttribute("aria-pressed", wide);
+    sheet("ideas", true);
+  },
+  "toggle-done-ideas"() {
+    doneIdeasOpen = !doneIdeasOpen;
     drawIdeas();
   },
   keepIdea,
   where: () => sheet("where"),
   back,
-  menu: () => sheet("menu"),
+  menu() {
+    menuThreadId = S.open;
+    sheet("menu");
+  },
+  "rename-open": () => void renameThread(S.open),
+  "menu-btw"() {
+    closeSheet();
+    openBtw(false);
+  },
+  "menu-pin"() {
+    const id = menuThreadId ?? S.open;
+    closeSheet();
+    togglePinThread(id);
+  },
+  "menu-unread"() {
+    const id = menuThreadId ?? S.open;
+    closeSheet();
+    toggleUnreadThread(id, id === S.open);
+  },
+  "menu-rename"() {
+    const id = menuThreadId ?? S.open;
+    closeSheet();
+    void renameThread(id);
+  },
+  "menu-fork"() {
+    closeSheet();
+    void forkFromPhone(main, S.open);
+  },
+  "menu-shelve"() {
+    const id = menuThreadId ?? S.open;
+    closeSheet();
+    toggleArchiveThread(id, id === S.open);
+  },
   close: closeAll,
-  pull: () => pullTo(true),
-  unpull: () => pullTo(false),
-  undo() {
-    undo?.();
+  "btw-toggle"() {
+    if (isBtwOpen()) collapseBtw();
+    else openBtw(isBtwEmpty(S.open));
+  },
+  "btw-expand": () => openBtw(false),
+  "btw-collapse": () => collapseBtw(),
+  "btw-close-sheet": () => void requestCloseBtw("sheet"),
+  "btw-close-pill": () => void requestCloseBtw("pill"),
+  "btw-new": () => void newBtwChat(),
+  "btw-add"() {
+    if (!S.open) return;
+    const st = btwOf(S.open);
+    if (!st.sideId) return;
+    const label = st.messageCount > 0 ? `Btw · ${st.messageCount} message${st.messageCount === 1 ? "" : "s"}` : "Btw chat";
+    S.chips[S.open] = { id: st.sideId, label };
+    collapseBtw();
+    redraw("mainbox");
+    $("mainbox")?.querySelector("textarea")?.focus({ preventScroll: true });
+    toast("Added to chat");
+  },
+  "to-bottom"() {
+    if (!main) return;
+    main.stick = true;
+    main.hasNewContent = false;
+    main.showToBottom = false;
+    main.element.scrollTo({ top: main.element.scrollHeight, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    renderToBottom();
+  },
+  "search-clear"() {
+    searchQuery = "";
+    const input = $("home-search");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+    home();
+  },
+  "search-cancel"() {
+    searchQuery = "";
+    searchFocused = false;
+    const input = $("home-search");
+    if (input) {
+      input.value = "";
+      input.blur();
+    }
+    home();
+  },
+  "toggle-always"() {
+    approveAlways = !approveAlways;
+    dock();
+  },
+  "review-dock"() {
+    document.activeElement?.blur();
+  },
+  "toast-act"() {
+    toastAction?.();
     $("toast").classList.remove("on");
   },
   more() {
     more += 100;
     home();
   },
-  add() {
-    S.chips[S.open] = { id: sideId, label: "Btw chat" };
-    pullTo(false);
-    redraw("mainbox");
-  },
-  anew() {
-    sideId = undefined;
-    drawSide();
-    focusSide();
-  },
   unchip() {
     delete S.chips[S.open];
     redraw("mainbox");
   },
   dismiss() {
-    const request = main.open.request();
-    tell("The question was not dismissed", { type: "thread.user-input.dismiss", threadId: S.open, requestId: request.id });
+    const request = main?.open.request();
+    if (request) tell("The question was not dismissed", { type: "thread.user-input.dismiss", threadId: S.open, requestId: request.id });
+  },
+  "q-back"() {
+    const request = main?.open.request();
+    const mine = answers.get(request?.id);
+    if (mine && mine.number > 0) {
+      mine.number--;
+      dock();
+    }
   },
   answered() {
-    const request = main.open.request();
+    const request = main?.open.request();
     const mine = answers.get(request?.id);
     if (mine) answer(request, mine);
   },
-  goon: () => goOn(),
+  goon: () => void goOn(),
   switch() {
     const spare = spareFor(chosen(S.open), 100);
-    if (spare) goOn(spare);
+    if (spare) void goOn(spare);
   },
   resume() {
-    const limit = main.open.limit();
+    const limit = main?.open.limit();
+    if (!limit) return;
     const known = shell.threads.get(S.open)?.limitRecovery;
     const autoResume = !(known?.autoResume && known.runId === limit.runId);
     const limitRecovery = { runId: limit.runId, resetAt: limit.failure?.resetAt, autoResume };
-    tell("That could not be changed", { type: "thread.metadata.update", threadId: S.open, limitRecovery });
+    tell("Could not change auto-resume", { type: "thread.metadata.update", threadId: S.open, limitRecovery });
   },
-  shelve() {
-    const thread = shell.threads.get(S.open);
-    if (!thread) return;
-    const [threadId, archived] = [thread.id, model.isArchived(thread)];
-    const failed = "The thread could not be moved";
-    if (!archived && model.group(thread) === "working") return toast("This thread is still working. Stop it first.");
-    closeSheet();
-    back();
-    const restore = () => tell(failed, { type: "thread.unsettle", threadId, reason: "user" });
-    if (archived) return restore();
-    const settle = () => tell(failed, { type: "thread.settle", threadId });
-    toast("Moved to Archive", restore);
-    // The server moves no thread that waits for an answer, so the question ends first.
-    if (!["approval", "input", "action"].includes(model.status(thread))) return settle();
-    command("The thread could not be stopped", { type: "thread.stop", threadId })
-      .then(() => settleOnceStopped(threadId, settle, Date.now() + 10_000))
-      .catch(() => {});
+  "copy-code"(_, button) {
+    const code = button.closest("figure.code")?.querySelector("pre code");
+    if (!code) return;
+    const orig = button.innerHTML;
+    void copyText(code.textContent ?? "").then((ok) => {
+      if (ok) flashCopied(button, orig);
+      else toast("Could not copy code");
+    });
   },
-  unread() {
-    const threadId = S.open;
-    closeSheet();
-    back();
-    const { settledAt, latestRunCompletedAt } = shell.threads.get(threadId) ?? {};
-    if (settledAt) tell("The thread could not be moved", { type: "thread.unsettle", threadId, reason: "user" });
-    if (latestRunCompletedAt) tell("The thread was not marked as unread", { type: "thread.mark-unread", threadId });
+  "code-more"(_, button) {
+    const fig = button.closest("figure.code");
+    if (!fig) return;
+    const wasClamped = fig.classList.toggle("clamped");
+    button.textContent = wasClamped ? `Show all ${fig.dataset.lines} lines` : "Show less";
   },
 };
 
-function settleOnceStopped(id, settle, limit) {
-  const thread = shell.threads.get(id);
-  if (!thread) return;
-  if (!["approval", "input", "action", "working", "preparing"].includes(model.status(thread))) return settle();
-  if (Date.now() > limit) return toast("The thread did not stop, so it was not moved to Archive.");
-  setTimeout(() => settleOnceStopped(id, settle, limit), 250);
-}
-
 const TAPS = {
   slash(name, button) {
-    const box = button.closest(".box");
-    const text = box.querySelector("textarea");
+    const boxEl = button.closest(".box");
+    const text = boxEl.querySelector("textarea");
     if (!/^\/[\w-]*$/.test(text.value)) return;
     text.value = `/${name} `;
     text.oninput();
-    if (name === "model" || (name === "fork" && box.id === "mainbox")) void send(box.id);
+    if (["model", "idea"].includes(name) || (name === "fork" && boxEl.id === "mainbox")) void send(boxEl.id);
     else text.focus();
   },
-  do: (what) => DO[what](),
+  do: (what, button) => DO[what]?.(what, button),
+  copyMsg(key, button) {
+    const talk = button.closest("#sidetalk") ? side : main;
+    const text = talk?.rawText.get(key);
+    if (!text) return;
+    const orig = button.innerHTML;
+    void copyText(text).then((ok) => {
+      if (ok) flashCopied(button, orig);
+      else toast("Could not copy text");
+    });
+  },
+  rowPin(id) {
+    homeRowGestures?.closeOpen();
+    togglePinThread(id);
+  },
+  rowArch(id) {
+    homeRowGestures?.closeOpen();
+    toggleArchiveThread(id, false);
+  },
+  rowUnread(id) {
+    homeRowGestures?.closeOpen();
+    toggleUnreadThread(id, false);
+  },
+  ideaProj(id) {
+    ideaFor = id;
+    sheet("ideas", true);
+  },
   finish(place) {
-    const { source, done } = ideas[place];
-    tellIdeas({ op: "idea.done", source, done: !done }, "The idea was not changed. Try again.");
-    // The small list has only the open ones, so it is gone from there.
+    const item = ideas?.[Number(place)];
+    if (!item) return;
+    const { source, done } = item;
+    tellIdeas({ op: "idea.done", source, done: !done }, "Could not update idea.");
     const next = `- [x]${source.slice(5)}`;
-    if (!done && !wide) toast("Marked as done", () => tellIdeas({ op: "idea.done", source: next, done: false }, "The idea was not changed."));
+    if (!done) toast("Marked as done", () => tellIdeas({ op: "idea.done", source: next, done: false }, "Could not undo."));
   },
   forget(place) {
-    const { source, text, project } = ideas[place];
-    tellIdeas({ op: "idea.delete", source }, "The idea was not deleted. Try again.");
-    toast("Idea deleted", () => tellIdeas({ op: "idea.add", text, where: project ?? "" }, "The idea was not brought back."));
+    const item = ideas?.[Number(place)];
+    if (!item) return;
+    const { source, text, project } = item;
+    tellIdeas({ op: "idea.delete", source }, "Could not delete idea.");
+    toast("Idea deleted", () => tellIdeas({ op: "idea.add", text, where: project ?? "" }, "Could not restore idea."));
   },
   photos: (place) => $(place).querySelector('input[type="file"]').click(),
   retryPhoto(id, button) {
@@ -1970,40 +2954,48 @@ const TAPS = {
     S.tab = name;
     more = 0;
     home();
-    appear($("group"));
     $("list").scrollTop = 0;
   },
-  open: openThread,
+  open(id, button) {
+    const swipeRow = button.closest(".swipe-row");
+    if (swipeRow?.dataset.swiped || swipeRow?.classList.contains("swiped-left")) {
+      homeRowGestures?.closeOpen();
+      return;
+    }
+    openThread(id);
+  },
   fold(key, button) {
     const talk = button.closest("#sidetalk") ? side : main;
     if (!talk.opened.delete(key)) talk.opened.add(key);
     talk.stick = false;
-    moveRows(talk.element, () => talk.paint(true));
+    talk.paint();
   },
-  now: (runId) => tell("The agent did not stop to read it", { type: "run.read-now", threadId: S.open, runId }),
+  now: (runId) => tell("Agent did not stop to read it", { type: "run.read-now", threadId: S.open, runId }),
   answer: (place) => pick(Number(place)),
   decide(decision) {
-    const request = main.open.request();
-    if (request) tell("The answer did not reach the agent", { ...respond(request), decision });
+    const request = main?.open.request();
+    if (!request) return;
+    const finalDecision = decision === "accept" && approveAlways ? "acceptForSession" : decision;
+    approveAlways = false;
+    tell("Answer did not reach agent", { ...respond(request), decision: finalDecision });
   },
   start(run) {
-    const live = main.open.liveRun();
+    const live = main?.open.liveRun();
     const to = { threadId: S.open };
-    if (live) tell("The message still waits", { type: "queued-message.promote-to-steer", ...to, queuedRunId: run, targetRunId: live.id });
-    else tell("The message still waits", { type: "queued-run.start", ...to, runId: run });
+    if (live) tell("Message still waits", { type: "queued-message.promote-to-steer", ...to, queuedRunId: run, targetRunId: live.id });
+    else tell("Message still waits", { type: "queued-run.start", ...to, runId: run });
   },
   cancel(run) {
-    const text = main.open.messages.get(main.open.runs.get(run)?.userMessageId);
-    command("The message still waits", { type: "queued-run.cancel", threadId: S.open, runId: run })
+    const text = main?.open.messages.get(main.open.runs.get(run)?.userMessageId);
+    command("Message still waits", { type: "queued-run.cancel", threadId: S.open, runId: run })
       .then(() => {
-        // Its words come back into the box, so that nothing is lost.
         if (!text) return;
         S.drafts[S.open] = [S.drafts[S.open], text].filter(Boolean).join("\n\n");
         redraw("mainbox");
       })
       .catch(() => {});
   },
-  send,
+  send: (place) => void send(place),
   model(place) {
     forBox = place;
     sheet("model");
@@ -2014,7 +3006,6 @@ const TAPS = {
     keep();
     closeSheet();
     home();
-    appear($("group"));
     $("list").scrollTop = 0;
   },
   where(project) {
@@ -2025,39 +3016,55 @@ const TAPS = {
     const now = chosen(modelKey(forBox));
     const same = provider(now?.instanceId)?.driver === provider(id)?.driver;
     const has = same && modelsOf(id).some((one) => one.slug === now.model);
-    choose(has ? { ...now, instanceId: id } : usualModel(id), "[data-account].on");
+    choose(has ? { ...now, instanceId: id } : usualModel(id));
   },
   slug(slug) {
     const now = chosen(modelKey(forBox));
-    // The same amount of thinking stays where the new model knows it.
-    choose({ ...withoutSize(now), model: slug }, "[data-slug].on");
+    choose({ ...withoutSize(now), model: slug });
   },
   effort(value) {
     const now = chosen(modelKey(forBox));
     const { id } = effortOf(now);
     const others = (Array.isArray(now.options) ? now.options : []).filter((one) => one.id !== id);
-    choose({ ...now, options: [...others, { id, value }] }, '[data-effort][aria-pressed="true"]');
+    choose({ ...now, options: [...others, { id, value }] });
   },
 };
 
+/* ---------- Global Event Delegation & Gestures ---------- */
+
 $("app").addEventListener("click", (event) => {
+  // Tap on user bubble toggles its timestamp + copy action row.
+  const bubble = event.target.closest("[data-me-bubble]");
+  if (bubble) {
+    bubble.closest(".me")?.classList.toggle("show-meta");
+    return;
+  }
   const button = event.target.closest("button");
   if (!button || button.disabled) return;
-  for (const [name, value] of Object.entries(button.dataset)) if (TAPS[name]) return void TAPS[name](value, button);
+  for (const [name, value] of Object.entries(button.dataset)) {
+    if (TAPS[name]) return void TAPS[name](value, button);
+  }
 });
-$("scrim").onclick = () => (kind ? closeAll() : pullTo(false));
+
+$("scrim").onclick = () => {
+  if (isDialogOpen()) return;
+  if (kind) closeAll();
+  else if (isBtwOpen()) collapseBtw();
+};
+
 addEventListener("keydown", (event) => {
+  if (isDialogOpen()) return;
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-    const place = event.target.closest?.(".box")?.id;
-    if (place === "ideabox") keepIdea();
-    else if (place) send(place);
+    const place = event.target.closest?.(".box")?.id ?? event.target.closest?.("#ideabox")?.id;
+    if (place === "ideabox") void keepIdea();
+    else if (place) void send(place);
   } else if (event.key === "Escape") {
     if (kind) closeAll();
-    else if (isPulled) pullTo(false);
+    else if (isBtwOpen()) collapseBtw();
     else if (S.open) back();
   }
 });
-/** An address that ran out is asked for again. */
+
 document.addEventListener(
   "error",
   ({ target }) => {
@@ -2068,24 +3075,64 @@ document.addEventListener(
   true,
 );
 
-/* ---------- The size of the screen ---------- */
+// Home large-title IntersectionObserver for frosted header title & hairline
+if (typeof IntersectionObserver !== "undefined") {
+  const io = new IntersectionObserver(
+    ([entry]) => {
+      $("head").classList.toggle("scrolled", !entry.isIntersecting);
+    },
+    { root: $("list"), threshold: 0, rootMargin: "-52px 0px 0px 0px" },
+  );
+  io.observe($("htitle"));
+}
+
+// Home swipe actions + long press
+const homeRowGestures = setupRowGestures({
+  container: $("group"),
+  scrollContainer: $("list"),
+  leftWidth: 152,
+  rightWidth: 84,
+  enableRight: true,
+  onFullLeft: (row) => toggleArchiveThread(row.dataset.rowId, false),
+  onRight: (row) => toggleUnreadThread(row.dataset.rowId, false),
+  onLongPress: (row) => {
+    const id = row.dataset.rowId;
+    if (!id) return;
+    menuThreadId = id;
+    sheet("menu");
+  },
+});
+
+// Standalone edge swipe-back
+setupEdgeBack({
+  app: $("app"),
+  home: $("home"),
+  thread: $("thread"),
+  shade: $("edge-shade"),
+  canStart: () => !!S.open && !kind && !isBtwOpen() && !isDialogOpen() && !document.documentElement.classList.contains("typing"),
+  onComplete: back,
+  reducedMotion,
+});
+
+/* ---------- Viewport & Keyboard Handling ---------- */
 
 const view = window.visualViewport;
 function fit() {
   if (!view || view.scale > 1.01) return;
   const typing = innerHeight - view.height > 120;
-  $("app").style.height = typing ? `${view.height}px` : "";
+  document.documentElement.style.setProperty("--vvh", `${Math.round(view.height)}px`);
   $("app").style.transform = typing && view.offsetTop ? `translateY(${view.offsetTop}px)` : "";
   document.documentElement.classList.toggle("typing", typing);
+  measureStack();
   for (const talk of [main, side]) if (talk?.stick) talk.element.scrollTop = talk.element.scrollHeight;
 }
 view?.addEventListener("resize", fit);
 view?.addEventListener("scroll", fit);
 
-/* ---------- The connection ---------- */
+/* ---------- Connection & Offline Pill ---------- */
 
 let lostAt;
-/** Shows a new strength of the connection. A short break is only weak, as it says nothing below either. */
+let reconnectTimer;
 function judge() {
   const breaks = !net.connected && (lostAt === undefined || Date.now() - lostAt < 1500);
   const now = breaks ? "weak" : net.strength();
@@ -2096,9 +3143,20 @@ function judge() {
 
 const net = new Net({
   up() {
+    const wasLost = lostAt !== undefined;
     lostAt = undefined;
-    void readDesktop();
-    $("offline").classList.remove("on");
+    void readDesktop(false);
+    const pill = $("offline");
+    if (wasLost && pill.classList.contains("on")) {
+      pill.classList.add("ok");
+      pill.innerHTML = `<i class="off-dot"></i><span>Connected</span>`;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        pill.classList.remove("on", "ok");
+      }, 1200);
+    } else {
+      pill.classList.remove("on", "ok");
+    }
     net.follow("orchestration.subscribeShell", {}, (item) => {
       shell.apply(item);
       changed();
@@ -2107,10 +3165,13 @@ const net = new Net({
       configure(item);
       changed();
     });
-    net.ask("projects.ensureScratch", {}).then(({ projectId }) => {
-      laptop = projectId;
-      changed();
-    }, () => {});
+    net.ask("projects.ensureScratch", {}).then(
+      ({ projectId }) => {
+        laptop = projectId;
+        changed();
+      },
+      () => {},
+    );
     main?.follow();
     side?.follow();
   },
@@ -2127,11 +3188,11 @@ const net = new Net({
 
 function offline() {
   if (net.connected || lostAt === undefined) return;
+  const pill = $("offline");
+  pill.classList.remove("ok");
   const long = Date.now() - lostAt > 8000;
-  $("offline").textContent = long
-    ? "No connection. Is your laptop awake, with Slop Factory open?"
-    : "Connecting…";
-  $("offline").classList.add("on");
+  pill.innerHTML = `<i class="off-dot"></i><span>${long ? "No connection · Laptop asleep?" : "Offline · Reconnecting…"}</span>`;
+  pill.classList.add("on");
 }
 
 function configure(item) {
@@ -2140,19 +3201,21 @@ function configure(item) {
     config.providers = item.config.providers ?? config.providers;
     config.environment = item.config.environment?.environmentId ?? "";
   } else if (item.type === "settingsUpdated") config.settings = item.payload.settings;
-  else if (["providerStatuses", "providersUpdated"].includes(item.type) && item.payload.providers)
+  else if (["providerStatuses", "providersUpdated"].includes(item.type) && item.payload.providers) {
     config.providers = item.payload.providers;
+  }
 }
 
 setInterval(() => {
   if (document.hidden) return;
   tick();
-  if (net.connected && (desktop?.busy || desktop?.available === false)) void readDesktop();
+  if (net.connected && (desktop?.busy || desktop?.available === false)) void readDesktop(false);
   read();
   judge();
   if (lostAt !== undefined) offline();
 }, 1000);
 setInterval(() => !document.hidden && net.ping(), 5000);
+
 const wake = () => {
   if (document.hidden) {
     limitsSeen = undefined;
@@ -2166,12 +3229,22 @@ document.addEventListener("visibilitychange", wake);
 addEventListener("pageshow", (event) => event.persisted && wake());
 addEventListener("online", wake);
 
-/* ---------- Signing in ---------- */
+/* ---------- Pairing Door (#door) ---------- */
 
 function door(problem) {
   const element = $("door");
   element.hidden = false;
-  element.innerHTML = `<img src="/phone/icon-180.png" alt=""><h1>Connect this phone</h1><p>In Slop Factory on your laptop, open Settings and press “Create link”. Type the 12 letters and numbers at the end of the link here.</p><input aria-label="Code" placeholder="Code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="btn go">Connect</button><p class="bad" role="alert">${esc(problem ?? "")}</p>`;
+  element.innerHTML = `<img class="door-icon" src="/phone/icon-180.png" alt="">
+    <h1>Slop Factory</h1>
+    <p class="door-sub">Connect this phone</p>
+    <div class="door-steps">
+      <div class="door-step"><b>1</b><span>Open Settings on your laptop</span></div>
+      <div class="door-step"><b>2</b><span>Click <strong>Connect iPhone</strong></span></div>
+      <div class="door-step"><b>3</b><span>Enter the 12-character code below</span></div>
+    </div>
+    <input aria-label="Pairing code" placeholder="XXXX-XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
+    <button type="submit" class="door-go tap">Connect</button>
+    <p class="bad" role="alert">${esc(problem ?? "")}</p>`;
 }
 
 async function signIn(code) {
@@ -2182,35 +3255,44 @@ async function signIn(code) {
       body: JSON.stringify({ credential: code }),
     });
     if (answer.ok) return "";
-    if (answer.status === 401) return "This code does not work. A code works once, for five minutes.";
-    return "Your laptop could not sign this phone in. Try again.";
+    if (answer.status === 401) return "This code does not work. Codes work once for five minutes.";
+    return "Could not sign in. Try again.";
   } catch {
-    return "No connection. Is your laptop awake, with Slop Factory open?";
+    return "No connection. Is your laptop awake with Slop Factory open?";
   }
 }
 
 const codeIn = (text) => (/token=([^&\s]+)/.exec(text)?.[1] ?? text).trim();
 $("door").onsubmit = async (event) => {
   event.preventDefault();
-  const [input, button] = [$("door").querySelector("input"), $("door").querySelector(".btn")];
+  const input = $("door").querySelector("input");
+  const button = $("door").querySelector(".door-go");
   const code = codeIn(input.value);
   if (!code) return input.focus();
   button.disabled = true;
+  button.textContent = "Connecting…";
   const problem = await signIn(code);
   button.disabled = false;
+  button.textContent = "Connect";
   $("door").querySelector(".bad").textContent = problem;
-  if (problem) return;
+  if (problem) {
+    input.classList.remove("shake");
+    void input.offsetWidth;
+    input.classList.add("shake");
+    return;
+  }
   input.blur();
   $("door").hidden = true;
   net.start();
 };
+
+/* ---------- Boot ---------- */
 
 async function begin() {
   const place = history.state?.thread;
   const code = location.pathname === "/pair" ? codeIn(location.hash) : "";
   history.replaceState(null, "", "/");
   fill($("new-thread"), icon("square-pen", 22));
-  fill($("thread-menu"), icon("ellipsis", 24));
   home();
   const problem = code ? await signIn(code) : "";
   const session = await fetch("/api/auth/session", { cache: "no-store" })

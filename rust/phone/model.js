@@ -148,6 +148,80 @@ export class Shell {
     );
     return sides.sort((a, b) => (at(b.createdAt) ?? 0) - (at(a.createdAt) ?? 0))[0];
   }
+
+  /** Badge counts for the bottom group bar: Input total, Working total, Done unread only, Archive none. */
+  badgeCounts(project) {
+    const done = this.inGroup("done", project);
+    return {
+      done: done.filter((thread) => isUnread(thread)).length,
+      input: this.inGroup("input", project).length,
+      working: this.inGroup("working", project).length,
+      archive: 0,
+    };
+  }
+
+  /** Search threads across all four groups by title or project name. */
+  searchThreads(query, project, nameOf) {
+    const fold = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const needle = fold(query).trim();
+    if (!needle) return [];
+    const results = [];
+    for (const name of GROUPS) {
+      const matches = this.inGroup(name, project).filter((thread) => {
+        const title = fold(thread.title || "New thread");
+        const proj = fold(nameOf ? nameOf(thread.projectId) : "");
+        return title.includes(needle) || proj.includes(needle);
+      });
+      if (matches.length) results.push({ group: name, threads: matches });
+    }
+    return results;
+  }
+}
+
+export const usageLevel = (pct) => (pct >= 90 ? "crit" : pct >= 70 ? "warn" : "ok");
+
+export function deriveBtwStatus(sideThread, openConv) {
+  if (openConv?.liveRun()) return "working";
+  if (sideThread && isRunning(sideThread)) return "working";
+  const st = sideThread ? status(sideThread) : undefined;
+  if (st === "working" || st === "preparing" || st === "waiting") return "working";
+  if (st === "failed" || st === "limited" || st === "stopped") return "error";
+  const lastRun = openConv?.newest((r) => r.status !== "queued");
+  if (lastRun && ["failed", "interrupted", "cancelled"].includes(lastRun.status)) return "error";
+  if (lastAssistantText(openConv) || sideThread?.latestRunCompletedAt) return "ready";
+  return "idle";
+}
+
+export function lastAssistantText(openConv) {
+  if (!openConv?.items?.length) return "";
+  for (let i = openConv.items.length - 1; i >= 0; i--) {
+    const item = openConv.items[i];
+    if (item.type === "assistant_message" && item.text?.trim()) return item.text;
+  }
+  return "";
+}
+
+export function messageCount(openConv) {
+  if (!openConv?.items?.length) return 0;
+  return openConv.items.filter(
+    (item) => (item.type === "user_message" || item.type === "assistant_message") && (item.text?.trim() || item.attachments?.length),
+  ).length;
+}
+
+export function runningClock(from, now) {
+  const total = Math.max(0, Math.floor((now - from) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+export function clockTime(value) {
+  const ms = typeof value === "number" ? value : at(value);
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 const isLive = (run) => ["preparing", "starting", "running", "waiting"].includes(run.status);

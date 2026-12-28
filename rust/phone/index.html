@@ -17,30 +17,37 @@
     <script type="module" src="/phone/app.js"></script>
   </head>
   <body>
-    <div id="app">
+    <div id="app" data-group="input">
       <main class="screen" id="home">
-        <div class="band" id="head"></div>
-        <div class="floating-area" id="thread-list">
-          <div id="list"><div class="group" id="group"></div></div>
-          <button class="sq floating-action" id="new-thread" data-do="new" aria-label="New chat"></button>
+        <header class="bar" id="head"></header>
+        <div class="scroller" id="list">
+          <div class="large-title" id="htitle"></div>
+          <div class="search-row" id="search-row"></div>
+          <div class="rows" id="group"></div>
         </div>
-        <div id="tabs" role="tablist"></div>
+        <nav id="tabs" role="tablist" aria-label="Thread groups"></nav>
+        <button class="tap" id="new-thread" data-do="new" aria-label="New chat"></button>
       </main>
+      <div id="edge-shade" aria-hidden="true"></div>
       <section class="screen" id="thread" inert>
-        <div class="band" id="thead"></div>
-        <div class="floating-area">
-          <div class="talk" id="talk"></div>
-          <button class="sq floating-action" id="thread-menu" data-do="menu" aria-label="More chat actions"></button>
-        </div>
-        <div id="dock"></div>
-        <div id="foot">
-          <div class="box" id="mainbox"></div>
-          <button class="chat-usage" id="chat-usage" data-do="usage" aria-label="AI usage"></button>
+        <header class="bar" id="thead"></header>
+        <div class="scroller talk" id="talk"></div>
+        <div id="stack">
+          <div id="accessory">
+            <div id="btw-pill" hidden></div>
+            <button class="tap" id="to-bottom" data-do="to-bottom" aria-label="Scroll to bottom" hidden></button>
+          </div>
+          <div id="dock"></div>
+          <div id="foot">
+            <div class="box" id="mainbox"></div>
+          </div>
         </div>
       </section>
       <div id="scrim"></div>
-      <section class="sheet" id="btw" aria-label="Btw chat" inert></section>
+      <section class="sheet btw" id="btw" aria-label="Btw chat" inert></section>
       <section class="sheet" id="sheet" inert></section>
+      <div id="dialog-scrim" hidden></div>
+      <div id="dialog" role="alertdialog" aria-modal="true" hidden></div>
       <div id="offline" role="status"></div>
       <div id="toast" role="status"></div>
       <form class="screen" id="door" hidden></form>

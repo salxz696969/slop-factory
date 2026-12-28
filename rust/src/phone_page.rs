@@ -39,6 +39,8 @@ async fn serve(http: Http) -> Response {
         "/" | "/pair" => ("text/html; charset=utf-8", PAGE),
         "/phone/gemini.svg" => ("image/svg+xml", GEMINI.as_bytes()),
         "/phone/app.js" => ("text/javascript", include_bytes!("../phone/app.js")),
+        "/phone/dialog.js" => ("text/javascript", include_bytes!("../phone/dialog.js")),
+        "/phone/gestures.js" => ("text/javascript", include_bytes!("../phone/gestures.js")),
         "/phone/icons.js" => ("text/javascript", include_bytes!("../phone/icons.js")),
         "/phone/model.js" => ("text/javascript", include_bytes!("../phone/model.js")),
         "/phone/net.js" => ("text/javascript", include_bytes!("../phone/net.js")),

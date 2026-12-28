@@ -38,10 +38,30 @@ export class Writing {
   }
 }
 
+/** Skip UI chrome inside code blocks so headers and buttons appear immediately. */
+function isChrome(textNode) {
+  const el = textNode.parentElement;
+  return !!el?.closest(".code > header, .code > .more, .reply-actions");
+}
+
+function collectTextNodes(node) {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) {
+    if (!isChrome(walker.currentNode)) texts.push(walker.currentNode);
+  }
+  return texts;
+}
+
+export function visibleProse(node) {
+  return collectTextNodes(node).map((t) => t.data).join("");
+}
+
 export class ReplyReveal {
   constructor(node, before, now) {
     this.node = node;
-    this.text = node.textContent;
+    const texts = collectTextNodes(node);
+    this.text = texts.map((t) => t.data).join("");
     const oldText = before?.text ?? "";
     const old = Array.from(oldText);
     const letters = Array.from(this.text);
@@ -58,9 +78,6 @@ export class ReplyReveal {
 
     const writing = this.writing;
     writing.grow(letters.length, now);
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-    const texts = [];
-    while (walker.nextNode()) texts.push(walker.currentNode);
     // About one span per frame, with a bound on large bursts.
     const size = Math.max(1, Math.ceil(writing.speed / 60), Math.ceil((letters.length - writing.solid) / 180));
     let from = 0;

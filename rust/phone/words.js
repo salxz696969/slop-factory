@@ -1,6 +1,9 @@
 // Markdown as HTML. All that an agent wrote is escaped, and nothing in it loads or runs.
+import { ICONS } from "./icons.js";
+
 export const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
 
+const COPY_SVG = `<svg class="i" style="--s:14px" viewBox="0 0 24 24" aria-hidden="true">${ICONS.copy}</svg>`;
 const INLINE =
   /\\([\\`*_{}[\]()#+\-.!|~<>])|(`+)([\s\S]*?[^`])\2(?!`)|!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_])/g;
 
@@ -50,6 +53,13 @@ const isTable = (lines, at) =>
 const begins = (lines, at) =>
   [FENCE, RULE, HEAD, /^\s{0,3}>/, MARK].some((rule) => rule.test(lines[at])) || isTable(lines, at);
 
+const SHELL_LANGS = new Set(["sh", "bash", "zsh", "fish", "powershell", "ps1", "pwsh", "cmd", "bat"]);
+function langLabel(raw) {
+  const clean = (raw ?? "").replace(/^language-/, "").split(/[{:,]/)[0].trim().toLowerCase();
+  if (!clean) return "text";
+  return SHELL_LANGS.has(clean) ? "shell" : clean;
+}
+
 export function markdown(text) {
   return blocks((text ?? "").replaceAll("\r\n", "\n").replaceAll("\t", "    ").split("\n"), 0);
 }
@@ -64,18 +74,25 @@ function blocks(lines, deep) {
     }
     const fence = FENCE.exec(line);
     if (fence) {
+      const lang = langLabel(fence[2]);
       const body = [];
       const end = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
       const inset = /^\s*/.exec(line)[0].length;
       for (at++; at < lines.length && !end.test(lines[at]); at++)
         body.push(lines[at].slice(Math.min(inset, /^\s*/.exec(lines[at])[0].length)));
       at++;
-      out += `<pre><code>${esc(body.join("\n"))}</code></pre>`;
+      const count = body.length;
+      const clamped = count > 18;
+      const more = clamped
+        ? `<button type="button" class="more tap" data-do="code-more">Show all ${count} lines</button>`
+        : "";
+      out += `<figure class="code${clamped ? " clamped" : ""}" data-lines="${count}"><header><span class="lang">${esc(lang)}</span><button type="button" class="copy tap" data-do="copy-code" aria-label="Copy code">${COPY_SVG}<span>Copy</span></button></header><pre><code>${esc(body.join("\n"))}</code></pre>${more}</figure>`;
       continue;
     }
     const head = HEAD.exec(line);
     if (head) {
-      out += `<h${Math.min(6, head[1].length + 2)}>${inline(head[2])}</h${Math.min(6, head[1].length + 2)}>`;
+      const level = Math.min(6, head[1].length + 2);
+      out += `<h${level}>${inline(head[2])}</h${level}>`;
       at++;
       continue;
     }
@@ -93,7 +110,7 @@ function blocks(lines, deep) {
     }
     if (isTable(lines, at)) {
       const row = (one, tag) => `<tr>${cells(one).map((cell) => `<${tag}>${inline(cell)}</${tag}>`).join("")}</tr>`;
-      out += `<div class="wide"><table>${row(line, "th")}`;
+      out += `<div class="table-wrap"><table>${row(line, "th")}`;
       for (at += 2; at < lines.length && lines[at].trim() && lines[at].includes("|"); at++) out += row(lines[at], "td");
       out += "</table></div>";
       continue;
@@ -131,7 +148,6 @@ function list(lines, at, mark, deep, out) {
       else if (!loose && !begins(lines, at)) body.push(lines[at].trim());
       else break;
     }
-    // One line of words needs no paragraph.
     const inner = deep < 8 ? blocks(body, deep + 1) : esc(body.join("\n"));
     const task = /^<p>\[([ xX])\]\s/.exec(inner);
     const words = task ? inner.replace(task[0], `<p>${task[1] === " " ? "☐" : "☑"} `) : inner;
@@ -144,3 +160,52 @@ function list(lines, at, mark, deep, out) {
 /** A message of the person: plain words, in which names of files and chats are chips. */
 export const plain = (text) =>
   esc(text).replace(/\[([^\n[\]]+)\]\((?:t3-context:\/\/[^\s()]+|(?![\w-]+:\/\/)[^\s()]+)\)/g, (_, label) => `<span class="chip">${label}</span>`);
+
+/** Short plain-text preview for the collapsed Btw pill. */
+export function plainSnippet(text, max = 72) {
+  const cleaned = String(text ?? "")
+    .replace(/```[\s\S]*?```/g, " [code] ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^[#>*\-\s]+/gm, "")
+    .replace(/[*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  const chars = Array.from(cleaned);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : cleaned;
+}
+
+/** Highlights a query substring safely inside plain text. */
+export function highlightMatch(text, query) {
+  const raw = String(text ?? "");
+  const q = (query ?? "").trim();
+  if (!q) return esc(raw);
+  const fold = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const hay = fold(raw);
+  const needle = fold(q);
+  const idx = hay.indexOf(needle);
+  if (idx < 0) return esc(raw);
+  // Map folded index back roughly by code units (exact for ASCII/common Latin).
+  let out = "";
+  let pos = 0;
+  const chars = Array.from(raw);
+  const foldedChars = chars.map((ch) => fold(ch));
+  let fIdx = 0;
+  let start = -1;
+  let end = -1;
+  for (let i = 0; i < chars.length; i++) {
+    if (start < 0 && fIdx >= idx) start = i;
+    fIdx += foldedChars[i].length;
+    if (start >= 0 && fIdx >= idx + needle.length) {
+      end = i + 1;
+      break;
+    }
+  }
+  if (start < 0 || end < 0) return esc(raw);
+  out += esc(chars.slice(pos, start).join(""));
+  out += `<mark>${esc(chars.slice(start, end).join(""))}</mark>`;
+  out += esc(chars.slice(end).join(""));
+  return out;
+}
