@@ -3567,25 +3567,23 @@ img.brand {
 #door .door-icon {
   width: 72px;
   height: 72px;
-  border-radius: 18px;
-  box-shadow: 0 0 60px rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
 }
 #door h1 {
   margin: 4px 0 0;
-  font: 700 26px/32px var(--font);
-  letter-spacing: -0.025em;
+  font: 600 20px/28px var(--font);
 }
 #door .door-sub {
   margin: -6px 0 4px;
-  font: 400 15px/20px var(--font);
+  font: 400 14px/20px var(--font);
   color: var(--t2);
 }
 #door .door-steps {
   width: 100%;
   background: var(--s2);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
-  padding: 14px 16px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 12px 14px;
   text-align: start;
   display: grid;
   gap: 10px;
@@ -3603,19 +3601,19 @@ img.brand {
 }
 #door input {
   width: 100%;
-  height: 56px;
-  padding: 0 16px;
-  border-radius: 14px;
-  background: var(--s2);
-  box-shadow: inset 0 0 0 var(--hair) var(--line-2);
-  font: 600 22px/1 var(--mono);
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--composer);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font: 600 20px/1 var(--mono);
   letter-spacing: 0.28em;
   text-align: center;
   text-transform: uppercase;
   color: var(--t1);
 }
 #door input:focus {
-  box-shadow: inset 0 0 0 1px var(--line-3);
+  box-shadow: inset 0 0 0 1px var(--focus);
 }
 #door input.shake {
   animation: doorShake 300ms ease-in-out;
@@ -3636,11 +3634,11 @@ img.brand {
 }
 #door .door-go {
   width: 100%;
-  height: 52px;
-  border-radius: 14px;
+  height: 44px;
+  border-radius: 8px;
   background: var(--blue);
   color: var(--t1);
-  font: 600 16px/20px var(--font);
+  font: 500 14px/20px var(--font);
   display: flex;
   align-items: center;
   justify-content: center;
