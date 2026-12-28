@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 pub const RELEASE: &str = env!("SLOP_FACTORY_RELEASE");
 
 const LIST: &str = "https://api.github.com/repos/salxz696969/slop-factory/releases?per_page=20";
+/// Served from `github.com`, so checking for updates does not use the 60/hour unauthenticated API quota.
+const LATEST: &str = "https://github.com/salxz696969/slop-factory/releases/latest/download/VERSION.txt";
 /// Only files from here are started.
 const FILES: &str = "https://github.com/salxz696969/slop-factory/releases/download/";
 /// Names another list, to try an update before there is a release.
@@ -170,15 +172,61 @@ fn hash_of(file: &Path) -> io::Result<String> {
     Ok(hex(hash))
 }
 
-fn look() -> Result<Option<Offer>, String> {
-    let trial = std::env::var(TRIAL).ok();
-    let (list, files) = trial.as_deref().map_or((LIST, FILES), |list| (list, ""));
-    let answer = agent(LONGEST_LOOK).get(list).call();
+/// Reads the newest version and SHA-256 from `VERSION.txt`.
+fn parse_version_note(text: &str) -> Option<(Number, String)> {
+    let number = text.lines().find_map(|line| {
+        let rest = line.strip_prefix("slop-factory.exe")?;
+        let (_, version) = rest.split_once(", version ")?;
+        Number::read(version.trim())
+    })?;
+    let sha = text.lines().find_map(|line| line.strip_prefix("SHA-256:"))?.trim().to_lowercase();
+    let valid_sha = sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid_sha.then_some((number, sha))
+}
+
+fn look_latest(latest: &str, files: &str, own: Number) -> Result<Option<Offer>, String> {
+    let agent = agent(LONGEST_LOOK);
+    let answer = agent.get(latest).header("User-Agent", "Slop-Factory").call();
+    let text = answer.and_then(|mut answer| answer.body_mut().with_config().limit(64 << 10).read_to_string());
+    let text = text.map_err(|error| format!("GitHub did not answer: {error}"))?;
+    let (number, sha) = parse_version_note(&text).ok_or_else(|| "The latest release could not be read.".to_owned())?;
+    if number <= own {
+        return Ok(None);
+    }
+    let address = format!("{files}rust-v{number}/slop-factory.exe");
+    if !address.starts_with(files) {
+        return Ok(None);
+    }
+    let head = agent.head(&address).header("User-Agent", "Slop-Factory").call();
+    let head = head.map_err(|error| format!("GitHub did not answer: {error}"))?;
+    let size = head
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.parse::<u64>().ok())
+        .filter(|size| *size > 0)
+        .ok_or_else(|| "The size of the release could not be read.".to_owned())?;
+    Ok(Some(Offer { number, address, sha, size }))
+}
+
+fn look_list(list: &str, files: &str, own: Number) -> Result<Option<Offer>, String> {
+    let answer = agent(LONGEST_LOOK).get(list).header("User-Agent", "Slop-Factory").call();
     let text = answer.and_then(|mut answer| answer.body_mut().with_config().limit(4 << 20).read_to_string());
     let text = text.map_err(|error| format!("GitHub did not answer: {error}"))?;
     let list: Value = serde_json::from_str(&text).map_err(|_| "The list of releases could not be read.")?;
+    Ok(newest(&list, own, files))
+}
+
+fn look() -> Result<Option<Offer>, String> {
     let own = Number::read(RELEASE).unwrap_or(Number(u32::MAX, 0));
-    let Some(offer) = newest(&list, own, files) else { return Ok(None) };
+    let offer = match std::env::var(TRIAL).ok() {
+        Some(list) => look_list(&list, "", own)?,
+        None => match look_latest(LATEST, FILES, own) {
+            Ok(offer) => offer,
+            Err(_) => look_list(LIST, FILES, own)?,
+        },
+    };
+    let Some(offer) = offer else { return Ok(None) };
     // Without a new number in `build.rs` the newest program would offer itself again and again.
     let own = std::env::current_exe().and_then(|own| hash_of(&own));
     Ok(Some(offer).filter(|offer| own.is_ok_and(|own| own != offer.sha)))
@@ -680,6 +728,40 @@ mod tests {
         assert_eq!(newest(&list, Number(3, 1), FILES).unwrap().number.to_string(), "3.10");
         assert_eq!(newest(&list, Number(4, 0), FILES), None);
         assert!(Number::read(RELEASE).is_some_and(|own| own.to_string() == RELEASE));
+    }
+
+    #[test]
+    fn reads_the_latest_release_from_version_txt() {
+        let sha = "a".repeat(64);
+        let cli_sha = "b".repeat(64);
+        let note = format!(
+            "slop-factory.exe for Windows (x86_64), version 5.18\n\n\
+             SHA-256: {sha}\nCommit: 1102bb0d of main\n\nslop.exe SHA-256: {cli_sha}\n"
+        );
+        assert_eq!(parse_version_note(&note), Some((Number(5, 18), sha.clone())));
+        assert_eq!(parse_version_note(&note.replace(&sha, "not-a-hash")), None);
+        assert_eq!(parse_version_note("<html>error</html>"), None);
+
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", door.local_addr().unwrap());
+        let latest = format!("{base}VERSION.txt");
+        let body = note.clone();
+        std::thread::spawn(move || {
+            for (index, stream) in door.incoming().take(3).enumerate() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let reply = if index != 1 {
+                    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+                } else {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n".to_owned()
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        let offer = look_latest(&latest, &base, Number(5, 16)).unwrap().unwrap();
+        let address = format!("{base}rust-v5.18/slop-factory.exe");
+        assert_eq!(offer, Offer { number: Number(5, 18), address, sha, size: 5 });
+        assert_eq!(look_latest(&latest, &base, Number(5, 18)), Ok(None));
     }
 
     #[test]
