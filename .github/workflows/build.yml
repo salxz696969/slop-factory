@@ -83,7 +83,8 @@ jobs:
           persist-credentials: false
       - name: Tests
         working-directory: rust-ui/webview
-        run: cargo test --locked --no-fail-fast
+        # One after the other: a window that another test opens takes the keyboard away in the middle of this one.
+        run: cargo test --locked --no-fail-fast -- --test-threads=1
 
   program:
     name: Program
