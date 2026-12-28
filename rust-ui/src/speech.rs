@@ -220,6 +220,16 @@ impl Speech {
         if skip(ui, at + gap, true) {
             player.seek(player.position + 5000);
         }
+        let close = Rect::from_center_size(pos2(panel.right() - 28.0, at.y), vec2(32.0, 32.0));
+        if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
+            self.player = None;
+            return area;
+        }
+        if player.duration == 0 {
+            let label = xs(MUTED).lay(&painter, "Preparing audio...", 200.0);
+            painter.galley(center + vec2(0.0, 21.0) - label.size() / 2.0, label, MUTED);
+            return area.with_min_y(panel.bottom() + 8.0);
+        }
         let track = Rect::from_center_size(center + vec2(0.0, 21.0), vec2(width - 118.0, 4.0));
         let hit = ui.interact(track.expand(7.0), ui.scope_id().with("seek speech"), Sense::click_and_drag());
         if (hit.clicked() || hit.dragged())
@@ -233,14 +243,10 @@ impl Speech {
         let end = track.left() + progress * track.width();
         theme::fill(&painter, track.with_max_x(end), 2.0, PRIMARY);
         painter.circle_filled(pos2(end, track.center().y), 5.0, PRIMARY);
-        let duration = if player.duration == 0 { "--:--".into() } else { stamp(player.duration) };
+        let duration = stamp(player.duration);
         for (x, text) in [(panel.left() + 30.0, stamp(player.position)), (panel.right() - 30.0, duration)] {
             let label = xs(MUTED).lay(&painter, &text, 54.0);
             painter.galley(pos2(x, track.center().y) - label.size() / 2.0, label, MUTED);
-        }
-        let close = Rect::from_center_size(pos2(panel.right() - 28.0, at.y), vec2(32.0, 32.0));
-        if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
-            self.player = None;
         }
         area.with_min_y(panel.bottom() + 8.0)
     }

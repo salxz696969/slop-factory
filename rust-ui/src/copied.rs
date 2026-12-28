@@ -110,13 +110,7 @@ pub struct Passage {
 }
 
 pub fn passage(ctx: &Context, rect: Rect) -> Option<Passage> {
-    of(ctx, |window| {
-        if window.passage.as_ref().is_some_and(|p| rect.contains(p.at)) {
-            window.passage.take()
-        } else {
-            None
-        }
-    })
+    of(ctx, |window| window.passage.take_if(|p| rect.contains(p.at)))
 }
 
 pub fn install(ctx: &Context) {
