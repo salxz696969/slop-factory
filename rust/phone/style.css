@@ -43,9 +43,10 @@
 
   /* Hairlines */
   --hair: 0.5px;
-  --line: rgba(255, 255, 255, 0.07);
-  --line-2: rgba(255, 255, 255, 0.11);
-  --line-3: rgba(255, 255, 255, 0.18);
+  /* BORDER, POPUP_LINE and FLOATING_LINE of theme.rs: white at 8.6%, 12% and 14%. */
+  --line: rgba(255, 255, 255, 0.086);
+  --line-2: rgba(255, 255, 255, 0.12);
+  --line-3: rgba(255, 255, 255, 0.14);
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
   /* Text */
@@ -62,10 +63,11 @@
   --arch: #a1a1a1;
 
   /* Roles */
-  --btw: #a78bfa;
-  --btw-bg: #14111c;
-  --btw-bubble: #2a2340;
-  --danger: #ff5c5c;
+  /* The floating chat of the desktop (FLOATING): close to the page, and blue like the rest. */
+  --btw: #6bb0ff;
+  --btw-bg: #0e0e11;
+  --btw-bubble: transparent;
+  --danger: #ff8587;
   --link: #50a2ff;
   --claude: #d97757;
 
@@ -429,24 +431,6 @@ img.brand {
   background: var(--bg);
   overflow: clip;
 }
-.screen::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 320px;
-  pointer-events: none;
-  z-index: 0;
-  background: radial-gradient(
-    120% 70% at 50% -20%,
-    color-mix(in srgb, var(--g) 16%, transparent),
-    transparent 70%
-  );
-  transition: opacity 320ms var(--ease-out);
-}
-#app[data-group="archive"] .screen::before {
-  opacity: 0.45;
-}
-
 #home {
   z-index: var(--z-screen);
   transition: transform var(--d-push) var(--ease-ios);
@@ -1182,10 +1166,10 @@ img.brand {
   max-width: 100%;
   background: var(--bubble);
   color: var(--t1);
-  padding: 10px 14px;
-  border-radius: 20px;
+  /* timeline.rs: MESSAGE with corners of 16 and 12 around the words. */
+  padding: 12px 14px;
+  border-radius: 16px;
   font: 400 16px/22px var(--font);
-  box-shadow: var(--highlight), inset 0 0 0 var(--hair) var(--line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -2163,20 +2147,11 @@ button.step[aria-expanded="true"] .step-chev {
   padding: 0 12px;
 }
 .box {
+  /* composer.rs: COMPOSER with a line of #14141b and corners of 16, no light line and no ring when it has the keyboard. */
   position: relative;
   background: var(--composer);
-  border-radius: 24px;
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.45),
-    inset 0 0 0 var(--hair) var(--line-2),
-    var(--highlight);
-  transition: box-shadow var(--d-fast);
-}
-.box:focus-within {
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.45),
-    inset 0 0 0 1px var(--focus),
-    var(--highlight);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px #14141b;
 }
 .box textarea {
   padding: 13px 16px 4px;
@@ -2200,17 +2175,18 @@ button.step[aria-expanded="true"] .step-chev {
 }
 
 .attach-btn {
+  /* The paperclip of the desktop box: MUTED on the box itself, without a circle. */
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--control);
+  background: transparent;
   color: var(--t2);
   display: grid;
   place-items: center;
   flex: none;
 }
 .attach-btn:active {
-  background: var(--s4);
+  background: var(--control);
   color: var(--t1);
 }
 
@@ -2267,10 +2243,6 @@ button.step[aria-expanded="true"] .step-chev {
   height: 11px;
   border-radius: 2.5px;
   background: currentColor;
-}
-#btw .send:not(.idle) {
-  background: var(--btw);
-  color: #120d1f;
 }
 
 /* Context chip inside composer */
@@ -2496,6 +2468,23 @@ button.step[aria-expanded="true"] .step-chev {
   overflow-y: auto;
   padding: 4px 0 calc(var(--safe-b) + 18px);
   overscroll-behavior: contain;
+}
+
+/* A field at the bottom of a sheet: in reach of the thumb, and right above the keyboard while it is open. */
+.sheet .sheet-foot {
+  flex: none;
+  padding: 10px 0 calc(var(--safe-b) + 10px);
+  border-top: 1px solid var(--line);
+  background: var(--sheet);
+}
+.sheet:has(.sheet-foot) .body {
+  padding-bottom: 12px;
+}
+.sheet-foot .idea-box-wrap {
+  padding: 0 16px;
+}
+.sheet-foot .search-row {
+  padding: 0 16px;
 }
 
 /* iOS grouped sheet lists */
@@ -2959,20 +2948,8 @@ button.step[aria-expanded="true"] .step-chev {
   max-height: none;
   background: var(--btw-bg);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--btw) 38%, transparent),
+    inset 0 1px 0 var(--line-3),
     0 -14px 44px rgba(0, 0, 0, 0.65);
-}
-#btw::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 220px;
-  pointer-events: none;
-  background: radial-gradient(
-    90% 45% at 50% 0%,
-    color-mix(in srgb, var(--btw) 13%, transparent),
-    transparent 75%
-  );
 }
 #btw > header {
   height: 52px;
@@ -3053,8 +3030,9 @@ button.step[aria-expanded="true"] .step-chev {
   z-index: 1;
 }
 #sidetalk .me p {
+  /* In the side chat a message of the person is only a blue line (message_line in timeline.rs). */
   background: var(--btw-bubble);
-  box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--btw) 32%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--blue) 70%, transparent);
 }
 .btw-empty {
   display: flex;
@@ -3094,10 +3072,6 @@ button.step[aria-expanded="true"] .step-chev {
 }
 #sidefoot .box {
   margin: 0;
-  background: #1d192a;
-  box-shadow:
-    inset 0 0 0 var(--hair) color-mix(in srgb, var(--btw) 24%, transparent),
-    var(--highlight);
 }
 
 /* ---------- Centered Modal Dialog (#dialog) ---------- */
