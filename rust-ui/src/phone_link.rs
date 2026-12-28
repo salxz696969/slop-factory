@@ -154,7 +154,7 @@ impl App {
             let wide = crate::room::width(ui.ctx(), 360.0);
             let side = wide - 48.0;
             let painter = ui.painter().clone();
-            let about = "Connect your iPhone to Tailscale, then scan this code with its camera.";
+            let about = "Connect your iPhone to Tailscale, then scan the code with its camera.";
             let about = sm(MUTED).wrap(&painter, about, side);
             let top = 60.0 + about.size().y + 20.0;
             // What went wrong, and the words of the button that helps.
