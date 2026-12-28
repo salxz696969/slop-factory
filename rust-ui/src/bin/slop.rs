@@ -21,6 +21,7 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   methods                 List server methods available in the app session
   rpc [--first] <method> [json]
                           Call a server method using the app's session
+                          Use rpc slop.barColors to check saved project header colors
                           Use --first for the first batch of a subscription
                           Pass - as JSON to read the payload from standard input
   screen <png-path>        Capture the app window and print its scale

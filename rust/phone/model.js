@@ -813,8 +813,10 @@ const COLORS = {
 };
 
 /** The color of a project: the chosen one, or one made from its name. */
-export function colorOf(project) {
-  const chosen = COLORS[project.projectIcon?.color];
+export function colorOf(project, barColors = {}) {
+  const icon = project.projectIcon;
+  const saved = icon?.kind === "monogram" || icon?.kind === "lucide" ? undefined : barColors[project.id];
+  const chosen = COLORS[saved ?? icon?.color];
   if (chosen) return chosen;
   const colors = Object.values(COLORS);
   let place = 0;

@@ -559,6 +559,7 @@ impl App {
         if let Server::Inside { data_dir, port } = options.server {
             let wake = ctx.clone();
             app.update.provide_update(ctx.clone());
+            slop_factory_server::provide_bar_colors(&app.stored.bar_colors);
             app.inside = Some(Inside::start(data_dir, port, move || wake.request_repaint()));
             app.page = Page::Starting(None);
         }

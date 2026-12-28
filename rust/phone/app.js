@@ -84,6 +84,7 @@ function keep() {
 const shell = new model.Shell();
 const config = { providers: [], settings: {}, environment: "" };
 let laptop;
+let barColors = {};
 let main;
 let side;
 let kind = null;
@@ -389,13 +390,20 @@ function connDot() {
   return `<i class="conn-dot ${strength}" role="img" aria-label="${label}"></i>`;
 }
 
+function colorHeader(element, id) {
+  const project = shell.project(id);
+  const color = project && id !== laptop ? model.colorOf(project, barColors) : "";
+  element.style.setProperty("--project", color);
+  element.classList.toggle("colored", !!color);
+}
+
 function badge(id, size = 28, withConn = false) {
   const dot = withConn ? connDot() : "";
   const xs = size <= 16 ? " xs" : "";
   const project = shell.project(id);
   if (id === "all") return `<span class="pi plain${xs}" style="--s:${size}px">${icon("layers", Math.round(size * 0.58))}${dot}</span>`;
   if (id === laptop || !project) return `<span class="pi plain${xs}" style="--s:${size}px">${icon("laptop", Math.round(size * 0.58))}${dot}</span>`;
-  const style = `--s:${size}px;--p:${model.colorOf(project)}`;
+  const style = `--s:${size}px;--p:${model.colorOf(project, barColors)}`;
   const letters = (text) => `<span class="pi letters${xs}" style="${style}">${esc(text)}${dot}</span>`;
   const own = project.projectIcon;
   if (own?.kind === "emoji") return `<span class="pi emoji${xs}" style="${style}">${esc(own.emoji)}${dot}</span>`;
@@ -507,7 +515,7 @@ function threadRowHtml(thread, groupName, allProjects, query) {
   const pinned = !!thread.pinnedAt;
   const proj = shell.project(thread.projectId);
   const projName = nameOf(thread.projectId);
-  const projDot = proj ? `<i class="proj-dot" style="--p:${model.colorOf(proj)}"></i>` : "";
+  const projDot = proj ? `<i class="proj-dot" style="--p:${model.colorOf(proj, barColors)}"></i>` : "";
   const where = allProjects
     ? `${projDot}<span class="of cut">${query ? highlightMatch(projName, query) : esc(projName)}</span><span>·</span>`
     : "";
@@ -562,6 +570,7 @@ function home() {
   const [groupTitle, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
 
   // Header
+  colorHeader($("head"), only);
   const topAcc = mostUsedAccount();
   const showPct = topAcc && topAcc.pct >= 70;
   const usageBtn = topAcc
@@ -569,7 +578,7 @@ function home() {
     : "";
   fill(
     $("head"),
-    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="bar-center-title cut">${esc(searchQuery ? "Search" : groupTitle)}</span><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
+    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><small class="cut">${esc(searchQuery ? "Search" : groupTitle)}</small></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
   );
 
   // Large title
@@ -683,7 +692,6 @@ class Talk {
         const shouldShow = left > 240;
         if (this.stick) this.hasNewContent = false;
         if (!this.isSide) {
-          $("thead").classList.toggle("scrolled", element.scrollTop > 6);
           if (shouldShow !== this.showToBottom || this.stick) {
             this.showToBottom = shouldShow;
             renderToBottom();
@@ -1228,7 +1236,7 @@ function showPhotos(element, photos) {
 }
 
 function box(place, hint) {
-  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("plus", 19)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><span class="grow"></span><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("plus", 19)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
@@ -1241,7 +1249,6 @@ function box(place, hint) {
     const files = data.files.length ? data.files : [...data.items].map((item) => item.getAsFile()).filter(Boolean);
     if (addPhotos(place, files)) event.preventDefault();
   };
-  text.onfocus = () => window.scrollTo(0, 0);
   text.oninput = () => {
     S.drafts[text.dataset.key] = text.value;
     if (!text.value) delete S.drafts[text.dataset.key];
@@ -1290,9 +1297,7 @@ function slashMenu(place, element, text, choice, request) {
 
 function size(text) {
   text.style.height = "auto";
-  const max = document.documentElement.classList.contains("typing") ? Math.round(innerHeight * 0.22) : Math.round(innerHeight * 0.34);
-  const next = Math.min(Math.max(40, max), text.scrollHeight);
-  if (next) text.style.height = `${next}px`;
+  text.style.height = `${text.scrollHeight}px`;
   measureStack();
 }
 
@@ -1631,6 +1636,7 @@ function thead() {
   syncAppGroup();
   const thread = shell.threads.get(S.open) ?? main?.open.thread;
   const project = thread?.projectId;
+  colorHeader($("thead"), project);
   const prov = providerShortName(thread?.modelSelection?.instanceId);
   const st = thread ? model.status(thread) : "";
   const since = at(thread?.activityRunStartedAt) ?? at(thread?.latestRunStartedAt);
@@ -1667,7 +1673,6 @@ function show(id) {
   S.open = id;
   watched = undefined;
   approveAlways = false;
-  $("thead").classList.remove("scrolled");
   if (id) {
     S.last = id;
     main = new Talk(id, $("talk"), dock, false);
@@ -2309,9 +2314,8 @@ const SHEETS = {
     const option = choice && effortOf(choice);
     const value = option && effortValue(choice, option);
     const opts = option?.options ?? [];
-    const activeIdx = Math.max(0, opts.findIndex((o) => o.id === value));
     const effort = opts.length
-      ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap" style="--n:${opts.length}"><div class="seg-thumb" style="--i:${activeIdx}"></div>${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
+      ? `<div class="cap">${esc(option.label ?? "Effort")}</div><div class="seg-wrap">${opts.map((one) => `<button type="button" data-effort="${esc(one.id)}" aria-pressed="${one.id === value}">${esc(one.label)}</button>`).join("")}</div>`
       : "";
 
     const doneBtn = `<button type="button" class="done-btn tap" data-do="close">Done</button>`;
@@ -2384,7 +2388,7 @@ const SHEETS = {
     const chips = [...new Set(list)]
       .map((id) => {
         const proj = shell.project(id);
-        const pColor = proj ? model.colorOf(proj) : "var(--work)";
+        const pColor = proj ? model.colorOf(proj, barColors) : "var(--work)";
         return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
       })
       .join("");
@@ -2443,15 +2447,14 @@ function sheet(name, again) {
   if (again) return;
   $("scrim").classList.add("on");
   element.inert = false;
-  requestAnimationFrame(() => {
-    element.style.transform = "";
-    element.classList.add("on");
-    const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
-    if (text) {
-      size(text);
-      if (name === "new") text.focus({ preventScroll: true });
-    }
-  });
+  element.style.transform = "";
+  element.classList.add("on");
+  const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
+  if (text) {
+    size(text);
+    // Keep focus within the tap so iOS opens the keyboard on the first try.
+    if (name === "new") text.focus({ preventScroll: true });
+  }
 }
 
 function closeSheet() {
@@ -3075,7 +3078,7 @@ document.addEventListener(
   true,
 );
 
-// Home large-title IntersectionObserver for frosted header title & hairline
+// Keep the group visible below the project name once the large title leaves the list.
 if (typeof IntersectionObserver !== "undefined") {
   const io = new IntersectionObserver(
     ([entry]) => {
@@ -3121,15 +3124,26 @@ function fit() {
   if (!view || view.scale > 1.01) return;
   const typing = innerHeight - view.height > 120;
   document.documentElement.style.setProperty("--vvh", `${Math.round(view.height)}px`);
-  $("app").style.transform = typing && view.offsetTop ? `translateY(${view.offsetTop}px)` : "";
+  $("app").style.top = typing ? `${view.offsetTop}px` : "";
   document.documentElement.classList.toggle("typing", typing);
   measureStack();
   for (const talk of [main, side]) if (talk?.stick) talk.element.scrollTop = talk.element.scrollHeight;
 }
 view?.addEventListener("resize", fit);
 view?.addEventListener("scroll", fit);
+window.addEventListener("pageshow", fit);
+fit();
 
 /* ---------- Connection & Offline Pill ---------- */
+
+async function readBarColors() {
+  try {
+    barColors = (await net.ask("slop.barColors", {})) ?? {};
+    changed();
+  } catch {
+    // Older servers only supply project icons.
+  }
+}
 
 let lostAt;
 let reconnectTimer;
@@ -3146,6 +3160,7 @@ const net = new Net({
     const wasLost = lostAt !== undefined;
     lostAt = undefined;
     void readDesktop(false);
+    void readBarColors();
     const pill = $("offline");
     if (wasLost && pill.classList.contains("on")) {
       pill.classList.add("ok");
@@ -3223,6 +3238,7 @@ const wake = () => {
   }
   if (!$("door").hidden) return;
   net.wake();
+  if (net.connected) void readBarColors();
   if (S.open) keepLimits(chosen(S.open)?.instanceId);
 };
 document.addEventListener("visibilitychange", wake);

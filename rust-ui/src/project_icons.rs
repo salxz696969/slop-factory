@@ -267,6 +267,7 @@ impl App {
             }
             _ => {
                 self.stored.bar_colors.insert(project.to_owned(), color.to_owned());
+                slop_factory_server::provide_bar_colors(&self.stored.bar_colors);
             }
         }
     }

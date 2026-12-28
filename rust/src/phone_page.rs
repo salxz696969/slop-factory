@@ -4,6 +4,8 @@ use crate::registry::{Http, Registry};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodFilter;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 const PAGE: &[u8] = include_bytes!("../phone/index.html");
 const GEMINI: &str = concat!(
@@ -17,12 +19,21 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'u
 
 type Update = Box<dyn Fn(bool) -> serde_json::Value + Send + Sync>;
 static UPDATE: std::sync::OnceLock<Update> = std::sync::OnceLock::new();
+static BAR_COLORS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Picture and emoji bar colors are window preferences, absent from the project snapshot.
+pub fn provide_bar_colors(colors: &BTreeMap<String, String>) {
+    BAR_COLORS.lock().unwrap().clone_from(colors);
+}
 
 pub fn provide_update(update: impl Fn(bool) -> serde_json::Value + Send + Sync + 'static) {
     let _ = UPDATE.set(Box::new(update));
 }
 
 pub fn register(registry: &mut Registry) {
+    registry.method("slop.barColors", "orchestration:read", |_| async move {
+        Ok(Ok(serde_json::to_string(&*BAR_COLORS.lock().unwrap())?))
+    });
     registry.method("slop.update", "orchestration:operate", |call| async move {
         let Some(update) = UPDATE.get() else {
             return Ok(Ok(serde_json::json!({"available": false}).to_string()));

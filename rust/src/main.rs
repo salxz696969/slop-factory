@@ -224,7 +224,7 @@ pub fn check_allowed(folder: &Path) -> Result<PathBuf, Failure> {
 /// The account of the list that a new thread takes when the wanted one is nearly used, for the window.
 pub use core::for_new_thread;
 pub use core::provide_cli;
-pub use phone_page::provide_update;
+pub use phone_page::{provide_bar_colors, provide_update};
 
 /// Copies a data folder. The original is only read.
 pub fn import(from: &Path, to: &Path) -> Result<(), Failure> {
