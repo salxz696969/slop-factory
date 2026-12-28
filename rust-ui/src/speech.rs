@@ -1,5 +1,4 @@
 //! Windows synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
-use crate::bar::icon_button;
 use crate::motion;
 use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, icons, xs};
 use eframe::egui::{self, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
@@ -233,11 +232,11 @@ impl Speech {
 
         // In a narrow chat all of it is closer together.
         let compact = panel.width() < 260.0;
-        let (chip, gap, side) = if compact { (38.0, 34.0, 28.0) } else { (48.0, 48.0, 32.0) };
+        let (chip, gap, side) = if compact { (38.0, 32.0, 26.0) } else { (48.0, 48.0, 32.0) };
         let middle = pos2(panel.center().x, panel.top() + 54.0);
 
         let now = self.speed.unwrap_or(100);
-        let speed = Rect::from_min_size(pos2(panel.left() + 12.0, middle.y - 14.0), vec2(chip, 28.0));
+        let speed = Rect::from_min_size(pos2(panel.left() + 16.0, middle.y - 14.0), vec2(chip, 28.0));
         let response = control(ui, speed, "Playback speed", 8.0, |painter, near| {
             let fill = motion::blend(theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER, near);
             theme::fill(painter, speed, 8.0, fill);
@@ -283,8 +282,14 @@ impl Speech {
             }
         }
 
-        let close = Rect::from_min_size(pos2(panel.right() - 40.0, middle.y - 14.0), Vec2::splat(28.0));
-        if icon_button(ui, close, "Close player", icons::X, 16.0, MUTED).clicked() {
+        // The cross ends about where the time above it ends.
+        let close = Rect::from_min_size(pos2(panel.right() - 36.0, middle.y - 14.0), Vec2::splat(28.0));
+        let response = control(ui, close, "Close player", 8.0, |painter, near| {
+            theme::fill(painter, close, 8.0, theme::HOVER.gamma_multiply(near));
+            let color = motion::blend(MUTED, TEXT, near);
+            icons::X.draw(painter, Icon::settled(painter, close.center(), 16.0), 16.0, color);
+        });
+        if response.clicked() {
             self.player = None;
         }
     }
