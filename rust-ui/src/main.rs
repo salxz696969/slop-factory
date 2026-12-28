@@ -12,6 +12,7 @@ mod beside;
 mod branches;
 mod browser;
 mod browser_view;
+mod cache_warning;
 mod change_tree;
 mod chips;
 mod cleartype;

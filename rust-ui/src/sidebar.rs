@@ -475,6 +475,10 @@ impl App {
         let renames = self.rename_field(ui, rect, &thread.id);
         if !renames {
             let mut left = 10.0;
+            if let Some(warning) = self.cache_warning(thread) {
+                icons::CLOCK.at(&painter, rect.min + vec2(left, 12.0), 12.0, warning.color());
+                left += 18.0;
+            }
             let pinned = thread.pinned_at.map(|_| (icons::PIN, tint(MUTED, 0.65)));
             let unsent = draft.then_some((icons::SQUARE_PEN, theme::WARNING_TEXT));
             for (icon, color) in pinned.into_iter().chain(unsent) {

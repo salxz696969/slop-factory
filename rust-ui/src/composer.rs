@@ -467,7 +467,13 @@ impl App {
         let ring = rings.into_iter().find(|ring| ring + model <= rest);
         let ring = ring.or_else(|| rings.into_iter().find(|ring| ring + LEAST_MODEL <= rest)).unwrap_or(rings[2]);
         right = self.model_button(ui, right, line, rest - ring);
-        self.context_button(ui, right, line, ring);
+        right = self.context_button(ui, right, line, ring);
+        if let Some(thread) = self.open_thread()
+            && let Some(warning) = self.cache_warning(thread)
+            && self.chosen_model() == thread.model_selection
+        {
+            warning.show(ui, right, line, right - left - 45.0);
+        }
         if self.open.is_none() {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
                 self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
