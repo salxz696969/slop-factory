@@ -1,6 +1,17 @@
 // The phone uses the pace and fade of rust-ui/src/writing.rs. Markdown is laid
 // out on receipt, and a frame only changes the opacity and height of the reply.
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+/** Letters in a second for a short reply. */
+const PACE = 1800;
+/** How long a usual reply that comes as a whole takes, and how much longer a very long one. */
+const USUAL = 0.16;
+const LONGER = 0.06;
+/** How long a word fades in. */
+const FADE = 0.045;
+/** Pieces that come closer together than this are one. */
+const BURST = 0.1;
+/** How long this many letters take. */
+const takes = (letters) => Math.min(letters / PACE, USUAL) + LONGER * clamp((letters - 4000) / 16000, 0, 1);
 
 export class Writing {
   constructor(solid, now) {
@@ -11,7 +22,7 @@ export class Writing {
   }
 
   get edge() {
-    return clamp(this.speed * 0.12, 8, 1200);
+    return clamp(this.speed * FADE, 0.5, 1200);
   }
 
   at(now) {
@@ -22,7 +33,7 @@ export class Writing {
     let at = this.at(now);
     if (at >= this.total + this.edge) at = this.solid = this.total;
     else this.solid = Math.max(this.solid, Math.floor(at - this.edge));
-    if (now - this.came > 0.1) {
+    if (now - this.came > BURST) {
       this.gap = now - this.came;
       this.came = now;
     }
@@ -32,8 +43,7 @@ export class Writing {
     this.start = now;
     const waits = total - this.from;
     if (waits > 0) {
-      const takes = Math.min(waits / 300, 1.5) + 1.4 * clamp((waits - 4000) / 16000, 0, 1);
-      this.speed = waits / Math.max(0.05, Math.min(takes, Math.max(this.gap * 1.3, 0.2)));
+      this.speed = waits / Math.max(0.05, Math.min(takes(waits), Math.max(this.gap * 1.3, 0.2)));
     }
   }
 }
@@ -141,4 +151,98 @@ export class ReplyReveal {
     this.node.style.removeProperty("overflow");
     this.parts = [];
   }
+}
+
+/**
+ * The part of a growing text that can be shown as what it is (settled in rust-ui/src/writing.rs): no signs of
+ * Markdown whose other end is not there yet, no line of code and no row of a table before its end.
+ */
+export function settled(text) {
+  let fence = null;
+  // Where the paragraph begins that is not over yet.
+  let open = 0;
+  let start = 0;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const whole = line.endsWith("\n");
+    const bare = line.trim();
+    const sign = /^[`~]/.test(bare) ? bare[0] : null;
+    const length = sign ? bare.length - bare.replace(new RegExp(`^\\${sign}+`), "").length : 0;
+    const end = start + line.length;
+    if (fence) {
+      if (!whole) return text.slice(0, start);
+      if (sign === fence[0] && length >= fence[1] && bare.length === length) {
+        fence = null;
+        open = end;
+      }
+    } else if (sign && length >= 3 && !bare.slice(length).includes("`")) {
+      if (!whole) return text.slice(0, start);
+      fence = [sign, length];
+    } else if (!bare) open = end;
+    start = end;
+  }
+  if (fence) return text;
+  const part = text.slice(open);
+  const last = part.lastIndexOf("\n") + 1;
+  return text.slice(0, open + (table(part, last) ?? marks(part, last) ?? spans(part) ?? part.length));
+}
+
+/** Where a table begins that has no second line yet, or its row that is not over. */
+function table(part, last) {
+  const lines = part.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  let rows = 0;
+  for (let i = lines.length - 1; i >= 0 && lines[i].trimStart().startsWith("|"); i--) rows++;
+  const begin = lines.slice(0, lines.length - rows).reduce((sum, line) => sum + line.length, 0);
+  if (rows === 0) return undefined;
+  if (rows === 1) return begin;
+  if (rows === 2 && last < part.length) return begin;
+  return last < part.length ? last : undefined;
+}
+
+/** The last line when it has nothing yet but the signs of a heading, a list or a quote. */
+function marks(part, last) {
+  const line = part.slice(last).trim();
+  const number = line.replace(/^\d+/, "");
+  const isNumber = number.length < line.length && ["", ".", ")"].includes(number);
+  return line && (isNumber || [...line].every((sign) => "-*+>#=_~`".includes(sign))) ? last : undefined;
+}
+
+/** Where bold words, code or a link begin that have no end yet. */
+function spans(part) {
+  // Signs that stay alone for longer than this are just signs.
+  const MOST = 400;
+  let at = 0;
+  let before = " ";
+  while (at < part.length) {
+    const sign = part[at];
+    const rest = part.slice(at);
+    let run = 0;
+    while (rest[run] === sign) run++;
+    const after = rest.slice(run);
+    let waits = false;
+    if (sign === "\\") {
+      at += 1 + (after.length ? 1 : 0);
+      before = "a";
+      continue;
+    } else if (sign === "`") {
+      const end = after.indexOf(rest.slice(0, run));
+      if (end >= 0) {
+        at += run * 2 + end;
+        before = "a";
+        continue;
+      }
+      waits = true;
+    } else if ("*_~".includes(sign) && run <= 3 && (sign !== "~" || run === 2)) {
+      const opens = !/[\p{L}\p{N}]/u.test(before) && !/^\s/.test(after);
+      waits = opens && !after.includes(rest.slice(0, run));
+    } else if (sign === "[") {
+      const end = after.indexOf("]");
+      waits =
+        end < 0 || end + 1 === after.length || (after.slice(end + 1).startsWith("(") && !after.slice(end + 1).includes(")"));
+    } else if (sign === "!") waits = !after.length;
+    else if (sign === "<") waits = /^[A-Za-z/!]/.test(after) && !after.includes(">");
+    if (waits && rest.length <= MOST) return sign === "[" && before === "!" ? at - 1 : at;
+    before = sign;
+    at += run;
+  }
+  return undefined;
 }

@@ -361,7 +361,7 @@ export class Conversation {
 }
 
 const TOOLS = ["command_execution", "file_change", "file_search", "web_search", "dynamic_tool", "approval_request"];
-const isTool = (item) => TOOLS.includes(item.type) || (item.type === "user_input_request" && itemRuns(item));
+export const isTool = (item) => TOOLS.includes(item.type) || (item.type === "user_input_request" && itemRuns(item));
 const isAnswered = (item) => !!item.questionAnswer;
 const isAsync = (item) => item.type === "assistant_message" && item.delivery === "async";
 
@@ -538,7 +538,10 @@ function turn(open, run, newest, entries, opened, made) {
   if (!run) return work(open, rest, opened, made);
   if (live) {
     work(open, rest.filter((place) => !waits(place)), opened, made);
-    made.push({ kind: "live", key: "live", run: run.id, since: at(run.startedAt) ?? at(run.requestedAt) });
+    // Nothing else on the screen shows what the agent does (Row::Live in rust-ui/src/timeline.rs).
+    const busy = (place) => item(place).streaming || (itemRuns(item(place)) && item(place).type !== "user_message");
+    const thinks = !rest.some(busy);
+    made.push({ kind: "live", key: "live", run: run.id, since: at(run.startedAt) ?? at(run.requestedAt), thinks });
     rest.filter(waits).forEach(person);
     return;
   }

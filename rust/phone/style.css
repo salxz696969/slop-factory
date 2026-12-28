@@ -1475,27 +1475,35 @@ img.brand {
   color: var(--done);
 }
 
-/* Work folds & timeline steps */
+/* Work folds & lines of work, as rust-ui/src/timeline.rs draws them: rows of 28, text of 14 on 22.75, icons of 16 at 6. */
 .fold {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 40px;
   width: 100%;
-  margin: 2px 0;
-  padding: 4px 0;
-  font: 500 13.5px/18px var(--font);
+  height: 35.75px;
+  padding: 4px 0 9px;
+  font: 400 14px/22.75px var(--font);
   color: var(--t2);
+  border-bottom: 1px solid var(--line);
+  text-align: start;
 }
 .fold .fold-ic {
-  color: var(--t3);
-  display: flex;
+  /* The star of work that is over, centered 14 from the left. */
+  width: 32px;
   flex: none;
+  display: flex;
+  color: var(--accent, var(--info));
+  padding-left: 6.5px;
+}
+.fold .fold-ic .star {
+  width: 15px;
+  height: 15px;
 }
 .fold .fold-chev {
-  color: var(--t3);
-  transition: transform 200ms var(--ease-out);
-  margin-left: auto;
+  color: var(--t2);
+  display: flex;
+  margin-left: 4px;
+  transition: transform 150ms cubic-bezier(0, 0, 0.58, 1);
 }
 .fold[aria-expanded="true"] .fold-chev {
   transform: rotate(90deg);
@@ -1504,63 +1512,48 @@ img.brand {
 .step {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
   width: 100%;
-  margin: 0 0 8px;
-  padding: 2px 0 2px 2px;
-  font: 400 13.5px/19px var(--font);
+  min-height: 28px;
+  padding: 2.6px 0 0;
+  font: 400 14px/22.75px var(--font);
   color: var(--t2);
-  position: relative;
-  overflow-wrap: anywhere;
+  text-align: start;
 }
 .step.inset {
-  padding-left: 22px;
-}
-.step.inset::before {
-  content: "";
-  position: absolute;
-  left: 11px;
-  top: -4px;
-  bottom: -4px;
-  width: 1px;
-  background: var(--line-2);
+  padding-left: 16px;
 }
 .step-node {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--s2);
-  box-shadow: inset 0 0 0 var(--hair) var(--line-2);
-  display: grid;
-  place-items: center;
+  /* A sign of 16 at 6, in the quiet color at 70% unless it is a call or it runs. */
+  width: 32px;
   flex: none;
-  margin-top: -1px;
+  display: flex;
+  padding: 3px 0 0 6px;
+  color: color-mix(in srgb, var(--t2) 70%, transparent);
+}
+.step-node.lit {
+  color: var(--hue);
+}
+.step.alert {
+  color: #ffb900;
+  font-weight: 500;
+}
+.step .cut,
+.step .few {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .step b {
-  font-weight: 500;
+  font-weight: 600;
+}
+.step .answer {
   color: var(--t1);
+  margin-left: 6px;
 }
-button.step {
-  min-height: 36px;
-  padding: 6px 0 6px 2px;
-  align-items: center;
-}
-button.step .step-chev {
-  color: var(--t3);
-  transition: transform 200ms var(--ease-out);
-}
-button.step[aria-expanded="true"] .step-chev {
-  transform: rotate(90deg);
-}
-.step + .ai,
-.step + .live {
-  margin-top: 14px;
-}
-.step .few {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+.step.call,
+.step.call .step-node {
+  /* A call has one color from its sign to its last word. */
+  color: var(--hue);
 }
 
 .plan {
@@ -1582,47 +1575,144 @@ button.step[aria-expanded="true"] .step-chev {
   overflow-wrap: anywhere;
 }
 
-/* Live working indicator with text shimmer */
+/* The run that goes on: a moving star, a word with a light over it, and how long (live_line in timeline.rs). */
 .live {
   display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 4px 0 14px;
-  font: 500 14px/20px var(--font);
-  color: var(--work);
+  align-items: flex-start;
+  min-height: 28px;
+  padding-top: 2.6px;
+  font: 400 14px/22.75px var(--font);
+  color: var(--t2);
+}
+.live .live-star {
+  width: 32px;
+  flex: none;
+  display: flex;
+  padding: 3.5px 0 0 6.5px;
+  color: var(--accent, var(--info));
 }
 .live .star {
   width: 15px;
   height: 15px;
+}
+.live .live-word {
+  font-weight: 600;
+  color: var(--accent, var(--info));
+  white-space: nowrap;
+  position: relative;
+}
+.live .live-about {
+  margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live.waiting .live-star,
+.live.waiting > .star,
+.live.waiting .live-word {
+  color: #ffb900;
+}
+.live.waiting > .star {
+  width: 32px;
   flex: none;
-  animation: starSpin 1.2s steps(6) infinite alternate;
+  padding: 3.5px 8.5px 0 6.5px;
+  height: 22px;
+  color: #ffb900;
 }
-@keyframes starSpin {
+/* The light: 72 wide, once over the words in 2.2 s, in 30 steps, white at its middle (rust-ui/src/light.rs). */
+.live .shimmer::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  color: #fff;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(
+      90deg,
+      transparent 0,
+      rgba(0, 0, 0, 0.12) 10.8px,
+      rgba(0, 0, 0, 0.55) 25.2px,
+      #000 36px,
+      rgba(0, 0, 0, 0.55) 46.8px,
+      rgba(0, 0, 0, 0.12) 61.2px,
+      transparent 72px
+    )
+    no-repeat;
+  mask: linear-gradient(
+      90deg,
+      transparent 0,
+      rgba(0, 0, 0, 0.12) 10.8px,
+      rgba(0, 0, 0, 0.55) 25.2px,
+      #000 36px,
+      rgba(0, 0, 0, 0.55) 46.8px,
+      rgba(0, 0, 0, 0.12) 61.2px,
+      transparent 72px
+    )
+    no-repeat;
+  -webkit-mask-size: 72px 100%;
+  mask-size: 72px 100%;
+  animation: light 2.2s steps(30) infinite;
+}
+@keyframes light {
   from {
-    transform: scale(0.35) rotate(0deg);
+    -webkit-mask-position: -72px 0;
+    mask-position: -72px 0;
   }
   to {
-    transform: scale(1) rotate(45deg);
+    -webkit-mask-position: calc(100% + 72px) 0;
+    mask-position: calc(100% + 72px) 0;
   }
 }
-.live .shimmer {
-  background: linear-gradient(90deg, var(--t3) 0%, var(--t1) 50%, var(--t3) 100%) 0 0 / 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 1.8s linear infinite;
-}
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
+@media (prefers-reduced-motion: reduce) {
+  .live .shimmer::after {
+    display: none;
   }
 }
-.live time {
-  color: var(--t3);
-  font: 500 12.5px/18px var(--font);
+
+/* The space above a row, by what is before it (space in rust-ui/src/timeline.rs). */
+.talk > .me {
+  margin-bottom: 0;
+}
+.talk > .ai {
+  margin-bottom: 0;
+}
+.talk > * + .me,
+.talk > .me + * {
+  margin-top: 18.25px;
+}
+.talk > .me + .fold,
+.talk > .me + .live,
+.talk > .me + .step {
+  margin-top: 16.25px;
+}
+.talk > .fold + .step {
+  margin-top: 6.72px;
+}
+.talk > .fold + :not(.step),
+.talk > .live + * {
+  margin-top: 8.25px;
+}
+.talk > .step + .step {
+  margin-top: 0;
+}
+.talk > .step.inset + :not(.step) {
+  margin-top: 7.5px;
+}
+.talk > .step + :not(.step):not(.me) {
+  margin-top: 9.5px;
+}
+.talk > .ai + .ai {
+  margin-top: 16px;
+}
+.talk > .ai + :not(.ai):not(.me),
+.talk > .oops + *,
+.talk > * + .oops,
+.talk > * + .live,
+.talk > * + .fold {
+  margin-top: 10.7px;
+}
+.talk > .me + .fold,
+.talk > .me + .live {
+  margin-top: 16.25px;
 }
 
 /* ---------- Bottom Stack (#stack), Accessory Row, Btw Pill & Scroll Pill ---------- */
@@ -2237,6 +2327,9 @@ button.step[aria-expanded="true"] .step-chev {
 }
 .send.idle {
   opacity: 0.5;
+}
+.send svg.arrow {
+  stroke-width: 2.4;
 }
 .send .stop {
   width: 11px;
@@ -3190,6 +3283,30 @@ button.step[aria-expanded="true"] .step-chev {
 
 /* ---------- Offline Pill & Toasts ---------- */
 
+/* The sign that the page reloads when it is let go, under the bar: a round control of the desktop (POPUP). */
+.pull-sign {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--bar-h) + var(--safe-t) + 10px);
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--sheet);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t2);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.pull-sign.ready {
+  color: var(--t1);
+}
+.pull-sign.busy svg {
+  animation: spin 0.8s linear infinite;
+}
 #offline {
   position: absolute;
   left: 50%;

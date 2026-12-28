@@ -3,7 +3,7 @@ import { ICONS } from "./icons.js";
 import { LOST, Net } from "./net.js";
 import { esc, highlightMatch, markdown, plain, plainSnippet } from "./words.js";
 import * as model from "./model.js";
-import { ReplyReveal, visibleProse } from "./writing.js";
+import { ReplyReveal, settled, visibleProse } from "./writing.js";
 import { closeDialog, confirmDialog, isDialogOpen, promptDialog } from "./dialog.js";
 import { attachSheetDrag, setupEdgeBack, setupRowGestures } from "./gestures.js";
 
@@ -23,8 +23,29 @@ const uuid = () =>
 const icon = (name, size = 18) =>
   `<svg class="i" style="--s:${size}px" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] ?? ICONS.zap}</svg>`;
 
-const STAR =
-  '<svg class="star" viewBox="-9 -9 18 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M0-7.5V7.5M-6.5-3.75 6.5 3.75M-6.5 3.75 6.5-3.75"/></svg>';
+// The star of work, as rust-ui/src/spark.rs draws it: arms, their length and their thickness for each picture.
+const STARS = [
+  [0, 0, 0],
+  [4, 0.62, 1.3],
+  [8, 0.78, 1.1],
+  [6, 0.9, 1.4],
+  [6, 1, 1.8],
+  [8, 1, 1.6],
+];
+function star(picture = 4) {
+  const [arms, long, thick] = STARS[picture];
+  const r = 6.5;
+  const body = arms
+    ? Array.from({ length: arms }, (_, arm) => {
+        const angle = 2 * Math.PI * (arm / arms - 0.25);
+        const [x, y] = [Math.cos(angle) * r * long, Math.sin(angle) * r * long].map((v) => v.toFixed(2));
+        return `<path d="M0 0L${x} ${y}" stroke-width="${thick}"/>`;
+      }).join("")
+    : `<circle r="${(r * 0.24).toFixed(2)}" fill="currentColor" stroke="none"/>`;
+  return `<svg class="star" viewBox="-8 -8 16 16" stroke="currentColor" stroke-linecap="round" aria-hidden="true">${body}</svg>`;
+}
+const STAR = star(4);
+const STAR_PICTURES = STARS.map((_, picture) => star(picture));
 
 const GROUPS = {
   done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here."],
@@ -33,15 +54,35 @@ const GROUPS = {
   archive: ["Archive", "archive", "Archive", "Archive is empty", "Read chats move here after a while."],
 };
 
+// The color of each kind of work (color_of in rust-ui/src/spark.rs). Red and amber are left to what failed or stopped.
 const HUES = {
-  terminal: "#a684ff",
-  "square-pen": "#05df72",
-  eye: "#6bb0ff",
-  search: "#00d3f2",
-  globe: "#ed6aff",
-  bot: "#9ae600",
-  wrench: "#ffe45c",
+  terminal: "#c4a7f5",
+  "square-pen": "#9ddb9f",
+  eye: "#8fbdf5",
+  search: "#7fd6d6",
+  globe: "#f2a7d3",
+  bot: "#c9dc8a",
+  wrench: "#e6d595",
 };
+const HUE_OTHER = "#b4b9d6";
+const END_COLORS = { failed: "#ff6b80", stopped: "#ffb900" };
+/** How a call ended, as End::of in rust-ui/src/spark.rs. */
+function endOf(item) {
+  if (item.status === "failed") return "failed";
+  if (["declined", "interrupted", "cancelled", "stopped"].includes(item.status)) return "stopped";
+  return "done";
+}
+/** A line of work in pieces, the first word strong, and in a line for several calls each number too (spark::pieces). */
+function pieces(line, counts) {
+  const space = line.indexOf(" · ") >= 0 ? line.indexOf(" · ") : line.indexOf(" ") >= 0 ? line.indexOf(" ") : line.length;
+  const out = [`<b>${esc(line.slice(0, space))}</b>`];
+  let rest = line.slice(space);
+  if (counts) rest = esc(rest).replace(/\d+/g, (number) => `<b>${number}</b>`);
+  else rest = esc(rest);
+  return out.join("") + rest;
+}
+/** The star and word of a run: orange for Claude, blue for the others (spark::accent). */
+const accentOf = (id) => (isClaude(id) ? "#d97757" : "#6bb0ff");
 
 const ARCHIVE_PAGE = 60;
 const LIMITS_OLD = 120_000;
@@ -933,19 +974,28 @@ class Talk {
           const stamp = [time, dur].filter(Boolean).join(" · ");
           footer = `<div class="reply-actions"><button type="button" class="reply-copy tap" data-copy-msg="${esc(row.key)}" aria-label="Copy reply">${icon("copy", 14)}<span>Copy</span></button>${stamp ? `<span class="num">${esc(stamp)}</span>` : ""}</div>`;
         }
-        return `<div class="ai">${this.markdown(item, item.text)}${footer}</div>`;
+        // While a reply comes, half-written Markdown waits for its other end, as on the desktop.
+        const shown = item.streaming ? settled(item.text ?? "") : item.text;
+        return `<div class="ai">${this.markdown(item, shown)}${footer}</div>`;
       }
       case "failure":
         return `<div class="oops">${icon("circle-alert", 18)}<span class="grow">${esc(errorWords(item.failure?.message || item.text || item.message))}</span></div>`;
       case "fold":
-        return `<button type="button" class="fold" data-fold="${esc(row.key)}" aria-expanded="${row.open}"><span class="fold-ic">${STAR}</span><span class="num cut">${esc(row.label)}</span><span class="fold-chev">${icon("chevron-right", 14)}</span></button>`;
+        return `<button type="button" class="fold" data-fold="${esc(row.key)}" aria-expanded="${row.open}" style="--accent:${accentOf(open.thread?.modelSelection?.instanceId)}"><span class="fold-ic">${STAR}</span><span class="cut">${esc(row.label)}</span><span class="fold-chev">${icon("chevron-right", 14)}</span></button>`;
       case "group": {
         const [name, words] = model.summary(row.places.map((place) => items[place]));
-        const [begin, ...rest] = words.split(" ");
-        return `<button type="button" class="step" data-fold="${esc(row.key)}" aria-expanded="${row.open}"><span class="step-node" style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 12)}</span><span class="grow cut"><b>${esc(begin)}</b> ${esc(rest.join(" "))}</span><span class="step-chev">${icon("chevron-right", 14)}</span></button>`;
+        // A line for several calls has no arrow on the desktop, and tells how many there were.
+        return `<button type="button" class="step call" data-fold="${esc(row.key)}" aria-expanded="${row.open}" style="--hue:${HUES[name] ?? HUE_OTHER}"><span class="step-node">${icon(name, 16)}</span><span class="grow cut">${pieces(words, true)}</span></button>`;
       }
       case "live":
-        return `<div class="live">${STAR}<span class="shimmer" data-word="${esc(row.run)}" data-since="${row.since ?? Date.now()}"></span><time class="num" data-clock="${row.since ?? Date.now()}"></time></div>`;
+      {
+        // The star, a word for what the agent does, and for how long (live_line in rust-ui/src/timeline.rs).
+        const since = row.since ?? Date.now();
+        if (open.request?.())
+          return `<div class="live waiting">${STAR}<span class="live-word">Waiting for you</span><span class="live-about">(<span data-took="${since}"></span>)</span></div>`;
+        const accent = accentOf(open.thread?.modelSelection?.instanceId);
+        return `<div class="live" style="--accent:${accent}"><span class="live-star" data-star>${STAR}</span><span class="live-word shimmer" data-word="${esc(row.run)}" data-since="${since}"></span><span class="live-about">(<span data-took="${since}"></span>${row.thinks ? " · thinking" : ""})</span></div>`;
+      }
       default: {
         if (item.type === "proposed_plan" && item.markdown) {
           return `<div class="ai plan">${this.markdown(item, item.markdown)}</div>`;
@@ -955,7 +1005,17 @@ class Talk {
         let shown = item.type === "file_change" ? `<b>${esc(begin)}</b> ${esc(rest.join(" "))}` : esc(words);
         if (item.type === "user_input_request" && model.answerOf(item)) shown += `<br><b>${esc(model.answerOf(item))}</b>`;
         if (item.type === "run_interrupt_result" && item.message) shown += `<br>${esc(item.message)}`;
-        return `<div class="step${row.inset ? " inset" : ""}"><span class="step-node" style="color:${HUES[name] ?? "#b1b9f9"}">${icon(name, 12)}</span><span class="grow few">${shown}</span></div>`;
+        // A call has one color from its sign to its last word; other lines are quiet (work_line in timeline.rs).
+        const isCall = model.isTool(item) || item.type === "subagent";
+        if (isCall) {
+          const end = endOf(item);
+          const hue = END_COLORS[end] ?? HUES[name] ?? HUE_OTHER;
+          return `<div class="step call${row.inset ? " inset" : ""}" style="--hue:${hue}"><span class="step-node">${icon(name, 16)}</span><span class="grow cut">${pieces(words.split("\n")[0], false)}</span></div>`;
+        }
+        const runs = model.itemRuns(item) || item.streaming;
+        const alert = name === "circle-alert";
+        const hue = alert ? "#ffb900" : runs ? HUES[name] ?? HUE_OTHER : "";
+        return `<div class="step${row.inset ? " inset" : ""}${alert ? " alert" : ""}"${hue ? ` style="--hue:${hue}"` : ""}><span class="step-node${hue ? " lit" : ""}">${icon(name, 16)}</span><span class="grow few">${shown}</span></div>`;
       }
     }
   }
@@ -1347,7 +1407,14 @@ function refresh(place) {
   button.dataset.does = does;
   button.classList.toggle("idle", does === "send" && !full);
   button.setAttribute("aria-label", { send: "Send", stop: "Stop", play: "Go on" }[does]);
-  fill(button, { send: icon("arrow-up", 18), stop: '<span class="stop"></span>', play: icon("play", 15) }[does]);
+  // The signs of the desktop's round button (composer.rs): arrow-up at 20 with lines of 2.4, and a filled white
+  // "play" at 16 whose corners are parts of circles of 3.
+  const signs = {
+    send: icon("arrow-up", 20).replace('<svg class="i"', '<svg class="i arrow"'),
+    stop: '<span class="stop"></span>',
+    play: '<svg class="i" style="--s:16px" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5 19 12 7 19Z" fill="currentColor" stroke="currentColor" stroke-width="6" stroke-linejoin="round"/></svg>',
+  };
+  fill(button, signs[does]);
   if (changedAction && !reducedMotion.matches) {
     button.animate({ scale: [0.8, 1], opacity: [0.5, 1] }, { duration: 120, easing: "cubic-bezier(0.22,1,0.36,1)" });
   }
@@ -2159,13 +2226,29 @@ function tick() {
     for (const element of document.querySelectorAll(`[data-${name}]`)) {
       const text = words(Number(element.dataset[name]), element);
       if (element.textContent !== text) element.textContent = text;
+      // The light over a word draws the same word in white.
+      if (element.classList.contains("shimmer") && element.dataset.text !== text) element.dataset.text = text;
     }
   };
   say("clock", (from) => model.runningClock(from, now));
   say("ago", (time) => model.ago(time, now));
   say("left", (time) => model.timeLeft(time - now));
   say("word", (_, element) => `${model.word(element.dataset.word, Math.floor((now - Number(element.dataset.since)) / 1000))}…`);
+  say("took", (from) => {
+    const seconds = Math.max(0, Math.floor((now - from) / 1000));
+    return seconds ? model.took(seconds * 1000) : "0s";
+  });
 }
+
+// The star of work that goes on changes its picture every 0.12 s, there and back (moving_star in spark.rs).
+setInterval(() => {
+  const stars = document.querySelectorAll("[data-star]");
+  if (!stars.length || document.hidden || reducedMotion.matches) return;
+  const round = 2 * (STARS.length - 1);
+  const step = Math.floor(performance.now() / 120) % round;
+  const html = STAR_PICTURES[Math.min(step, round - step)];
+  for (const element of stars) if (element.told !== html) element.innerHTML = element.told = html;
+}, 120);
 
 /* ---------- Sheets ---------- */
 
@@ -3174,6 +3257,45 @@ document.addEventListener("focusout", follow);
 window.addEventListener("orientationchange", () => ((roomy = 0), follow()));
 window.addEventListener("pageshow", fit);
 fit();
+
+/* ---------- Pull to Reload in the Home Screen App ---------- */
+
+// Safari reloads a tab when it is pulled down, but a page opened from the Home Screen has no such gesture. There the
+// list and the chat reload the page when they are pulled down past their top by PULL points and let go.
+const PULL = 72;
+const homeScreen = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function setupPullReload(scroller) {
+  const sign = document.createElement("div");
+  sign.className = "pull-sign";
+  sign.setAttribute("aria-hidden", "true");
+  sign.innerHTML = icon("refresh-cw", 16);
+  scroller.parentElement.append(sign);
+  let touching = false;
+  let armed = false;
+  const show = () => {
+    const pulled = Math.max(0, -scroller.scrollTop);
+    const part = Math.min(1, pulled / PULL);
+    sign.style.opacity = touching || armed ? part : 0;
+    sign.style.transform = `translateY(${Math.min(pulled, PULL) * 0.6}px) rotate(${part * 270}deg)`;
+    const ready = touching && pulled >= PULL;
+    if (ready !== armed) {
+      armed = ready;
+      sign.classList.toggle("ready", armed);
+    }
+  };
+  scroller.addEventListener("touchstart", () => (touching = true), { passive: true });
+  scroller.addEventListener("scroll", show, { passive: true });
+  const end = () => {
+    touching = false;
+    if (!armed || kind || isDialogOpen()) return show();
+    sign.classList.add("busy");
+    sign.style.opacity = 1;
+    location.reload();
+  };
+  scroller.addEventListener("touchend", end, { passive: true });
+  scroller.addEventListener("touchcancel", () => ((touching = armed = false), show()), { passive: true });
+}
+if (homeScreen) for (const id of ["list", "talk"]) setupPullReload($(id));
 
 /* ---------- Connection & Offline Pill ---------- */
 
