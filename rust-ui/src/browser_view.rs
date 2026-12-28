@@ -20,6 +20,14 @@ use eframe::egui::{
     vec2,
 };
 
+fn select_all(ui: &Ui, edit: &Response, text: &str) {
+    let mut state = egui::TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
+    let start = egui::text::CCursor::new(0);
+    let end = egui::text::CCursor::new(text.chars().count());
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(start, end)));
+    state.store(ui.ctx(), edit.id);
+}
+
 /// How long the zoom is shown after it changed.
 const ZOOM_SHOWN: f64 = 1.5;
 
@@ -233,20 +241,14 @@ impl App {
         }
         let hint = self.with_keys("Search or enter URL", "preview.focusUrl");
         let edit = edit.on_hover_text(hint);
-        if std::mem::take(&mut self.browser.to_address) {
+        let to_address = std::mem::take(&mut self.browser.to_address);
+        if to_address {
             edit.request_focus();
             self.area = Area::View;
         }
         let (enter, escape) = ui.input(|input| (input.key_pressed(Key::Enter), input.key_pressed(Key::Escape)));
-        if edit.gained_focus() {
-            // The whole address is chosen, so that typing takes its place.
-            let mut state = egui::TextEdit::load_state(ui.ctx(), name).unwrap_or_default();
-            let all = egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(text.chars().count()),
-            );
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), name);
+        if to_address || edit.gained_focus() {
+            select_all(ui, &edit, &text);
         }
         if edit.has_focus() {
             self.browser.typed = Some(text);
@@ -503,13 +505,16 @@ impl App {
             find.found = None;
         }
         // A click beside the field, but still in the bar, does not end the writing.
-        find.fresh |= pressed_in(&ui, bar);
+        if pressed_in(&ui, bar) {
+            edit.request_focus();
+        }
         if edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             action = Some(Action::FindNext { back: ui.input(|input| input.modifiers.shift) });
             edit.request_focus();
         }
         if std::mem::take(&mut find.fresh) {
             edit.request_focus();
+            select_all(&ui, &edit, &find.text);
         }
         if let Some((place, count)) = found {
             let color = if count == 0 { ERROR_TEXT } else { MUTED };
@@ -534,7 +539,7 @@ impl App {
                 match does {
                     Some(back) => {
                         action = Some(Action::FindNext { back });
-                        find.fresh = true;
+                        edit.request_focus();
                     }
                     None => shut = true,
                 }

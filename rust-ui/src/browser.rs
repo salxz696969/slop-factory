@@ -1433,6 +1433,23 @@ mod tests {
     }
 
     #[test]
+    fn repeating_a_browser_command_selects_the_current_text() {
+        let (mut app, _wire, id) = in_page();
+        for command in ["preview.focusUrl", "preview.find"] {
+            for text in ["Cars", "Bikes"] {
+                assert!(app.page_command(command));
+                draw(&mut app);
+                write(&mut app, id, text);
+            }
+            if command == "preview.focusUrl" {
+                assert_eq!(app.browser.typed.as_deref(), Some("Bikes"));
+            } else {
+                assert_eq!(app.browser.find.as_ref().unwrap().text, "Bikes");
+            }
+        }
+    }
+
+    #[test]
     fn words_to_find_stay_in_their_field_while_the_page_answers() {
         let (mut app, mut wire, id) = in_page();
         assert!(press(id, Chord { key: b'F'.into(), ctrl: true, alt: false, shift: false }));
