@@ -1704,7 +1704,9 @@ impl App {
                 self.turn_map(ui, chat);
                 self.broken_bar(ui, content);
             }
-            self.speech.bar(ui, content);
+            // The field that searches the thread keeps the top.
+            let find = if self.find.is_some() { 46.0 } else { 0.0 };
+            self.speech.bar(ui, content.with_min_y(content.top() + find));
             let within = content.with_max_x(middle.right());
             crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
             if views_shown {

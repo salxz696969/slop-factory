@@ -1,11 +1,15 @@
 //! Windows synthesizes each reply into a seekable in-memory stream. Only the pipes carry text.
-use crate::bar::{icon_button, menu_choice};
-use crate::theme::{self, MUTED, PRIMARY, TEXT, icons, sm, xs};
-use eframe::egui::{self, Pos2, Rect, Sense, Ui, pos2, vec2};
+use crate::bar::icon_button;
+use crate::motion;
+use crate::theme::{self, Icon, MUTED, PRIMARY, TEXT, icons, xs};
+use eframe::egui::{self, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
+
+/// The layer of the player, which `motion.rs` lets come and go.
+pub const LAYER: &str = "audio player";
 
 struct Player {
     id: String,
@@ -15,6 +19,8 @@ struct Player {
     position: i64,
     duration: i64,
     paused: bool,
+    /// Where the mouse holds the knob.
+    held: Option<i64>,
 }
 
 impl Drop for Player {
@@ -105,7 +111,8 @@ impl Speech {
         });
         let speed = if kind == "file" { 100 } else { self.speed.unwrap_or(100) };
         self.speed = Some(speed);
-        let player = Player { id: id.into(), child, commands, times, position: 0, duration: 0, paused: false };
+        let id = id.into();
+        let player = Player { id, child, commands, times, position: 0, duration: 0, paused: false, held: None };
         player.send(format!("rate {speed}"));
         self.player = Some(player);
         Ok(())
@@ -138,34 +145,43 @@ fn rate(speed: u16) -> String {
     format!("{}×", f32::from(speed) / 100.0)
 }
 
-fn control(ui: &Ui, rect: Rect, name: &str) -> egui::Response {
-    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
-    crate::keyboard::named(ui, &response, name);
-    if response.hovered() {
-        theme::fill(ui.painter(), rect, 8.0, theme::CONTROL_HOVER);
-    }
+/// A button of the player, which draws itself by how far it is lit.
+fn control(ui: &Ui, rect: Rect, name: &str, round: f32, draw: impl FnOnce(&Painter, f32)) -> Response {
+    let since = motion::mark(ui);
+    let response = ui.interact(rect, ui.scope_id().with(("player", round as u8, name)), Sense::click());
+    draw(ui.painter(), motion::lit(ui, &response, response.hovered()));
+    crate::keyboard::ring(ui.painter(), &response, round);
+    motion::press(ui, &response, since);
+    let (enabled, label) = (ui.is_enabled(), name.to_owned());
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
 }
 
-// Google Material Icons, recolored for the popup. See assets/material-icons-LICENSE.txt.
-fn symbol(painter: &egui::Painter, center: Pos2, size: f32, svg: &'static str) {
-    crate::file_icons::draw_svg(painter, center - egui::Vec2::splat(size / 2.0), size, "0 0 24 24", svg);
+// Google Material Icons, recolored for the app. See assets/material-icons-LICENSE.txt.
+fn symbol(painter: &Painter, center: Pos2, size: f32, svg: &'static str) {
+    crate::file_icons::draw_svg(painter, center - Vec2::splat(size / 2.0), size, "0 0 24 24", svg);
 }
 
-pub fn stop_button(ui: &Ui, rect: Rect) -> egui::Response {
-    let hit = control(ui, rect, "Stop reading");
-    symbol(ui.painter(), rect.center(), 20.0, include_str!("../assets/stop_circle.svg"));
-    hit
+pub fn stop_button(ui: &Ui, rect: Rect) -> Response {
+    control(ui, rect, "Stop reading", 8.0, |painter, near| {
+        theme::fill(painter, rect, 8.0, theme::HOVER.gamma_multiply(near));
+        symbol(painter, rect.center(), 16.0, include_str!("../assets/stop_circle.svg"));
+    })
 }
 
-fn skip(ui: &Ui, center: Pos2, forward: bool) -> bool {
-    let (name, icon) = if forward {
-        ("Forward 5 seconds", include_str!("../assets/forward_5.svg"))
-    } else {
-        ("Back 5 seconds", include_str!("../assets/replay_5.svg"))
+/// The arrow of Lucide with the seconds inside of it.
+fn skip(ui: &Ui, rect: Rect, forward: bool) -> bool {
+    let (name, icon) = match forward {
+        true => ("Forward 5 seconds", icons::ROTATE_CW),
+        false => ("Back 5 seconds", icons::ROTATE_CCW),
     };
-    let response = control(ui, Rect::from_center_size(center, vec2(34.0, 34.0)), name);
-    symbol(ui.painter(), center, 26.0, icon);
+    let response = control(ui, rect, name, 8.0, |painter, near| {
+        theme::fill(painter, rect, 8.0, theme::HOVER.gamma_multiply(near));
+        let color = motion::blend(MUTED, TEXT, near);
+        icon.draw(painter, Icon::settled(painter, rect.center(), 22.0), 22.0, color);
+        let seconds = xs(color).size(9.0, 10.0).weight(700.0).lay(painter, "5", 12.0);
+        painter.galley(rect.center() - seconds.mesh_bounds.center().to_vec2(), seconds, color);
+    });
     response.clicked()
 }
 
@@ -189,17 +205,16 @@ impl Speech {
         Ok(())
     }
 
+    /// The player floats over the top of the chat, in the middle of the column of the message box.
     pub fn bar(&mut self, ui: &Ui, area: Rect) {
         if self.player.is_none() {
             return;
         }
         let (left, column) = crate::timeline::column(area);
-        let width = column.min(380.0);
-        let corner = pos2(left + (column - width) / 2.0, area.top() + 10.0);
-        let size = vec2(width, 80.0);
-        egui::Area::new(ui.scope_id().with("audio player"))
+        let size = vec2(column.min(360.0), 84.0);
+        egui::Area::new(egui::Id::unique(LAYER))
             .order(egui::Order::Middle)
-            .fixed_pos(corner)
+            .fixed_pos(pos2(left + (column - size.x) / 2.0, area.top() + 10.0))
             .default_size(size)
             .movable(false)
             .show(ui.ctx(), |ui| {
@@ -210,79 +225,102 @@ impl Speech {
 
     fn controls(&mut self, ui: &mut Ui, panel: Rect) {
         let Some(player) = &mut self.player else { return };
-        let width = panel.width();
-        let center = panel.center();
         let painter = ui.painter().clone();
-        theme::float(&painter, panel, 16.0);
-        let at = center + vec2(0.0, 12.0);
-        let progress_at = center - vec2(0.0, 21.0);
-        let compact = width < 260.0;
-        let inset = if compact { 24.0 } else { 38.0 };
-        let size = if compact { 44.0 } else { 56.0 };
-        let speed = Rect::from_center_size(pos2(panel.left() + inset, at.y), vec2(size, 32.0));
-        let response = control(ui, speed, "Playback speed");
-        let font = if compact { xs(TEXT) } else { sm(TEXT) };
-        let label = font.weight(600.0).lay(&painter, &rate(self.speed.unwrap_or(100)), size);
-        painter.galley(speed.center() - label.size() / 2.0, label, TEXT);
-        egui::Popup::menu(&response).show(|ui| {
-            ui.set_width(110.0);
+        theme::float(&painter, panel, 12.0);
+        player.line(ui, Rect::from_min_size(panel.min + vec2(16.0, 12.0), vec2(panel.width() - 32.0, 16.0)));
+
+        // In a narrow chat all of it is closer together.
+        let compact = panel.width() < 260.0;
+        let (chip, gap, side) = if compact { (38.0, 34.0, 28.0) } else { (48.0, 48.0, 32.0) };
+        let middle = pos2(panel.center().x, panel.top() + 54.0);
+
+        let now = self.speed.unwrap_or(100);
+        let speed = Rect::from_min_size(pos2(panel.left() + 12.0, middle.y - 14.0), vec2(chip, 28.0));
+        let response = control(ui, speed, "Playback speed", 8.0, |painter, near| {
+            let fill = motion::blend(theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER, near);
+            theme::fill(painter, speed, 8.0, fill);
+            let words = xs(TEXT).weight(500.0).lay(painter, &rate(now), chip);
+            painter.galley(speed.center() - words.size() / 2.0, words, TEXT);
+        });
+        egui::Popup::menu(&response).frame(crate::title_menu::frame()).gap(4.0).show(|ui| {
+            ui.set_width(120.0);
             for value in [50, 75, 100, 125, 150, 175, 200, 250, 300] {
-                if menu_choice(ui, None, &rate(value), self.speed.unwrap_or(100) == value).clicked() {
+                let detail = if value == 100 { "Normal" } else { "" };
+                let line = crate::title_menu::option(ui, &rate(value), detail, now == value);
+                if crate::keyboard::line(ui, line).clicked() {
                     self.speed = Some(value);
                     player.send(format!("rate {value}"));
                     ui.close();
                 }
             }
         });
-        let play = Rect::from_center_size(at, vec2(36.0, 36.0));
-        let name = if player.paused { "Resume reading" } else { "Pause reading" };
-        let hit = ui.interact(play, ui.scope_id().with("pause speech"), Sense::click());
-        crate::keyboard::named(ui, &hit, name);
-        if hit.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
-            player.paused = !player.paused;
+
+        // The round blue button of the message box.
+        let play = Rect::from_center_size(middle, Vec2::splat(36.0));
+        let paused = player.paused;
+        let response = control(ui, play, if paused { "Play" } else { "Pause" }, 18.0, |painter, near| {
+            painter.circle_filled(middle, 18.0, motion::blend(PRIMARY, theme::PRIMARY_HOVER, near));
+            if paused {
+                icons::PLAY.draw(painter, Icon::settled(painter, middle, 18.0), 18.0, TEXT);
+            } else {
+                symbol(painter, middle, 22.0, include_str!("../assets/pause.svg"));
+            }
+        });
+        if response.clicked() {
+            player.paused = !paused;
             player.send(if player.paused { "pause" } else { "play" }.into());
         }
-        painter.circle_filled(at, 18.0, TEXT);
-        if player.paused {
-            icons::PLAY.draw(&painter, at, 21.0, theme::POPUP);
-        } else {
-            symbol(&painter, at, 24.0, include_str!("../assets/pause.svg"));
+
+        // Until the audio is ready there is nothing to skip.
+        if player.duration > 0 {
+            for (forward, by) in [(false, -5000), (true, 5000)] {
+                let center = middle + vec2(if forward { gap } else { -gap }, 0.0);
+                if skip(ui, Rect::from_center_size(center, Vec2::splat(side)), forward) {
+                    player.seek(player.position + by);
+                }
+            }
         }
-        let gap = vec2((width * 0.17).max(36.0), 0.0);
-        if skip(ui, at - gap, false) {
-            player.seek(player.position - 5000);
-        }
-        if skip(ui, at + gap, true) {
-            player.seek(player.position + 5000);
-        }
-        let inset = if compact { 20.0 } else { 28.0 };
-        let close = Rect::from_center_size(pos2(panel.right() - inset, at.y), vec2(32.0, 32.0));
-        if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
+
+        let close = Rect::from_min_size(pos2(panel.right() - 40.0, middle.y - 14.0), Vec2::splat(28.0));
+        if icon_button(ui, close, "Close player", icons::X, 16.0, MUTED).clicked() {
             self.player = None;
+        }
+    }
+}
+
+impl Player {
+    /// How far it is, between the time that passed and the whole time.
+    fn line(&mut self, ui: &Ui, row: Rect) {
+        let painter = ui.painter();
+        if self.duration == 0 {
+            let words = xs(MUTED).lay(painter, "Preparing audio\u{2026}", row.width());
+            painter.galley(row.center() - words.size() / 2.0, words, MUTED);
             return;
         }
-        if player.duration == 0 {
-            let label = xs(MUTED).lay(&painter, "Preparing audio...", 200.0);
-            painter.galley(progress_at - label.size() / 2.0, label, MUTED);
-            return;
+        let whole = xs(MUTED).lay(painter, &stamp(self.duration), 60.0);
+        let track = Rect::from_center_size(row.center(), vec2(row.width() - 2.0 * (whole.size().x + 12.0), 4.0));
+        let hit = ui.interact(track.expand2(vec2(6.0, 8.0)), ui.scope_id().with("seek"), Sense::click_and_drag());
+        let pointed = hit.interact_pointer_pos().map(|point| {
+            let part = ((point.x - track.left()) / track.width()).clamp(0.0, 1.0);
+            (part * self.duration as f32) as i64
+        });
+        // The audio jumps once, when the mouse lets go. Until then only the knob moves.
+        let held = hit.is_pointer_button_down_on();
+        if held {
+            self.held = pointed.or(self.held);
+        } else if let Some(to) = self.held.take().or(pointed.filter(|_| hit.clicked())) {
+            self.seek(to);
         }
-        let track = Rect::from_center_size(progress_at, vec2(width - 118.0, 4.0));
-        let hit = ui.interact(track.expand(7.0), ui.scope_id().with("seek speech"), Sense::click_and_drag());
-        if (hit.clicked() || hit.dragged())
-            && let Some(point) = hit.interact_pointer_pos()
-        {
-            let fraction = (point.x - track.left()) / track.width();
-            player.seek((fraction * player.duration as f32) as i64);
-        }
-        theme::fill(&painter, track, 2.0, theme::CONTROL_HOVER);
-        let progress = player.position as f32 / player.duration.max(1) as f32;
-        let end = track.left() + progress * track.width();
-        theme::fill(&painter, track.with_max_x(end), 2.0, PRIMARY);
-        painter.circle_filled(pos2(end, track.center().y), 5.0, PRIMARY);
-        let duration = stamp(player.duration);
-        for (x, text) in [(panel.left() + 30.0, stamp(player.position)), (panel.right() - 30.0, duration)] {
-            let label = xs(MUTED).lay(&painter, &text, 54.0);
-            painter.galley(pos2(x, track.center().y) - label.size() / 2.0, label, MUTED);
-        }
+        let near = motion::lit(ui, &hit, hit.hovered() || held);
+        hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        let at = self.held.unwrap_or(self.position);
+        let end = track.left() + at as f32 / self.duration as f32 * track.width();
+        let bar = track.expand2(vec2(0.0, near));
+        theme::fill(painter, bar, 3.0, theme::POPUP_ACTIVE);
+        theme::fill(painter, bar.with_max_x(end), 3.0, PRIMARY);
+        painter.circle_filled(pos2(end, track.center().y), 5.0 + 1.5 * near, PRIMARY);
+        xs(MUTED).at(painter, row.min, &stamp(at));
+        painter.galley(pos2(row.right() - whole.size().x, row.top()), whole, MUTED);
     }
 }

@@ -558,6 +558,7 @@ pub mod icons {
         EXTERNAL_LINK '\u{e0b9}'
         MINUS '\u{e11c}'
         ROTATE_CCW '\u{e148}'
+        ROTATE_CW '\u{e149}'
         HISTORY '\u{e1f5}'
         CORNER_LEFT_UP '\u{e0a4}'
         CODE_XML '\u{e206}'
