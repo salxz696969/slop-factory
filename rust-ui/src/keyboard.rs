@@ -708,7 +708,7 @@ mod tests {
             ("tab", |app| click(app, 170.0, 22.0, PointerButton::Secondary)),
             ("model", |app| draw(app, vec![key(Key::M, CTRL_SHIFT)])),
             ("access", |app| draw(app, vec![key(Key::A, CTRL_SHIFT)])),
-            ("thread", |app| click(app, 100.0, 150.0, PointerButton::Secondary)),
+            ("thread", |app| click(app, 100.0, crate::sidebar::first_thread_y(), PointerButton::Secondary)),
         ];
         let others: [(&str, Open); 16] = [
             ("new account", |app| {

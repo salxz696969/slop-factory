@@ -63,16 +63,6 @@ impl Rows {
         (move_ + coming.0, coming.1)
     }
 
-    /// The tops of the heads of the groups.
-    #[cfg(test)]
-    pub fn heads(&self) -> Vec<f32> {
-        let is_head = |place: &&Place| {
-            let suffix = format!("\0{:?}", place.group);
-            place.key == format!("{:?}", place.group) || place.key.ends_with(&suffix)
-        };
-        self.places.iter().flatten().filter(is_head).map(|place| place.top).collect()
-    }
-
     /// The tops of the heads of the groups for one project.
     #[cfg(test)]
     pub fn heads_of(&self, project: &str) -> Vec<f32> {

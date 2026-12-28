@@ -171,10 +171,8 @@ impl App {
     pub fn set_sidebar_order(&mut self, order: Vec<String>) {
         self.stored.sidebar_order = order.clone();
         let laptop = self.laptop.as_deref();
-        let mut next_tabs: Vec<String> = order
-            .into_iter()
-            .filter(|id| Some(id.as_str()) != laptop && self.stored.tabs.contains(id))
-            .collect();
+        let mut next_tabs: Vec<String> =
+            order.into_iter().filter(|id| Some(id.as_str()) != laptop && self.stored.tabs.contains(id)).collect();
         for tab in &self.stored.tabs {
             if !next_tabs.contains(tab) {
                 next_tabs.push(tab.clone());
@@ -380,7 +378,7 @@ impl App {
     }
 
     fn project_groups(&mut self, ui: &mut Ui, mut projects: Vec<String>, list: Rect) {
-        let all_threads: Vec<(String, [(Group, Vec<Thread>); 4])> = projects
+        let all_threads: Vec<_> = projects
             .iter()
             .map(|project| {
                 let groups = Group::ALL.map(|group| {
@@ -500,12 +498,8 @@ impl App {
             self.project_drag = None;
             return None;
         };
-        let others: Vec<f32> = blocks
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| *idx != current)
-            .map(|(_, block)| block.height())
-            .collect();
+        let others: Vec<f32> =
+            blocks.iter().enumerate().filter(|(idx, _)| *idx != current).map(|(_, block)| block.height()).collect();
         let total_others: f32 = others.iter().map(|height| height + PROJECT_GAP).sum();
         let at_y = (mouse.y - drag.grab - origin_y).clamp(-PULL, total_others + PULL);
         let mut cursor = 0.0;
@@ -649,9 +643,8 @@ impl App {
         ui.push_id(("project_group", &project), |ui| {
             let sense = if can_drag { Sense::click_and_drag() } else { Sense::click() };
             let head_resp = ui.interact(head, ui.scope_id().with("head"), sense);
-            let hovered = !any_drag
-                && self.switcher.is_none()
-                && (head_resp.hovered() || ui.rect_contains_pointer(head));
+            let hovered =
+                !any_drag && self.switcher.is_none() && (head_resp.hovered() || ui.rect_contains_pointer(head));
             if hovered && !is_dragged {
                 let pill = Rect::from_min_size(head.min + vec2(4.0, 4.0), vec2(head.width() - 8.0, PROJECT_HEAD - 8.0));
                 let light = accent.map_or(theme::HOVER, |color| tint(color, 0.16));
@@ -675,10 +668,8 @@ impl App {
                 right_edge = plus_rect.left() - 4.0;
             }
             if waiting > 0 {
-                let count = sm(theme::WARNING_TEXT)
-                    .size(10.0, 10.0)
-                    .weight(500.0)
-                    .lay(&painter, &waiting.to_string(), 40.0);
+                let count =
+                    sm(theme::WARNING_TEXT).size(10.0, 10.0).weight(500.0).lay(&painter, &waiting.to_string(), 40.0);
                 let badge_w = (count.size().x + 8.0).max(16.0);
                 let badge = Rect::from_min_size(pos2(right_edge - badge_w, head.center().y - 8.0), vec2(badge_w, 16.0));
                 theme::fill(&painter, badge, 4.0, tint(theme::WARNING, 0.16));
@@ -1250,6 +1241,11 @@ impl App {
 }
 
 #[cfg(test)]
+pub fn first_thread_y() -> f32 {
+    crate::app::BAR + HEADER + 6.0 + PROJECT_HEAD + HEAD + ROW / 2.0
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Project;
@@ -1422,7 +1418,7 @@ mod tests {
         app.stored.collapsed.clear();
         mouse.draw(&mut app, 1.0, Vec::new());
         mouse.draw(&mut app, 1.0, Vec::new());
-        mouse.click(&mut app, pos2(100.0, list_top() + PROJECT_HEAD + HEAD + 20.0), 0.5);
+        mouse.click(&mut app, pos2(100.0, first_thread_y()), 0.5);
         assert!(app.open.is_some());
     }
 
