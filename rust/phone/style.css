@@ -15,6 +15,9 @@
 /* The colors of `rust-ui/src/theme.rs`. */
 :root {
   color-scheme: dark;
+  /* rust-ui/src/motion.rs */
+  --colors: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --popup-curve: cubic-bezier(0.22, 1, 0.36, 1);
   --canvas: #0a0a0d;
   --side: #08080b;
   --muted: #a8aec9;
@@ -75,14 +78,10 @@ button {
   text-align: start;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 130ms ease-out;
+  transition: background-color var(--colors), color var(--colors), scale var(--colors);
 }
-:is(.sq, .model, .switch, .rings, .wherechip, .send, .btn, .chat-usage) {
-  transition: background-color 130ms ease-out, scale 130ms ease-out;
-}
-:is(.sq, .model, .switch, .rings, .wherechip, .send, .btn, .chat-usage):active:enabled {
+button:active:enabled:not(.grip) {
   scale: 0.97;
-  transition-duration: 70ms;
 }
 button:focus-visible,
 textarea:focus-visible,
@@ -394,6 +393,7 @@ svg.i {
   border-top: 1px solid var(--line);
 }
 #tabs button {
+  transition: background-color var(--colors), color var(--colors), box-shadow var(--colors), scale var(--colors);
   height: 54px;
   border-radius: 12px;
   display: flex;
@@ -430,13 +430,14 @@ svg.i {
   transform: translateX(100%);
   visibility: hidden;
   transition:
-    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s 0.28s;
+    transform 150ms var(--popup-curve),
+    visibility 0s 150ms;
   z-index: 5;
 }
 #thread.on {
   transform: none;
   visibility: visible;
+  transition-duration: 250ms, 0s;
   transition-delay: 0s;
 }
 /* The swipe of the phone moved it already. */
@@ -665,10 +666,10 @@ svg.i {
   font-size: 14px;
   width: 100%;
 }
-.fold svg:last-child {
-  transition: transform 0.15s;
+.fold > svg:last-child {
+  transition: transform 150ms ease-out;
 }
-.fold[aria-expanded="true"] svg:last-child {
+.fold[aria-expanded="true"] > svg:last-child {
   transform: rotate(90deg);
 }
 .step {
@@ -698,10 +699,10 @@ button.step {
   margin: 0;
   padding: 7px 0;
 }
-button.step svg:last-child {
-  transition: transform 0.15s;
+button.step > svg:last-child {
+  transition: transform 150ms ease-out;
 }
-button.step[aria-expanded="true"] svg:last-child {
+button.step[aria-expanded="true"] > svg:last-child {
   transform: rotate(90deg);
 }
 .step + .ai,
@@ -928,6 +929,12 @@ button.step[aria-expanded="true"] svg:last-child {
   max-height: 130px;
   padding-right: 8px;
 }
+@keyframes rise {
+  from { opacity: 0; translate: 0 6px; }
+}
+.slash:not([hidden]), .chips .tag, .me.waits {
+  animation: rise 150ms ease-out;
+}
 .slash:not([hidden]) {
   display: grid;
   gap: 2px;
@@ -1022,9 +1029,10 @@ button.step[aria-expanded="true"] svg:last-child {
   display: grid;
   place-items: center;
   background: var(--blue);
-  transition: background 0.15s;
+  transition: background-color var(--colors), color var(--colors), scale var(--colors);
 }
 .send.idle i {
+  scale: 0.92;
   background: #4d4d4d;
   color: var(--muted);
 }
@@ -1093,7 +1101,7 @@ button.step[aria-expanded="true"] svg:last-child {
   background: rgba(9, 9, 13, 0.64);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s;
+  transition: opacity 200ms cubic-bezier(0.4, 0, 0.2, 1);
   z-index: 20;
 }
 #scrim.on {
@@ -1114,13 +1122,14 @@ button.step[aria-expanded="true"] svg:last-child {
   transform: translateY(102%);
   visibility: hidden;
   transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s 0.32s;
+    transform 150ms var(--popup-curve),
+    visibility 0s 150ms;
   z-index: 30;
 }
 .sheet.on {
   transform: none;
   visibility: visible;
+  transition-duration: 250ms, 0s;
   transition-delay: 0s;
 }
 .sheet.drag {
@@ -1415,7 +1424,7 @@ h4 {
   padding: 6px 6px 6px 16px;
   opacity: 0;
   pointer-events: none;
-  transition: 0.2s;
+  transition: transform 500ms var(--popup-curve), opacity 500ms ease;
   z-index: 40;
   font-size: 14px;
   line-height: 20px;

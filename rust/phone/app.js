@@ -7,14 +7,21 @@ import { ReplyReveal } from "./writing.js";
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const colors = { duration: 150, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
+const fold = { duration: 150, easing: "ease-out" };
+const popup = "cubic-bezier(0.22, 1, 0.36, 1)";
+
 function appear(element) {
   if (!reducedMotion.matches)
-    element.animate({ opacity: [0.55, 1], translate: ["0 4px", "0 0"] }, { duration: 160, easing: "ease-out" });
+    element.animate({ opacity: [0.55, 1], translate: ["0 4px", "0 0"] }, fold);
 }
 
 function highlight(element) {
-  if (!reducedMotion.matches && element)
-    element.animate([{ backgroundColor: "transparent" }, {}], { duration: 150, easing: "ease-out" });
+  if (reducedMotion.matches || !element) return;
+  element.animate([{ backgroundColor: "transparent" }, {}], colors);
+  element.querySelector(".tick")?.animate({ opacity: [0, 1], scale: [0.6, 1] }, {
+    duration: 200, easing: "cubic-bezier(0, 0, 0.2, 1)",
+  });
 }
 
 const { at } = model;
@@ -97,6 +104,31 @@ function fill(element, html) {
   return true;
 }
 
+// Only measure when the list changes order or someone folds a section.
+// Lay out at the final size immediately so scrolling still uses the real content.
+function moveRows(element, update) {
+  if (reducedMotion.matches || !element.rows) return update();
+  const positions = () => {
+    const result = new Map();
+    for (const [key, { node }] of element.rows) {
+      const { top, bottom } = node.getBoundingClientRect();
+      if (bottom >= 0 && top <= innerHeight) result.set(key, top);
+    }
+    return result;
+  };
+  const before = positions();
+  update();
+  for (const { node } of element.rows.values()) node.slide?.cancel();
+  for (const [key, top] of positions()) {
+    const { node } = element.rows.get(key);
+    const distance = before.has(key) ? before.get(key) - top : Infinity;
+    if (distance === 0) continue;
+    const from = Math.abs(distance) <= 80 ? { translate: "0 " + distance + "px" }
+      : { opacity: 0, translate: "0 -40px" };
+    node.slide = node.animate([from, { opacity: 1, translate: "0 0" }], fold);
+  }
+}
+
 /** Brings the rows of an element up to date and leaves those alone that did not change. */
 function patch(element, rows) {
   const known = element.rows ?? new Map();
@@ -110,11 +142,18 @@ function patch(element, rows) {
       const template = document.createElement("template");
       template.innerHTML = html;
       const node = template.content.firstElementChild;
-      if (one) {
-        if (place === one.node) place = node;
-        one.node.replaceWith(node);
+      // Preserve focus and let the chevron rotate when only the fold state changes.
+      if (one && node.hasAttribute("data-fold") && one.node.hasAttribute("data-fold") &&
+          one.node.textContent === node.textContent && one.node.ariaExpanded !== node.ariaExpanded) {
+        one.node.ariaExpanded = node.ariaExpanded;
+        one.html = html;
+      } else {
+        if (one) {
+          if (place === one.node) place = node;
+          one.node.replaceWith(node);
+        }
+        one = { html, node };
       }
-      one = { html, node };
     }
     next.set(key, one);
     if (place === one.node) place = place.nextElementSibling;
@@ -405,12 +444,33 @@ function home() {
   }
   if (!list.length) rows.push(["empty", `<div class="empty">${shell.loaded ? empty : "Loading…"}</div>`]);
   if (list.length > most) rows.push(["more", `<button class="always" data-do="more">Show more</button>`]);
-  patch($("group"), rows);
-  const tabs = model.GROUPS.map((one) => {
-    const [title, mark, short] = GROUPS[one];
-    return `<button role="tab" aria-label="${title}" aria-selected="${one === S.tab}" data-tab="${one}" style="--g:var(--${one})"><span>${icon(mark, 19)}<em>${lists[one].length || ""}</em></span>${short}</button>`;
-  });
-  fill($("tabs"), tabs.join(""));
+  const group = $("group");
+  const sameList = group.project === S.project && group.tab === S.tab && group.loaded;
+  const keys = group.rows && [...group.rows.keys()];
+  const draw = () => patch(group, rows);
+  if (!S.open && sameList && (keys.length !== rows.length || rows.some(([key], i) => key !== keys[i])))
+    moveRows(group, draw);
+  else draw();
+  group.project = S.project;
+  group.tab = S.tab;
+  group.loaded = shell.loaded;
+  const bar = $("tabs");
+  if (!bar.children.length) {
+    bar.innerHTML = model.GROUPS.map((one) => {
+      const [title, mark, short] = GROUPS[one];
+      return `<button role="tab" aria-label="${title}" aria-selected="${one === S.tab}" data-tab="${one}" style="--g:var(--${one})"><span>${icon(mark, 19)}<em>${lists[one].length || ""}</em></span>${short}</button>`;
+    }).join("");
+  }
+  for (const button of bar.children) {
+    const name = button.dataset.tab;
+    button.setAttribute("aria-selected", String(name === S.tab));
+    const count = button.querySelector("em");
+    const value = String(lists[name].length || "");
+    if (count.textContent !== value) {
+      count.textContent = value;
+      if (value && !S.open) appear(count);
+    }
+  }
   tick();
 }
 
@@ -535,7 +595,7 @@ class Talk {
     return html;
   }
 
-  paint() {
+  paint(folding = false) {
     const { element } = this;
     const open = this.preview ?? this.open;
     const { items } = open;
@@ -564,6 +624,12 @@ class Talk {
       }
     }
     patch(element, rows);
+    if (before && this.ready && !this.preview && !folding && !this.motion.matches) {
+      for (const { kind, key, place } of visible) {
+        if (before.has(key) || this.instant.has(items[place])) continue;
+        if (kind === "entry" || kind === "failure" || kind === "live") appear(element.rows.get(key).node);
+      }
+    }
     this.reveal(visible, items, before, heights);
     if (open.loaded && !this.ready) {
       this.ready = true;
@@ -696,7 +762,7 @@ function dock() {
     );
     html = `<div class="queue">${rows.join("")}</div>${html}`;
   }
-  fill($("dock"), html);
+  if (fill($("dock"), html) && html) appear($("dock"));
   refresh("mainbox");
 }
 
@@ -829,7 +895,9 @@ async function uploadPhoto(key, photo) {
 }
 
 function showPhotos(element, photos) {
-  fill(element.querySelector(".draft-photos"), photos.map((photo) => {
+  const strip = element.querySelector(".draft-photos");
+  const previous = strip.childElementCount;
+  fill(strip, photos.map((photo) => {
     const name = esc(photo.file.name || "Photo");
     const state = photo.state === "uploading"
       ? '<span role="status">Uploading…</span>'
@@ -838,6 +906,7 @@ function showPhotos(element, photos) {
         : "";
     return `<div class="draft-photo"><img src="${esc(photo.url)}" alt=""><span class="cut" title="${name}">${name}</span>${state}<button class="sq" data-remove-photo="${photo.key}" aria-label="Remove photo">${icon("x", 15)}</button></div>`;
   }).join(""));
+  for (let i = previous; i < photos.length; i++) appear(strip.children[i]);
 }
 
 function box(place, hint) {
@@ -894,8 +963,15 @@ function slashMenu(place, element, text, choice, request) {
 }
 
 function size(text) {
+  const previous = text.style.height;
+  const height = previous && text.offsetHeight;
+  text.resizeMotion?.cancel();
   text.style.height = "auto";
-  if (text.scrollHeight) text.style.height = `${Math.min(130, text.scrollHeight)}px`;
+  const next = Math.min(130, text.scrollHeight);
+  if (!next) return;
+  text.style.height = next + "px";
+  if (previous && height !== next && !reducedMotion.matches)
+    text.resizeMotion = text.animate({ height: [height + "px", next + "px"] }, { duration: 130, easing: popup });
 }
 
 const isBusy = (talk) => !!talk?.open.liveRun() || (!!talk?.id && model.isRunning(shell.threads.get(talk.id) ?? {}));
@@ -932,9 +1008,12 @@ function refresh(place) {
   const full = !!text.value.trim() || !!chip || photos.length > 0;
   const does = full || !talk || request ? "send" : isBusy(talk) ? "stop" : talk.open.canGoOn() && !talk.open.limit() ? "play" : "send";
   const button = element.querySelector(".send");
+  const changedAction = button.dataset.does && button.dataset.does !== does;
   button.dataset.does = does;
   button.classList.toggle("idle", does === "send" && !full);
   button.setAttribute("aria-label", { send: "Send", stop: "Stop", play: "Go on" }[does]);
+  if (changedAction && !reducedMotion.matches)
+    button.firstElementChild.animate({ scale: [0.7, 1], opacity: [0.4, 1] }, colors);
   fill(button.firstElementChild, { send: icon("arrow-up", 19), stop: '<span class="stop"></span>', play: icon("play", 16) }[does]);
 }
 
@@ -1416,7 +1495,7 @@ function sheet(name, again) {
   if (resize) {
     const next = body.offsetHeight;
     if (height !== next)
-      body.animate({ height: [`${height}px`, `${next}px`] }, { duration: 200, easing: "ease-out" });
+      body.animate({ height: [`${height}px`, `${next}px`] }, { duration: 200, easing: colors.easing });
     if (previous !== name) appear(body);
   }
   body.scrollTop = down;
@@ -1859,7 +1938,6 @@ const TAPS = {
     more = 0;
     home();
     appear($("group"));
-    highlight($("tabs").querySelector('[aria-selected="true"]'));
     $("list").scrollTop = 0;
   },
   open: openThread,
@@ -1867,7 +1945,7 @@ const TAPS = {
     const talk = button.closest("#sidetalk") ? side : main;
     if (!talk.opened.delete(key)) talk.opened.add(key);
     talk.stick = false;
-    talk.paint();
+    moveRows(talk.element, () => talk.paint(true));
   },
   now: (runId) => tell("The agent did not stop to read it", { type: "run.read-now", threadId: S.open, runId }),
   answer: (place) => pick(Number(place)),
