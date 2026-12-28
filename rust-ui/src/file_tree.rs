@@ -39,7 +39,7 @@ impl App {
     /// Shows a file from the tree in the tab for files that are only looked at.
     pub fn glance_at(&mut self, path: String) {
         let view = View::File(path.clone());
-        if self.viewers.tabs.contains(&view) {
+        if crate::links::audio(&path) || self.viewers.tabs.contains(&view) {
             return self.open_view(view);
         }
         let folder = self.view_folder();

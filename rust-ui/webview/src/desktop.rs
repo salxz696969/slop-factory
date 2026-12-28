@@ -1,5 +1,27 @@
 //! What the person chose in the settings of Windows about how things look.
 
+/// Use the file association without interpreting a command line.
+#[cfg(windows)]
+pub fn open_document(path: &std::path::Path) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR, w};
+    let file = HSTRING::from(path.as_os_str());
+    // SAFETY: the strings live through the call. No arguments or working directory are supplied.
+    let result = unsafe { ShellExecuteW(None, w!("open"), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    result.0 as isize > 32
+}
+
+#[cfg(not(windows))]
+pub fn open_document(path: &std::path::Path) -> bool {
+    let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let Ok(mut child) = std::process::Command::new(program).arg(path).spawn() else { return false };
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    true
+}
+
 /// Whether things may move: "Animation effects", which a browser gives to pages as `prefers-reduced-motion`.
 #[cfg(windows)]
 pub fn animations() -> bool {

@@ -111,6 +111,10 @@ impl Pdf {
         self.next = Some(Box::new(Pdf::load(ctx, address)));
     }
 
+    pub fn failed(&self) -> Option<bool> {
+        (self.problem.is_some() || !self.sizes.is_empty()).then_some(self.problem.is_some())
+    }
+
     pub fn show(&mut self, ui: &mut Ui, area: Rect) {
         if let Some(next) = &mut self.next {
             next.hear(ui);

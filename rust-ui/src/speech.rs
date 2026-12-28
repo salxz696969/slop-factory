@@ -12,6 +12,7 @@ pub const LAYER: &str = "audio player";
 
 struct Player {
     id: String,
+    file: bool,
     child: Child,
     commands: Sender<String>,
     times: Receiver<(i64, i64)>,
@@ -111,14 +112,15 @@ impl Speech {
         let speed = if kind == "file" { 100 } else { self.speed.unwrap_or(100) };
         self.speed = Some(speed);
         let id = id.into();
-        let player = Player { id, child, commands, times, position: 0, duration: 0, paused: false, held: None };
+        let file = kind == "file";
+        let player = Player { id, file, child, commands, times, position: 0, duration: 0, paused: false, held: None };
         player.send(format!("rate {speed}"));
         self.player = Some(player);
         Ok(())
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
-        let Some(player) = &mut self.player else { return true };
+    pub fn poll(&mut self, ctx: &egui::Context) -> Result<(), Option<String>> {
+        let Some(player) = &mut self.player else { return Ok(()) };
         for (at, end) in player.times.try_iter() {
             if player.duration == 0 && !player.paused {
                 player.send("play".into());
@@ -128,11 +130,12 @@ impl Speech {
         }
         let ended = player.duration > 0 && player.position >= player.duration;
         if ended || !matches!(player.child.try_wait(), Ok(None)) {
+            let failure = player.file.then(|| player.id.clone());
             self.player = None;
-            return ended;
+            return if ended { Ok(()) } else { Err(failure) };
         }
         ctx.request_repaint_after(Duration::from_millis(200));
-        true
+        Ok(())
     }
 }
 

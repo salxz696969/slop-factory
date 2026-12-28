@@ -1,4 +1,4 @@
-//! Links in replies to files. A click shows the file beside the chat and starts nothing.
+//! Links in replies to files. The viewer tries a preview before handing documents to the desktop.
 
 use crate::app::{App, Topic};
 use crate::shortcuts::{decoded, thread_of};

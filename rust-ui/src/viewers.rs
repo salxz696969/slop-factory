@@ -100,6 +100,8 @@ pub struct Viewers {
     pub searched: String,
     pub found: Vec<Entry>,
     files: HashMap<String, Content>,
+    /// Restoring tabs and refreshing files must never launch another app.
+    opening: Option<String>,
     /// The folder that all of this was read from.
     pub folder: String,
     documents: HashMap<String, Document>,
@@ -227,12 +229,29 @@ fn is_pdf(path: &str) -> bool {
 
 /// Whether a file is shown as a picture.
 pub fn is_picture(path: &str) -> bool {
-    let end = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-    matches!(end.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
+    matches!(extension(path).as_str(), "png" | "apng" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico")
 }
 
 pub fn is_markdown(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with(".md")
+    matches!(extension(path).as_str(), "md" | "markdown" | "mdown" | "mkd" | "mkdn")
+}
+
+fn extension(path: &str) -> String {
+    path.rsplit_once('.').map_or_else(String::new, |(_, end)| end.to_ascii_lowercase())
+}
+
+// Links can come from replies. Only hand data formats to the shell, never programs, scripts or shortcuts.
+fn document(path: &str) -> bool {
+    const TYPES: &str = "doc docx xls xlsx ppt pptx pps ppsx odt ods odp odg rtf epub mobi pages numbers key \
+        zip rar 7z tar gz bz2 xz zst tgz mp4 mkv avi mov webm m4v mpg mpeg wmv flv ogv m2ts 3gp opus oga aiff aif \
+        mid midi m4b heic heif avif tif tiff jxl raw dng psd ai eps indd sketch fig xcf dwg dxf stl obj blend glb gltf \
+        ttf otf woff woff2 eml msg ics vcf txt log csv tsv json xml html htm svg db sqlite sqlite3 parquet";
+    let end = extension(path);
+    is_picture(path)
+        || is_pdf(path)
+        || is_markdown(path)
+        || crate::links::audio(path)
+        || TYPES.split_ascii_whitespace().any(|kind| end == kind)
 }
 
 /// The server gives at most a megabyte of a file as text. The whole of a larger one comes like a picture.
@@ -343,6 +362,27 @@ impl App {
         self.open_view(last.unwrap_or(View::Files));
     }
 
+    pub fn open_document(&mut self, path: &str) -> bool {
+        if !document(path) {
+            return false;
+        }
+        let file = std::path::Path::new(&self.view_folder()).join(path);
+        let Ok(real) = file.canonicalize() else { return false };
+        if !real.is_file() || !document(&real.to_string_lossy()) {
+            return false;
+        }
+        if !std::path::Path::new(path).is_absolute()
+            && !std::fs::canonicalize(self.view_folder()).is_ok_and(|root| real.starts_with(root))
+        {
+            return false;
+        }
+        if slop_factory_webview::open_document(&file) {
+            return true;
+        }
+        self.say("Could not open the file in the default app.");
+        false
+    }
+
     pub fn open_view(&mut self, view: View) {
         if let View::File(path) = &view
             && crate::links::audio(path)
@@ -352,8 +392,8 @@ impl App {
                 return self.say("Audio file not found.");
             }
             self.viewers.full = false;
-            if self.speech.audio(&file.to_string_lossy()).is_err() {
-                self.say("Could not start audio playback.");
+            if self.speech.audio(&file.to_string_lossy()).is_err() && !self.open_document(path) {
+                self.say("Could not play this audio file.");
             }
             return;
         }
@@ -384,6 +424,7 @@ impl App {
                 if !external && path.len() <= 400 {
                     self.log(json!({ "type": "file", "path": path }));
                 }
+                self.viewers.opening = Some(path.clone());
                 self.load_file(&path);
                 if !external {
                     self.reveal_in_tree(&path);
@@ -404,6 +445,7 @@ impl App {
             self.viewers.closed.push(view.clone());
         }
         if let View::File(path) = view {
+            self.viewers.opening.take_if(|file| *file == path);
             self.viewers.pdfs.remove(&path);
             self.viewers.files.remove(&path);
             self.viewers.whole.remove(&path);
@@ -484,6 +526,7 @@ impl App {
 
     /// Files may be different after a turn, so what is on screen is read again.
     pub fn refresh_views(&mut self) {
+        self.viewers.opening = None;
         if self.viewers.tabs.contains(&View::Changes) {
             self.load_changes();
         }
@@ -787,11 +830,43 @@ impl App {
             Some(View::File(path)) => {
                 let body = if crate::links::absolute(&path) { body } else { self.tree_beside(ui, body, Some(&path)) };
                 self.file_view(ui, body, &path);
+                self.finish_open(&path);
             }
             Some(View::Side(thread)) => self.side_view(ui, below, &thread, false),
             Some(View::Page(id)) => self.page_view(ui, below, &id),
             Some(View::Browser) => {}
             None => self.launcher(ui, below),
+        }
+    }
+
+    fn finish_open(&mut self, path: &str) {
+        if self.viewers.opening.as_deref() != Some(path) {
+            return;
+        }
+        let failed = if is_picture(path) {
+            match self.pictures.get(&self.picture_key(path)) {
+                Some(Picture::Broken(_)) => true,
+                Some(Picture::Ready(_)) => false,
+                _ => return,
+            }
+        } else if let Some(pdf) = self.viewers.pdfs.get(path) {
+            let Some(failed) = pdf.failed() else { return };
+            failed
+        } else {
+            match self.viewers.files.get(path) {
+                Some(Content::Problem(_)) => true,
+                Some(Content::Code { .. }) => false,
+                _ => return,
+            }
+        };
+        self.viewers.opening = None;
+        if failed && self.open_document(path) {
+            let count = self.viewers.closed.len();
+            self.close_view(self.viewers.active);
+            self.viewers.closed.truncate(count);
+            if self.viewers.tabs.is_empty() && !crate::links::absolute(path) {
+                self.open_view(View::Files);
+            }
         }
     }
 
@@ -1472,5 +1547,34 @@ mod tests {
     fn only_known_pictures_are_loaded() {
         assert!(is_picture("a/B.PNG"));
         assert!(!is_picture("a.svg"));
+        for name in ["a.ico", "scan.BMP", "photo.jfif", "a.apng"] {
+            assert!(is_picture(name));
+        }
+        assert!(is_markdown("docs/guide.Markdown"));
+    }
+
+    #[test]
+    fn only_the_initial_preview_can_open_another_app() {
+        let (mut app, _wire) = crate::app::fake::window();
+        let path = "note.txt";
+        app.open_view(View::File(path.into()));
+        app.finish_open(path);
+        assert_eq!(app.viewers.opening.as_deref(), Some(path));
+        app.hear_file(path.into(), Ok(json!({ "contents": "hello" })));
+        app.finish_open(path);
+        assert!(app.viewers.opening.is_none());
+        app.open_view(View::File(path.into()));
+        app.refresh_views();
+        assert!(app.viewers.opening.is_none());
+    }
+
+    #[test]
+    fn only_documents_go_to_the_desktop() {
+        for name in ["a.docx", "a.XLSX", "a.zip", "a.mp4", "a.pdf", "a.png", "a.mp3"] {
+            assert!(document(name));
+        }
+        for name in ["a.exe", "a.cmd", "a.ps1", "a.js", "a.pdf.lnk", "a.url", "a.docx/other"] {
+            assert!(!document(name));
+        }
     }
 }
