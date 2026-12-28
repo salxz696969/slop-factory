@@ -549,6 +549,39 @@ pub struct Conversation {
 pub struct Lost;
 
 impl Conversation {
+    /// A new thread that was just sent from the draft page, shown at once before the server answers.
+    pub fn launching(thread: Thread, message_id: String, text: String, attachments: Vec<Value>, now: i64) -> Self {
+        let mut more = serde_json::Map::new();
+        if !attachments.is_empty() {
+            more.insert("attachments".into(), Value::Array(attachments));
+        }
+        let item = Item {
+            id: format!("launching:{message_id}"),
+            run_id: Some(String::new()),
+            ordinal: 1,
+            status: "completed".into(),
+            started_at: Some(now),
+            kind: "user_message".into(),
+            message_id: Some(message_id.clone()),
+            text,
+            more,
+            version: 1,
+            ..Item::default()
+        };
+        let run = Run {
+            id: String::new(),
+            ordinal: 1,
+            status: "starting".into(),
+            user_message_id: Some(message_id),
+            requested_at: Some(now),
+            started_at: Some(now),
+            ..Run::default()
+        };
+        let mut runs = BTreeMap::new();
+        runs.insert(String::new(), run);
+        Conversation { loaded: true, thread, runs, items: vec![item], versions: 1, ..Conversation::default() }
+    }
+
     pub fn apply(&mut self, mut change: Value) -> Result<(), Lost> {
         let sequence = change["sequence"].as_i64();
         if change["kind"] != "snapshot" && sequence.is_some_and(|sequence| sequence <= self.sequence) {

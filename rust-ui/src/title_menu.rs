@@ -66,7 +66,11 @@ impl App {
     /// The title of the open thread in the heading, with its menu.
     pub fn thread_title(&mut self, ui: &mut Ui, at: egui::Pos2, width: f32) {
         let Some(thread) = self.open_thread().cloned() else {
-            sm(TEXT).weight(500.0).within(ui.painter(), at, "New thread", width);
+            let title = (self.is_launching() || self.open.is_some())
+                .then_some(self.conversation.thread.title.as_str())
+                .filter(|title| !title.is_empty())
+                .unwrap_or("New thread");
+            sm(TEXT).weight(500.0).within(ui.painter(), at, title, width);
             return;
         };
         let words = sm(TEXT).weight(500.0).lay(ui.painter(), &thread.title, width);

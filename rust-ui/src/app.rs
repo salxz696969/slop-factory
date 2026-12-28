@@ -1169,6 +1169,7 @@ impl App {
     pub fn show_thread(&mut self, id: &str) {
         self.choosing = false;
         self.leave_list();
+        self.composer.launching = None;
         if self.open.as_deref() == Some(id) {
             return;
         }
@@ -1259,6 +1260,30 @@ impl App {
         self.show_thread(thread);
     }
 
+    /// Completes an optimistic launch from the draft page, swapping in the server's thread without
+    /// restarting animations or flashing a blank conversation.
+    pub fn finish_launch(&mut self, thread: &str, seamless: bool, answer: &Value) {
+        let conversation = seamless.then(|| std::mem::take(&mut self.conversation));
+        let timeline = seamless.then(|| std::mem::take(&mut self.timeline));
+        self.go_on_as(thread);
+        if let (Some(mut conversation), Some(mut timeline)) = (conversation, timeline) {
+            self.composer.ready.clone_from(&self.open);
+            self.composer.moves = false;
+            timeline.forget_flow();
+            self.timeline = timeline;
+            conversation.loaded = false;
+            self.conversation = conversation;
+        }
+        if answer["projection"].is_object() {
+            let snapshot = json!({
+                "kind": "snapshot",
+                "snapshotSequence": answer["sequence"],
+                "projection": answer["projection"],
+            });
+            let _ = self.conversation.apply(snapshot);
+        }
+    }
+
     fn settle_page_tabs(&mut self) {
         let others = std::mem::take(&mut self.other_viewers);
         self.keep_page_tabs(&others);
@@ -1325,6 +1350,7 @@ impl App {
     pub fn show_draft(&mut self) {
         self.choosing = false;
         self.leave_list();
+        self.composer.launching = None;
         self.put_views_away(None);
         let model = self.open.is_some().then(|| crate::context::without_own_size(&self.chosen_model()));
         self.open = None;
@@ -1696,7 +1722,7 @@ impl App {
             self.header(ui, header);
             let box_top = content.bottom() - self.room;
             let since = crate::motion::mark(ui);
-            if self.open.is_none() {
+            if self.open.is_none() && !self.is_launching() {
                 self.timeline.paint_old(ui, content, true);
             } else {
                 self.timeline(ui, content.with_max_y(box_top), self.room);

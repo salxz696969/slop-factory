@@ -4,7 +4,7 @@ use crate::app::{App, Asked, Topic, new_id};
 use crate::bar::{icon_button, icon_control, square};
 use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::{field_id, line as menu_line, list_keys};
-use crate::model::{ModelSelection, Request, Thread};
+use crate::model::{Conversation, ModelSelection, Request, Thread};
 use crate::theme::{self, ICON, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -76,6 +76,15 @@ pub struct Composer {
     question: f32,
     /// The page for a new thread becomes that thread, or comes instead of one, so the box goes to its place.
     pub moves: bool,
+    /// A new thread that was just sent from the draft page and is already shown as a conversation while starting.
+    pub launching: Option<Launching>,
+}
+
+/// The optimistic launch state while `orchestration.launchThread` is on its way to the server.
+pub struct Launching {
+    pub draft: String,
+    pub thread: String,
+    pub stop: bool,
 }
 
 /// A message as it was when the person sent it, which waits until the access of its thread is changed.
@@ -290,6 +299,11 @@ impl App {
         self.conversation.live_run().is_some() || self.open_thread().is_some_and(Thread::is_running)
     }
 
+    /// A new thread was just sent from this draft page and is already shown as a conversation.
+    pub fn is_launching(&self) -> bool {
+        self.open.is_none() && self.composer.launching.as_ref().is_some_and(|it| it.draft == self.draft_key())
+    }
+
     /// The message box in the lower part of the conversation, or in the middle for a new thread.
     /// Gives how much room it takes.
     pub fn composer(&mut self, ui: &mut Ui, area: Rect) -> f32 {
@@ -323,8 +337,9 @@ impl App {
         // It stands below a thread, and in the middle of the page for a new one. Between them it glides.
         let below = area.bottom() - 20.0 - height;
         let middle = (area.center().y - 79.0).min(area.bottom() - 60.0 - height);
-        let up = f32::from(u8::from(self.open.is_none()));
-        let up = ahead(ui, "place", up, crate::motion::TRAVEL, settles && !self.composer.moves);
+        let draft_page = self.open.is_none() && !self.is_launching();
+        let up = f32::from(u8::from(draft_page));
+        let up = ahead(ui, "place", up, crate::motion::LAUNCH, settles && !self.composer.moves);
         let top = below + (middle - below) * up;
         let frame = Rect::from_min_size(pos2(left, top), vec2(width, height));
         self.composer.place = Some(frame);
@@ -383,8 +398,8 @@ impl App {
             text = self.stored.draft(&key).to_owned();
         }
         let page = ui.scope_id().with("page for a new thread");
-        if self.open.is_some() {
-            crate::motion::passing(ui, page, (false, false), (crate::motion::COLORS, 0.0), |_, _| {});
+        if !draft_page {
+            crate::motion::passing(ui, page, (false, false), (crate::motion::PAGE, -10.0), |_, _| {});
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
@@ -425,6 +440,7 @@ impl App {
         let picked =
             question.is_some() && self.stored.answers.get(&holds).is_some_and(|answers| !answers.picked.is_empty());
         let mut goes_on = false;
+        let mut clicked_send = false;
         if question.is_some() {
             if !busy {
                 right += 37.0;
@@ -467,7 +483,7 @@ impl App {
             } else {
                 Round::Send
             };
-            let on = what != Round::Send || (!empty && self.connected);
+            let on = what != Round::Send || (!empty && self.connected && !self.is_launching());
             let motion = (crate::motion::COLORS, 0.0);
             let stop_hint = self.with_keys("Stop reply", "thread.stop");
             let (_, clicked) = crate::motion::passing(ui, id.with("round"), (true, settles), motion, |ui, _| {
@@ -480,11 +496,7 @@ impl App {
                     self.stop();
                 }
                 Round::GoOn => goes_on = clicked || sends.is_some_and(|held| !held.command),
-                Round::Send if clicked => {
-                    self.send(false);
-                    self.composer.ready.clone_from(&self.open);
-                    return taken;
-                }
+                Round::Send if clicked => clicked_send = true,
                 _ => {}
             }
             right -= 53.0;
@@ -513,24 +525,26 @@ impl App {
         {
             warning.show(ui, right, line, right - left - 45.0);
         }
-        if self.open.is_none() {
+        if draft_page {
             crate::motion::passing(ui, page, (true, false), (crate::motion::COLORS, 0.0), |ui, _| {
                 self.draft_page(ui, area, frame.with_min_y(frame.top() - self.tip_room(area)));
             });
-        }
-        if let Some(held) = sends.filter(|_| !empty || picked) {
-            self.send_and_go(held, busy, &text);
-        } else if sends.is_some_and(|held| held.command) {
-            self.send_first_waiting();
-        }
-        if goes_on && self.connected {
-            self.go_on();
         }
         // A button that is not there now must not open its menu later.
         self.composer.opens = None;
         if self.conversation.loaded || self.open.is_none() {
             self.composer.ready.clone_from(&self.open);
             self.composer.moves = false;
+        }
+        if clicked_send {
+            self.send(false);
+        } else if let Some(held) = sends.filter(|_| !empty || picked) {
+            self.send_and_go(held, busy, &text);
+        } else if sends.is_some_and(|held| held.command) {
+            self.send_first_waiting();
+        }
+        if goes_on && self.connected {
+            self.go_on();
         }
         taken
     }
@@ -657,7 +671,7 @@ impl App {
         if !held.command || answers || is_command || self.is_side {
             return self.send(held.command);
         }
-        if self.open.is_none() {
+        if self.open.is_none() && !self.is_launching() {
             self.composer.stays = true;
             self.send(false);
             self.composer.stays = false;
@@ -876,7 +890,11 @@ impl App {
             self.say("Enable a provider first.");
             return;
         }
+        if self.is_launching() {
+            return;
+        }
         let unsent = self.take_draft(&key, &text);
+        self.composer.height = 0.0;
         if self.open.is_none() {
             let mode = self.chosen_mode();
             self.launch(unsent, &model, &mode, files);
@@ -936,7 +954,7 @@ impl App {
         let unsent = Unsent { text, ..Unsent::default() };
         let model = match self.shell.threads.get(draft) {
             Some(thread) => self.composer.models.get(draft).cloned().unwrap_or_else(|| thread.model_selection.clone()),
-            None if self.open.is_none() && self.draft_key() == draft => {
+            None if self.open.is_none() && self.draft_key() == draft && !self.is_launching() => {
                 let (model, mode) = (self.chosen_model(), self.chosen_mode());
                 self.launch(unsent, &model, &mode, Vec::new());
                 return;
@@ -961,13 +979,14 @@ impl App {
         let draft = self.draft_key();
         let Some(project) = self.project_id() else { return self.put_back(&draft, unsent) };
         let thread = self.next_threads.remove(&project).unwrap_or_else(new_id);
+        let message_id = new_id();
         let title = title_from(&unsent.text);
         unsent.worktree = self.composer.worktrees.get(&draft).cloned();
         let mut payload = json!({
             "commandId": new_id(), "creationSource": "web", "threadId": thread, "projectId": project,
             "title": title, "generateTitle": true, "modelSelection": model, "runtimeMode": mode,
             "interactionMode": "default", "workspaceStrategy": self.workspace_strategy(),
-            "initialMessage": { "messageId": new_id(), "text": unsent.text, "attachments": files },
+            "initialMessage": { "messageId": message_id, "text": unsent.text, "attachments": files },
         });
         if let Some(context) = unsent.context() {
             payload["initialMessage"]["context"] = context;
@@ -976,6 +995,23 @@ impl App {
         if !stays {
             unsent.model = self.composer.models.remove(&draft);
             unsent.mode = self.composer.modes.remove(&draft);
+            let optimistic = Thread {
+                id: thread.clone(),
+                project_id: project,
+                title,
+                provider_instance_id: model.instance_id.clone(),
+                model_selection: model.clone(),
+                runtime_mode: mode.to_owned(),
+                status: "starting".into(),
+                ..Thread::default()
+            };
+            self.conversation = Conversation::launching(optimistic, message_id, unsent.text.clone(), files, self.now);
+            self.composer.launching = Some(Launching { draft: draft.clone(), thread, stop: false });
+            self.timeline.replace(crate::timeline::Timeline::default());
+            self.timeline.launch_entrance();
+            self.composer.height = 0.0;
+            self.composer.moves = true;
+            self.ctx.request_repaint();
         }
         self.log_message(model);
         let topic = Topic::Sent { draft, unsent, launch: true, stays };
@@ -991,6 +1027,7 @@ impl App {
         stays: bool,
         outcome: Result<Value, String>,
     ) {
+        let launched = launch.then(|| self.composer.launching.take_if(|it| it.draft == draft)).flatten();
         match outcome {
             Ok(answer) => {
                 self.forget_files(&unsent.files);
@@ -999,10 +1036,19 @@ impl App {
                 if let Some(thread) = answer["threadId"].as_str().filter(|_| waits) {
                     // What was typed meanwhile is for the thread that comes to the screen now.
                     self.move_draft(draft, thread);
-                    self.go_on_as(thread);
+                    self.finish_launch(thread, launched.is_some(), &answer);
+                    if launched.is_some_and(|it| it.stop) {
+                        self.stop();
+                    }
                 }
             }
             Err(problem) => {
+                if launched.is_some() {
+                    self.conversation = Conversation::default();
+                    self.timeline.replace(crate::timeline::Timeline::default());
+                    self.composer.moves = true;
+                    self.ctx.request_repaint();
+                }
                 self.put_back(draft, unsent);
                 let what = if launch { "The thread did not start" } else { "The message was not sent" };
                 self.say(format!("{what}. {problem}"));
@@ -1011,7 +1057,14 @@ impl App {
     }
 
     pub fn stop(&mut self) {
-        let Some(thread) = self.open.clone() else { return };
+        let Some(thread) = self.open.clone() else {
+            if self.is_launching()
+                && let Some(launching) = self.composer.launching.as_mut()
+            {
+                launching.stop = true;
+            }
+            return;
+        };
         self.command("The reply could not be stopped", json!({ "type": "thread.stop", "threadId": thread }));
     }
 
@@ -2604,5 +2657,89 @@ mod tests {
         let ungrouped =
             ModelSelection { instance_id: "antigravity".into(), model: "gemini-legacy".into(), options: None };
         assert_eq!(app.model_button_parts(&ungrouped), ("Gemini Legacy".into(), "High".into()));
+    }
+
+    #[test]
+    fn first_message_starts_moving_to_bottom_and_shows_message_before_server_answers() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        app.toggle_tips();
+        app.show_draft();
+        let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.room = app.composer(ui, area)).textures_delta.clear();
+        };
+        let key = app.draft_key();
+        app.composer.focus = true;
+        app.stored.set_draft(&key, "hello from first chat".into());
+        for step in 0..5 {
+            draw(&mut app, f64::from(step) * 0.2, vec![]);
+        }
+        let middle = app.room;
+        let enter = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        // Enter clears the draft and enters optimistic launch state immediately.
+        draw(&mut app, 1.0, vec![enter]);
+        let (id, sent) = wire.asked("orchestration.launchThread");
+        assert!(app.is_launching());
+        assert_eq!(app.stored.draft(&key), "");
+        assert_eq!(app.conversation.items.len(), 1);
+        assert_eq!(app.conversation.items[0].text, "hello from first chat");
+        assert!(app.ui_busy());
+        // On the very next frame, before the server replies, the box is already gliding down toward the bottom.
+        draw(&mut app, 1.016, vec![]);
+        let moving = app.room;
+        assert!(moving < middle - 30.0, "box should move right after Enter: {middle} {moving}");
+        // Server confirms with a projection: handoff keeps the open thread ready and continues gliding smoothly.
+        let thread = sent["threadId"].as_str().unwrap().to_owned();
+        let msg = sent["initialMessage"]["messageId"].clone();
+        let projection = json!({
+            "thread": { "id": thread, "projectId": "p", "title": "hello from first chat", "lineage": {} },
+            "runs": [{ "id": "r1", "ordinal": 1, "status": "running", "userMessageId": msg }],
+            "turnItems": [{
+                "id": "item1", "runId": "r1", "ordinal": 1, "status": "completed",
+                "type": "user_message", "messageId": msg, "text": "hello from first chat"
+            }]
+        });
+        app.finish(id, Ok(json!({ "threadId": thread, "sequence": 2, "projection": projection })));
+        assert!(!app.is_launching());
+        assert_eq!(app.open.as_deref(), Some(thread.as_str()));
+        assert!(!app.settles());
+        assert!(app.conversation.loaded);
+        assert_eq!(app.conversation.items[0].id, "item1");
+        draw(&mut app, 1.06, vec![]);
+        assert!(app.room < moving, "glide should continue after confirmation: {moving} {}", app.room);
+        for step in 0..4 {
+            draw(&mut app, 1.4 + f64::from(step) * 0.1, vec![]);
+        }
+        let bottom = app.room;
+        assert!(bottom < middle - 200.0, "box should settle at the bottom: {middle} {bottom}");
+
+        // If launching fails, the draft comes back and the box glides back up to the middle.
+        app.show_thread("a");
+        app.show_draft();
+        for step in 0..4 {
+            draw(&mut app, 2.0 + f64::from(step) * 0.2, vec![]);
+        }
+        let key = app.draft_key();
+        app.stored.set_draft(&key, "try again".into());
+        app.send(false);
+        let (id, _) = wire.asked("orchestration.launchThread");
+        assert!(app.is_launching());
+        draw(&mut app, 3.0, vec![]);
+        assert!(app.room < middle - 20.0);
+        app.finish(id, Err("No.".into()));
+        assert!(!app.is_launching());
+        assert_eq!(app.stored.draft(&key), "try again");
+        for step in 0..5 {
+            draw(&mut app, 3.5 + f64::from(step) * 0.1, vec![]);
+        }
+        assert!((app.room - middle).abs() < 1.0, "box should return to middle: {} {middle}", app.room);
     }
 }

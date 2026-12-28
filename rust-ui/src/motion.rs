@@ -82,6 +82,8 @@ pub const SLOWER: Motion = motion(200, USUAL);
 pub const FOLD: Motion = motion(150, EASE_OUT);
 /// Going to another place of a conversation that is near.
 pub const TRAVEL: Motion = motion(180, USUAL);
+/// The message box moving between the center of a new thread and the bottom, and the first message settling in.
+pub const LAUNCH: Motion = motion(320, POPUP);
 /// Another thread or another place far away, which only fades.
 pub const PAGE: Motion = motion(100, USUAL);
 /// The message box while it gets higher. The first picture has more than half of it already.

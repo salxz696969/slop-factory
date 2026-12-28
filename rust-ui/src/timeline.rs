@@ -162,6 +162,8 @@ pub struct Timeline {
     travels: f64,
     /// When this conversation, or another part of it, came to the screen as a whole, and how much showed at first.
     since: Option<(f64, f32)>,
+    /// Gently lifts the first message into place when a new thread launches from the draft page.
+    launch_lift: bool,
     /// What stood there before, where, since when, and since when it goes.
     old: Vec<ClippedShape>,
     old_area: Option<Rect>,
@@ -199,6 +201,16 @@ impl Timeline {
     /// A conversation as the person left it.
     pub fn at(place: Option<Place>) -> Self {
         Timeline { place, ..Timeline::default() }
+    }
+
+    /// Marks the next first draw as a new thread launching from the draft page.
+    pub fn launch_entrance(&mut self) {
+        self.launch_lift = true;
+    }
+
+    /// Drops row motion state so real server row ids take over the optimistic ones without jumping.
+    pub fn forget_flow(&mut self) {
+        self.flow.forget();
     }
 
     /// Another conversation comes to the screen. What this one showed stays until that is there.
@@ -799,7 +811,8 @@ impl App {
         let rows = rows(&self.conversation, &self.timeline.opened);
         self.timeline.end = if matches!(rows.last(), Some(Row::Text(_))) { LIVE_END } else { END };
         let (left, width) = column(area);
-        let id = self.open.clone().unwrap_or_default();
+        let launching = self.composer.launching.as_ref().map(|it| it.thread.as_str());
+        let id = self.open.as_deref().or(launching).unwrap_or_default().to_owned();
         let whole = area.with_max_y(area.bottom() + below);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
         // The wheel over the box moves the text in it.
@@ -811,10 +824,17 @@ impl App {
         }
         let (sizes, offset) = self.measure(&mut inside, &rows, width, area.height(), target, grew);
         let (first, flow) = self.move_rows(ui, &rows, &sizes, (width, area.height(), offset), target.is_some());
-        let faint = self
-            .timeline
-            .since
-            .map_or(1.0, |(since, least)| least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE));
+        let (faint, lift) = match self.timeline.since {
+            Some((since, _)) if self.timeline.launch_lift => {
+                let progress = motion::since(ui.ctx(), since, motion::LAUNCH);
+                if progress >= 1.0 {
+                    self.timeline.launch_lift = false;
+                }
+                (motion::since(ui.ctx(), since, motion::COLORS), 16.0 * (1.0 - progress))
+            }
+            Some((since, least)) => (least + (1.0 - least) * motion::since(ui.ctx(), since, motion::PAGE), 0.0),
+            None => (1.0, 0.0),
+        };
         let left_over = self.timeline.paint_old(&inside, whole, self.conversation.loaded);
         self.timeline.old_area = Some(whole);
         let total: f32 = sizes.iter().map(|(gap, height)| gap + height).sum();
@@ -846,7 +866,7 @@ impl App {
                 // Rows far from the screen have no motion.
                 let now = place.checked_sub(first).and_then(|place| flow.get(place));
                 let now = now.copied().unwrap_or(Now { down: 0.0, shown: 1.0, until: f32::INFINITY });
-                let rect = Rect::from_min_size(pos2(left, y + now.down), vec2(width, height));
+                let rect = Rect::from_min_size(pos2(left, y + now.down + lift), vec2(width, height));
                 match row {
                     Row::Person(item) => message = Some(*item),
                     Row::Text(item) => message = Some(*item),
@@ -923,7 +943,8 @@ impl App {
             let text = xs(MUTED).lay(ui.painter(), "Loading older messages…", 200.0);
             ui.painter().galley(pos2(area.center().x - text.size().x / 2.0, area.top() + 4.0), text, MUTED);
         }
-        let waits = !self.conversation.loaded && self.open.is_some() && !left_over;
+        let empty = !self.conversation.loaded && self.conversation.items.is_empty();
+        let waits = empty && self.open.is_some() && !left_over;
         let shown = motion::shows(ui.ctx(), ui.scope_id().with(("loading", &id)), waits, motion::COLORS);
         if waits {
             let text = sm(MUTED).lay(ui.painter(), "Loading…", 200.0);
@@ -1511,8 +1532,10 @@ impl App {
                 continue;
             }
             let key = picture_key(&file);
-            let resource = json!({ "_tag": "attachment", "attachmentId": file["id"] });
-            self.load_picture(key.clone(), resource);
+            if self.open.is_some() {
+                let resource = json!({ "_tag": "attachment", "attachmentId": file["id"] });
+                self.load_picture(key.clone(), resource);
+            }
             crate::attach::thumbnail(ui, place, 16.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
             let response = ui.interact(place, ui.scope_id().with(&key), Sense::click());
@@ -1614,6 +1637,9 @@ impl App {
             crate::spark::star(ui.painter(), star, theme::WARNING_TEXT);
             let end = look(theme::WARNING_TEXT).label(ui, line, "Waiting for you").rect.width();
             (end, format!("({took})"))
+        } else if run.is_empty() {
+            crate::spark::moving_star(ui, star, self.accent());
+            return;
         } else {
             let accent = self.accent();
             crate::spark::moving_star(ui, star, accent);
