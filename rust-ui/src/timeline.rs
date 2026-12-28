@@ -1986,14 +1986,13 @@ impl App {
         }
         x += 32.0;
         let reply = &self.conversation.items[item];
-        let (label, icon) = if self.speech.playing(&reply.id) {
-            ("Stop reading", icons::CIRCLE_STOP)
+        let button = square(x, rect.top(), 24.0);
+        let read = if self.speech.playing(&reply.id) {
+            crate::speech::stop_button(ui, button)
         } else {
-            ("Read aloud", icons::VOLUME_2)
+            icon_button(ui, button, "Read aloud", icons::VOLUME_2, 14.0, MUTED)
         };
-        if icon_button(ui, square(x, rect.top(), 24.0), label, icon, 14.0, MUTED).clicked()
-            && self.speech.toggle(&reply.id, &reply.text).is_err()
-        {
+        if read.clicked() && self.speech.toggle(&reply.id, &reply.text).is_err() {
             self.say("Could not start Windows speech.");
         }
         x += 32.0;

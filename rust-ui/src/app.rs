@@ -1691,7 +1691,6 @@ impl App {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
             self.header(ui, header);
-            let content = self.speech.bar(ui, content);
             let box_top = content.bottom() - self.room;
             let since = crate::motion::mark(ui);
             if self.open.is_none() {
@@ -1705,6 +1704,7 @@ impl App {
                 self.turn_map(ui, chat);
                 self.broken_bar(ui, content);
             }
+            self.speech.bar(ui, content);
             let within = content.with_max_x(middle.right());
             crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
             if views_shown {

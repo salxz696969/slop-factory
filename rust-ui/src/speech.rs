@@ -147,20 +147,25 @@ fn control(ui: &Ui, rect: Rect, name: &str) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name)
 }
 
+// Google Material Icons, recolored for the popup. See assets/material-icons-LICENSE.txt.
+fn symbol(painter: &egui::Painter, center: Pos2, size: f32, svg: &'static str) {
+    crate::file_icons::draw_svg(painter, center - egui::Vec2::splat(size / 2.0), size, "0 0 24 24", svg);
+}
+
+pub fn stop_button(ui: &Ui, rect: Rect) -> egui::Response {
+    let hit = control(ui, rect, "Stop reading");
+    symbol(ui.painter(), rect.center(), 20.0, include_str!("../assets/stop_circle.svg"));
+    hit
+}
+
 fn skip(ui: &Ui, center: Pos2, forward: bool) -> bool {
-    let name = if forward { "Forward 5 seconds" } else { "Back 5 seconds" };
+    let (name, icon) = if forward {
+        ("Forward 5 seconds", include_str!("../assets/forward_5.svg"))
+    } else {
+        ("Back 5 seconds", include_str!("../assets/replay_5.svg"))
+    };
     let response = control(ui, Rect::from_center_size(center, vec2(34.0, 34.0)), name);
-    let painter = ui.painter();
-    let sign = if forward { 1.0 } else { -1.0 };
-    let tip = center + vec2(sign, -10.0);
-    let mut points = vec![tip + vec2(-4.0 * sign, -3.0), tip, tip + vec2(-4.0 * sign, 3.0), tip];
-    for step in 0..=30 {
-        let angle = step as f32 * 0.18;
-        points.push(center + vec2(-sign * angle.sin(), -angle.cos()) * 10.0);
-    }
-    painter.add(egui::Shape::line(points, egui::Stroke::new(1.6, TEXT)));
-    let five = xs(TEXT).weight(600.0).lay(painter, "5", 12.0);
-    painter.galley(center - five.size() / 2.0 + vec2(0.0, 1.0), five, TEXT);
+    symbol(ui.painter(), center, 26.0, icon);
     response.clicked()
 }
 
@@ -184,12 +189,28 @@ impl Speech {
         Ok(())
     }
 
-    pub fn bar(&mut self, ui: &mut Ui, area: Rect) -> Rect {
-        let Some(player) = &mut self.player else { return area };
+    pub fn bar(&mut self, ui: &Ui, area: Rect) {
+        if self.player.is_none() {
+            return;
+        }
         let (left, column) = crate::timeline::column(area);
         let width = column.min(380.0);
         let corner = pos2(left + (column - width) / 2.0, area.top() + 10.0);
-        let panel = Rect::from_min_size(corner, vec2(width, 80.0));
+        let size = vec2(width, 80.0);
+        egui::Area::new(ui.scope_id().with("audio player"))
+            .order(egui::Order::Middle)
+            .fixed_pos(corner)
+            .default_size(size)
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                let (panel, _) = ui.allocate_exact_size(size, Sense::hover());
+                self.controls(ui, panel);
+            });
+    }
+
+    fn controls(&mut self, ui: &mut Ui, panel: Rect) {
+        let Some(player) = &mut self.player else { return };
+        let width = panel.width();
         let center = panel.center();
         let painter = ui.painter().clone();
         theme::float(&painter, panel, 16.0);
@@ -223,12 +244,9 @@ impl Speech {
         }
         painter.circle_filled(at, 18.0, TEXT);
         if player.paused {
-            icons::PLAY.draw(&painter, at, 18.0, theme::PANEL);
+            icons::PLAY.draw(&painter, at, 21.0, theme::POPUP);
         } else {
-            for x in [-4.0, 4.0] {
-                let bar = Rect::from_center_size(at + vec2(x, 0.0), vec2(4.0, 15.0));
-                theme::fill(&painter, bar, 1.5, theme::PANEL);
-            }
+            symbol(&painter, at, 24.0, include_str!("../assets/pause.svg"));
         }
         let gap = vec2((width * 0.17).max(36.0), 0.0);
         if skip(ui, at - gap, false) {
@@ -241,12 +259,12 @@ impl Speech {
         let close = Rect::from_center_size(pos2(panel.right() - inset, at.y), vec2(32.0, 32.0));
         if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
             self.player = None;
-            return area;
+            return;
         }
         if player.duration == 0 {
             let label = xs(MUTED).lay(&painter, "Preparing audio...", 200.0);
             painter.galley(progress_at - label.size() / 2.0, label, MUTED);
-            return area.with_min_y(panel.bottom() + 8.0);
+            return;
         }
         let track = Rect::from_center_size(progress_at, vec2(width - 118.0, 4.0));
         let hit = ui.interact(track.expand(7.0), ui.scope_id().with("seek speech"), Sense::click_and_drag());
@@ -266,6 +284,5 @@ impl Speech {
             let label = xs(MUTED).lay(&painter, &text, 54.0);
             painter.galley(pos2(x, track.center().y) - label.size() / 2.0, label, MUTED);
         }
-        area.with_min_y(panel.bottom() + 8.0)
     }
 }
