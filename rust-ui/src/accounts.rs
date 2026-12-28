@@ -188,7 +188,7 @@ impl App {
             let words = [Some(state), more.filter(|_| dot > 0.0)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let mut job = egui::text::LayoutJob::single_section(words, xs(MUTED).size(12.0, 18.0).format());
             job.wrap = egui::text::TextWrapping {
-                max_width: side - 106.0 - dot,
+                max_width: side - 106.0 - dot - if busy { 20.0 } else { 0.0 },
                 max_rows: 2,
                 break_anywhere: false,
                 overflow_character: Some('…'),
@@ -196,6 +196,12 @@ impl App {
             let status = theme::label(ui, row.min + vec2(48.0 + dot, 34.0), painter.layout_job(job), MUTED);
             theme::rule(&painter, row.left(), row.right(), row.bottom() - 1.0, line_color());
             advice_sign(ui, at + vec2(version.rect.width() + 18.0, 8.0), &id, provider);
+            if busy {
+                ui.put(
+                    Rect::from_center_size(pos2(row.right() - 60.0, y + 41.0), vec2(14.0, 14.0)),
+                    egui::Spinner::new().size(12.0).color(MUTED),
+                );
+            }
             if switch(ui, pos2(row.right() - 46.0, y + 32.0), &id, if busy { !on } else { on }).clicked() {
                 if !busy {
                     self.update_account(

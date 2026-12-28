@@ -97,14 +97,14 @@ fn render(svg: &str, side: u32) -> Option<ColorImage> {
 /// Draws the icon of the file with its top left corner at `at`. Each drawing is made once per size.
 pub fn draw(painter: &Painter, at: Pos2, side: f32, path: &str) {
     let icon = icon_of(path);
-    if !draw_once(painter, at, side, ("material", icon), |pixels| picture(icon, pixels)) {
+    if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
         icons::FILE.at(painter, at, side, MUTED);
     }
 }
 
 pub fn draw_folder(painter: &Painter, at: Pos2, side: f32, path: &str, open: bool) {
     let icon = folder_icon(path, open);
-    if !draw_once(painter, at, side, ("material", icon), |pixels| picture(icon, pixels)) {
+    if !draw_once(painter, at, side, ("material", icon), Color32::WHITE, |pixels| picture(icon, pixels)) {
         let fallback = if open { icons::FOLDER_OPEN } else { icons::FOLDER };
         fallback.at(painter, at, side, MUTED);
     }
@@ -112,12 +112,19 @@ pub fn draw_folder(painter: &Painter, at: Pos2, side: f32, path: &str, open: boo
 
 /// Draws what stands inside of an SVG with colors of its own.
 pub fn draw_svg(painter: &Painter, at: Pos2, side: f32, frame: &'static str, body: &'static str) {
-    draw_once(painter, at, side, (frame, body), |pixels| {
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="#fff">{body}</svg>"##
-        );
-        render(&svg, pixels)
-    });
+    draw_svg_tinted(painter, at, side, (frame, body), Color32::WHITE);
+}
+
+/// Draws an SVG multiplied by `tint`, cached per pixel size.
+pub fn draw_svg_tinted(painter: &Painter, at: Pos2, side: f32, svg: (&'static str, &'static str), tint: Color32) {
+    draw_once(painter, at, side, svg, tint, |pixels| render_svg(svg.0, svg.1, pixels));
+}
+
+pub(crate) fn render_svg(frame: &str, body: &str, pixels: u32) -> Option<ColorImage> {
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="{frame}" color="#fff">{body}</svg>"##
+    );
+    render(&svg, pixels)
 }
 
 fn draw_once(
@@ -125,6 +132,7 @@ fn draw_once(
     at: Pos2,
     side: f32,
     name: (&str, &str),
+    tint: Color32,
     make: impl FnOnce(u32) -> Option<ColorImage>,
 ) -> bool {
     let ctx = painter.ctx();
@@ -142,7 +150,7 @@ fn draw_once(
     let corner = ((at.to_vec2() * dots).round() / dots).to_pos2();
     let place = Rect::from_min_size(corner, vec2(pixels as f32, pixels as f32) / dots);
     let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
-    painter.image(texture.id(), place, whole, Color32::WHITE);
+    painter.image(texture.id(), place, whole, tint);
     true
 }
 

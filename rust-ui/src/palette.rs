@@ -911,37 +911,82 @@ impl App {
         self.idea.project.clone().unwrap_or_else(|| self.idea_place())
     }
 
-    pub fn idea_picker(&mut self, ui: &mut Ui, rect: Rect) {
+    pub fn idea_picker(&mut self, ui: &mut Ui, at: egui::Pos2, max_width: f32) {
         let current = self.idea_destination();
         let mut projects: Vec<_> =
             self.shell.projects.iter().filter(|p| p.archived_at.is_none()).map(|p| self.project_name(&p.id)).collect();
         projects.sort_unstable_by_key(|p| p.to_lowercase());
         projects.dedup();
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            egui::ComboBox::from_id_salt("idea destination")
-                .width(rect.width())
-                .truncate()
-                .selected_text(if current.is_empty() { "Choose project" } else { &current })
-                .show_ui(ui, |ui| {
+        let label = if current.is_empty() { "Choose project" } else { &current };
+        let color = if current.is_empty() { MUTED } else { TEXT };
+        let text_max = (max_width - 44.0).max(24.0);
+        let words = xs(color).weight(500.0).lay(ui.painter(), label, text_max);
+        let width = (words.size().x + 44.0).clamp(72.0, max_width);
+        let rect = Rect::from_min_size(at, vec2(width, 24.0));
+        let response = ui.interact(rect, ui.scope_id().with("idea destination"), Sense::click());
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+        let fill = if open {
+            theme::POPUP_CONTROL_HOVER
+        } else {
+            crate::motion::near(ui, &response, theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER)
+        };
+        theme::fill(ui.painter(), rect, 6.0, fill);
+        theme::outline(ui.painter(), rect, 6.0, theme::POPUP_LINE);
+        let sign = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 5.0), vec2(14.0, 14.0));
+        match self.project_named(&current) {
+            Some(project) => self.project_icon(ui, sign, &project),
+            None => icons::LIGHTBULB.draw(ui.painter(), sign.center(), 12.0, MUTED),
+        }
+        ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - words.size().y / 2.0), words, color);
+        icons::CHEVRON_DOWN.draw(ui.painter(), pos2(rect.right() - 11.0, rect.center().y), 12.0, MUTED);
+        let response =
+            response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Choose project for new ideas");
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::BOTTOM_START)
+            .frame(crate::title_menu::frame())
+            .gap(4.0)
+            .show(|ui| {
+                ui.set_width(220.0);
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                     for name in projects {
-                        if ui.selectable_label(current == name, &name).clicked() {
+                        let chosen = current == name;
+                        let (row, item) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                        let lit = item.hovered() || chosen;
+                        theme::row(ui.painter(), row, 8.0, lit);
+                        let icon_rect = Rect::from_min_size(row.min + vec2(8.0, 6.0), vec2(16.0, 16.0));
+                        match self.project_named(&name) {
+                            Some(project) => self.project_icon(ui, icon_rect, &project),
+                            None => icons::LIGHTBULB.draw(ui.painter(), icon_rect.center(), 14.0, MUTED),
+                        }
+                        sm(TEXT).within(ui.painter(), row.min + vec2(30.0, 4.0), &name, row.width() - 56.0);
+                        if chosen {
+                            icons::CHECK.draw(
+                                ui.painter(),
+                                pos2(row.right() - 14.0, row.center().y),
+                                14.0,
+                                theme::PRIMARY,
+                            );
+                        }
+                        if item.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             self.idea.project = Some(name);
+                            ui.close();
                         }
                     }
                 });
-        });
+            });
     }
 
     pub fn idea_window(&mut self, ui: &mut Ui) {
         if !self.idea.open {
             return;
         }
-        let escape = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
+        let menu_open = egui::Popup::is_any_open(ui.ctx());
+        let escape = !menu_open && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let editing = self.editing_idea();
         if editing && escape {
             self.cancel_idea_edit();
         }
-        let enter = !editing && ui.input_mut(take_enter).is_some();
+        let enter = !editing && !menu_open && ui.input_mut(take_enter).is_some();
         let (mut close, mut whole, mut change) = (escape && !editing, false, None);
         let id = egui::Id::unique("idea");
         // Below its button in the bar.
@@ -951,28 +996,31 @@ impl App {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let wide = room::width(ui.ctx(), 400.0);
             let most = (ui.ctx().content_rect().height() - IDEAS_TOP - 12.0).min(560.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(wide, 148.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, 152.0), Sense::hover());
             let painter = ui.painter().clone();
-            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(16.0, 13.0), "Ideas");
-            self.idea_picker(ui, Rect::from_min_max(rect.min + vec2(76.0, 11.0), rect.right_top() + vec2(-78.0, 37.0)));
-            let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 9.0, 28.0);
+            icons::LIGHTBULB.draw(&painter, rect.min + vec2(23.0, 22.0), 15.0, MUTED);
+            sm(TEXT).weight(500.0).label(ui, rect.min + vec2(37.0, 12.0), "Ideas");
+            let place = |from_right: f32| crate::bar::square(rect.right() - from_right, rect.top() + 8.0, 28.0);
             let bigger = crate::bar::icon_button(ui, place(68.0), "Open the full page", icons::MAXIMIZE_2, 14.0, MUTED);
             whole = bigger.clicked();
             let cross = crate::bar::icon_control(ui, place(37.0), "Close", icons::X, 16.0, MUTED);
             close |= cross.on_hover_text("Close (Esc)").clicked();
-            let field = Rect::from_min_size(rect.min + vec2(16.0, 45.0), vec2(wide - 32.0, 64.0));
+            let field = Rect::from_min_size(rect.min + vec2(16.0, 44.0), vec2(wide - 32.0, 64.0));
             idea_field(ui, field, &mut self.idea.text, std::mem::take(&mut self.idea.fresh));
-            let below = field.left_bottom() + vec2(0.0, 7.0);
+            let bar_y = field.bottom() + 8.0;
             if self.idea.problem {
                 let words = "It could not be saved. Your text is still here, so try again.";
-                xs(theme::ERROR_TEXT).fit(ui, below, words, wide - 32.0);
+                xs(theme::ERROR_TEXT).fit(ui, pos2(field.left(), bar_y + 4.0), words, wide - 32.0);
             } else {
-                let words = format!("Enter saves it in {}", self.idea_destination());
-                xs(MUTED).fit(ui, below, &words, wide - 32.0);
+                xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Save to");
+                let enter_w = (xs(MUTED).weight(500.0).lay(ui.painter(), "Enter", 80.0).size().x + 8.0).max(20.0);
+                let picker_max = (wide - 32.0 - 48.0 - enter_w - 10.0).max(72.0);
+                self.idea_picker(ui, pos2(field.left() + 48.0, bar_y), picker_max);
+                key_cap(ui, pos2(field.right() - enter_w, bar_y + 2.0), "Enter", MUTED);
             }
-            theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 9.0, theme::BORDER);
+            theme::rule(&painter, rect.left(), rect.right(), rect.bottom() - 8.0, theme::BORDER);
             let footer_height = crate::pages::IDEA_FOOTER;
-            let list_height = (most - 152.0 - footer_height).max(40.0);
+            let list_height = (most - 156.0 - footer_height).max(40.0);
             let below = Rect::from_min_size(rect.left_bottom(), vec2(wide, list_height));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 let list = egui::ScrollArea::vertical().id_salt("ideas").max_height(below.height());
@@ -994,7 +1042,7 @@ impl App {
         if enter && !self.idea.text.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(false);
         }
-        if close || shown.backdrop_response.clicked() {
+        if close || (shown.backdrop_response.clicked() && !menu_open) {
             self.idea.open = false;
             self.composer.focus = true;
         }

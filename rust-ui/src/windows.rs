@@ -139,13 +139,16 @@ impl Windows {
         self.noted = now;
     }
 
-    /// Tells the person about threads that nobody looks at, and opens the one whose notification was clicked.
+    /// Tells the person about threads while the app is not in front, and opens the one whose notification was clicked.
     pub fn notify(&mut self, ctx: &egui::Context) {
+        let mut in_app = self.main.is_in_front(ViewportId::ROOT);
         let mut seen: Vec<String> = self.main.thread_in_front(ViewportId::ROOT).into_iter().collect();
         for extra in &self.extras {
-            seen.extend(extra.app.lock().unwrap_or_else(PoisonError::into_inner).thread_in_front(extra.id));
+            let app = extra.app.lock().unwrap_or_else(PoisonError::into_inner);
+            in_app |= app.is_in_front(extra.id);
+            seen.extend(app.thread_in_front(extra.id));
         }
-        self.notices.follow(&self.main.shell, &seen, ctx);
+        self.notices.follow(&self.main.shell, in_app, &seen, ctx);
         while let Some(thread) = self.notices.clicked() {
             self.show_clicked(ctx, &thread);
         }

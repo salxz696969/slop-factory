@@ -276,19 +276,18 @@ impl App {
         let width = (area.width() - 60.0).min(720.0);
         let left = area.center().x - width / 2.0;
         let field = Rect::from_min_size(pos2(left, area.top() + 24.0), vec2(width, 60.0));
-        let enter = !self.editing_idea() && ui.input_mut(take_enter).is_some();
+        let menu_open = egui::Popup::is_any_open(ui.ctx());
+        let enter = !self.editing_idea() && !menu_open && ui.input_mut(take_enter).is_some();
         idea_field(ui, field, &mut self.pages.new_idea, false);
-        xs(MUTED).label(ui, field.left_bottom() + vec2(0.0, 7.0), "Enter saves in");
-        self.idea_picker(
-            ui,
-            Rect::from_min_size(field.left_bottom() + vec2(96.0, 4.0), vec2((width - 100.0).clamp(80.0, 280.0), 24.0)),
-        );
+        let bar_y = field.bottom() + 8.0;
+        xs(MUTED).label(ui, pos2(field.left(), bar_y + 4.0), "Enter saves in");
+        self.idea_picker(ui, pos2(field.left() + 86.0, bar_y), (width - 90.0).clamp(80.0, 280.0));
         if enter && !self.pages.new_idea.trim().is_empty() && self.idea.saving.is_none() {
             self.save_idea(true);
         }
         let mut change = None;
         let footer_top = area.bottom() - IDEA_FOOTER;
-        let list = area.with_min_y(field.bottom() + 36.0).with_max_y(footer_top - 4.0);
+        let list = area.with_min_y(field.bottom() + 40.0).with_max_y(footer_top - 4.0);
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().id_salt("ideas").auto_shrink(false).show(&mut inside, |ui| {
             change = self.idea_list(ui, left, width, false);
@@ -472,7 +471,7 @@ impl App {
         change
     }
 
-    fn project_named(&self, name: &str) -> Option<String> {
+    pub(crate) fn project_named(&self, name: &str) -> Option<String> {
         if name == crate::bar::HOME {
             return self.laptop.clone();
         }

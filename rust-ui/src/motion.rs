@@ -150,12 +150,13 @@ enum Kind {
 }
 
 /// Layers that are painted on without being windows of egui.
-fn loose() -> [(LayerId, Kind); 13] {
+fn loose() -> [(LayerId, Kind); 14] {
     let layer = |order, name: &str| LayerId::new(order, Id::unique(name));
     [
         (layer(Order::Foreground, "notice"), Kind::Toast),
         (layer(Order::Foreground, crate::zoom::LAYER), Kind::Appears),
         (layer(Order::Foreground, "clones"), Kind::Toast),
+        (layer(Order::Foreground, "menu"), Kind::Popup),
         (layer(Order::Tooltip, "thread card"), Kind::Popup),
         (layer(Order::Tooltip, "turn preview"), Kind::Popup),
         (layer(Order::Tooltip, crate::copied::CARD), Kind::Popup),
@@ -656,8 +657,13 @@ pub fn layers(ctx: &Context, page: Option<Rect>) {
                 if new {
                     let place = place(&known.shapes, screen);
                     let has_backdrop = known.shapes.iter().any(|it| is_backdrop(&it.shape, screen));
+                    let menu = Id::unique("menu");
                     known.origin = match kind {
                         Kind::Toast => place.min,
+                        // The slash/@/$ menu grows upward out of the message box.
+                        Kind::Popup if !has_backdrop && layer.order == Order::Foreground && layer.id == menu => {
+                            pos2(place.center().x, place.bottom())
+                        }
                         // A menu grows out of the button that was pressed.
                         Kind::Popup if !has_backdrop && layer.order == Order::Foreground => {
                             pressed.map_or(place.center(), |at| place.clamp(at))
@@ -900,5 +906,39 @@ mod tests {
         assert_eq!((seen[5].0, seen[6]), (1.0, (1.0, false)));
         assert!(seen[8].0 < 1.0 && seen[8].1);
         assert_eq!(seen[10], (1.0, false));
+    }
+
+    #[test]
+    fn the_slash_menu_animates_in_and_out() {
+        let ctx = Context::default();
+        let menu_layer = LayerId::new(Order::Foreground, Id::unique("menu"));
+        let place = Rect::from_min_size(pos2(100.0, 200.0), vec2(300.0, 120.0));
+        let show_menu = |ui: &mut Ui| {
+            let child = ui.new_child(egui::UiBuilder::new().layer_id(menu_layer).max_rect(place));
+            child.painter().rect_filled(place, 12.0, Color32::WHITE);
+        };
+        let panel = |shapes: &[ClippedShape]| {
+            shapes.iter().find_map(|it| match &it.shape {
+                Shape::Rect(rect) if rect.rect == place => {
+                    Some((it.transform_after_tessellation.scaling, rect.fill.a()))
+                }
+                _ => None,
+            })
+        };
+        draw(&ctx, 0.0, |_| {});
+        draw(&ctx, 1.0, show_menu);
+        let (shapes, again) = draw(&ctx, 1.02, show_menu);
+        let (scale, alpha) = panel(&shapes).unwrap();
+        assert!(again && scale > 0.97 && scale < 1.0 && alpha > 0 && alpha < 255, "{scale} {alpha}");
+        draw(&ctx, 1.35, show_menu);
+        let (shapes, again) = draw(&ctx, 1.4, show_menu);
+        assert_eq!((panel(&shapes), again), (Some((1.0, 255)), false));
+        draw(&ctx, 2.0, |_| {});
+        let (shapes, again) = draw(&ctx, 2.03, |_| {});
+        let (scale, alpha) = panel(&shapes).unwrap();
+        assert!(again && (0.99..1.0).contains(&scale) && alpha < 255, "{scale} {alpha}");
+        draw(&ctx, 2.35, |_| {});
+        let (shapes, again) = draw(&ctx, 2.4, |_| {});
+        assert_eq!((panel(&shapes), again), (None, false));
     }
 }

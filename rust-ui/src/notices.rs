@@ -88,8 +88,8 @@ impl Notices {
         news
     }
 
-    /// `seen` are the threads that the person looks at.
-    pub fn follow(&mut self, shell: &Shell, seen: &[String], ctx: &Context) {
+    /// `in_app` is true while any window of the app is in front. `seen` are the threads that the person looks at.
+    pub fn follow(&mut self, shell: &Shell, in_app: bool, seen: &[String], ctx: &Context) {
         self.shown.retain(|id| {
             // It was seen, or answered on another device, or goes on.
             let waits = shell.threads.get(id).is_some_and(|it| matches!(it.group(), Group::Done | Group::Input));
@@ -99,7 +99,11 @@ impl Notices {
             }
             stays
         });
-        for (id, title) in self.news(shell) {
+        let news = self.news(shell);
+        if in_app {
+            return;
+        }
+        for (id, title) in news {
             let Some(thread) = shell.threads.get(&id).filter(|_| !seen.contains(&id)) else { continue };
             if !std::mem::replace(&mut self.registered, true) {
                 register();
@@ -146,13 +150,16 @@ fn register() {
 fn register() {}
 
 impl App {
-    /// The thread that the person looks at, if this window is the one they work in.
-    pub fn thread_in_front(&self, window: ViewportId) -> Option<String> {
+    /// Whether the person is working in this window right now.
+    pub fn is_in_front(&self, window: ViewportId) -> bool {
         // The input of a minimized window stands still. What the first one knows of all windows is always new.
         let info = self.ctx.input_for(ViewportId::ROOT, |input| input.raw.viewports.get(&window).cloned());
-        let looks = info
-            .is_some_and(|info| info.visible() != Some(false) && (info.focused == Some(true) || self.browser.active));
-        self.open.clone().filter(|_| looks && matches!(self.page, Page::Main) && !self.choosing)
+        info.is_some_and(|info| info.visible() != Some(false) && (info.focused == Some(true) || self.browser.active))
+    }
+
+    /// The thread that the person looks at, if this window is the one they work in.
+    pub fn thread_in_front(&self, window: ViewportId) -> Option<String> {
+        self.open.clone().filter(|_| self.is_in_front(window) && matches!(self.page, Page::Main) && !self.choosing)
     }
 
     /// Brings the window to the front with this thread in it.
@@ -223,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_nobody_looks_at_says_when_it_is_done() {
+    fn notifications_only_show_when_not_in_the_app() {
         clear();
         let (mut app, _wire) = fake::window();
         let ctx = app.ctx.clone();
@@ -233,30 +240,35 @@ mod tests {
         tell(&mut app, "a", done(1));
         tell(&mut app, "b", done(1));
         let follow = |all: &mut Notices, app: &App| {
+            let in_app = app.is_in_front(ViewportId::ROOT);
             let seen: Vec<_> = app.thread_in_front(ViewportId::ROOT).into_iter().collect();
-            all.follow(&app.shell, &seen, &ctx);
+            all.follow(&app.shell, in_app, &seen, &ctx);
         };
         follow(&mut all, &app);
         assert_eq!(titles(), []);
+        // While the app is focused, no notification fires even for another thread.
         for id in ["a", "b"] {
             tell(&mut app, id, working());
             follow(&mut all, &app);
             tell(&mut app, id, done(9));
         }
         follow(&mut all, &app);
-        assert_eq!(titles(), [is("b", "Finished")], "the open thread is on the screen");
-        // The same news again is none, and opening the thread takes the notification away.
-        tell(&mut app, "b", done(9));
-        follow(&mut all, &app);
-        assert_eq!(titles().len(), 1);
-        app.show_thread("b");
+        assert_eq!(titles(), [], "quiet while in the app");
+        // Switching away does not retroactively notify for what finished while in the app.
+        look(&ctx, false);
         follow(&mut all, &app);
         assert_eq!(titles(), []);
-        // Behind another program, the open thread counts too.
-        look(&ctx, false);
+        // Behind another program, finished threads notify once and clear when opened back in the app.
         tell(&mut app, "b", done(20));
         follow(&mut all, &app);
         assert_eq!(titles(), [is("b", "Finished")]);
+        tell(&mut app, "b", done(20));
+        follow(&mut all, &app);
+        assert_eq!(titles().len(), 1);
+        look(&ctx, true);
+        app.show_thread("b");
+        follow(&mut all, &app);
+        assert_eq!(titles(), []);
     }
 
     #[test]
@@ -266,6 +278,7 @@ mod tests {
         for minimized in [false, true] {
             let info = ViewportInfo { focused: Some(true), minimized: Some(minimized), ..Default::default() };
             look_at(&app.ctx, other, info);
+            assert_eq!(app.is_in_front(other), !minimized);
             assert_eq!(app.thread_in_front(other).is_none(), minimized);
             assert_eq!(app.thread_in_front(ViewportId::ROOT), None);
         }
@@ -279,7 +292,7 @@ mod tests {
         let mut all = Notices::default();
         let mut step = |app: &mut App, more: Value| {
             tell(app, "b", more);
-            all.follow(&app.shell, &[], &ctx);
+            all.follow(&app.shell, false, &[], &ctx);
             titles()
         };
         assert_eq!(step(&mut app, working()), []);
