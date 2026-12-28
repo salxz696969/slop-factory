@@ -146,7 +146,9 @@ fn shown(file: &Value) -> Map<String, Value> {
 }
 
 fn is_ours(instance: &Value) -> bool {
-    instance["driver"] == "codex" || instance["driver"] == "claudeAgent"
+    instance["driver"] == "codex"
+        || instance["driver"] == "claudeAgent"
+        || instance["driver"] == "antigravity"
 }
 
 fn entries(record: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {

@@ -100,6 +100,7 @@ fn plan(tx: &rusqlite::Connection, thread_id: &str, run_id: &str) -> Result<Opti
     let driver = match text(&provider_thread, "driver") {
         "claudeAgent" => "claudeAgent",
         "codex" => "codex",
+        super::accounts::GOOGLE => super::accounts::GOOGLE,
         other => return Err(format!("no agent for {other}").into()),
     };
     let owned = |value: &Value, name: &str| text(value, name).to_owned();
@@ -189,6 +190,12 @@ async fn begin(app: &App, thread: &str, run: &str) -> Result<(), Failure> {
         .before_turn(thread, Path::new(&plan.turn.cwd), plan.turn.run_ordinal - 1)
         .await;
     let started = match plan.turn.driver {
+        super::accounts::GOOGLE => {
+            if let Some(old) = agent.take() {
+                old.close().await;
+            }
+            Agent::Google(super::google::begin(app, &plan).await?)
+        }
         "codex" => {
             if let Some(Agent::Claude(old)) = agent.take_if(|old| matches!(old, Agent::Claude(_))) {
                 old.close().await;

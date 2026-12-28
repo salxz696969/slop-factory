@@ -76,6 +76,7 @@ fn drivers(list: &[ModelSelection], providers: &[Value], settings: &Value) -> Ve
         let driver = provider.and_then(|it| it["driver"].as_str());
         let driver = driver.or_else(|| settings["providerInstances"][&one.instance_id]["driver"].as_str());
         let by_model = || match one.model.as_str() {
+            model if model.starts_with("gemini-") => Some("antigravity"),
             model if model.contains("claude") => Some("claudeAgent"),
             model if model.starts_with("gpt") || model.contains("codex") => Some("codex"),
             _ => None,
@@ -386,6 +387,9 @@ fn mark_of_grip(ui: &Ui, center: Pos2, response: &Response) {
 
 /// The name of a provider.
 pub fn name_of(driver: &str) -> &str {
+    if driver == "antigravity" {
+        return "Google";
+    }
     crate::new_account::AGENTS.iter().find(|(known, _)| *known == driver).map_or(driver, |(_, name)| name)
 }
 

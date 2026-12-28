@@ -285,7 +285,9 @@ fn writer(app: &App, chosen: &Value) -> Result<(Account, Value), String> {
         chosen = json!({ "instanceId": CODEX, "model": "gpt-6-luna", "options": [{ "id": "reasoningEffort", "value": "low" }] });
     }
     let all = accounts::known(app);
-    let works = |account: &&Account| account.enabled && account.program().is_ok();
+    let works = |account: &&Account| {
+        account.driver != accounts::GOOGLE && account.enabled && account.program().is_ok()
+    };
     if let Some(account) = all
         .iter()
         .filter(works)

@@ -95,6 +95,9 @@ fn idle(account: &Account) -> Value {
 
 /// Whether an account signs in with its own program. One that ChatGPT looks after does not.
 pub fn is_own(app: &App, account: &Account) -> bool {
+    if account.driver == accounts::GOOGLE {
+        return false;
+    }
     let settings = app.settings.get();
     settings["providerInstances"][&account.id]["config"]["setupMode"] != "managed"
 }

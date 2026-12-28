@@ -539,7 +539,10 @@ async fn summary(call: Call) -> Outcome {
     let answers = &settings["providerInstances"];
     let all = accounts::known(app);
     // Claude first, because the first copy of a request counts.
-    let mut all: Vec<&Account> = all.iter().filter(|account| account.enabled).collect();
+    let mut all: Vec<&Account> = all
+        .iter()
+        .filter(|account| account.enabled && account.driver != accounts::GOOGLE)
+        .collect();
     all.sort_by_key(|account| account.driver != accounts::CLAUDE);
     let answered = |account: &Account| answers[&account.id]["usageAccess"].as_str();
     let allowed: Vec<&Account> = all

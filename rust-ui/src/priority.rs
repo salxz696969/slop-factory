@@ -193,6 +193,6 @@ impl App {
 
     /// The button at the end of the settings of an account that takes them back, or takes the account away.
     pub fn removes_account(&self, id: &str) -> bool {
-        !crate::new_account::AGENTS.iter().any(|(driver, _)| *driver == id)
+        id != "antigravity" && !crate::new_account::AGENTS.iter().any(|(driver, _)| *driver == id)
     }
 }

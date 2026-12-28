@@ -33,7 +33,9 @@ fn turn_of(tx: &Connection, thread: &str, run: &Value) -> Result<Turn, Failure> 
         .map(serde_json::from_str)
         .transpose()?
         .unwrap_or_default();
-    let driver = if conversation["driver"] == "codex" {
+    let driver = if conversation["driver"] == super::accounts::GOOGLE {
+        super::accounts::GOOGLE
+    } else if conversation["driver"] == "codex" {
         "codex"
     } else {
         "claudeAgent"

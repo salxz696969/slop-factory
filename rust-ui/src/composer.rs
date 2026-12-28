@@ -172,6 +172,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     match driver {
         "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
         "codex" => Some((Icon('\u{e000}'), TEXT)),
+        "antigravity" => Some((icons::STAR, rgb(0x78a9ff))),
         "cursor" => Some((Icon('\u{e002}'), TEXT)),
         _ => None,
     }
@@ -2277,6 +2278,7 @@ fn newer_notice(provider: &Value, wanted: &str) -> Option<String> {
     let agent = match provider["driver"].as_str() {
         Some("claudeAgent") => "Claude Code",
         Some("codex") => "the Codex CLI",
+        Some("antigravity") => "Google Antigravity CLI",
         _ => provider["displayName"].as_str().unwrap_or("the agent"),
     };
     let needed = needed.trim_start_matches('v');

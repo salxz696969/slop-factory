@@ -30,6 +30,7 @@ pub struct Account {
 pub const GONE: &str = "This account is not in the settings any more. Choose another one.";
 
 pub const CLAUDE: &str = "claudeAgent";
+pub const GOOGLE: &str = "antigravity";
 pub const CODEX: &str = "codex";
 const ARGUMENTS: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 
@@ -77,12 +78,20 @@ fn read(id: &str, driver: &'static str, value: &Value) -> Account {
         driver,
         name: value["displayName"]
             .as_str()
-            .unwrap_or(if driver == CLAUDE { "Claude" } else { "Codex" })
+            .unwrap_or(match driver {
+                CLAUDE => "Claude",
+                GOOGLE => "Google",
+                _ => "Codex",
+            })
             .to_owned(),
         enabled: value["enabled"] != false && config["enabled"] != false,
         enabled_in: Vec::new(),
         binary: words("binaryPath")
-            .unwrap_or(if driver == CLAUDE { "claude" } else { "codex" })
+            .unwrap_or(match driver {
+                CLAUDE => "claude",
+                GOOGLE => "agy",
+                _ => "codex",
+            })
             .to_owned(),
         home,
         shared,
@@ -125,12 +134,13 @@ pub fn off(project: &str, id: &str) -> String {
     format!("Provider instance \"{id}\" is disabled for project {project}.")
 }
 
-/// All Claude and Codex accounts, the standard ones first. Other agents are not here yet.
+/// All accounts, the standard ones first.
 pub fn all(settings: &Value) -> Vec<Account> {
     let instances = &settings["providerInstances"];
     let mut out = vec![
         read(CODEX, CODEX, &instances[CODEX]),
         read(CLAUDE, CLAUDE, &instances[CLAUDE]),
+        read(GOOGLE, GOOGLE, &instances[GOOGLE]),
     ];
     for (id, value) in instances.as_object().into_iter().flatten() {
         let driver = match value["driver"].as_str() {
@@ -138,7 +148,7 @@ pub fn all(settings: &Value) -> Vec<Account> {
             Some(CODEX) => CODEX,
             _ => continue,
         };
-        if id != CLAUDE && id != CODEX {
+        if id != CLAUDE && id != CODEX && id != GOOGLE {
             out.push(read(id, driver, value));
         }
     }
@@ -202,6 +212,21 @@ impl Account {
     pub fn program(&self) -> Result<PathBuf, String> {
         if let (Some(shared), Some(own)) = (&self.shared, &self.home) {
             shadow_home::prepare(shared, own)?;
+        }
+        if self.driver == GOOGLE {
+            return program::find(&self.binary)
+                .or_else(|| {
+                    if self.binary != "agy" {
+                        return None;
+                    }
+                    let path =
+                        PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("agy/bin/agy.exe");
+                    path.is_file().then_some(path)
+                })
+                .ok_or_else(|| {
+                    "Install Google Antigravity CLI and run agy login, or set its path in Settings."
+                        .to_owned()
+                });
         }
         let what = if self.driver == CLAUDE {
             "Claude Code"
@@ -304,6 +329,9 @@ impl Account {
 
     /// The agent's own folder, when the settings or a variable name one.
     pub fn set_home(&self) -> Option<PathBuf> {
+        if self.driver == GOOGLE {
+            return None;
+        }
         let name = if self.driver == CLAUDE {
             "CLAUDE_CONFIG_DIR"
         } else {
@@ -319,7 +347,9 @@ impl Account {
 
     /// The agent's own folder, also when it is the usual one.
     pub fn home_folder(&self) -> PathBuf {
-        let usual = if self.driver == CLAUDE {
+        let usual = if self.driver == GOOGLE {
+            ".gemini"
+        } else if self.driver == CLAUDE {
             ".claude"
         } else {
             ".codex"
@@ -350,6 +380,9 @@ impl Account {
                 // in for it.
                 None => command.env_remove(name),
             };
+        }
+        if self.driver == GOOGLE {
+            return;
         }
         if let Some(home) = &self.home {
             let name = if self.driver == CLAUDE {
@@ -457,11 +490,12 @@ mod tests {
         let on = |project, id| is_on(&accounts, project, id);
         assert!(!on("q", "codex") && on("p", "codex") && on("q", "work") && !on("p", "work"));
         let ids: Vec<_> = accounts.iter().map(|account| account.id.as_str()).collect();
-        assert_eq!(ids, ["codex", "claudeAgent", "work"]);
+        assert_eq!(ids, ["codex", "claudeAgent", "antigravity", "work"]);
         assert!(!accounts[0].enabled && accounts[1].enabled);
-        assert_eq!(accounts[2].arguments, ["--a", "b c", ""]);
+        assert_eq!(accounts[2].binary, "agy");
+        assert_eq!(accounts[3].arguments, ["--a", "b c", ""]);
         let mut command = Command::new("x");
-        accounts[2].prepare(&mut command);
+        accounts[3].prepare(&mut command);
         let set: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
         let of = |name: &str| set[std::ffi::OsStr::new(name)].and_then(|value| value.to_str());
         assert_eq!(

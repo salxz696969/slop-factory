@@ -160,7 +160,7 @@ impl App {
     fn taken_ids(&self) -> Vec<String> {
         let own = self.config.settings["providerInstances"].as_object();
         let own = own.into_iter().flat_map(|all| all.keys().cloned());
-        AGENTS.iter().map(|(driver, _)| (*driver).to_owned()).chain(own).collect()
+        AGENTS.iter().map(|(driver, _)| (*driver).to_owned()).chain(own).chain(["antigravity".to_owned()]).collect()
     }
 
     fn create_account(&mut self, sign_in: bool) {

@@ -1,5 +1,4 @@
-//! The accounts of Claude and Codex: whether their programs are there and signed in, and which
-//! models they offer. The other agents of the original are not here, so they are not listed.
+//! Installed agents, their sign-in status and available models.
 
 use super::accounts::{self, Account};
 use super::context_size;
@@ -347,14 +346,16 @@ async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool
 
 /// Accounts of agents that this server cannot run. They say so, and the settings keep them.
 fn others(settings: &Value) -> Vec<Value> {
-    let why = "The Rust server runs only Claude and Codex.";
+    let why = "This provider is unavailable in the Rust app.";
     let instances = settings["providerInstances"]
         .as_object()
         .into_iter()
         .flatten();
     instances
-        .filter(|(_, value)| {
-            value["driver"] != accounts::CODEX && value["driver"] != accounts::CLAUDE
+        .filter(|(id, value)| {
+            id.as_str() != accounts::GOOGLE
+                && value["driver"] != accounts::CODEX
+                && value["driver"] != accounts::CLAUDE
         })
         .map(|(id, value)| {
             json!({
@@ -380,6 +381,9 @@ fn others(settings: &Value) -> Vec<Value> {
 
 async fn look(app: &App, account: &Account) -> Value {
     let (driver, enabled) = (account.driver, account.enabled);
+    if driver == accounts::GOOGLE {
+        return super::google::provider(account).await;
+    }
     let home = if driver == "codex" {
         ".codex"
     } else {

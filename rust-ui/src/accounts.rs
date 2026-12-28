@@ -33,6 +33,8 @@ const CLAUDE: &[Field] = &[
     ),
     field("launchArgs", "Launch arguments", "Additional CLI arguments passed on session start.", "e.g. --chrome"),
 ];
+const GOOGLE: &[Field] =
+    &[field("binaryPath", "Binary path", "Google Antigravity CLI. Run agy login to sign in.", "agy")];
 const CODEX: &[Field] = &[
     field("binaryPath", "Binary path", "Path to the Codex binary used by this instance.", "codex"),
     field("homePath", "CODEX_HOME path", "Custom Codex home and config directory.", "~/.codex"),
@@ -55,6 +57,7 @@ pub fn fields_of(driver: &str) -> &'static [Field] {
     match driver {
         "claudeAgent" => CLAUDE,
         "codex" => CODEX,
+        "antigravity" => GOOGLE,
         _ => &[],
     }
 }
@@ -174,7 +177,8 @@ impl App {
             let instance = &self.config.settings["providerInstances"][&id];
             let target = instance["enabled"].as_bool().unwrap_or(on) && instance["config"]["enabled"] != false;
             let busy = pending
-                || (target != on && matches!(provider["driver"].as_str(), Some("codex" | "claudeAgent" | "claude")));
+                || (target != on
+                    && matches!(provider["driver"].as_str(), Some("codex" | "claudeAgent" | "claude" | "antigravity")));
             let (state, more) = if busy {
                 (if on { "Turning off..." } else { "Turning on..." }.to_owned(), None)
             } else {
@@ -739,7 +743,7 @@ pub fn known_accounts(providers: &[Value], settings: &Value) -> Vec<Value> {
     let own = settings["providerInstances"].as_object();
     let known = |id: &str| providers.iter().find(|it| it["instanceId"] == id).cloned();
     let mut all: Vec<Value> = Vec::new();
-    for (driver, name) in crate::new_account::AGENTS {
+    for (driver, name) in crate::new_account::AGENTS.into_iter().chain([("antigravity", "Google")]) {
         let others = own.into_iter().flatten().filter(|(id, one)| *id != driver && one["driver"] == driver);
         for id in std::iter::once(driver).chain(others.map(|(id, _)| id.as_str())) {
             let one = &settings["providerInstances"][id];
@@ -770,7 +774,7 @@ mod tests {
         } });
         let all = shown_accounts(&providers, &settings);
         let ids: Vec<_> = all.iter().filter_map(|it| it["instanceId"].as_str()).collect();
-        assert_eq!(ids, ["codex", "work", "claudeAgent", "new"]);
+        assert_eq!(ids, ["codex", "work", "claudeAgent", "new", "antigravity"]);
         assert_eq!(all[3]["displayName"], "New");
         assert_eq!(summary(&all[3]).0, "Checking provider status");
     }
