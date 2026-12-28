@@ -148,7 +148,9 @@ fn rate(speed: u16) -> String {
 /// A button of the player, which draws itself by how far it is lit.
 fn control(ui: &Ui, rect: Rect, name: &str, round: f32, draw: impl FnOnce(&Painter, f32)) -> Response {
     let since = motion::mark(ui);
-    let response = ui.interact(rect, ui.scope_id().with(("player", round as u8, name)), Sense::click());
+    // Play and pause are one button with two names.
+    let id = ui.scope_id().with(("player", if name == "Play" { "Pause" } else { name }));
+    let response = ui.interact(rect, id, Sense::click());
     draw(ui.painter(), motion::lit(ui, &response, response.hovered()));
     crate::keyboard::ring(ui.painter(), &response, round);
     motion::press(ui, &response, since);
