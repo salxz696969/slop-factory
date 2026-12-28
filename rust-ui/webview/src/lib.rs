@@ -9,6 +9,7 @@ mod fingers;
 mod keyboard;
 pub mod notices;
 pub mod rules;
+pub mod tray;
 mod wire;
 
 #[cfg(windows)]

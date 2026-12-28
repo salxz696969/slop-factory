@@ -44,12 +44,16 @@ pub struct Windows {
     closed: Vec<(i64, Stored)>,
     /// The windows of the last time are open again.
     restored: bool,
+    quitting: bool,
     noted: i64,
     notices: Notices,
 }
 
 impl Windows {
     pub fn new(main: App) -> Self {
+        if let Err(problem) = crate::webview::tray::show("Slop Factory", waker(&main.ctx)) {
+            eprintln!("The tray icon was not shown: {problem}");
+        }
         let notices = Notices::default();
         Windows {
             control: crate::control::Control::default(),
@@ -58,6 +62,7 @@ impl Windows {
             count: 0,
             closed: Vec::new(),
             restored: false,
+            quitting: false,
             noted: 0,
             notices,
         }
@@ -154,6 +159,27 @@ impl Windows {
         }
     }
 
+    /// Handles clicks on the Windows tray icon, also while the window is minimized.
+    fn follow_tray(&mut self, ctx: &egui::Context) {
+        for action in crate::webview::tray::take() {
+            match action {
+                crate::webview::tray::Action::Open => {
+                    if let Some(window) = self.main.browser.window() {
+                        crate::webview::notices::bring_to_front(window);
+                    } else {
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+                    }
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
+                crate::webview::tray::Action::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
     #[cfg(all(test, not(windows)))]
     pub fn first(&mut self) -> &mut App {
         &mut self.main
@@ -213,11 +239,13 @@ impl eframe::App for Windows {
             }
         }
         self.notify(ctx);
+        self.follow_tray(ctx);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         // Nobody would hear a click on them any more.
         crate::webview::notices::clear();
+        crate::webview::tray::clear();
         for extra in &self.extras {
             extra.app.lock().unwrap_or_else(PoisonError::into_inner).leave();
         }
@@ -234,8 +262,9 @@ impl eframe::App for Windows {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.control.draw.handle(&mut self.main, ui);
-        // For an update all windows close, and the new version opens them again.
-        let closes = !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
+        // For an update or Quit from the tray all windows close, and the next start opens them again.
+        let closes =
+            !self.quitting && !self.main.update.is_closing() && ctx.input(|input| input.viewport().close_requested());
         if !self.extras.is_empty() && closes {
             self.close_main(&ctx);
         }
@@ -282,6 +311,12 @@ impl eframe::App for Windows {
                 }
             });
         }
+    }
+}
+
+impl Drop for Windows {
+    fn drop(&mut self) {
+        crate::webview::tray::clear();
     }
 }
 
@@ -376,5 +411,28 @@ impl App {
         if chosen.is_some() {
             self.show_project(chosen);
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+    use crate::app::fake;
+    use crate::webview::tray::{Action, shown, trigger};
+
+    #[test]
+    fn tray_shows_with_windows_and_clears_on_drop() {
+        let (app, _wire) = fake::window();
+        let ctx = app.ctx.clone();
+        let mut windows = Windows::new(app);
+        assert_eq!(shown().as_deref(), Some("Slop Factory"));
+        trigger(Action::Open);
+        windows.follow_tray(&ctx);
+        assert!(!windows.quitting);
+        trigger(Action::Quit);
+        windows.follow_tray(&ctx);
+        assert!(windows.quitting);
+        drop(windows);
+        assert_eq!(shown(), None);
     }
 }
