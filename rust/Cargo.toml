@@ -77,7 +77,7 @@ consoles = { path = "consoles" }
 debug = "line-tables-only"
 
 [profile.release]
-lto = "thin"
+# Local ThinLTO (Cargo's default) keeps release code fast without re-optimizing every dependency crate on each build.
 strip = true
 
 [lints.rust]

@@ -166,10 +166,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust-ui/target
-          key: program-v2-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
+          key: program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
           restore-keys: |
-            program-v2-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
-            program-v2-
+            program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
+            program-v3-
       - name: Restore file timestamps
         run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
       # The tag of a release that was taken back stays, so that its number never comes again.
