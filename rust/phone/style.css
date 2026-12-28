@@ -554,14 +554,6 @@ img.brand {
 .switch-text {
   display: grid;
 }
-.switch-text small {
-  font: 500 12px/16px var(--font);
-  color: var(--g);
-  display: none;
-}
-.bar.scrolled .switch-text small {
-  display: block;
-}
 
 .usage-trigger {
   display: flex;
@@ -589,25 +581,10 @@ img.brand {
 }
 
 #list {
-  padding-top: calc(var(--bar-h) + var(--safe-t));
+  --list-margin: 16px;
+  --list-radius: 11px;
+  padding-top: calc(var(--bar-h) + var(--safe-t) + 8px);
   padding-bottom: calc(var(--tab-h) + var(--dock-b) + 92px);
-}
-
-.large-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 10px 16px 8px;
-}
-.large-title h1 {
-  margin: 0;
-  font: 700 28px/34px var(--font);
-  letter-spacing: -0.025em;
-  color: var(--g);
-}
-.large-title span {
-  font: 400 22px/28px var(--font);
-  color: var(--t3);
 }
 
 /* Home search */
@@ -615,7 +592,7 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 16px 10px;
+  padding: 2px var(--list-margin, 16px) 10px;
 }
 .search-wrap {
   flex: 1;
@@ -624,7 +601,7 @@ img.brand {
   align-items: center;
   gap: 8px;
   padding: 0 10px 0 12px;
-  border-radius: 11px;
+  border-radius: var(--list-radius, 11px);
   background: var(--s2);
   box-shadow: inset 0 0 0 var(--hair) var(--line);
   transition: box-shadow var(--d-fast);
@@ -751,16 +728,16 @@ img.brand {
 }
 /* With all projects, each project is a panel of its own (the desktop's panels of a group, sidebar.rs group_at): its
    head of 34 with the project's badge, name and count, then its rows, in the color of the group at 9% with a line at
-   25% and corners of 10. */
+   25%. */
 .proj-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: calc(100% - 24px);
-  margin: 0 12px;
+  width: calc(100% - 2 * var(--list-margin));
+  margin: 0 var(--list-margin);
   height: 40px;
   padding: 0 12px 0 10px;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--list-radius) var(--list-radius) 0 0;
   background: color-mix(in srgb, var(--g) 9%, var(--bg));
   box-shadow:
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
@@ -781,7 +758,7 @@ img.brand {
   background: color-mix(in srgb, var(--g) 18%, var(--bg));
 }
 .swipe-row.in-proj {
-  margin: 0 12px;
+  margin: 0 var(--list-margin);
   background: color-mix(in srgb, var(--g) 9%, var(--bg));
   box-shadow:
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
@@ -789,7 +766,7 @@ img.brand {
 }
 .swipe-row.in-proj.end {
   padding-bottom: 4px;
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 var(--list-radius) var(--list-radius);
   box-shadow:
     inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
     inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
@@ -799,10 +776,10 @@ img.brand {
   margin: 0 1px;
 }
 
-/* The rows of one project stand in one panel with corners of 10 and a line of its color at 25%. */
+/* The rows of one project stand in one panel with a line of its color at 25%. */
 #group:has(.swipe-row):not(:has(.proj-head)) {
-  margin: 0 12px;
-  border-radius: 10px;
+  margin: 0 var(--list-margin);
+  border-radius: var(--list-radius);
   overflow: hidden;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g) 25%, transparent);
   background: color-mix(in srgb, var(--g) 9%, var(--bg));
@@ -819,7 +796,7 @@ img.brand {
   min-height: 56px;
   padding: 7px 6px 7px 10px;
   position: relative;
-  border-radius: 6px;
+  border-radius: calc(var(--list-radius) - 4px);
 }
 .row.last {
   /* The open thread: its color at 35% with a line at 80%. */
@@ -987,7 +964,7 @@ img.brand {
   bottom: var(--dock-b);
   height: var(--tab-h);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 4px;
   border-radius: 30px;
   background: var(--glass-hi);
@@ -1006,7 +983,7 @@ img.brand {
   top: 4px;
   bottom: 4px;
   left: 4px;
-  width: calc((100% - 8px) / 4);
+  width: calc((100% - 8px) / 5);
   border-radius: 26px;
   background: color-mix(in srgb, var(--g) 20%, transparent);
   box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--g) 35%, transparent);
@@ -1837,12 +1814,18 @@ img.brand {
   gap: 8px;
   pointer-events: none;
 }
+#accessory:has(#to-bottom:not([hidden])) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
 #accessory > * {
   pointer-events: auto;
 }
 
 /* Collapsed Btw Mini-Pill (ChatGPT-style persistent companion bar) */
 #btw-pill {
+  justify-self: start;
+  max-width: 100%;
   height: 40px;
   min-width: 0;
   border-radius: 20px;
@@ -2026,10 +2009,10 @@ img.brand {
 #chat-options {
   width: 40px;
   padding: 0;
-}
-#to-bottom,
-#to-bottom[hidden] + #chat-options {
   margin-left: auto;
+}
+#to-bottom {
+  grid-column: 2;
 }
 #to-bottom .new-dot {
   width: 6px;
@@ -2642,9 +2625,6 @@ img.brand {
   transition: none !important;
   visibility: visible;
 }
-.sheet.full {
-  height: calc(var(--vvh) - var(--safe-t) - 10px);
-}
 
 .grip {
   flex: none;
@@ -2705,9 +2685,6 @@ img.brand {
 }
 .sheet:has(.sheet-foot) .body {
   padding-bottom: 12px;
-}
-.sheet-foot .idea-box-wrap {
-  padding: 0 16px;
 }
 .sheet-foot .search-row {
   padding: 0 16px;
@@ -3012,9 +2989,44 @@ img.brand {
   margin: 0;
 }
 
-/* Ideas sheet (no native <select>!) */
+/* Ideas */
+#home:has(#ideas-page:not([hidden])) :is(#head, #list, #project-pick, #new-thread) {
+  display: none;
+}
+#ideas-page:not([hidden]) + #tabs {
+  right: 12px;
+  --g: var(--input);
+}
+#ideas-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--safe-t) 0 calc(var(--dock-b) + var(--tab-h) + 10px);
+  background: var(--sheet);
+}
+#ideas-page h2 {
+  flex: none;
+  margin: 0;
+  font: 600 16px/var(--bar-h) var(--font);
+  text-align: center;
+}
+#ideas {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 12px;
+}
 .idea-box-wrap {
-  padding: 0 16px 12px;
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding: 10px 16px 0;
+}
+:root.typing #ideas-page {
+  padding-bottom: 8px;
+}
+@media (max-width: 350px) {
+  .tab span {
+    font-size: 9.5px;
+  }
 }
 .idea-composer {
   background: var(--composer);

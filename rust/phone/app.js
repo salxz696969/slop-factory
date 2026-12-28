@@ -47,7 +47,9 @@ function star(picture = 4) {
 const STAR = star(4);
 const STAR_PICTURES = STARS.map((_, picture) => star(picture));
 
+const TABS = [...model.GROUPS, "ideas"];
 const GROUPS = {
+  ideas: ["Ideas", "lightbulb", "Ideas"],
   done: ["Recently done", "check", "Done", "All caught up", "Finished chats show up here."],
   input: ["Needs my input", "message-circle-question-mark", "Input", "Nothing needs you", "Approvals and questions land here."],
   working: ["Working", "loader", "Working", "Nothing running", "Start a chat with the button below."],
@@ -612,7 +614,7 @@ function home() {
   syncAppGroup();
   const all = S.project === "all";
   const only = all ? undefined : S.project;
-  const [groupTitle, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
+  const [, groupIcon, , emptyTitle, emptySub] = GROUPS[S.tab];
 
   // Header
   colorHeader($("head"), only);
@@ -620,7 +622,7 @@ function home() {
   const usageBtn = topAcc ? usageButton(topAcc.id, topAcc.pct >= 70 ? topAcc.pct : undefined) : "";
   fill(
     $("head"),
-    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span><small class="cut">${esc(searchQuery ? "Search" : groupTitle)}</small></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span><button type="button" class="icon-btn tap" data-do="ideas" aria-label="Ideas">${icon("lightbulb", 19)}</button>${usageBtn}`,
+    `<button type="button" class="switch-btn tap" data-do="projects">${badge(S.project, 28, true)}<span class="switch-text"><span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span></span><span class="chev">${icon("chevron-down", 15)}</span></button><span class="grow"></span>${usageBtn}`,
   );
 
   // Large title
@@ -629,8 +631,6 @@ function home() {
   const q = searchQuery.trim();
   if (q) {
     const found = shell.searchThreads(q, only, nameOf);
-    const total = found.reduce((sum, g) => sum + g.threads.length, 0);
-    fill($("htitle"), `<h1>Search</h1><span class="num">${total}</span>`);
     const rows = [];
     for (const { group: gName, threads } of found) {
       const col = gName === "working" ? "var(--work)" : gName === "archive" ? "var(--arch)" : `var(--${gName})`;
@@ -648,7 +648,6 @@ function home() {
     }
     patch($("group"), rows);
   } else {
-    fill($("htitle"), `<h1>${esc(groupTitle)}</h1><span class="num">${shell.loaded ? currentList.length : ""}</span>`);
     const most = ARCHIVE_PAGE + more;
     const shown = currentList.slice(0, most);
     let rows;
@@ -699,12 +698,13 @@ function home() {
   // Floating bottom group bar
   const bar = $("tabs");
   const counts = shell.badgeCounts(only);
-  const tabIndex = model.GROUPS.indexOf(S.tab);
+  const active = $("ideas-page").hidden ? S.tab : "ideas";
+  const tabIndex = TABS.indexOf(active);
   if (!bar.children.length) {
-    const buttons = model.GROUPS.map((one) => {
+    const buttons = TABS.map((one) => {
       const [label, mark, short] = GROUPS[one];
       const badgeCls = one === "archive" ? "" : one;
-      return `<button type="button" class="tab tap" role="tab" aria-label="${esc(label)}" aria-selected="${one === S.tab}" data-tab="${one}">${icon(mark, 20)}<span>${esc(short)}</span><em class="badge num ${badgeCls}"></em></button>`;
+      return `<button type="button" class="tab tap" role="tab" aria-label="${esc(label)}" aria-selected="${one === active}" data-tab="${one}">${icon(mark, 20)}<span>${esc(short)}</span><em class="badge num ${badgeCls}"></em></button>`;
     }).join("");
     bar.innerHTML = `<div class="tab-pill" style="--i:${tabIndex}"></div>${buttons}`;
   }
@@ -712,7 +712,7 @@ function home() {
   if (pill) pill.style.setProperty("--i", String(tabIndex));
   for (const button of bar.querySelectorAll(".tab")) {
     const name = button.dataset.tab;
-    button.setAttribute("aria-selected", String(name === S.tab));
+    button.setAttribute("aria-selected", String(name === active));
     const badgeEl = button.querySelector(".badge");
     const count = counts[name] ?? 0;
     const nextText = count > 0 ? String(count) : "";
@@ -1827,11 +1827,13 @@ addEventListener("popstate", ({ state: place, hasUAVisualTransition }) => {
   if (isDialogOpen()) closeDialog(null);
   closeSheet();
   if (isBtwOpen()) collapseBtw(true);
+  if (place?.ideas) return DO.ideas();
+  hideIdeas();
   show(place?.thread);
 });
 
 const back = () => {
-  if (history.state?.thread) history.back();
+  if (history.state?.thread || history.state?.ideas) history.back();
   else show(undefined);
 };
 
@@ -2243,7 +2245,10 @@ function changed() {
       }
     }
     if (["projects", "usage"].includes(kind)) sheet(kind, true);
-    if (kind === "ideas") drawIdeas();
+    if (!$("ideas-page").hidden) {
+      drawIdeaProjects();
+      drawIdeas();
+    }
   }, 60);
 }
 
@@ -2509,32 +2514,7 @@ const SHEETS = {
     return `${sheetHead("Choose project")}<div class="body"><div class="list">${rows}</div></div>`;
   },
 
-  ideas() {
-    const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
-    const chips = [...new Set(list)]
-      .map((id) => {
-        const proj = shell.project(id);
-        const pColor = proj ? model.colorOf(proj, barColors) : "var(--work)";
-        return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
-      })
-      .join("");
-    const right = `<button type="button" class="icon-btn plain tap" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon(wide ? "minimize-2" : "maximize-2", 18)}</button><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`;
-    // The box stands at the bottom, within reach of the thumb and right above the keyboard.
-    return `${sheetHead("Ideas", right)}<div class="body">
-      <div id="ideas"></div>
-    </div>
-    <div class="sheet-foot">
-      <div class="idea-box-wrap">
-        <div class="idea-composer" id="ideabox">
-          <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
-          <div class="idea-bar">
-            <div class="idea-chips">${chips}</div>
-            <button type="button" class="idea-add tap" data-do="keepIdea">Add</button>
-          </div>
-        </div>
-      </div>
-    </div>`;
-  },
+
 };
 
 function sheet(name, again) {
@@ -2548,7 +2528,6 @@ function sheet(name, again) {
   element.setAttribute("aria-label", name);
   const body = element.querySelector(".body");
   if (name === "new") box("newbox", "What should the agent do?");
-  if (name === "ideas") ideaBox();
   if (name === "projects") {
     const filterInput = $("proj-search");
     if (filterInput) {
@@ -2563,7 +2542,6 @@ function sheet(name, again) {
       };
     }
   }
-  element.classList.toggle("full", name === "ideas" && wide);
   if (body) body.scrollTop = down;
   attachSheetDrag({
     sheet: element,
@@ -2578,7 +2556,7 @@ function sheet(name, again) {
   element.inert = false;
   element.style.transform = "";
   element.classList.add("on");
-  const text = ($("newbox") ?? $("ideabox"))?.querySelector("textarea");
+  const text = $("newbox")?.querySelector("textarea");
   if (text) {
     size(text);
     // Keep focus within the tap so iOS opens the keyboard on the first try.
@@ -2615,7 +2593,17 @@ function choose(choice) {
 let ideas;
 let ideaFor;
 let savesIdea;
-let wide = false;
+function drawIdeaProjects() {
+  const list = [ideaFor, laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
+  const chips = [...new Set(list)]
+    .map((id) => {
+      const proj = shell.project(id);
+      const pColor = proj ? model.colorOf(proj, barColors) : "var(--work)";
+      return `<button type="button" class="idea-chip tap${ideaFor === id ? " on" : ""}" data-idea-proj="${esc(id)}" style="--p:${pColor}">${badge(id, 18)}<span class="cut">${esc(nameOf(id))}</span></button>`;
+    })
+    .join("");
+  fill($("ideabox").querySelector(".idea-chips"), chips);
+}
 const OTHER = "Other";
 
 async function askIdeas(body) {
@@ -2631,6 +2619,13 @@ async function askIdeas(body) {
 }
 
 const tellIdeas = (body, problem) => void askIdeas(body).catch(() => toast(problem));
+
+function hideIdeas() {
+  if ($("ideas-page").hidden) return;
+  document.activeElement?.blur();
+  $("ideas-page").hidden = true;
+  if (history.state?.ideas) history.replaceState(null, "");
+}
 
 function ideaBox() {
   const text = $("ideabox").querySelector("textarea");
@@ -2664,7 +2659,7 @@ function ideaRowHtml({ source, text, done, written, place }) {
 
 function drawIdeas() {
   const element = $("ideas");
-  if (kind !== "ideas" || !element) return;
+  if ($("ideas-page").hidden) return;
   if (!ideas) return patch(element, [["none", '<p class="sheet-note">Loading…</p>']]);
   const list = ideas.map((idea, place) => ({ ...idea, place })).reverse();
   const openList = list.filter((one) => !one.done);
@@ -2688,7 +2683,7 @@ function drawIdeas() {
     for (const item of mine) rows.push([item.source, ideaRowHtml(item)]);
   }
   if (!openList.length) {
-    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one above."}</p>`]);
+    rows.push(["none", `<p class="sheet-note">${doneList.length ? "No open ideas." : "No ideas yet. Write one below."}</p>`]);
   }
   if (doneList.length) {
     rows.push([
@@ -2704,7 +2699,7 @@ function drawIdeas() {
     element._swipeBound = true;
     setupRowGestures({
       container: element,
-      scrollContainer: $("sheet").querySelector(".body"),
+      scrollContainer: element,
       leftWidth: 76,
       enableRight: false,
       onFullLeft: (row) => TAPS.forget(row.dataset.ideaPlace),
@@ -2848,15 +2843,19 @@ const DO = {
     const here = S.open ? (shell.threads.get(S.open) ?? main?.open.thread)?.projectId : S.project === "all" ? undefined : S.project;
     ideaFor = here ?? ideaFor ?? laptop;
     if (!ideaFor) return toast("Still loading. Try again in a moment.");
-    wide = false;
-    sheet("ideas");
+    closeSheet();
+    if (S.open) {
+      if (!history.state?.ideas) history.pushState({ ideas: true }, "");
+      show(undefined);
+    }
+    $("ideas-page").hidden = false;
+    drawIdeaProjects();
+    ideaBox();
+    size($("ideabox").querySelector("textarea"));
+    home();
     askIdeas({ op: "ideas" }).catch(() => {
-      if (kind === "ideas" && !ideas) fill($("ideas"), '<p class="sheet-note">Could not load ideas. Close and try again.</p>');
+      if (!$("ideas-page").hidden && !ideas) fill($("ideas"), '<p class="sheet-note">Could not load ideas. Reopen this tab to retry.</p>');
     });
-  },
-  wide() {
-    wide = !wide;
-    sheet("ideas", true);
   },
   "toggle-done-ideas"() {
     doneIdeasOpen = !doneIdeasOpen;
@@ -3043,7 +3042,7 @@ const TAPS = {
   },
   ideaProj(id) {
     ideaFor = id;
-    sheet("ideas", true);
+    drawIdeaProjects();
   },
   finish(place) {
     const item = ideas?.[Number(place)];
@@ -3079,7 +3078,12 @@ const TAPS = {
     photosChanged(key);
   },
   tab(name) {
-    if (S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    if (name === "ideas") {
+      if ($("ideas-page").hidden) return DO.ideas();
+      return $("ideas").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    }
+    if ($("ideas-page").hidden && S.tab === name) return void $("list").scrollTo({ top: 0, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    hideIdeas();
     S.tab = name;
     more = 0;
     home();
@@ -3190,7 +3194,8 @@ addEventListener("keydown", (event) => {
   } else if (event.key === "Escape") {
     if (kind) closeAll();
     else if (isBtwOpen()) collapseBtw();
-    else if (S.open) back();
+    else if (S.open || history.state?.ideas) back();
+    else if (!$("ideas-page").hidden) TAPS.tab(S.tab);
   }
 });
 
@@ -3203,17 +3208,6 @@ document.addEventListener(
   },
   true,
 );
-
-// Keep the group visible below the project name once the large title leaves the list.
-if (typeof IntersectionObserver !== "undefined") {
-  const io = new IntersectionObserver(
-    ([entry]) => {
-      $("head").classList.toggle("scrolled", !entry.isIntersecting);
-    },
-    { root: $("list"), threshold: 0, rootMargin: "-52px 0px 0px 0px" },
-  );
-  io.observe($("htitle"));
-}
 
 // Home swipe actions + long press
 const homeRowGestures = setupRowGestures({

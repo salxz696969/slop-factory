@@ -21,11 +21,23 @@
       <main class="screen" id="home">
         <header class="bar" id="head"></header>
         <div class="scroller" id="list">
-          <div class="large-title" id="htitle"></div>
           <div class="search-row" id="search-row"></div>
           <div class="rows" id="group"></div>
         </div>
-        <nav id="tabs" role="tablist" aria-label="Thread groups"></nav>
+        <section id="ideas-page" aria-label="Ideas" hidden>
+          <h2>Ideas</h2>
+          <div id="ideas" class="scroller"></div>
+          <div class="idea-box-wrap">
+            <div class="idea-composer" id="ideabox">
+              <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
+              <div class="idea-bar">
+                <div class="idea-chips"></div>
+                <button type="button" class="idea-add tap" data-do="keepIdea">Add</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <nav id="tabs" role="tablist" aria-label="Main navigation"></nav>
         <button class="tap" id="project-pick" data-do="projects" aria-label="Choose project"></button>
         <button class="tap" id="new-thread" data-do="new" aria-label="New chat"></button>
       </main>
