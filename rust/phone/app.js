@@ -1176,7 +1176,7 @@ function questionCard(open, request) {
       : "";
   const footer = backBtn || nextBtn ? `<div class="dock-actions">${backBtn}${nextBtn}</div>` : "";
   const stepLabel = questions.length > 1 ? `Question ${mine.number + 1} of ${questions.length}` : question.header || "Question";
-  return `<div class="dock-card">
+  return `<div class="dock-card question">
     <div class="dock-cap"><span class="grow">${esc(stepLabel)}</span>${dots}${cross}</div>
     <p class="ask-q">${esc(question.question)}</p>
     <div class="ask-opts">${options}</div>
