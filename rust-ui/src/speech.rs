@@ -238,10 +238,9 @@ impl Speech {
         let now = self.speed.unwrap_or(100);
         let speed = Rect::from_min_size(pos2(panel.left() + 16.0, middle.y - 14.0), vec2(chip, 28.0));
         let response = control(ui, speed, "Playback speed", 8.0, |painter, near| {
-            let fill = motion::blend(theme::POPUP_CONTROL, theme::POPUP_CONTROL_HOVER, near);
-            theme::fill(painter, speed, 8.0, fill);
-            let words = xs(TEXT).weight(500.0).lay(painter, &rate(now), chip);
-            painter.galley(speed.center() - words.size() / 2.0, words, TEXT);
+            let color = motion::blend(MUTED, TEXT, near);
+            let words = xs(color).weight(500.0).lay(painter, &rate(now), chip);
+            painter.galley(pos2(speed.left(), speed.center().y - words.size().y / 2.0), words, color);
         });
         egui::Popup::menu(&response).frame(crate::title_menu::frame()).gap(4.0).show(|ui| {
             ui.set_width(120.0);
