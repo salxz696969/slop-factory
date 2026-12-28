@@ -548,7 +548,7 @@ class Talk {
     if (!rows.length) {
       if (loading) rows.push(["loading", '<p class="chat-loading" role="status">Loading…</p>']);
       else if (this !== main)
-        rows.push(["hint", '<p class="hint">Ask about this thread without disturbing the agent.</p>']);
+        rows.push(["hint", '<p class="hint">Ask a side question without interrupting this thread. Tap <strong>Add to chat</strong> to attach the conversation to your next message.</p>']);
     }
     const before = element.rows;
     const heights = new Map();
@@ -1048,11 +1048,18 @@ async function send(place) {
     return answer(request, mine);
   }
   if (btw) {
-    take(place, false);
     const question = words.replace(/^\/\w+\s*/, "");
-    if (question) S.drafts[`side:${S.open}`] = question;
+    const sideKey = `side:${S.open}`;
+    if (question && (S.drafts[sideKey] || draftPhotos.get(sideKey)?.length)) {
+      pullTo(true);
+      return toast("Btw already has a draft. Your new question is still in the main chat.");
+    }
+    delete S.drafts[key];
+    if (question) S.drafts[sideKey] = question;
+    redraw(place);
     pullTo(true);
-    if (question) ask();
+    if (question) return ask();
+    focusSide();
     return;
   }
   const taken = take(place, !request);
@@ -1554,6 +1561,10 @@ function drawSide() {
   drag($("btw"), () => pullTo(false));
 }
 
+function focusSide() {
+  $("sidebox").querySelector("textarea").focus({ preventScroll: true });
+}
+
 function sidePainted() {
   const none = !sideId;
   document.querySelector("[data-do=add]").disabled = none;
@@ -1734,6 +1745,7 @@ const DO = {
   anew() {
     sideId = undefined;
     drawSide();
+    focusSide();
   },
   unchip() {
     delete S.chips[S.open];
