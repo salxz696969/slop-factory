@@ -54,10 +54,10 @@ impl Warning {
         let (words, hint) = match self {
             Self::Soon(seconds) => {
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
-                let words = format!("Cache ~{}:{:02} left", seconds / 60, seconds % 60);
+                let words = format!("Cache expires in {seconds}s");
                 (words, "Estimated time to five minutes since the reply ended. The cache may expire earlier or later.")
             }
-            Self::AtRisk => ("Cache at risk".to_owned(), "Idle for at least five minutes. Cache reuse is uncertain."),
+            Self::AtRisk => ("Cache expired".to_owned(), "Estimated after five minutes. Reuse is still possible."),
             Self::Unknown(minutes) => {
                 let idle = if minutes < 60 { format!("{minutes}m") } else { format!("{}h", minutes / 60) };
                 (format!("Cache ?  Idle {idle}"), "Gemini cache expiry is unknown. Time since the reply ended.")
