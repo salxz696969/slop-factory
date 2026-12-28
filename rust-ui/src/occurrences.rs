@@ -12,6 +12,10 @@ pub struct Matches {
 }
 
 impl Matches {
+    pub fn is_active(&self) -> bool {
+        self.ranges.len() >= 2
+    }
+
     fn cursor(&self, ctx: &egui::Context, id: egui::Id) {
         if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
             let r = &self.ranges[self.primary];

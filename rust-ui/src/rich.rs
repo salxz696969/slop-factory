@@ -87,7 +87,7 @@ fn opens(line: &str) -> Option<&str> {
 }
 
 /// The name of a language as a person reads it.
-fn language_name(id: &str) -> &str {
+pub(crate) fn language_name(id: &str) -> &str {
     match id.to_ascii_lowercase().as_str() {
         "" | "text" | "txt" | "plaintext" => "Plain text",
         "asm" | "assembly" | "s" => "Assembly",

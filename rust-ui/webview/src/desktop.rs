@@ -54,3 +54,81 @@ pub fn notch() -> f32 {
 pub fn animations() -> bool {
     true
 }
+
+/// Writes a Windows `.lnk` shortcut pointing at `target` with its embedded icon.
+#[cfg(windows)]
+pub fn create_shortcut(link: &std::path::Path, target: &std::path::Path, description: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{HSTRING, Interface, Result};
+
+    if let Some(parent) = link.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    // SAFETY: COM is initialized on this thread when needed, and every string lives through its call.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let uninit = init == S_OK || init == S_FALSE;
+        if !uninit && init != RPC_E_CHANGED_MODE {
+            return init.ok().map_err(|error| error.to_string());
+        }
+        let saved = (|| -> Result<()> {
+            let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let target_wide = HSTRING::from(target.as_os_str());
+            shortcut.SetPath(&target_wide)?;
+            if let Some(folder) = target.parent() {
+                let folder_wide = HSTRING::from(folder.as_os_str());
+                shortcut.SetWorkingDirectory(&folder_wide)?;
+            }
+            let words = HSTRING::from(description);
+            shortcut.SetDescription(&words)?;
+            shortcut.SetIconLocation(&target_wide, 0)?;
+            let file: IPersistFile = shortcut.cast()?;
+            let link_wide = HSTRING::from(link.as_os_str());
+            file.Save(&link_wide, true)?;
+            Ok(())
+        })();
+        if uninit {
+            CoUninitialize();
+        }
+        saved.map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn create_shortcut(_link: &std::path::Path, _target: &std::path::Path, _description: &str) -> Result<(), String> {
+    Ok(())
+}
+
+/// Asks a yes/no question in a native Windows dialog, defaulting to No.
+#[cfg(windows)]
+pub fn confirm(title: &str, message: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_YESNO, MessageBoxW};
+    use windows::core::HSTRING;
+    let (title, message) = (HSTRING::from(title), HSTRING::from(message));
+    // SAFETY: both strings live through the modal dialog call.
+    unsafe { MessageBoxW(None, &message, &title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES }
+}
+
+#[cfg(not(windows))]
+pub fn confirm(_title: &str, _message: &str) -> bool {
+    false
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_is_written_on_windows() {
+        let exe = std::env::current_exe().unwrap();
+        let link = std::env::temp_dir().join(format!("slop-factory-test-{}.lnk", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        create_shortcut(&link, &exe, "Slop Factory").unwrap();
+        assert!(std::fs::metadata(&link).unwrap().len() > 0);
+        let _ = std::fs::remove_file(&link);
+    }
+}
