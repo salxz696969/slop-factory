@@ -198,10 +198,10 @@ pub enum Topic {
         files: Vec<Value>,
         records: Vec<Value>,
     },
-    /// Messages with these words, in the threads of one project or in all.
+    /// Messages with these words, in the open projects or in all.
     Search {
         query: String,
-        project: Option<String>,
+        projects: Option<Vec<String>>,
     },
     /// A file that the person changed, by its folder and path.
     Saved(String),
@@ -411,7 +411,7 @@ pub struct App {
     pub keyboard: Keyboard,
     pub to_box: crate::to_box::ToBox,
     pub float: crate::floating::Float,
-    pub all_done: bool,
+    pub all_done: HashSet<String>,
     /// What the message box took of the height in the last picture.
     pub room: f32,
     pub terminals: Terminals,
@@ -505,6 +505,9 @@ pub struct App {
     pub area: Area,
     pub renaming: Option<Renaming>,
     pub tab_drag: Option<crate::bar::TabDrag>,
+    pub project_drag: Option<crate::sidebar::ProjectDrag>,
+    /// Scrolls the sidebar to this project group once.
+    pub scroll_to_project: Option<String>,
     pub undo: Undo,
     /// How the rows of the thread list move.
     pub rows: crate::rows::Rows,
@@ -591,7 +594,7 @@ impl App {
             keyboard: Keyboard::default(),
             to_box: Default::default(),
             float: Default::default(),
-            all_done: false,
+            all_done: HashSet::new(),
             room: 136.0,
             terminals: Terminals::default(),
             writes: HashMap::new(),
@@ -655,6 +658,8 @@ impl App {
             area: Area::default(),
             renaming: None,
             tab_drag: None,
+            project_drag: None,
+            scroll_to_project: None,
             undo: Undo::default(),
             rows: Default::default(),
             seen_errors: HashSet::new(),
@@ -1079,7 +1084,7 @@ impl App {
             (Some(Topic::Sessions(thread)), outcome) => self.hear_sessions(&thread, outcome),
             (Some(Topic::Shortcuts(asked)), outcome) => self.shortcuts_saved(asked, outcome),
             (Some(Topic::Moved { thread, title }), outcome) => self.hear_moved(&thread, &title, outcome),
-            (Some(Topic::Search { query, project }), outcome) => self.hear_search(query, project, outcome),
+            (Some(Topic::Search { query, projects }), outcome) => self.hear_search(query, projects, outcome),
             (Some(Topic::Saved(place)), outcome) => self.file_saved(&place, outcome),
             (Some(Topic::Side { id, parent, unsent, files, model, floats }), outcome) => match outcome {
                 Ok(_) => self.side_started(&id, &parent, *unsent, files, &model, floats),
@@ -1120,6 +1125,9 @@ impl App {
         let laptop = self.laptop.clone();
         let known = |id: &String| self.shell.project(id).is_some() && Some(id) != laptop.as_ref();
         self.stored.tabs.retain(known);
+        let exists = |id: &String| self.shell.project(id).is_some() || Some(id) == laptop.as_ref();
+        self.stored.sidebar_order.retain(exists);
+        self.stored.collapsed_projects.retain(exists);
         let tabs = &self.stored.tabs;
         if self.stored.active.as_ref().is_some_and(|active| !tabs.contains(active)) {
             self.stored.active = None;
@@ -1147,7 +1155,7 @@ impl App {
         }
         self.stored.active = project;
         self.choosing = false;
-        self.all_done = false;
+        self.scroll_to_project = self.project_id();
         let thread = self.project_id().and_then(|project| self.stored.open.get(&project).cloned());
         match thread.filter(|thread| self.shell.threads.contains_key(thread)) {
             Some(thread) => self.show_thread(&thread),

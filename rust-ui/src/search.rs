@@ -29,8 +29,8 @@ pub struct Hit {
 /// The messages that fit a query. A new query keeps the old ones until its answer is there.
 #[derive(Default)]
 pub struct Messages {
-    /// What was typed last, with the project to look in, and since when.
-    typed: (String, Option<String>),
+    /// What was typed last, with the projects to look in, and since when.
+    typed: (String, Option<Vec<String>>),
     since: i64,
     asked: bool,
     pub hits: Vec<Hit>,
@@ -108,11 +108,11 @@ fn find_text(snippet: &str, query: &str) -> String {
 
 impl App {
     /// Asks the server for messages with these words once the typing rests. `everywhere` is the command palette.
-    pub fn look_for(&mut self, text: &str, project: Option<String>) {
-        let everywhere = project.is_none();
+    pub fn look_for(&mut self, text: &str, projects: Option<Vec<String>>) {
+        let everywhere = projects.is_none();
         let now = self.now;
         let state = if everywhere { &mut self.palette.messages } else { &mut self.search.messages };
-        let typed = (text.trim().to_owned(), project);
+        let typed = (text.trim().to_owned(), projects);
         if state.typed != typed {
             state.typed = typed;
             state.since = now;
@@ -131,18 +131,18 @@ impl App {
             return;
         }
         state.asked = true;
-        let (query, project) = state.typed.clone();
+        let (query, projects) = state.typed.clone();
         let mut payload = json!({ "query": query });
-        if let Some(project) = &project {
-            payload["projectIds"] = json!([project]);
+        if let Some(projects) = &projects {
+            payload["projectIds"] = json!(projects);
         }
-        self.ask("orchestration.searchThreads", payload, Topic::Search { query, project });
+        self.ask("orchestration.searchThreads", payload, Topic::Search { query, projects });
     }
 
-    pub fn hear_search(&mut self, query: String, project: Option<String>, outcome: Result<Value, String>) {
-        let state = if project.is_none() { &mut self.palette.messages } else { &mut self.search.messages };
-        // The same words can be looked for in another project by now.
-        if (&state.typed.0, &state.typed.1) != (&query, &project) {
+    pub fn hear_search(&mut self, query: String, projects: Option<Vec<String>>, outcome: Result<Value, String>) {
+        let state = if projects.is_none() { &mut self.palette.messages } else { &mut self.search.messages };
+        // The same words can be looked for in other projects by now.
+        if (&state.typed.0, &state.typed.1) != (&query, &projects) {
             return;
         }
         match outcome {
@@ -167,7 +167,7 @@ impl App {
     }
 
     /// The field over the list, or its name while it is not used.
-    pub fn search_field(&mut self, ui: &mut Ui, area: Rect, project: &str) {
+    pub fn search_field(&mut self, ui: &mut Ui, area: Rect, projects: &[String]) {
         let top = area.top() + 10.0;
         let field = Rect::from_min_size(pos2(8.0, top), vec2(203.0, 32.0));
         let icon = pos2(16.0, top + 8.0);
@@ -216,16 +216,16 @@ impl App {
             return;
         }
         let text = self.search.text.clone();
-        self.look_for(&text, Some(project.to_owned()));
+        self.look_for(&text, Some(projects.to_vec()));
         if edit.has_focus() {
             let steps = ui.input_mut(|input| {
                 input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as isize
                     - input.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as isize
             });
-            let count = self.search_results(project).len().max(1) as isize;
+            let count = self.search_results(projects).len().max(1) as isize;
             self.search.place = (self.search.place as isize + steps).rem_euclid(count) as usize;
         }
-        if enter && let Some((thread, hit)) = self.search_results(project).into_iter().nth(self.search.place) {
+        if enter && let Some((thread, hit)) = self.search_results(projects).into_iter().nth(self.search.place) {
             self.open_found(&thread, hit);
         }
     }
@@ -237,15 +237,15 @@ impl App {
                 let query = self.search.text.clone();
                 self.go_to_hit(&hit, &query);
             }
-            None => self.show_thread(thread),
+            None => self.go_to_thread(thread),
         }
     }
 
     /// The threads that fit, those with the words in their title first.
-    fn search_results(&self, project: &str) -> Vec<(String, Option<Hit>)> {
+    fn search_results(&self, projects: &[String]) -> Vec<(String, Option<Hit>)> {
         let query = self.search.text.trim().to_lowercase();
         let hits = &self.search.messages.hits;
-        let there = self.shell.threads.values().filter(|it| it.project_id == project && it.is_listed());
+        let there = self.shell.threads.values().filter(|it| projects.contains(&it.project_id) && it.is_listed());
         let mut titled: Vec<_> = there.filter(|it| in_title(&it.title, &query)).collect();
         titled.sort_by_key(|it| (-it.active_at(), it.id.clone()));
         let mut found: Vec<_> = titled.into_iter().map(|it| (it.id.clone(), None)).collect();
@@ -265,11 +265,11 @@ impl App {
     }
 
     /// The threads that fit, instead of the groups. Gives whether something is looked for.
-    pub fn search_list(&mut self, ui: &mut Ui, project: &str) -> bool {
+    pub fn search_list(&mut self, ui: &mut Ui, projects: &[String]) -> bool {
         if !self.search.open || self.search.text.trim().is_empty() {
             return false;
         }
-        let results = self.search_results(project);
+        let results = self.search_results(projects);
         if results.is_empty() {
             let (row, _) = ui.allocate_exact_size(vec2(255.0, 48.0), Sense::hover());
             let words = xs(tint(MUTED, 0.6)).lay(ui.painter(), "No threads found", 220.0);

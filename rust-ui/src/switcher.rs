@@ -69,7 +69,9 @@ impl App {
             known.is_some_and(|thread| thread.project_id == project && thread.is_listed())
         };
         let last = self.recent.iter().filter(is_here).find(|id| !is_open(id)).cloned();
-        let shown = [Group::Done, Group::Input, Group::Working].into_iter().filter(|group| !self.is_closed(*group));
+        let shown = [Group::Done, Group::Input, Group::Working]
+            .into_iter()
+            .filter(|group| !self.is_group_closed(project, *group));
         let ids = |threads: Vec<&Thread>| threads.into_iter().map(|it| it.id.clone()).collect::<Vec<_>>();
         let list = shown.flat_map(|group| ids(self.shell.in_group(project, group)));
         let rest: Vec<String> = list.filter(|id| !is_open(id) && Some(id) != last.as_ref()).collect();
@@ -275,5 +277,24 @@ mod tests {
         draw(&mut app, Vec::new(), Modifiers::NONE);
         tab(&mut app, Modifiers::CTRL);
         assert!(app.switcher.is_none());
+    }
+
+    #[test]
+    fn ctrl_tab_stays_within_the_active_project_group_even_when_collapsed() {
+        let (mut app, _wire) = window();
+        let mut extra = app.shell.threads["c"].clone();
+        extra.id = "q2".into();
+        app.shell.threads.insert("q2".into(), extra);
+        app.stored.collapsed_projects.insert("p".into());
+        draw(&mut app, Vec::new(), Modifiers::NONE);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            tab(&mut app, Modifiers::CTRL);
+            seen.push(marked(&app).unwrap().to_owned());
+        }
+        assert_eq!(seen, ["b", "d", "b", "d"]);
+        assert_eq!(app.stored.active.as_deref(), Some("p"));
+        draw(&mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!((app.open.as_deref(), app.stored.active.as_deref()), (Some("d"), Some("p")));
     }
 }

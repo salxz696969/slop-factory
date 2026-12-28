@@ -559,9 +559,9 @@ impl App {
 
     /// The keys that work everywhere in the window.
     pub fn keys(&mut self, ui: &Ui) {
-        if self.tab_drag.is_some()
+        if (self.tab_drag.is_some() || self.project_drag.is_some())
             && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape))
-            && self.cancel_tab_drag()
+            && (self.cancel_tab_drag() || self.cancel_project_drag())
         {
             return;
         }

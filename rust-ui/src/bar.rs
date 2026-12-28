@@ -297,6 +297,7 @@ impl App {
         if next != number {
             let project = self.stored.tabs.remove(number);
             self.stored.tabs.insert(next, project);
+            self.sync_sidebar_from_tabs();
             ui.ctx().request_repaint();
         }
         Some((number, at))
@@ -310,6 +311,7 @@ impl App {
         self.stored.tabs = drag.before.into_iter().filter(|tab| now.contains(tab)).collect();
         let new = now.into_iter().filter(|tab| !self.stored.tabs.contains(tab)).collect::<Vec<_>>();
         self.stored.tabs.extend(new);
+        self.sync_sidebar_from_tabs();
         true
     }
 

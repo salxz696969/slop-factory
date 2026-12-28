@@ -97,6 +97,10 @@ pub struct Stored {
     pub sessions: Sessions,
     /// The projects with a tab, in order. The laptop's tab is always there.
     pub tabs: Vec<String>,
+    /// Order of open project groups in the sidebar (top to bottom, including Home).
+    pub sidebar_order: Vec<String>,
+    /// Project groups that are collapsed in the sidebar.
+    pub collapsed_projects: BTreeSet<String>,
     pub active: Option<String>,
     /// When each project was opened last, for the list of them.
     pub used: BTreeMap<String, i64>,
@@ -105,9 +109,9 @@ pub struct Stored {
     /// The thread each tab last showed.
     pub open: BTreeMap<String, String>,
     pub collapsed: BTreeSet<String>,
-    /// Archive is closed again at each start.
+    /// Archive is closed again at each start, per project.
     #[serde(skip)]
-    pub archive_open: bool,
+    pub open_archives: BTreeSet<String>,
     /// How large everything is drawn, on top of the text size of Windows: 1.25 is 125%.
     pub zoom: Option<f32>,
     pub sidebar_hidden: bool,
@@ -198,6 +202,7 @@ impl Stored {
         Stored {
             sessions: self.sessions.clone(),
             tabs: project.iter().cloned().collect(),
+            collapsed_projects: self.collapsed_projects.clone(),
             active: project,
             started: true,
             collapsed: self.collapsed.clone(),
@@ -343,12 +348,16 @@ mod tests {
         // What could not be written is tried again, and not taken for written.
         std::fs::create_dir(folder.join("window.new")).unwrap();
         stored.collapsed.insert("c".into());
-        stored.archive_open = true;
+        stored.collapsed_projects.insert("a".into());
+        stored.sidebar_order = vec!["a".into()];
+        stored.open_archives.insert("a".into());
         assert!(stored.save().is_err());
         std::fs::remove_dir(folder.join("window.new")).unwrap();
         assert!(stored.save().unwrap());
         let again = Stored::read(&folder);
-        assert!(again.collapsed.contains("c") && !again.archive_open);
+        assert!(again.collapsed.contains("c") && again.collapsed_projects.contains("a"));
+        assert!(again.open_archives.is_empty());
+        assert_eq!(again.sidebar_order, ["a"]);
         assert_eq!(again.tabs, ["a"]);
         assert_eq!(again.sessions.get("http://a").unwrap(), "t3_session=secret");
         #[cfg(windows)]
