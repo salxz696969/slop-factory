@@ -585,7 +585,7 @@ img.brand {
 
 #list {
   padding-top: calc(var(--bar-h) + var(--safe-t));
-  padding-bottom: calc(var(--tab-h) + var(--safe-b) + 34px);
+  padding-bottom: calc(var(--tab-h) + var(--safe-b) + 84px);
 }
 
 .large-title {
@@ -1064,6 +1064,53 @@ img.brand {
   to {
     transform: scale(1);
   }
+}
+
+/* The project, above the tabs at the left, as a tab of the desktop's project strip (bar.rs): the project's color at
+   24% on black with a line at 45%, corners of 8. It opens the list of projects as a sheet from the bottom. */
+#project-pick {
+  position: absolute;
+  z-index: var(--z-float);
+  left: 12px;
+  bottom: calc(var(--safe-b) + 8px + var(--tab-h) + 10px);
+  max-width: calc(100% - 24px - var(--fab) - 8px);
+  height: 40px;
+  padding: 0 12px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px;
+  background: #222226;
+  box-shadow:
+    inset 0 0 0 1px #38383d,
+    0 8px 24px rgba(0, 0, 0, 0.45);
+  font: 500 14px/20px var(--font);
+  color: var(--t1);
+  transition:
+    transform var(--d-med) var(--ease-ios),
+    opacity var(--d-fast);
+}
+#project-pick.colored {
+  background: color-mix(in srgb, var(--project) 24%, var(--bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--project) 45%, var(--bg)),
+    0 8px 24px rgba(0, 0, 0, 0.45);
+}
+#project-pick svg {
+  color: var(--t2);
+  flex: none;
+}
+#project-pick:active {
+  transform: scale(0.97);
+}
+:root.typing #project-pick {
+  transform: translateY(300%);
+  opacity: 0;
+  pointer-events: none;
+}
+/* The list of projects stays in the lower part of the screen. */
+#sheet[aria-label="projects"] {
+  max-height: min(calc(var(--vvh) - var(--safe-t) - 12px), 68%);
 }
 
 #new-thread {

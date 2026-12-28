@@ -688,6 +688,13 @@ function home() {
 
   renderSearchRow();
 
+  // The project is chosen at the bottom, within reach of the thumb, above the tabs.
+  const pick = $("project-pick");
+  const color = only && shell.project(only) && only !== laptop ? model.colorOf(shell.project(only), barColors) : "";
+  pick.style.setProperty("--project", color || "var(--t2)");
+  pick.classList.toggle("colored", !!color);
+  fill(pick, `${badge(S.project, 20)}<span class="cut">${esc(all ? "All projects" : nameOf(S.project))}</span>${icon("chevron-up", 14)}`);
+
   // Floating bottom group bar
   const bar = $("tabs");
   const counts = shell.badgeCounts(only);
