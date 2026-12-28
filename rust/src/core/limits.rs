@@ -286,6 +286,48 @@ pub fn of_codex(answer: &Value) -> Value {
     out
 }
 
+// --- Google Antigravity ---
+
+/// The answer to `agy usage --json`, or `None` when it could not be read.
+pub fn of_google(answer: Option<&Value>) -> Value {
+    let Some(groups) = answer.and_then(|value| value["command"]["data"]["groups"].as_array())
+    else {
+        return unavailable("probeFailed", None);
+    };
+    let group = groups
+        .iter()
+        .find(|group| {
+            group["name"]
+                .as_str()
+                .is_some_and(|name| name.to_ascii_lowercase().contains("gemini"))
+        })
+        .or_else(|| groups.first());
+    let Some(buckets) = group.and_then(|group| group["buckets"].as_array()) else {
+        return unavailable("probeFailed", None);
+    };
+    let mut windows = Vec::new();
+    for (index, bucket) in buckets.iter().enumerate() {
+        let Some(remaining) = bucket["remaining_fraction"].as_f64() else {
+            continue;
+        };
+        let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
+        let id = bucket["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map_or_else(|| format!("google-{index}"), str::to_owned);
+        let name = bucket["name"].as_str().unwrap_or("Limit");
+        let (kind, label, minutes) = match bucket["window"].as_str() {
+            Some("5h") => ("session", "Session", Some(SESSION)),
+            Some("weekly") => ("weekly", "Weekly", Some(WEEK)),
+            Some("monthly") => ("monthly", "Monthly", Some(MONTH)),
+            _ => ("other", name, None),
+        };
+        let one = window(&id, kind, label, minutes, used);
+        windows.push(resets(one, from_text(&bucket["reset_time"])));
+    }
+    json!({ "checkedAt": time::now(), "windows": in_order(windows) })
+}
+
 /// Whether this Codex uses the plan of the account it is signed in with, and not another service.
 pub fn uses_plan(account: &Value, config: &Value) -> bool {
     if account["requiresOpenaiAuth"] != true || account["account"]["type"] == "apiKey" {
@@ -586,5 +628,54 @@ mod tests {
             &json!({ "requiresOpenaiAuth": false }),
             &json!({})
         ));
+    }
+
+    #[test]
+    fn google_usage_limits_read_remaining_fraction_and_reset_time() {
+        let answer = json!({
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.96,
+                                    "reset_time": "2027-01-04T09:57:16Z"
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.85,
+                                    "reset_time": "2026-12-28T14:57:16Z"
+                                }
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                { "id": "3p-5h", "window": "5h", "remaining_fraction": 1.0 }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let read = of_google(Some(&answer));
+        let windows = read["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0]["id"], "gemini-5h");
+        assert_eq!(windows[0]["kind"], "session");
+        assert!((windows[0]["usedPercent"].as_f64().unwrap() - 15.0).abs() < 1e-6);
+        assert_eq!(windows[0]["resetsAt"], "2026-12-28T14:57:16.000Z");
+        assert_eq!(windows[1]["id"], "gemini-weekly");
+        assert_eq!(windows[1]["kind"], "weekly");
+        assert!((windows[1]["usedPercent"].as_f64().unwrap() - 4.0).abs() < 1e-6);
+        assert_eq!(of_google(None)["unavailable"]["reason"], "probeFailed");
     }
 }

@@ -104,6 +104,7 @@ pub fn millis(value: &Value) -> Option<f64> {
 pub enum Agent {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Agent {
@@ -111,6 +112,7 @@ impl Agent {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
         }
     }
 }
@@ -684,6 +686,7 @@ fn parse_lines(mut from: impl BufRead, agent: Agent) -> std::io::Result<Parsed> 
             match agent {
                 Agent::Claude => claude(&line, &mut names, out),
                 Agent::Codex => state.line(&line, &mut names, out),
+                Agent::Antigravity => {}
             }
         }
     }
@@ -714,6 +717,9 @@ fn unpack(path: &Path) -> Option<Vec<u8>> {
 }
 
 pub fn file(path: &Path, agent: Agent) -> Option<Parsed> {
+    if agent == Agent::Antigravity {
+        return super::antigravity::read_db(path);
+    }
     if path.extension().is_some_and(|ending| ending == "zst") {
         return parse_lines(unpack(path)?.as_slice(), agent).ok();
     }
@@ -730,9 +736,15 @@ pub struct Found {
     pub changed: f64,
 }
 
+fn modified_ms(meta: &std::fs::Metadata) -> Option<f64> {
+    let changed = meta.modified().ok()?;
+    let changed = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(changed.as_secs() as f64 * 1000.0 + f64::from(changed.subsec_nanos()) / 1_000_000.0)
+}
+
 /// All transcripts below some folders that were changed since a time, and how many places could
 /// not be read. Folders behind links come last, and none is read twice.
-pub fn find(roots: &[PathBuf], since: f64) -> (Vec<Found>, usize) {
+pub fn find(roots: &[PathBuf], since: f64, agent: Agent) -> (Vec<Found>, usize) {
     let mut found = Vec::new();
     let mut failed = 0;
     let mut seen = HashSet::new();
@@ -742,6 +754,7 @@ pub fn find(roots: &[PathBuf], since: f64) -> (Vec<Found>, usize) {
             Ok(real) => walk(
                 &folder,
                 &real,
+                agent,
                 &mut seen,
                 &mut found,
                 &mut waiting,
@@ -758,14 +771,25 @@ pub fn find(roots: &[PathBuf], since: f64) -> (Vec<Found>, usize) {
                 return None;
             }
         };
-        let changed = known.modified().ok()?;
-        let changed = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
-        let changed =
-            changed.as_secs() as f64 * 1000.0 + f64::from(changed.subsec_nanos()) / 1_000_000.0;
+        let mut changed = modified_ms(&known)?;
+        let mut size = known.len() as f64;
+        // Antigravity SQLite WAL files hold newly written rows before checkpointing.
+        if agent == Agent::Antigravity {
+            let mut wal = path.as_os_str().to_os_string();
+            wal.push("-wal");
+            if let Ok(wal_meta) = std::fs::metadata(PathBuf::from(wal))
+                && wal_meta.is_file()
+            {
+                size += wal_meta.len() as f64;
+                if let Some(wal_changed) = modified_ms(&wal_meta) {
+                    changed = changed.max(wal_changed);
+                }
+            }
+        }
         // A pipe could block for ever.
         (known.is_file() && changed >= since).then_some(Found {
             path,
-            size: known.len() as f64,
+            size,
             changed,
         })
     });
@@ -776,6 +800,7 @@ pub fn find(roots: &[PathBuf], since: f64) -> (Vec<Found>, usize) {
 fn walk(
     folder: &Path,
     real: &Path,
+    agent: Agent,
     seen: &mut HashSet<PathBuf>,
     found: &mut Vec<PathBuf>,
     links: &mut std::collections::VecDeque<PathBuf>,
@@ -799,7 +824,11 @@ fn walk(
         };
         let name_text = name.to_string_lossy();
         if kind.is_dir() {
-            walk(&path, &real.join(&name), seen, found, links, failed);
+            walk(&path, &real.join(&name), agent, seen, found, links, failed);
+        } else if agent == Agent::Antigravity {
+            if name_text.ends_with(".db") && name_text != "conversation_summaries.db" {
+                found.push(path);
+            }
         } else if name_text.ends_with(".jsonl") || name_text.ends_with(".jsonl.zst") {
             found.push(path);
         } else if kind.is_symlink() {

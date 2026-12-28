@@ -295,7 +295,7 @@ impl App {
         let display = Field { name: "displayName", title: "Display name", about: "", usual: "" };
         self.color_choice(ui, pos2(area.right() - 276.0, y + 12.0), &id, &instance);
         y = self.setting(ui, area, y, &id, &instance, &display, &name);
-        if matches!(driver.as_str(), "claudeAgent" | "codex") {
+        if matches!(driver.as_str(), "claudeAgent" | "codex" | "antigravity") {
             theme::rule(&painter, area.left() + 1.0, area.right() - 1.0, y, line_color());
             sm(TEXT).weight(500.0).label(ui, pos2(left, y + 12.0), "Usage access");
             let about = match driver.as_str() {

@@ -172,7 +172,7 @@ pub fn brand(driver: &str) -> Option<(Icon, Color32)> {
     match driver {
         "claudeAgent" => Some((Icon('\u{e001}'), rgb(0xd97757))),
         "codex" => Some((Icon('\u{e000}'), TEXT)),
-        "antigravity" => Some((icons::STAR, rgb(0x78a9ff))),
+        "antigravity" => Some((Icon('\u{e003}'), rgb(0x78a9ff))),
         "cursor" => Some((Icon('\u{e002}'), TEXT)),
         _ => None,
     }

@@ -6,9 +6,10 @@ use crate::registry::{Outcome, Registry};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-const AGENTS: [&str; 7] = [
+const AGENTS: [&str; 8] = [
     "claude",
     "codex",
+    "agy",
     "cursor-agent",
     "opencode",
     "gemini",

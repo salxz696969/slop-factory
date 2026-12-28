@@ -4,6 +4,7 @@
 //! Only Claude and Codex, the two agents of this server. Each question looks at the folders again;
 //! a transcript is only read when it changed.
 
+mod antigravity;
 mod cache;
 mod prices;
 mod read;
@@ -175,6 +176,9 @@ fn folders(account: &Account, data_dir: &Path) -> Vec<PathBuf> {
     if account.driver == accounts::CLAUDE {
         return vec![home.join("projects")];
     }
+    if account.driver == accounts::GOOGLE {
+        return vec![home.join("antigravity-cli").join("conversations")];
+    }
     let name: String = account
         .id
         .bytes()
@@ -199,10 +203,10 @@ fn real(folder: &Path) -> PathBuf {
 }
 
 fn agent_of(account: &Account) -> Agent {
-    if account.driver == accounts::CLAUDE {
-        Agent::Claude
-    } else {
-        Agent::Codex
+    match account.driver {
+        accounts::CLAUDE => Agent::Claude,
+        accounts::GOOGLE => Agent::Antigravity,
+        _ => Agent::Codex,
     }
 }
 
@@ -304,7 +308,7 @@ fn scan(cache: &mut Cache, source: &Source, since: f64, until: f64) -> (Scanned,
     let mut files = Vec::new();
     let mut message = None;
     if !there.is_empty() {
-        let (found, mut failed) = read::find(&there, since);
+        let (found, mut failed) = read::find(&there, since, source.agent);
         let old = |found: &read::Found| {
             cache.files.get(&found.path).is_none_or(|known| {
                 known.size != found.size || known.changed != found.changed || &*known.agent != name
@@ -539,10 +543,7 @@ async fn summary(call: Call) -> Outcome {
     let answers = &settings["providerInstances"];
     let all = accounts::known(app);
     // Claude first, because the first copy of a request counts.
-    let mut all: Vec<&Account> = all
-        .iter()
-        .filter(|account| account.enabled && account.driver != accounts::GOOGLE)
-        .collect();
+    let mut all: Vec<&Account> = all.iter().filter(|account| account.enabled).collect();
     all.sort_by_key(|account| account.driver != accounts::CLAUDE);
     let answered = |account: &Account| answers[&account.id]["usageAccess"].as_str();
     let allowed: Vec<&Account> = all

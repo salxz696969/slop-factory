@@ -26,7 +26,7 @@ const KINDS: [(&str, &str, Color32, &str); 8] = [
     ("grok", "Grok", rgb(0xb8b8ba), "grok"),
     ("cursor", "Grok Build", rgb(0x8b8b8b), "cursor"),
     ("opencode", "OpenCode", rgb(0x5b9bbd), "opencode"),
-    ("antigravity", "Antigravity", rgb(0x8c7bd1), "antigravity"),
+    ("antigravity", "Google", rgb(0x78a9ff), "antigravity"),
     ("pi", "Pi", rgb(0x4d9f8a), "pi"),
     ("muse", "Muse Code", rgb(0x0866ff), "muse"),
 ];

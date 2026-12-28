@@ -99,6 +99,7 @@ impl Part {
         let agent = |name| match name {
             "claude" => "Claude",
             "codex" => "Codex",
+            "agy" => "Google",
             "cursor-agent" => "Cursor",
             "opencode" => "OpenCode",
             "kiro-cli" => "Kiro",
@@ -129,7 +130,11 @@ impl Part {
         const SHADES: [Color32; 4] = [theme::INFO_TEXT, rgb(0x8c91aa), theme::POPUP_ROW_SMALL, rgb(0x3d7fc4)];
         let look = match (self.kind, self.name.to_lowercase().as_str()) {
             (Kind::Agent, name) => {
-                let driver = if name == "claude" { "claudeAgent" } else { name };
+                let driver = match name {
+                    "claude" => "claudeAgent",
+                    "agy" => "antigravity",
+                    other => other,
+                };
                 Sign(brand(driver).map_or(icons::BOT, |(icon, _)| icon))
             }
             (Kind::Server, _) => return (Sign(icons::SERVER), theme::PRIMARY),

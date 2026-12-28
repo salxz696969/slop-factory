@@ -146,6 +146,7 @@ pub fn all(settings: &Value) -> Vec<Account> {
         let driver = match value["driver"].as_str() {
             Some(CLAUDE) => CLAUDE,
             Some(CODEX) => CODEX,
+            Some(GOOGLE) => GOOGLE,
             _ => continue,
         };
         if id != CLAUDE && id != CODEX && id != GOOGLE {

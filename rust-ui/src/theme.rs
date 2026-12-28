@@ -572,8 +572,44 @@ pub mod icons {
     }
 }
 
+/// The 4-point Gemini sparkle, drawn as four concave quarter-circle arcs around `center`.
+fn draw_gemini(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let radius = size * 0.48;
+    const STEPS: usize = 8;
+    let quadrants = [
+        (egui::vec2(radius, -radius), PI, FRAC_PI_2),
+        (egui::vec2(radius, radius), -FRAC_PI_2, -PI),
+        (egui::vec2(-radius, radius), 0.0, -FRAC_PI_2),
+        (egui::vec2(-radius, -radius), FRAC_PI_2, 0.0),
+    ];
+    let mut ring = Vec::with_capacity(STEPS * 4);
+    for (corner, start, end) in quadrants {
+        let origin = center + corner;
+        for step in 0..STEPS {
+            let t = step as f32 / STEPS as f32;
+            let angle = start + (end - start) * t;
+            ring.push(origin + egui::vec2(angle.cos(), angle.sin()) * radius);
+        }
+    }
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color);
+    for point in &ring {
+        mesh.colored_vertex(*point, color);
+    }
+    let count = ring.len() as u32;
+    for i in 0..count {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    painter.add(egui::Shape::closed_line(ring, Stroke::new(0.6, color)));
+}
+
 impl Icon {
     pub fn draw(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        if self.0 == '\u{e003}' {
+            return draw_gemini(painter, center, size, color);
+        }
         let font = FontId::new(size, FontFamily::Name("icons".into()));
         let galley = painter.layout_no_wrap(self.0.to_string(), font, color);
         let at = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
@@ -582,6 +618,9 @@ impl Icon {
 
     /// The marks of companies are in a font of their own.
     pub fn brand_or_icon(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        if self.0 == '\u{e003}' {
+            return draw_gemini(painter, center, size, color);
+        }
         if !matches!(self.0, '\u{e000}'..='\u{e004}') || color == MUTED {
             return self.draw(painter, center, size, color);
         }

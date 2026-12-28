@@ -265,6 +265,11 @@ pub async fn look_at_limits(app: &App, driver: &str, home: &Path) {
     look_at(app, same, true).await;
 }
 
+/// Looks at the limits of one account, e.g. right after a Gemini turn completes.
+pub async fn look_at_instance_limits(app: &App, id: &str) {
+    look_at(app, |account| account.id == id, true).await;
+}
+
 fn sign_in_of(app: &App, id: &str) -> Value {
     let seen = app.shared::<super::Core>().providers.list();
     let mut known = seen.into_iter().find(|one| one["instanceId"] == id);
@@ -298,7 +303,7 @@ async fn look_at(app: &App, wanted: impl Fn(&Account) -> bool, only_limits: bool
         {
             return None;
         }
-        let mut now = look(app, account).await;
+        let mut now = look(app, account, only_limits).await;
         if let Some(before) = before.filter(|before| before["driver"] == now["driver"]) {
             let has_limits = now["usageLimits"].is_object();
             if has_limits && now["auth"]["email"] == before["auth"]["email"] {
@@ -379,10 +384,14 @@ fn others(settings: &Value) -> Vec<Value> {
         .collect()
 }
 
-async fn look(app: &App, account: &Account) -> Value {
+async fn look(app: &App, account: &Account, only_limits: bool) -> Value {
     let (driver, enabled) = (account.driver, account.enabled);
     if driver == accounts::GOOGLE {
-        return super::google::provider(account).await;
+        return if only_limits {
+            super::google::provider_limits(account).await
+        } else {
+            super::google::provider(account).await
+        };
     }
     let home = if driver == "codex" {
         ".codex"
