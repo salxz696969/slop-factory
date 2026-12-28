@@ -115,7 +115,7 @@ impl Agent {
     /// Answers something the agent asked. `false` when it no longer waits for it.
     async fn answer(&self, request: &str, answer: &Value) -> bool {
         match self {
-            Agent::Google(_) => false,
+            Agent::Google(session) => session.answer(request, answer),
             Agent::Claude(session) => session.answer(request, answer).await,
             Agent::Codex(conversation) => conversation.answer(request, answer).await,
         }

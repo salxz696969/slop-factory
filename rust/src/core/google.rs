@@ -5,7 +5,7 @@ use super::limits;
 use super::program::{self, Output, Program};
 use super::runs::{self, End, Plan, text};
 use super::streaming::{self, Mode, Writing};
-use super::turn::{Item, Turn, failure};
+use super::turn::{Asked, Item, Turn, failure};
 use super::{prompt, store};
 use crate::App;
 use crate::db::Failure;
@@ -13,14 +13,16 @@ use crate::time;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 /// Standard Gemini context window in tokens.
 const GEMINI_WINDOW: i64 = 1_000_000;
 const LEAST_WINDOW: i64 = 100_000;
+const MAX_TOOL_OUTPUT: usize = 16_000;
 
 fn models(list: &str) -> Vec<Value> {
     list.lines()
@@ -225,15 +227,127 @@ pub async fn provider(account: &Account) -> Value {
     out
 }
 
+struct PermissionOption {
+    id: String,
+    kind: String,
+    name: String,
+}
+
+struct Waiting {
+    rpc_id: Value,
+    question_id: Option<String>,
+    options: Vec<PermissionOption>,
+}
+
+impl Waiting {
+    fn respond(&self, answer: &Value) -> Value {
+        if let Some(question_id) = &self.question_id {
+            let chosen = answer["answers"][question_id]
+                .as_str()
+                .or_else(|| {
+                    answer["answers"][question_id]
+                        .as_array()
+                        .and_then(|list| list.first())
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or_default();
+            let picked = self
+                .options
+                .iter()
+                .find(|opt| opt.id == chosen || opt.name == chosen);
+            let outcome = match picked {
+                Some(opt) => json!({ "outcome": "selected", "optionId": opt.id }),
+                None => json!({ "outcome": "cancelled" }),
+            };
+            return json!({
+                "jsonrpc": "2.0",
+                "id": self.rpc_id,
+                "result": { "outcome": outcome },
+            });
+        }
+        let decision = text(answer, "decision");
+        let outcome = match decision {
+            "acceptForSession" | "acceptAlways" => self
+                .find_kind("allow_always")
+                .or_else(|| self.find_kind("allow_once"))
+                .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+            "accept" => self
+                .find_kind("allow_once")
+                .or_else(|| self.find_kind("allow_always"))
+                .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+            "decline" => self
+                .find_kind("reject_once")
+                .or_else(|| self.find_kind("reject_always"))
+                .map(|id| json!({ "outcome": "selected", "optionId": id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+            _ => json!({ "outcome": "cancelled" }),
+        };
+        json!({
+            "jsonrpc": "2.0",
+            "id": self.rpc_id,
+            "result": { "outcome": outcome },
+        })
+    }
+
+    fn find_kind(&self, kind: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|opt| opt.kind == kind && !opt.id.is_empty())
+            .map(|opt| opt.id.as_str())
+    }
+}
+
 pub struct Session {
     pub instance: String,
+    session_id: String,
     program: Program,
     stopped: AtomicBool,
+    waiting: Mutex<HashMap<String, Waiting>>,
+    ends: watch::Sender<bool>,
 }
 
 impl Session {
+    pub fn answer(&self, request: &str, answer: &Value) -> bool {
+        let waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .remove(request);
+        let Some(waiting) = waiting else {
+            return false;
+        };
+        self.program.send(&waiting.respond(answer))
+    }
+
+    fn cancel_waiting(&self) {
+        let drained: Vec<Waiting> = {
+            let mut waiting = self.waiting.lock().unwrap_or_else(|held| held.into_inner());
+            waiting.drain().map(|(_, item)| item).collect()
+        };
+        for item in drained {
+            let _ = self.program.send(&json!({
+                "jsonrpc": "2.0",
+                "id": item.rpc_id,
+                "result": { "outcome": { "outcome": "cancelled" } },
+            }));
+        }
+    }
+
     pub async fn stop(&self) -> bool {
         self.stopped.store(true, Ordering::Release);
+        self.cancel_waiting();
+        let mut ends = self.ends.subscribe();
+        if !*ends.borrow_and_update()
+            && self.program.send(&json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": { "sessionId": self.session_id },
+            }))
+        {
+            let _ = timeout(Duration::from_secs(3), ends.wait_for(|done| *done)).await;
+        }
         self.program.kill().await;
         true
     }
@@ -252,6 +366,21 @@ fn non_empty_error(program: &Program, fallback: &str) -> String {
     }
 }
 
+fn rpc_error_message(error: &Value) -> String {
+    let message = text(error, "message");
+    let detail = error["data"]
+        .as_str()
+        .or_else(|| error["data"]["details"].as_str())
+        .unwrap_or_default()
+        .trim();
+    match (message.is_empty(), detail.is_empty()) {
+        (false, false) if !message.contains(detail) => format!("{message}: {detail}"),
+        (false, _) => message.to_owned(),
+        (true, false) => detail.to_owned(),
+        (true, true) => "Google could not complete the request.".to_owned(),
+    }
+}
+
 async fn next_event(output: &mut Output) -> Result<Option<Value>, Failure> {
     loop {
         let Some(line) = output.next_line().await? else {
@@ -264,71 +393,253 @@ async fn next_event(output: &mut Output) -> Result<Option<Value>, Failure> {
     }
 }
 
-fn build_command(
-    program_path: &Path,
-    account: &Account,
-    plan: &Plan,
-    model: &str,
-    resume: Option<&str>,
-) -> Result<tokio::process::Command, Failure> {
-    let mut command = program::command(program_path);
-    account.prepare(&mut command);
-    command.current_dir(&plan.turn.cwd).args([
-        "--print=",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--model",
-        model,
-    ]);
+async fn rpc_call(
+    program: &Program,
+    output: &mut Output,
+    next_id: &mut u64,
+    method: &str,
+    params: Value,
+    wait: Duration,
+) -> Result<Value, Failure> {
+    let id = *next_id;
+    *next_id += 1;
+    if !program.send(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    })) {
+        return Err(non_empty_error(program, "Google closed before answering").into());
+    }
+    let received = timeout(wait, async {
+        loop {
+            let Some(value) = next_event(output).await? else {
+                return Err(Failure::from(non_empty_error(
+                    program,
+                    "Google closed before answering. Check agy login",
+                )));
+            };
+            if value["method"].is_string() {
+                if !value["id"].is_null() {
+                    let _ = program.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": value["id"],
+                        "error": { "code": -32601, "message": "Method not supported during setup" },
+                    }));
+                }
+                continue;
+            }
+            if value["id"].as_u64() == Some(id) {
+                if !value["error"].is_null() {
+                    return Err(rpc_error_message(&value["error"]).into());
+                }
+                return Ok(value["result"].clone());
+            }
+        }
+    })
+    .await;
+    match received {
+        Ok(result) => result,
+        Err(_) => Err(format!("Google timed out during {method}.").into()),
+    }
+}
+
+fn mode_of(plan: &Plan) -> Result<(&'static str, bool), Failure> {
     match (
         text(&plan.thread, "interactionMode"),
         text(&plan.thread, "runtimeMode"),
     ) {
-        ("plan", _) => command.args(["--mode", "plan"]),
-        ("default", "auto") => command.args(["--mode", "auto"]),
-        ("default", "auto-accept-edits") => command.args(["--mode", "accept-edits"]),
-        ("default", "full-access") => command.arg("--dangerously-skip-permissions"),
-        ("default", "approval-required") => &mut command,
-        _ => return Err(super::UNKNOWN_MODE.into()),
-    };
-    if let Some(native) = resume {
-        command.args(["--conversation", native]);
+        ("plan", _) => Ok(("plan", false)),
+        ("default", "auto") => Ok(("auto", false)),
+        ("default", "auto-accept-edits") => Ok(("accept-edits", false)),
+        ("default", "full-access") => Ok(("default", true)),
+        ("default", "approval-required") => Ok(("default", false)),
+        _ => Err(super::UNKNOWN_MODE.into()),
     }
-    Ok(command)
 }
 
-async fn start_and_init(
+fn build_command(
     program_path: &Path,
     account: &Account,
-    plan: &Plan,
+    cwd: &str,
+    full_access: bool,
+) -> tokio::process::Command {
+    let mut command = program::command(program_path);
+    account.prepare(&mut command);
+    command.current_dir(cwd).arg("acp");
+    if full_access {
+        command.arg("--dangerously-skip-permissions");
+    }
+    command
+}
+
+struct Started {
+    program: Program,
+    output: Output,
+    next_id: u64,
+    session_id: String,
+    resumed: bool,
+}
+
+async fn start_acp(
+    program_path: &Path,
+    account: &Account,
+    plan: &mut Plan,
     model: &str,
+    mode: &str,
+    full_access: bool,
     resume: Option<&str>,
-) -> Result<(Program, Output, Value), Failure> {
-    let command = build_command(program_path, account, plan, model, resume)?;
+) -> Result<Started, Failure> {
+    let command = build_command(program_path, account, &plan.turn.cwd, full_access);
     let (program, mut output) = Program::start(command)?;
-    let initialized = timeout(Duration::from_secs(45), next_event(&mut output)).await;
-    match initialized {
-        Ok(Ok(Some(value))) if value["event"] == "init" => Ok((program, output, value)),
-        other => {
+    let mut next_id = 1u64;
+    let setup = async {
+        let init = rpc_call(
+            &program,
+            &mut output,
+            &mut next_id,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false,
+                },
+                "clientInfo": {
+                    "name": "slop-factory",
+                    "title": "Slop Factory",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+            }),
+            Duration::from_secs(45),
+        )
+        .await?;
+        if let Some(methods) = init["authMethods"].as_array()
+            && !methods.is_empty()
+        {
+            let method_id = methods
+                .iter()
+                .filter_map(|m| m["id"].as_str())
+                .find(|id| *id == "oauth-personal")
+                .or_else(|| methods.first().and_then(|m| m["id"].as_str()))
+                .unwrap_or("oauth-personal");
+            rpc_call(
+                &program,
+                &mut output,
+                &mut next_id,
+                "authenticate",
+                json!({ "methodId": method_id }),
+                Duration::from_secs(30),
+            )
+            .await?;
+        }
+        let (session_id, resumed) = if let Some(native) = resume {
+            match rpc_call(
+                &program,
+                &mut output,
+                &mut next_id,
+                "session/resume",
+                json!({
+                    "sessionId": native,
+                    "cwd": plan.turn.cwd,
+                    "mcpServers": [],
+                }),
+                Duration::from_secs(30),
+            )
+            .await
+            {
+                Ok(res) => {
+                    let id = res["sessionId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or(native)
+                        .to_owned();
+                    (id, true)
+                }
+                Err(_) => {
+                    // Saved conversation is gone or unusable; start fresh and hand off prior history.
+                    plan.lost = true;
+                    plan.provider_thread["nativeThreadRef"] = Value::Null;
+                    let created = rpc_call(
+                        &program,
+                        &mut output,
+                        &mut next_id,
+                        "session/new",
+                        json!({
+                            "cwd": plan.turn.cwd,
+                            "mcpServers": [],
+                        }),
+                        Duration::from_secs(30),
+                    )
+                    .await?;
+                    let id = created["sessionId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or("Google did not return a session ID.")?
+                        .to_owned();
+                    (id, false)
+                }
+            }
+        } else {
+            let created = rpc_call(
+                &program,
+                &mut output,
+                &mut next_id,
+                "session/new",
+                json!({
+                    "cwd": plan.turn.cwd,
+                    "mcpServers": [],
+                }),
+                Duration::from_secs(30),
+            )
+            .await?;
+            let id = created["sessionId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Google did not return a session ID.")?
+                .to_owned();
+            (id, false)
+        };
+        rpc_call(
+            &program,
+            &mut output,
+            &mut next_id,
+            "session/set_model",
+            json!({
+                "sessionId": session_id,
+                "modelId": model,
+            }),
+            Duration::from_secs(20),
+        )
+        .await?;
+        if mode != "default" {
+            rpc_call(
+                &program,
+                &mut output,
+                &mut next_id,
+                "session/set_mode",
+                json!({
+                    "sessionId": session_id,
+                    "modeId": mode,
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
+        }
+        Ok::<_, Failure>((session_id, resumed))
+    }
+    .await;
+    match setup {
+        Ok((session_id, resumed)) => Ok(Started {
+            program,
+            output,
+            next_id,
+            session_id,
+            resumed,
+        }),
+        Err(error) => {
             program.kill().await;
-            let message = match other {
-                Ok(Ok(Some(value))) => {
-                    let msg = text(&value["result"], "error");
-                    if msg.is_empty() {
-                        non_empty_error(&program, "Google could not start the conversation")
-                    } else {
-                        msg.to_owned()
-                    }
-                }
-                Ok(Ok(None)) => {
-                    non_empty_error(&program, "Google closed before starting. Check agy login")
-                }
-                Ok(Err(error)) => error.to_string(),
-                Err(_) => "Google took too long to start.".to_owned(),
-            };
-            Err(message.into())
+            Err(error)
         }
     }
 }
@@ -340,46 +651,67 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
     if !model.starts_with("gemini-") {
         return Err("Choose a Gemini model for Google.".into());
     }
+    let (mode, full_access) = mode_of(plan)?;
     let mut plan = plan.clone();
     plan.without_copy();
     let resume = plan.native_thread().map(str::to_owned);
-    let (mut program, mut output, init) =
-        match start_and_init(&program_path, &account, &plan, &model, resume.as_deref()).await {
-            Ok(started) => started,
-            Err(_) if resume.is_some() => {
-                // Saved conversation is gone or unusable; start fresh and hand off prior history.
-                plan.lost = true;
-                plan.provider_thread["nativeThreadRef"] = Value::Null;
-                start_and_init(&program_path, &account, &plan, &model, None).await?
-            }
-            Err(error) => return Err(error),
-        };
-    let prepared = prepare(app, &plan, &init, resume.is_some() && !plan.lost).await;
-    let message = match prepared {
-        Ok(message) => message,
+    let mut started = start_acp(
+        &program_path,
+        &account,
+        &mut plan,
+        &model,
+        mode,
+        full_access,
+        resume.as_deref(),
+    )
+    .await?;
+    let prompt_blocks = match prepare(app, &plan, &started.session_id, started.resumed).await {
+        Ok(blocks) => blocks,
         Err(error) => {
-            program.kill().await;
+            started.program.kill().await;
             return Err(error);
         }
     };
-    program.send_last(&json!({
-        "event": "user",
-        "message": { "role": "user", "content": message }
+    let prompt_id = started.next_id;
+    let sent = started.program.send(&json!({
+        "jsonrpc": "2.0",
+        "id": prompt_id,
+        "method": "session/prompt",
+        "params": {
+            "sessionId": started.session_id,
+            "prompt": prompt_blocks,
+        },
     }));
+    if !sent {
+        started.program.kill().await;
+        return Err("Google closed before receiving the prompt.".into());
+    }
+    let (ends, _) = watch::channel(false);
     let session = Arc::new(Session {
         instance: account.id,
-        program,
+        session_id: started.session_id,
+        program: started.program,
         stopped: AtomicBool::new(false),
+        waiting: Mutex::new(HashMap::new()),
+        ends,
     });
     let active = session.clone();
     let app = app.clone();
     tokio::spawn(async move {
         let turn = plan.turn.clone();
         let mut tracker = Active::new(turn.clone(), Mode::of(&app), model);
-        let result = listen(&app, &mut tracker, &mut output).await;
-        if result.is_err() || active.program.exit_code().await.is_none() {
-            active.program.kill().await;
-        }
+        let result = listen(
+            &app,
+            &active,
+            &mut tracker,
+            &mut started.output,
+            prompt_id,
+            full_access,
+        )
+        .await;
+        let _ = active.ends.send(true);
+        active.cancel_waiting();
+        active.program.kill().await;
         let (status, problem) = if active.stopped.load(Ordering::Acquire) {
             ("interrupted", None)
         } else if let Err(error) = result {
@@ -412,11 +744,7 @@ pub async fn begin(app: &App, plan: &Plan) -> Result<Arc<Session>, Failure> {
     Ok(session)
 }
 
-async fn prepare(app: &App, plan: &Plan, init: &Value, resumed: bool) -> Result<String, Failure> {
-    let native = init["conversation_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or("Google did not return a conversation ID.")?;
+async fn prepare(app: &App, plan: &Plan, native: &str, resumed: bool) -> Result<Value, Failure> {
     let (whole, id, scratch) = (
         plan.clone(),
         native.to_owned(),
@@ -434,12 +762,7 @@ async fn prepare(app: &App, plan: &Plan, init: &Value, resumed: bool) -> Result<
             Ok((prompt::earlier(tx, &whole, &id)?, computer))
         })
         .await?;
-    let mut message = prompt::read(&app.identity.data_dir, &plan.message);
-    for (path, _) in message.pictures {
-        message
-            .text
-            .push_str(&format!("\nAttached image: {}", path.display()));
-    }
+    let message = prompt::read(&app.identity.data_dir, &plan.message);
     let body = before.note + &before.earlier.before(&message.text);
     let turn = &plan.turn;
     let now = time::now();
@@ -460,27 +783,38 @@ async fn prepare(app: &App, plan: &Plan, init: &Value, resumed: bool) -> Result<
     events.push(turn.record(&json!({})));
     events.extend(before.earlier.delivered(native, "inline", &turn.run_meta()));
     runs::store_running(app, plan, native, events).await?;
-    if resumed {
-        Ok(body)
+    let full_text = if resumed {
+        body
     } else {
         let about = prompt::about_this_app("Google Antigravity");
-        Ok(format!("{about}\n{computer}\n{body}"))
-    }
+        format!("{about}\n{computer}\n{body}")
+    };
+    Ok(message.for_acp(full_text).await)
 }
 
 struct ToolState {
     name: String,
+    kind_hint: String,
+    title_hint: String,
     started: String,
     params: Value,
+}
+
+struct ThoughtState {
+    id: String,
+    started: String,
+    text: String,
 }
 
 struct Active {
     turn: Turn,
     mode: Mode,
     model: String,
-    writing: Option<(i64, Writing)>,
-    wrote_any: bool,
-    tools: HashMap<i64, ToolState>,
+    writing: Option<(String, Writing)>,
+    thought: Option<ThoughtState>,
+    tools: HashMap<String, ToolState>,
+    plan_id: Option<(String, String)>,
+    window: i64,
     last_usage: Value,
     turn_input: i64,
     turn_cached: i64,
@@ -496,8 +830,10 @@ impl Active {
             mode,
             model,
             writing: None,
-            wrote_any: false,
+            thought: None,
             tools: HashMap::new(),
+            plan_id: None,
+            window: GEMINI_WINDOW,
             last_usage: Value::Null,
             turn_input: 0,
             turn_cached: 0,
@@ -531,7 +867,6 @@ impl Active {
         if writing.text().is_empty() {
             return Vec::new();
         }
-        self.wrote_any = true;
         self.turn.reply(
             &writing.native,
             writing.text(),
@@ -541,103 +876,176 @@ impl Active {
         )
     }
 
-    fn record_step_usage(&mut self, usage: &Value) -> Vec<Event> {
-        let Some(counted) = counted_usage(usage, GEMINI_WINDOW) else {
+    fn close_thought(&mut self, status: &str) -> Vec<Event> {
+        let Some(thought) = self.thought.take() else {
             return Vec::new();
         };
-        self.has_usage = true;
-        self.turn_input += counted.input_total;
-        self.turn_cached += counted.cached;
-        self.turn_output += counted.output;
-        self.turn_thinking += counted.thinking;
-        self.last_usage = counted.token_usage.clone();
-        vec![self.turn.record(&json!({
-            "tokenUsage": counted.token_usage,
-            "model": self.model,
-        }))]
+        let trimmed = thought.text.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let native = format!("{}:thought:{}", self.turn.native, thought.id);
+        let item = Item {
+            native: &native,
+            reference: None,
+            node: &self.turn.node,
+            kind: "reasoning",
+            status,
+            started: &thought.started,
+            title: json!("Thinking"),
+            fields: json!({ "text": trimmed, "streaming": false }),
+        };
+        vec![
+            self.turn
+                .item(&ids::item("turn-item", self.turn.driver, &native), &item),
+        ]
     }
 
-    fn handle_step(&mut self, step: &Value) -> Vec<Event> {
-        let index = step["step_index"].as_i64().unwrap_or(0);
-        let state = text(step, "state");
-        match text(step, "step_type") {
-            "agent_response" => {
-                let mut events = Vec::new();
+    fn record_usage(&mut self, used: Option<i64>, size: Option<i64>, usage: &Value) -> Vec<Event> {
+        if let Some(size) = size.filter(|n| *n > 0) {
+            self.window = size;
+        }
+        if let Some(counted) = counted_usage(usage, self.window, used) {
+            self.has_usage = true;
+            self.turn_input = counted.input_total;
+            self.turn_cached = counted.cached;
+            self.turn_output = counted.output;
+            self.turn_thinking = counted.thinking;
+            self.last_usage = counted.token_usage.clone();
+            return vec![self.turn.record(&json!({
+                "tokenUsage": counted.token_usage,
+                "model": self.model,
+            }))];
+        }
+        if let Some(used) = used.filter(|n| *n > 0) {
+            let token_usage = json!({
+                "usedTokens": used,
+                "maxTokens": self.window,
+                "updatedAt": time::now(),
+            });
+            self.last_usage = token_usage.clone();
+            return vec![self.turn.record(&json!({
+                "tokenUsage": token_usage,
+                "model": self.model,
+            }))];
+        }
+        Vec::new()
+    }
+
+    fn handle_update(&mut self, update: &Value) -> Vec<Event> {
+        match text(update, "sessionUpdate") {
+            "agent_message_chunk" => {
+                let mut events = self.close_thought("completed");
+                let delta = chunk_text(&update["content"]);
+                if delta.is_empty() {
+                    return events;
+                }
+                let id = text(update, "messageId");
+                let key = if id.is_empty() { "reply" } else { id };
                 if self
                     .writing
                     .as_ref()
-                    .is_some_and(|(current, _)| *current != index)
+                    .is_some_and(|(current, _)| current != key)
                 {
                     events.extend(self.close_writing("completed"));
                 }
-                let delta = text(step, "text_delta");
-                if !delta.is_empty() {
-                    let created = self.writing.is_none();
-                    let (_, writing) = self.writing.get_or_insert_with(|| {
-                        let native = format!("{}:step:{index}", self.turn.native);
-                        (index, Writing::new(native, self.mode))
-                    });
-                    if created {
-                        events.push(self.turn.place(&writing.native));
-                    }
-                    let (native, started) = (writing.native.clone(), writing.started.clone());
-                    if let Some(shown) = writing.add(delta) {
-                        events.extend(self.turn.reply(
-                            &native,
-                            shown,
-                            "running",
-                            &started,
-                            &json!({}),
-                        ));
-                    }
+                let created = self.writing.is_none();
+                let (_, writing) = self.writing.get_or_insert_with(|| {
+                    let native = format!("{}:msg:{key}", self.turn.native);
+                    (key.to_owned(), Writing::new(native, self.mode))
+                });
+                if created {
+                    events.push(self.turn.place(&writing.native));
                 }
-                if state == "DONE" {
-                    events.extend(self.close_writing("completed"));
-                    if step["usage"].is_object() {
-                        events.extend(self.record_step_usage(&step["usage"]));
-                    }
+                let (native, started) = (writing.native.clone(), writing.started.clone());
+                if let Some(shown) = writing.add(delta) {
+                    events.extend(
+                        self.turn
+                            .reply(&native, shown, "running", &started, &json!({})),
+                    );
                 }
                 events
             }
-            "tool" => {
+            "agent_thought_chunk" => {
                 let mut events = self.close_writing("completed");
-                let info = &step["tool_info"];
-                let name = text(step, "tool_name");
-                let name = if name.is_empty() {
-                    text(info, "name")
-                } else {
-                    name
-                };
-                if name.is_empty() {
+                let delta = chunk_text(&update["content"]);
+                if delta.is_empty() {
                     return events;
                 }
-                let params = info
-                    .get("parameters")
+                let id = text(update, "messageId");
+                let key = if id.is_empty() { "thought" } else { id };
+                if self
+                    .thought
+                    .as_ref()
+                    .is_some_and(|current| current.id != key)
+                {
+                    events.extend(self.close_thought("completed"));
+                }
+                let thought = self.thought.get_or_insert_with(|| ThoughtState {
+                    id: key.to_owned(),
+                    started: time::now(),
+                    text: String::new(),
+                });
+                thought.text.push_str(delta);
+                events
+            }
+            "tool_call" | "tool_call_update" => {
+                let mut events = self.close_thought("completed");
+                events.extend(self.close_writing("completed"));
+                let tool_id = text(update, "toolCallId");
+                if tool_id.is_empty() {
+                    return events;
+                }
+                let name = text(update, "name");
+                let kind_hint = text(update, "kind");
+                let title_hint = text(update, "title");
+                let params = update
+                    .get("rawInput")
                     .filter(|value| value.is_object())
+                    .or_else(|| update.get("args").filter(|value| value.is_object()))
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let first = !self.tools.contains_key(&index);
-                let tool = self.tools.entry(index).or_insert_with(|| ToolState {
-                    name: name.to_owned(),
-                    started: time::now(),
-                    params: params.clone(),
-                });
+                let first = !self.tools.contains_key(tool_id);
+                let tool = self
+                    .tools
+                    .entry(tool_id.to_owned())
+                    .or_insert_with(|| ToolState {
+                        name: name.to_owned(),
+                        kind_hint: kind_hint.to_owned(),
+                        title_hint: title_hint.to_owned(),
+                        started: time::now(),
+                        params: params.clone(),
+                    });
+                if !name.is_empty() {
+                    tool.name = name.to_owned();
+                }
+                if !kind_hint.is_empty() {
+                    tool.kind_hint = kind_hint.to_owned();
+                }
+                if !title_hint.is_empty() {
+                    tool.title_hint = title_hint.to_owned();
+                }
                 if !params.as_object().is_none_or(serde_json::Map::is_empty) {
                     tool.params = params;
                 }
-                let status = match state {
-                    "DONE" => "completed",
-                    "ERROR" => "failed",
+                let status = match text(update, "status") {
+                    "completed" => "completed",
+                    "failed" => "failed",
                     _ => "running",
                 };
                 let finished = status != "running";
-                let output = finished.then(|| tool_output(info));
-                let (kind, title, fields) =
-                    tool_fields(&tool.name, &tool.params, output.as_deref());
-                let native = format!("{}:tool:{index}", self.turn.native);
+                let output = finished.then(|| acp_tool_output(update));
+                let (kind, title, fields) = tool_fields(
+                    &tool.name,
+                    &tool.kind_hint,
+                    &tool.title_hint,
+                    &tool.params,
+                    output.as_deref(),
+                );
+                let native = format!("{}:tool:{tool_id}", self.turn.native);
                 let mut shown = self.turn.tool(&Item {
                     native: &native,
-                    reference: None,
+                    reference: Some(tool_id),
                     node: &ids::item("node", self.turn.driver, &native),
                     kind,
                     status,
@@ -650,10 +1058,50 @@ impl Active {
                 }
                 events.extend(shown);
                 if finished {
-                    self.tools.remove(&index);
+                    self.tools.remove(tool_id);
                 }
                 events
             }
+            "plan" => {
+                let Some(entries) = update["entries"].as_array() else {
+                    return Vec::new();
+                };
+                let steps: Vec<(String, String, String)> = entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, entry)| {
+                        let content = text(entry, "content").trim();
+                        if content.is_empty() {
+                            return None;
+                        }
+                        let status = match text(entry, "status") {
+                            "completed" => "completed",
+                            "in_progress" => "in_progress",
+                            _ => "pending",
+                        };
+                        Some((
+                            format!("step-{}", idx + 1),
+                            content.to_owned(),
+                            status.to_owned(),
+                        ))
+                    })
+                    .collect();
+                if steps.is_empty() {
+                    return Vec::new();
+                }
+                let (plan_id, started) = self
+                    .plan_id
+                    .get_or_insert_with(|| (self.turn.plan_id(), time::now()))
+                    .clone();
+                let native = format!("{}:plan", self.turn.native);
+                self.turn
+                    .todo((&native, None), &plan_id, &started, &steps, None)
+            }
+            "usage_update" => self.record_usage(
+                update["used"].as_i64(),
+                update["size"].as_i64(),
+                &update["_meta"]["antigravity"]["turnUsage"],
+            ),
             _ => Vec::new(),
         }
     }
@@ -664,13 +1112,20 @@ impl Active {
         } else {
             "interrupted"
         };
-        let mut events = self.close_writing(part);
-        for (index, tool) in std::mem::take(&mut self.tools) {
-            let native = format!("{}:tool:{index}", self.turn.native);
-            let (kind, title, fields) = tool_fields(&tool.name, &tool.params, None);
+        let mut events = self.close_thought(part);
+        events.extend(self.close_writing(part));
+        for (tool_id, tool) in std::mem::take(&mut self.tools) {
+            let native = format!("{}:tool:{tool_id}", self.turn.native);
+            let (kind, title, fields) = tool_fields(
+                &tool.name,
+                &tool.kind_hint,
+                &tool.title_hint,
+                &tool.params,
+                None,
+            );
             events.extend(self.turn.tool(&Item {
                 native: &native,
-                reference: None,
+                reference: Some(&tool_id),
                 node: &ids::item("node", self.turn.driver, &native),
                 kind,
                 status: part,
@@ -692,19 +1147,178 @@ impl Active {
                 "reasoningOutputTokens": self.turn_thinking,
                 "models": [self.model],
             });
-            if self.last_usage.is_object() {
-                turn_fields["tokenUsage"] = self.last_usage.clone();
-                conversation["contextUsage"] = json!({
-                    "usedTokens": self.last_usage["usedTokens"],
-                    "maxTokens": self.last_usage["maxTokens"],
-                });
-            }
+        }
+        if self.last_usage.is_object() {
+            turn_fields["tokenUsage"] = self.last_usage.clone();
+            conversation["contextUsage"] = json!({
+                "usedTokens": self.last_usage["usedTokens"],
+                "maxTokens": self.last_usage["maxTokens"],
+            });
         }
         (events, turn_fields, conversation)
     }
 }
 
-async fn listen(app: &App, active: &mut Active, output: &mut Output) -> Result<(), Failure> {
+fn parse_permission_options(params: &Value) -> Vec<PermissionOption> {
+    params["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|opt| {
+            let id = text(opt, "optionId").trim();
+            if id.is_empty() {
+                return None;
+            }
+            let kind = text(opt, "kind").trim().to_owned();
+            let name = text(opt, "name").trim();
+            let name = if name.is_empty() { id } else { name }.to_owned();
+            Some(PermissionOption {
+                id: id.to_owned(),
+                kind,
+                name,
+            })
+        })
+        .collect()
+}
+
+fn permission_request_kind(tool_call: &Value) -> &'static str {
+    match text(tool_call, "kind") {
+        "read" | "search" => "file-read",
+        "edit" => "file-change",
+        _ => "command",
+    }
+}
+
+async fn handle_permission(
+    app: &App,
+    session: &Session,
+    active: &Active,
+    rpc_id: Value,
+    params: &Value,
+    full_access: bool,
+) -> Result<(), Failure> {
+    let options = parse_permission_options(params);
+    let tool_call = &params["toolCall"];
+    let tool_id = text(tool_call, "toolCallId");
+    let is_question = tool_id.starts_with("interaction_");
+    if full_access && !is_question {
+        let picked = options
+            .iter()
+            .find(|opt| opt.kind == "allow_always")
+            .or_else(|| options.iter().find(|opt| opt.kind == "allow_once"))
+            .or_else(|| options.first());
+        let outcome = match picked {
+            Some(opt) => json!({ "outcome": "selected", "optionId": opt.id }),
+            None => json!({ "outcome": "cancelled" }),
+        };
+        let _ = session.program.send(&json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": { "outcome": outcome },
+        }));
+        return Ok(());
+    }
+    let native = if tool_id.is_empty() {
+        format!("{}:perm:{}", active.turn.native, time::uuid())
+    } else {
+        format!("{}:tool:{tool_id}", active.turn.native)
+    };
+    let (asked, waiting) = if is_question && !options.is_empty() {
+        let question_text = text(tool_call, "title").trim();
+        let question_text = if question_text.is_empty() {
+            "Choose an option."
+        } else {
+            question_text
+        };
+        let choices: Vec<Value> = options
+            .iter()
+            .map(|opt| {
+                json!({
+                    "value": opt.id,
+                    "label": opt.name,
+                    "description": opt.name,
+                })
+            })
+            .collect();
+        let asked = Asked::new(
+            &active.turn,
+            &native,
+            "user_input",
+            json!({
+                "questions": [{
+                    "id": tool_id,
+                    "header": "Question",
+                    "question": question_text,
+                    "multiSelect": false,
+                    "allowCustomAnswer": false,
+                    "options": choices,
+                }]
+            }),
+        );
+        let waiting = Waiting {
+            rpc_id,
+            question_id: Some(tool_id.to_owned()),
+            options,
+        };
+        (asked, waiting)
+    } else {
+        let raw_input = &tool_call["rawInput"];
+        let prompt = first_text(
+            raw_input,
+            &["CommandLine", "command", "TargetFile", "Path", "path"],
+        )
+        .or_else(|| {
+            let title = text(tool_call, "title").trim();
+            (!title.is_empty()).then_some(title)
+        })
+        .unwrap_or("Approve action");
+        let mut ui_options = Vec::new();
+        if options.iter().any(|opt| opt.kind == "allow_once") {
+            ui_options.push(json!({ "decision": "accept", "label": "Allow once" }));
+        }
+        if options.iter().any(|opt| opt.kind == "allow_always") {
+            ui_options.push(json!({
+                "decision": "acceptForSession",
+                "label": "Allow for this thread",
+            }));
+        }
+        if options.iter().any(|opt| opt.kind == "reject_once") {
+            ui_options.push(json!({ "decision": "decline", "label": "Deny" }));
+        }
+        ui_options.push(json!({ "decision": "cancel", "label": "Cancel" }));
+        let asked = Asked::new(
+            &active.turn,
+            &native,
+            permission_request_kind(tool_call),
+            json!({
+                "prompt": prompt,
+                "options": ui_options,
+            }),
+        );
+        let waiting = Waiting {
+            rpc_id,
+            question_id: None,
+            options,
+        };
+        (asked, waiting)
+    };
+    let events = active.turn.request(&asked, &json!({}));
+    session
+        .waiting
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .insert(asked.id.clone(), waiting);
+    store(app, &active.turn.thread, events).await
+}
+
+async fn listen(
+    app: &App,
+    session: &Session,
+    active: &mut Active,
+    output: &mut Output,
+    prompt_id: u64,
+    full_access: bool,
+) -> Result<(), Failure> {
     loop {
         let due = active.due();
         let next = tokio::select! {
@@ -718,48 +1332,69 @@ async fn listen(app: &App, active: &mut Active, output: &mut Output) -> Result<(
             }
         };
         let Some(value) = next else {
+            if session.stopped.load(Ordering::Acquire) {
+                return Ok(());
+            }
             return Err("Google closed the conversation unexpectedly. Check agy login.".into());
         };
-        match text(&value, "event") {
-            "step_update" => {
-                let events = active.handle_step(&value["step_update"]);
-                if !events.is_empty() {
-                    store(app, &active.turn.thread, events).await?;
+        let method = text(&value, "method");
+        if method.is_empty() {
+            if value["id"].as_u64() == Some(prompt_id) {
+                if !value["error"].is_null() {
+                    return Err(rpc_error_message(&value["error"]).into());
                 }
-            }
-            "result" => {
                 let result = &value["result"];
-                if result["status"] != "SUCCESS" {
-                    return Err(result["error"]
-                        .as_str()
-                        .unwrap_or("Google could not complete the turn.")
-                        .to_owned()
-                        .into());
-                }
-                if !active.wrote_any && active.writing.is_none() {
-                    let response = text(result, "response");
-                    if !response.is_empty() {
-                        let native = format!("{}:reply", active.turn.native);
-                        let events = active.turn.reply(
-                            &native,
-                            response,
-                            "completed",
-                            &time::now(),
-                            &json!({}),
-                        );
-                        store(app, &active.turn.thread, events).await?;
-                    }
-                }
-                if !active.has_usage && result["usage"].is_object() {
-                    let events = active.record_step_usage(&result["usage"]);
+                if result["usage"].is_object() {
+                    let events = active.record_usage(None, None, &result["usage"]);
                     if !events.is_empty() {
                         store(app, &active.turn.thread, events).await?;
                     }
                 }
+                if text(result, "stopReason") == "cancelled" {
+                    session.stopped.store(true, Ordering::Release);
+                }
                 return Ok(());
             }
-            _ => {}
+            continue;
         }
+        if !value["id"].is_null() {
+            let rpc_id = value["id"].clone();
+            match method {
+                "session/request_permission" => {
+                    handle_permission(app, session, active, rpc_id, &value["params"], full_access)
+                        .await?;
+                }
+                "elicitation/create" => {
+                    let _ = session.program.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": { "action": "cancel" },
+                    }));
+                }
+                _ => {
+                    let _ = session.program.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "error": { "code": -32601, "message": "Method not found" },
+                    }));
+                }
+            }
+            continue;
+        }
+        if method == "session/update" {
+            let events = active.handle_update(&value["params"]["update"]);
+            if !events.is_empty() {
+                store(app, &active.turn.thread, events).await?;
+            }
+        }
+    }
+}
+
+fn chunk_text(content: &Value) -> &str {
+    if content["type"] == "text" {
+        text(content, "text")
+    } else {
+        content.as_str().unwrap_or_default()
     }
 }
 
@@ -771,31 +1406,39 @@ struct CountedUsage {
     token_usage: Value,
 }
 
-fn counted_usage(usage: &Value, window: i64) -> Option<CountedUsage> {
+fn counted_usage(usage: &Value, window: i64, used: Option<i64>) -> Option<CountedUsage> {
     if !usage.is_object() {
         return None;
     }
-    let count = |name: &str| usage[name].as_i64().unwrap_or(0).max(0);
-    let uncached = count("input_tokens");
-    let cached = count("cache_read_tokens");
-    let input_total = uncached + cached;
-    let output = count("output_tokens");
-    let thinking = count("thinking_tokens");
+    let count = |camel: &str, snake: &str| {
+        usage[camel]
+            .as_i64()
+            .or_else(|| usage[snake].as_i64())
+            .unwrap_or(0)
+            .max(0)
+    };
+    let uncached = count("inputTokens", "input_tokens");
+    let cached_read = count("cachedReadTokens", "cache_read_tokens");
+    let cached_write = count("cachedWriteTokens", "cache_write_tokens");
+    let input_total = uncached + cached_read + cached_write;
+    let output = count("outputTokens", "output_tokens");
+    let thinking = count("thoughtTokens", "thinking_tokens");
     if input_total + output == 0 {
         return None;
     }
+    let used_tokens = used.filter(|n| *n > 0).unwrap_or(input_total + output);
     let token_usage = json!({
-        "usedTokens": input_total + output,
+        "usedTokens": used_tokens,
         "maxTokens": window,
         "inputTokens": input_total,
-        "cachedInputTokens": cached,
+        "cachedInputTokens": cached_read,
         "outputTokens": output,
         "reasoningOutputTokens": thinking,
         "updatedAt": time::now(),
     });
     Some(CountedUsage {
         input_total,
-        cached,
+        cached: cached_read,
         output,
         thinking,
         token_usage,
@@ -823,22 +1466,65 @@ fn first_text<'a>(input: &'a Value, names: &[&str]) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-fn tool_output(info: &Value) -> String {
-    if let Some(error) = info["error"]["message"].as_str().filter(|s| !s.is_empty()) {
-        return error.to_owned();
+fn clip_tail(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
     }
-    match &info["output"] {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("[Earlier output truncated]\n{}", &text[start..])
+}
+
+fn acp_tool_output(update: &Value) -> String {
+    let raw = &update["rawOutput"];
+    let text_out = if let Some(obj) = raw.as_object() {
+        let from_obj = obj
+            .get("error")
+            .and_then(|err| err.as_str().or_else(|| err["message"].as_str()))
+            .or_else(|| obj.get("output").and_then(Value::as_str))
+            .or_else(|| obj.get("combinedOutput").and_then(Value::as_str))
+            .or_else(|| obj.get("combined_output").and_then(Value::as_str))
+            .or_else(|| obj.get("diff").and_then(Value::as_str))
+            .filter(|s| !s.is_empty());
+        from_obj.map(str::to_owned)
+    } else {
+        raw.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+    };
+    if let Some(found) = text_out {
+        return clip_tail(&found, MAX_TOOL_OUTPUT);
+    }
+    let parts: Vec<&str> = update["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry["content"]["text"]
+                .as_str()
+                .or_else(|| entry["text"].as_str())
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        clip_tail(&parts.join("\n"), MAX_TOOL_OUTPUT)
     }
 }
 
-fn tool_fields(name: &str, params: &Value, output: Option<&str>) -> (&'static str, Value, Value) {
+fn tool_fields(
+    name: &str,
+    kind_hint: &str,
+    title_hint: &str,
+    params: &Value,
+    output: Option<&str>,
+) -> (&'static str, Value, Value) {
     match name {
         "run_command" => {
-            let command =
-                first_text(params, &["CommandLine", "command", "cmd"]).unwrap_or_default();
+            let command = first_text(params, &["CommandLine", "command", "cmd"])
+                .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
+                .unwrap_or_default();
             let mut fields = json!({ "input": command });
             if let Some(about) = first_text(params, &["toolSummary", "description"]) {
                 fields["description"] = json!(about);
@@ -859,6 +1545,7 @@ fn tool_fields(name: &str, params: &Value, output: Option<&str>) -> (&'static st
                 params,
                 &["Path", "TargetFile", "NotebookPath", "file_path", "path"],
             )
+            .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
             .unwrap_or("file");
             let operation = if matches!(name, "write_to_file" | "write_file") {
                 "create"
@@ -887,7 +1574,13 @@ fn tool_fields(name: &str, params: &Value, output: Option<&str>) -> (&'static st
             }
             let title = asked
                 .map(|q| json!(format!("Searched {q}")))
-                .unwrap_or(Value::Null);
+                .unwrap_or_else(|| {
+                    if title_hint.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(title_hint)
+                    }
+                });
             ("web_search", title, fields)
         }
         "read_file" | "view_file" => {
@@ -934,19 +1627,65 @@ fn tool_fields(name: &str, params: &Value, output: Option<&str>) -> (&'static st
             }
             ("subagent", json!(label), fields)
         }
-        other => {
-            let mut fields = json!({ "toolName": other, "input": params });
-            if let Some(out) = output.filter(|s| !s.is_empty()) {
-                fields["output"] = json!(out);
+        other => match kind_hint {
+            "execute" => {
+                let command = first_text(params, &["CommandLine", "command", "cmd"])
+                    .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
+                    .unwrap_or_default();
+                let mut fields = json!({ "input": command });
+                if let Some(out) = output.filter(|s| !s.is_empty()) {
+                    fields["output"] = json!(out);
+                }
+                ("command_execution", Value::Null, fields)
             }
-            ("dynamic_tool", Value::Null, fields)
-        }
+            "edit" => {
+                let path = first_text(params, &["Path", "TargetFile", "file_path", "path"])
+                    .or_else(|| (!title_hint.is_empty()).then_some(title_hint))
+                    .unwrap_or("file");
+                let mut fields = json!({ "fileName": path, "operation": "edit" });
+                if let Some(out) = output.filter(|s| !s.is_empty()) {
+                    fields["diffStr"] = json!(out);
+                }
+                ("file_change", Value::Null, fields)
+            }
+            _ => {
+                let label = if other.is_empty() { "tool" } else { other };
+                let mut fields = json!({ "toolName": label, "input": params });
+                if let Some(out) = output.filter(|s| !s.is_empty()) {
+                    fields["output"] = json!(out);
+                }
+                let title = if title_hint.is_empty() {
+                    Value::Null
+                } else {
+                    json!(title_hint)
+                };
+                ("dynamic_tool", title, fields)
+            }
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_turn() -> Turn {
+        Turn {
+            thread: "thread-1".to_owned(),
+            run: "run-1".to_owned(),
+            run_ordinal: 1,
+            attempt: "attempt-1".to_owned(),
+            node: "node-1".to_owned(),
+            driver: GOOGLE,
+            instance: GOOGLE.to_owned(),
+            provider_thread: "pt-1".to_owned(),
+            session: "sess-1".to_owned(),
+            cwd: "/tmp".to_owned(),
+            started_at: "2026-12-28T00:00:00.000Z".to_owned(),
+            ordinal: 1,
+            native: "turn:1".to_owned(),
+        }
+    }
 
     #[test]
     fn only_lists_gemini_models_reported_by_the_cli() {
@@ -974,27 +1713,121 @@ mod tests {
     }
 
     #[test]
-    fn counts_gemini_step_usage_including_cached_input() {
+    fn counts_acp_turn_usage_and_context_window() {
         let usage = json!({
-            "input_tokens": 2310,
-            "output_tokens": 14,
-            "thinking_tokens": 4,
-            "cache_read_tokens": 15501,
-            "total_tokens": 2324
+            "inputTokens": 14414,
+            "outputTokens": 275,
+            "cachedReadTokens": 9460,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 177,
+            "totalTokens": 24149
         });
-        let counted = counted_usage(&usage, GEMINI_WINDOW).unwrap();
-        assert_eq!(counted.input_total, 17811);
-        assert_eq!(counted.cached, 15501);
-        assert_eq!(counted.output, 14);
-        assert_eq!(counted.thinking, 4);
-        assert_eq!(counted.token_usage["usedTokens"], 17825);
-        assert_eq!(counted.token_usage["maxTokens"], GEMINI_WINDOW);
+        let counted = counted_usage(&usage, 1_048_576, Some(12_181)).unwrap();
+        assert_eq!(counted.input_total, 23_874);
+        assert_eq!(counted.cached, 9_460);
+        assert_eq!(counted.output, 275);
+        assert_eq!(counted.thinking, 177);
+        assert_eq!(counted.token_usage["usedTokens"], 12_181);
+        assert_eq!(counted.token_usage["maxTokens"], 1_048_576);
+    }
+
+    #[test]
+    fn streams_concurrent_background_tools_without_blocking() {
+        let mut active = Active::new(sample_turn(), Mode::Paragraphs, "gemini-4-neon".to_owned());
+        // Tool A starts and remains in_progress in the background.
+        let ev1 = active.handle_update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_bg",
+            "name": "run_command",
+            "kind": "execute",
+            "status": "in_progress",
+            "title": "sleep 20",
+            "rawInput": { "CommandLine": "sleep 20" }
+        }));
+        assert!(!ev1.is_empty());
+        assert!(active.tools.contains_key("call_bg"));
+
+        // Tool B starts and finishes while Tool A is still running.
+        let ev2 = active.handle_update(&json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_fast",
+            "name": "run_command",
+            "kind": "execute",
+            "status": "in_progress",
+            "title": "echo hi",
+            "rawInput": { "CommandLine": "echo hi" }
+        }));
+        assert!(!ev2.is_empty());
+        let ev3 = active.handle_update(&json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_fast",
+            "status": "completed",
+            "rawOutput": { "output": "hi\n" }
+        }));
+        assert!(ev3.iter().any(|ev| {
+            ev.kind == "turn-item.updated"
+                && ev.payload["status"] == "completed"
+                && ev.payload["output"] == "hi\n"
+        }));
+        assert!(!active.tools.contains_key("call_fast"));
+        assert!(active.tools.contains_key("call_bg"));
+
+        // Assistant text also streams while Tool A is still open.
+        let ev4 = active.handle_update(&json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "step-4",
+            "content": { "type": "text", "text": "Done!\n\n" }
+        }));
+        assert!(ev4.iter().any(|ev| ev.kind == "message.updated"));
+    }
+
+    #[test]
+    fn maps_permission_and_question_responses() {
+        let waiting = Waiting {
+            rpc_id: json!(9),
+            question_id: None,
+            options: vec![
+                PermissionOption {
+                    id: "allow-1".to_owned(),
+                    kind: "allow_once".to_owned(),
+                    name: "Allow once".to_owned(),
+                },
+                PermissionOption {
+                    id: "always-1".to_owned(),
+                    kind: "allow_always".to_owned(),
+                    name: "Allow always".to_owned(),
+                },
+                PermissionOption {
+                    id: "deny-1".to_owned(),
+                    kind: "reject_once".to_owned(),
+                    name: "Deny".to_owned(),
+                },
+            ],
+        };
+        assert_eq!(
+            waiting.respond(&json!({ "decision": "accept" }))["result"]["outcome"]["optionId"],
+            "allow-1"
+        );
+        assert_eq!(
+            waiting.respond(&json!({ "decision": "acceptForSession" }))["result"]["outcome"]["optionId"],
+            "always-1"
+        );
+        assert_eq!(
+            waiting.respond(&json!({ "decision": "decline" }))["result"]["outcome"]["optionId"],
+            "deny-1"
+        );
+        assert_eq!(
+            waiting.respond(&json!({ "decision": "cancel" }))["result"]["outcome"]["outcome"],
+            "cancelled"
+        );
     }
 
     #[test]
     fn maps_agy_tools_to_timeline_items() {
         let (kind, _, fields) = tool_fields(
             "run_command",
+            "execute",
+            "echo hi",
             &json!({ "CommandLine": "echo hi", "toolSummary": "Print hi" }),
             Some("hi\n"),
         );
@@ -1005,6 +1838,8 @@ mod tests {
 
         let (kind, _, fields) = tool_fields(
             "replace_file_content",
+            "edit",
+            "src/main.rs",
             &json!({ "TargetFile": "src/main.rs" }),
             None,
         );
@@ -1012,8 +1847,13 @@ mod tests {
         assert_eq!(fields["fileName"], "src/main.rs");
         assert_eq!(fields["operation"], "edit");
 
-        let (kind, title, fields) =
-            tool_fields("read_file", &json!({ "Path": "a.rs" }), Some("ok"));
+        let (kind, title, fields) = tool_fields(
+            "read_file",
+            "read",
+            "a.rs",
+            &json!({ "Path": "a.rs" }),
+            Some("ok"),
+        );
         assert_eq!(kind, "dynamic_tool");
         assert_eq!(fields["toolName"], "Read");
         assert_eq!(title, "Read a.rs");

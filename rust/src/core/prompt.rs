@@ -233,6 +233,21 @@ impl Prompt {
         }
         json!(input)
     }
+
+    /// As ACP prompt content blocks: the prepared text and any attached pictures as base64.
+    pub async fn for_acp(self, text: String) -> Value {
+        let mut blocks = vec![json!({ "type": "text", "text": text })];
+        for (path, kind) in self.pictures {
+            if let Ok(bytes) = tokio::fs::read(&path).await {
+                blocks.push(json!({
+                    "type": "image",
+                    "mimeType": kind,
+                    "data": STANDARD.encode(bytes),
+                }));
+            }
+        }
+        json!(blocks)
+    }
 }
 
 /// Answers with their questions, as a person would write them. `files` are given when the text is

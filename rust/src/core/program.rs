@@ -193,12 +193,6 @@ impl Program {
         self.input.send(message.to_string()).is_ok()
     }
 
-    /// Close stdin after the queued request for single-turn stream clients.
-    pub fn send_last(&mut self, message: &serde_json::Value) {
-        self.send(message);
-        self.input = mpsc::unbounded_channel().0;
-    }
-
     /// A line for a program that does not read JSON.
     pub fn write(&self, line: &str) -> bool {
         self.input.send(line.to_owned()).is_ok()
