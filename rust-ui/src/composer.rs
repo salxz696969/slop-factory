@@ -373,7 +373,8 @@ impl App {
             };
         stands(self, "edit", edits, strip, &mut |app, ui, place| app.edit_strip(ui, place, &key));
         stands(self, "reply", replies, strip, &mut |app, ui, place| app.reply_strip(ui, place));
-        stands(self, "limit", limited, crate::limited::BAR, &mut |app, ui, place| app.limit_bar(ui, place));
+        let limit_height = crate::limited::bar_height(frame);
+        stands(self, "limit", limited, limit_height, &mut |app, ui, place| app.limit_bar(ui, place));
         ui.set_clip_rect(clip);
         let strips = taken - box_room;
         let taken = taken + tip * (1.0 - strips / strip).max(0.0);

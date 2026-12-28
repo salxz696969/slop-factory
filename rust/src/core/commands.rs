@@ -1269,13 +1269,13 @@ impl Deciding<'_> {
                 ));
             }
         }
-        let busy = list(
-            self.tx,
-            Table::ProviderThreads,
-            text(&self.thread, "id"),
-            "AND json_array_length(coalesce(json_extract(payload_json, '$.pendingBackgroundTasks'), '[]')) > 0 LIMIT 1",
+        let work = super::settle::BACKGROUND_WORK;
+        let busy: bool = self.tx.query_row(
+            &format!("SELECT EXISTS ({work} AND p.thread_id = ?1)"),
+            [text(&self.thread, "id")],
+            |row| row.get(0),
         )?;
-        Ok((!busy.is_empty()).then_some("is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."))
+        Ok(busy.then_some("is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."))
     }
 
     fn unwatch_pull_requests(&mut self) {

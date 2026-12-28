@@ -79,9 +79,17 @@ async fn sweep(app: &App) -> Result<(), Failure> {
     Ok(())
 }
 
+// An old provider thread can retain its last task list after its session stops.
+// Keep blocking if the session record is missing and we cannot tell whether it stopped.
+pub(super) const BACKGROUND_WORK: &str =
+    "SELECT 1 FROM orchestration_v2_projection_provider_threads p
+     WHERE json_array_length(json_extract(p.payload_json, '$.pendingBackgroundTasks')) > 0
+       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_sessions s
+         WHERE s.provider_session_id = p.provider_session_id AND s.status = 'stopped')";
+
 /// Threads that wait for nothing, with the last moment that something happened.
 fn quiet(tx: &Connection, now: i64) -> Result<Vec<Quiet>, Failure> {
-    let mut statement = tx.prepare_cached(
+    let mut statement = tx.prepare_cached(&format!(
         "SELECT t.thread_id, t.project_id, t.payload_json,
            (SELECT max(m.created_at) FROM orchestration_v2_projection_messages m
              WHERE m.thread_id = t.thread_id AND m.role = 'user'),
@@ -98,10 +106,8 @@ fn quiet(tx: &Connection, now: i64) -> Result<Vec<Quiet>, Failure> {
              AND r.status IN ('preparing', 'starting', 'running', 'waiting', 'queued'))
            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q
              WHERE q.thread_id = t.thread_id AND q.status = 'pending')
-           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads p
-             WHERE p.thread_id = t.thread_id
-               AND json_array_length(coalesce(json_extract(p.payload_json, '$.pendingBackgroundTasks'), '[]')) > 0)",
-    )?;
+           AND NOT EXISTS ({BACKGROUND_WORK} AND p.thread_id = t.thread_id)"
+    ))?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {

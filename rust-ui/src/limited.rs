@@ -12,7 +12,9 @@ use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// How much of the bar is above the message box.
-pub const BAR: f32 = 53.0;
+pub fn bar_height(frame: Rect) -> f32 {
+    if frame.width() < 540.0 { 53.0 } else { 33.0 }
+}
 
 fn failure<'a>(item: &'a Item, part: &str) -> &'a str {
     item.more.get("failure").and_then(|failure| failure[part].as_str()).unwrap_or_default()
@@ -127,11 +129,13 @@ impl App {
         let reset = limit.more.get("failure").and_then(|failure| failure["resetAt"].as_str()).map(str::to_owned);
         let ended = limit.completed_at.unwrap_or(self.now);
         let at = reset.as_deref().and_then(clock::parse);
-        let bar = Rect::from_min_max(frame.min + vec2(23.0, -BAR), pos2(frame.right() - 23.0, frame.top() + 14.0));
+        let height = bar_height(frame);
+        let slim = height > 33.0;
+        let bar = Rect::from_min_max(frame.min + vec2(23.0, -height), frame.right_top() + vec2(-23.0, 14.0));
         let painter = ui.painter().clone();
         theme::fill(&painter, bar, 16.0, rgb(0x36322d));
         theme::outline(&painter, bar, 16.0, tint(theme::WARNING_TEXT, 0.18));
-        let middle = bar.top() + 17.0;
+        let middle = bar.top() + if slim { 17.0 } else { height / 2.0 };
         let left = bar.left() + 32.0;
         let known = self.open_thread().map(|thread| thread.limit_recovery.clone()).unwrap_or_default();
         let resumes = known["autoResume"] == true && known["runId"] == run.as_str() && known["resetAt"] == json!(reset);
@@ -151,12 +155,15 @@ impl App {
                 _ => "Resume at reset",
             };
             let label = xs(TEXT).weight(500.0).lay(&painter, words, (bar.width() / 2.0 - 16.0).max(1.0));
-            let size = label.size() + vec2(16.0, 8.0);
-            let spot = Rect::from_min_size(pos2(right - size.x, bar.top() + 37.0 - size.y / 2.0), size);
+            let size = if slim { label.size() + vec2(16.0, 8.0) } else { label.size() };
+            let center = pos2(right - size.x / 2.0, bar.top() + height / 2.0);
+            let spot = Rect::from_center_size(center, size);
             right = spot.left() - 8.0;
             let response = ui.interact(spot, ui.scope_id().with("resume"), Sense::click());
-            let fill = tint(TEXT, if response.hovered() { 0.18 } else { 0.07 });
-            theme::fill(&painter, spot, 6.0, fill);
+            if slim || response.hovered() {
+                let fill = tint(TEXT, if response.hovered() { 0.18 } else { 0.07 });
+                theme::fill(&painter, spot, 6.0, fill);
+            }
             painter.galley(spot.center() - label.size() / 2.0, label, TEXT);
             crate::keyboard::ring(&painter, &response, 6.0);
             let enabled = ui.is_enabled();
@@ -169,10 +176,10 @@ impl App {
             }
         }
         icons::GAUGE.draw(&painter, pos2(bar.left() + 16.0, middle), 12.0, MUTED);
-        let title_width = (bar.right() - left - 12.0).max(1.0);
-        xs(TEXT).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", title_width);
-        let detail = bar.left() + 12.0;
-        xs(MUTED).fit(ui, pos2(detail, bar.top() + 29.0), &about, (right - detail).max(1.0));
+        let width = (right - left).max(1.0);
+        let title = xs(TEXT).weight(500.0).fit(ui, pos2(left, middle - 8.0), "Usage limit reached", width);
+        let detail = if slim { pos2(left, bar.top() + 29.0) } else { pos2(title.rect.right() + 4.0, middle - 8.0) };
+        xs(MUTED).fit(ui, detail, &about, (right - detail.x).max(1.0));
     }
 
     /// Why the agent of the open thread broke, over the top of the conversation, until the cross is used.
