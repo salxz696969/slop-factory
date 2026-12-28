@@ -602,7 +602,8 @@ impl App {
         if self.browser.find.as_ref().is_none_or(|find| find.tab != id) {
             return;
         }
-        let close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
+        let covered = self.is_covered(ui.ctx());
+        let close = !covered && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let width = (area.width() - 24.0).min(352.0);
         let bar = Rect::from_min_size(pos2(area.right() - 12.0 - width, area.top() + 12.0), vec2(width, 36.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(covers::layer()).max_rect(bar));
