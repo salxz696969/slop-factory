@@ -36,8 +36,8 @@ pub struct Slide {
     /// How much of the column is in the window, from 0 to 1.
     part: f32,
     at_once: bool,
-    /// The thread and the view that had the panel over them in the last picture.
-    over: Option<(Option<String>, Option<View>)>,
+    /// The thread, page and view that had the panel over them in the last picture.
+    over: Option<(Option<String>, Option<String>, Option<View>)>,
     /// The panel over a web page as it was painted last.
     panel: Option<(Rect, Vec<ClippedShape>)>,
 }
@@ -60,7 +60,7 @@ impl App {
 
     /// The side chat in the column, or the one that would be there if the window had room.
     fn front_beside(&self) -> Option<&str> {
-        if self.viewers.shown() || self.choosing {
+        if self.viewers.shown() || self.choosing || (self.browser_shown() && self.browser.full) {
             return None;
         }
         self.viewers.beside.last().map(String::as_str).filter(|id| self.floats() != Some(id))
@@ -295,8 +295,12 @@ impl App {
         }
     }
 
-    /// Opens the view that was closed last. A side chat gets the place of the newest one.
+    /// Opens the view or browser tab that was closed last. A side chat gets the place of the newest one.
     pub fn reopen_closed(&mut self) -> bool {
+        if self.area == Area::Browser && self.reopen_closed_browser() {
+            self.to_box.holds = false;
+            return true;
+        }
         while let Some(view) = self.viewers.closed.pop() {
             match view {
                 View::Side(id) if !self.is_there(&id) => continue,
@@ -309,6 +313,10 @@ impl App {
                     self.open_view(view);
                 }
             }
+            return true;
+        }
+        if self.reopen_closed_browser() {
+            self.to_box.holds = false;
             return true;
         }
         false
@@ -344,13 +352,16 @@ impl App {
 
     /// Notes how far the column is that has this place, or none. Gives how far the main chat is painted from its place.
     pub fn slide_column(&mut self, ui: &Ui, column: Option<Rect>) -> f32 {
-        let is_alone = !(self.viewers.shown() || self.choosing || self.is_narrow());
+        let is_alone = !(self.viewers.shown() || self.browser_shown() || self.choosing || self.is_narrow());
         let seen = Some((self.open.clone(), is_alone));
         self.slide.at_once = self.slide.seen != seen || !is_alone;
         self.slide.seen = seen;
         let goal = f32::from(u8::from(column.is_some()));
         let id = ui.scope_id().with("side chat slides");
         self.slide.part = motion::ahead(ui.ctx(), id, goal, SLOWER, self.slide.at_once);
+        if self.browser_shown() {
+            return 0.0;
+        }
         // It stays in the middle of the room that the edge of the column leaves it.
         match column {
             Some(column) => column.width() / 2.0 * (1.0 - self.slide.part),
@@ -359,7 +370,8 @@ impl App {
     }
 
     /// Draws the side chat beside the main one, with the edge between the two, or what is left of it in this room.
-    pub fn side_column(&mut self, ui: &mut Ui, column: Option<Rect>, room: Rect) {
+    /// `between` is true when it stands between the browser and the main chat.
+    pub fn side_column(&mut self, ui: &mut Ui, column: Option<Rect>, room: Rect, between: bool) {
         let id = ui.scope_id().with("side chat beside the chat");
         let (part, at_once) = (self.slide.part, self.slide.at_once);
         let since = motion::mark(ui);
@@ -384,7 +396,7 @@ impl App {
         if is_moving {
             motion::slide(ui.ctx(), ui.layer_id(), since, vec2(area.width() * (1.0 - part), 0.0), room);
         }
-        if shown.is_none() || self.is_narrow() {
+        if shown.is_none() || self.is_narrow() || between {
             return;
         }
         let edge = Rect::from_min_max(area.min - vec2(3.0, 0.0), pos2(area.left() + 3.0, area.bottom()));
@@ -400,8 +412,9 @@ impl App {
     /// goes along with it. Called when the panel is painted, if it is there.
     pub fn slide_panel(&mut self, ctx: &egui::Context) {
         let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown() && !self.choosing);
-        let is_page = matches!(front, Some(View::Page(_)));
-        let over = Some((self.open.clone(), front.cloned()));
+        let page = self.front_page().map(str::to_owned);
+        let is_page = page.is_some();
+        let over = Some((self.open.clone(), page, front.cloned()));
         let at_once = !is_page || self.slide.over != over;
         self.slide.over = over;
         let layer = LayerId::new(Order::Middle, Id::unique(crate::floating::PANEL));
@@ -782,12 +795,30 @@ mod tests {
     }
 
     #[test]
+    fn with_a_browser_a_side_chat_stands_between_browser_and_chat() {
+        let (mut app, mut wire) = window(LARGE);
+        let tab = app.open_page_tab("https://example.com/", "default");
+        rest(&mut app, LARGE);
+        let id = start(&mut app, &mut wire, LARGE);
+        assert_eq!((app.column(), app.floats()), (Some(id.as_str()), None));
+        let page = app.browser.page(&tab).unwrap();
+        let browser_area = webview::page(page).unwrap().place.area;
+        let side_box = app.sides[&id].composer.place.unwrap();
+        let main = app.composer.place.unwrap();
+        assert_eq!(browser_area.x, 256, "browser stays right of the sidebar");
+        assert!(side_box.left() >= browser_area.right() as f32, "side chat stands right of browser");
+        assert!(main.left() >= side_box.right(), "main chat stays on the far right");
+    }
+
+    #[test]
     fn over_a_page_the_hole_goes_along_with_it() {
         let (mut app, mut wire) = window(LARGE);
         let tab = app.open_page_tab("https://example.com/", "default");
         rest(&mut app, LARGE);
         let page = app.browser.page(&tab).unwrap();
-        start(&mut app, &mut wire, LARGE);
+        let id = start(&mut app, &mut wire, LARGE);
+        app.float_side(&id);
+        app.stored.floating.corner = [600.0, 120.0];
         (0..4).for_each(|_| rest(&mut app, LARGE));
         let high = |app: &mut App| {
             draw(app, LARGE, Vec::new());
@@ -983,8 +1014,10 @@ mod tests {
     #[test]
     fn a_page_gets_a_hole_for_it() {
         let (mut app, mut wire) = window(LARGE);
-        start(&mut app, &mut wire, LARGE);
+        let id = start(&mut app, &mut wire, LARGE);
         let tab = app.open_page_tab("https://example.com/", "default");
+        app.float_side(&id);
+        app.stored.floating.corner = [600.0, 120.0];
         rest(&mut app, LARGE);
         let page = app.browser.page(&tab).unwrap();
         let place = app.float.place.unwrap();

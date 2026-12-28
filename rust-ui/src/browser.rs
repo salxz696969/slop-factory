@@ -5,7 +5,7 @@ use crate::addresses;
 use crate::app::{App, new_id};
 use crate::covers;
 use crate::log::Area;
-use crate::viewers::{View, Viewers};
+use crate::viewers::View;
 use crate::webview::{self, Action, Chord, Event, Nav, PageId, Place, Profile, Setup, State, Window, rules::Closed};
 use eframe::egui::{self, Key, Modifiers, Rect, TextureHandle, Ui};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,12 @@ pub struct KeptTab {
 #[serde(default)]
 pub struct Kept {
     pub tabs: BTreeMap<String, KeptTab>,
+    /// The open tabs of the browser, in order.
+    pub order: Vec<String>,
+    /// Which of those tabs is in front.
+    pub active: usize,
+    /// Whether the browser is on the screen.
+    pub open: bool,
     /// The visited pages of each project, the last one first.
     pub visits: BTreeMap<String, Vec<Visit>>,
     /// The person's own profiles: id and name.
@@ -55,7 +61,7 @@ pub struct Kept {
 impl Kept {
     /// What a new window knows from the start.
     pub fn for_another(&self) -> Kept {
-        Kept { tabs: BTreeMap::new(), ..self.clone() }
+        Kept { tabs: BTreeMap::new(), order: Vec::new(), active: 0, open: false, ..self.clone() }
     }
 
     /// Takes over what a window knew that closes.
@@ -116,6 +122,8 @@ pub struct Tab {
     pub wanted: VecDeque<Wanted>,
     /// The tab whose page opened this one.
     opener: Option<String>,
+    /// The thread that this tab belongs to on the server, if any.
+    pub thread: Option<String>,
     /// More is told about what went wrong.
     pub details: bool,
     /// What the server calls this tab, once it knows it.
@@ -223,6 +231,16 @@ pub struct Browser {
     /// The thread of each tab that the server knows, also when the thread is gone here.
     pub threads: HashMap<String, String>,
     pub tabs: HashMap<String, Tab>,
+    /// The tabs of the browser, in order. They stay across threads and projects.
+    pub order: Vec<String>,
+    /// Which tab in `order` is in front.
+    pub active_tab: usize,
+    /// Whether the browser panel is open.
+    pub open: bool,
+    /// The browser takes the whole width of the window beside the thread list.
+    pub full: bool,
+    /// Closed tabs, the last one at the end, for reopening.
+    pub closed: Vec<KeptTab>,
     /// The window of the system, as soon as it was drawn once. It stays when windows change places.
     pub window: Arc<AtomicIsize>,
     /// The tab on the screen and the place for its page, in the picture that is being made.
@@ -240,8 +258,8 @@ pub struct Browser {
     key_from_page: bool,
     /// How many keys of this picture came from pages.
     page_keys: usize,
-    /// The thread and the view that were on the screen in the last picture.
-    front: Option<(Option<String>, Option<View>)>,
+    /// The thread, page and view that were on the screen in the last picture.
+    front: Option<(Option<String>, Option<String>, Option<View>)>,
     /// The site that the activity log knows of last.
     last_site: Option<String>,
     still: Still,
@@ -254,6 +272,11 @@ impl Default for Browser {
             number: COUNT.fetch_add(1, Ordering::Relaxed),
             threads: HashMap::new(),
             tabs: HashMap::new(),
+            order: Vec::new(),
+            active_tab: 0,
+            open: false,
+            full: false,
+            closed: Vec::new(),
             window: Arc::default(),
             shown: None,
             find: None,
@@ -593,79 +616,160 @@ impl App {
         });
     }
 
+    /// Whether the browser panel is shown on the screen.
+    pub fn browser_shown(&self) -> bool {
+        self.browser.open && !self.browser.order.is_empty() && !self.choosing
+    }
+
     /// The tab of the browser that is in front, if one is.
     pub fn front_page(&self) -> Option<&str> {
-        match self.viewers.tabs.get(self.viewers.active)? {
-            View::Page(tab) if self.viewers.shown() => Some(tab),
-            _ => None,
-        }
+        self.browser_shown().then(|| self.browser.order.get(self.browser.active_tab).map(String::as_str)).flatten()
     }
 
     /// The keyboard belongs to the browser: to its page, or to what is around that.
     pub fn is_in_browser(&self) -> bool {
-        self.front_page().is_some() && (self.area == Area::View || self.browser.has_keyboard())
+        self.front_page().is_some() && (self.area == Area::Browser || self.browser.has_keyboard())
     }
 
     /// Opens a tab for this address, or one with the start page.
     pub fn open_page_tab(&mut self, url: &str, profile: &str) -> String {
         let tab = self.new_page_tab(url, profile);
-        // The views may have been put away.
-        self.viewers.show_again();
         self.show_page_tab(&tab, None);
         tab
     }
 
-    /// A tab that is in no thread yet.
+    /// A tab that is not in the tab strip yet.
     pub fn new_page_tab(&mut self, url: &str, profile: &str) -> String {
         let tab = format!("page-{}", new_id());
-        self.browser.tabs.insert(tab.clone(), Tab::new(url, profile));
+        let mut entry = Tab::new(url, profile);
+        entry.thread = self.open.clone();
+        self.browser.tabs.insert(tab.clone(), entry);
         tab
     }
 
     /// Shows a new tab, after the tab that opened it or at the end.
     fn show_page_tab(&mut self, tab: &str, after: Option<&str>) {
-        let place = after.and_then(|after| self.viewers.tabs.iter().position(|it| it == &View::Page(after.into())));
-        let place = place.map_or(self.viewers.tabs.len(), |place| place + 1);
-        self.viewers.tabs.insert(place, View::Page(tab.to_owned()));
-        self.viewers.active = place;
-        self.area = Area::View;
+        let place = after.and_then(|after| self.browser.order.iter().position(|it| it == after));
+        let place = place.map_or(self.browser.order.len(), |place| place + 1);
+        self.browser.order.insert(place, tab.to_owned());
+        self.browser.active_tab = place;
+        self.browser.open = true;
+        self.viewers.full = false;
+        self.area = Area::Browser;
         self.browser.to_address = self.browser.tabs.get(tab).is_some_and(|tab| tab.url.is_empty());
     }
 
-    /// The key of the browser: goes to it, or closes it when the person is in it already.
+    /// Switches to one of the open tabs of the browser.
+    pub fn select_browser_tab(&mut self, place: usize) {
+        if place >= self.browser.order.len() {
+            return;
+        }
+        self.browser.active_tab = place;
+        self.browser.open = true;
+        self.viewers.full = false;
+        self.area = Area::Browser;
+        if let Some(id) = self.browser.order.get(place).cloned() {
+            self.browser.to_address = self.browser.tabs.get(&id).is_some_and(|tab| tab.url.is_empty());
+        }
+    }
+
+    /// Shows the browser with its existing tabs, or opens a new start page tab if none are open.
+    pub fn show_browser(&mut self) {
+        if self.browser.order.is_empty() {
+            self.open_page_tab("", DEFAULT);
+            return;
+        }
+        self.browser.open = true;
+        self.viewers.full = false;
+        self.browser.active_tab = self.browser.active_tab.min(self.browser.order.len().saturating_sub(1));
+        if let Some(tab) = self.browser.order.get(self.browser.active_tab).cloned() {
+            self.focus_browser(&tab);
+        }
+    }
+
+    /// Hides the browser panel while keeping its tabs alive for the next time.
+    pub fn hide_browser(&mut self) {
+        self.browser.open = false;
+        self.browser.full = false;
+        self.browser.keep_out();
+        self.take_keyboard_back();
+        if self.area == Area::Browser {
+            self.area = Area::Chat;
+        }
+        self.composer.focus = true;
+    }
+
+    /// Closes one tab of the browser, remembering it for reopening unless it is incognito.
+    pub fn close_browser_tab(&mut self, place: usize) {
+        if place >= self.browser.order.len() {
+            return;
+        }
+        let id = self.browser.order.remove(place);
+        if let Some(tab) = self.browser.tabs.get(&id).filter(|tab| tab.profile != INCOGNITO) {
+            self.browser.closed.push(KeptTab {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                profile: tab.profile.clone(),
+            });
+        }
+        self.withdraw_tab(&id);
+        self.browser.close(&id);
+        if self.browser.active_tab >= place {
+            self.browser.active_tab = self.browser.active_tab.saturating_sub(1);
+        }
+        self.browser.active_tab = self.browser.active_tab.min(self.browser.order.len().saturating_sub(1));
+        if self.browser.order.is_empty() {
+            self.browser.open = false;
+            self.browser.full = false;
+            self.take_keyboard_back();
+            if self.area == Area::Browser {
+                self.area = Area::Chat;
+            }
+            self.composer.focus = true;
+        }
+    }
+
+    /// Reopens the browser tab that was closed last.
+    pub fn reopen_closed_browser(&mut self) -> bool {
+        let Some(kept) = self.browser.closed.pop() else { return false };
+        let profile = if kept.profile.is_empty() { DEFAULT } else { &kept.profile };
+        let id = self.open_page_tab(&kept.url, profile);
+        if let Some(tab) = self.browser.tabs.get_mut(&id) {
+            tab.title = kept.title;
+        }
+        true
+    }
+
+    /// The key of the browser: goes to it, or hides it when the person is in it already.
     pub fn toggle_browser(&mut self) {
         if let Some(tab) = self.front_page().map(str::to_owned) {
             if self.is_in_browser() {
-                self.close_views();
-                self.composer.focus = true;
+                self.hide_browser();
             } else {
                 self.focus_browser(&tab);
             }
             return;
         }
-        let last = self.viewers.tabs.iter().rposition(|view| matches!(view, View::Page(_)));
-        match last {
-            Some(place) => {
-                let view = self.viewers.tabs[place].clone();
-                self.open_view(view);
-            }
-            None => drop(self.open_page_tab("", DEFAULT)),
-        }
+        self.show_browser();
     }
 
     /// Gives the keyboard to the page, or to the address field when there is none.
     fn focus_browser(&mut self, tab: &str) {
-        self.area = Area::View;
+        self.area = Area::Browser;
         match self.browser.tabs.get(tab).is_some_and(Tab::is_live) {
             true => self.browser.to_page = Some(tab.to_owned()),
             false => self.browser.to_address = true,
         }
     }
 
-    /// Takes the tabs of the last start back that these views name. The pages load when they are shown.
+    /// Takes the tabs of the last start back. The pages load when they are shown.
     pub fn bring_page_tabs(&mut self) {
-        for view in &self.viewers.tabs {
-            let View::Page(id) = view else { continue };
+        if self.browser.order.is_empty() && !self.stored.browser.order.is_empty() {
+            self.browser.order = self.stored.browser.order.clone();
+            self.browser.active_tab = self.stored.browser.active.min(self.browser.order.len().saturating_sub(1));
+            self.browser.open = self.stored.browser.open;
+        }
+        for id in &self.browser.order {
             if !self.browser.tabs.contains_key(id) {
                 let kept = self.stored.browser.tabs.get(id).cloned().unwrap_or_default();
                 let profile = if kept.profile.is_empty() { DEFAULT } else { &kept.profile };
@@ -676,13 +780,9 @@ impl App {
         }
     }
 
-    /// Closes the pages of tabs that no thread has any more, and notes the others for the next start.
-    pub fn keep_page_tabs(&mut self, others: &HashMap<String, Viewers>) {
-        let named: HashSet<&String> = std::iter::once(&self.viewers)
-            .chain(others.values())
-            .flat_map(|views| &views.tabs)
-            .filter_map(|view| if let View::Page(tab) = view { Some(tab) } else { None })
-            .collect();
+    /// Closes the pages of tabs that are gone, and notes the others for the next start.
+    pub fn keep_page_tabs(&mut self) {
+        let named: HashSet<&String> = self.browser.order.iter().collect();
         let gone: Vec<String> = self.browser.tabs.keys().filter(|tab| !named.contains(tab)).cloned().collect();
         for tab in &gone {
             self.withdraw_tab(tab);
@@ -698,12 +798,10 @@ impl App {
                 self.stored.browser.tabs.insert(id.clone(), kept);
             }
         }
-        if self.shell.loaded {
-            let views = self.stored.views.values().flat_map(|(views, _)| views);
-            let stored: HashSet<&String> =
-                views.filter_map(|view| if let View::Page(tab) = view { Some(tab) } else { None }).collect();
-            self.stored.browser.tabs.retain(|tab, _| stored.contains(tab) || self.browser.tabs.contains_key(tab));
-        }
+        self.stored.browser.order.clone_from(&self.browser.order);
+        self.stored.browser.active = self.browser.active_tab;
+        self.stored.browser.open = self.browser.open && !self.browser.order.is_empty();
+        self.stored.browser.tabs.retain(|tab, _| self.browser.tabs.contains_key(tab));
     }
 
     /// Takes what the pages have to say. Keys of the app that were pressed in a page become keys of this
@@ -763,7 +861,7 @@ impl App {
                 self.leave_field();
                 self.to_box.holds = false;
                 self.share_keys();
-                self.area = Area::View;
+                self.area = Area::Browser;
                 // A click into the page closes what is open over it, as a click anywhere does.
                 egui::Popup::close_all(ui);
                 ui.memory_mut(|memory| memory.stop_text_input());
@@ -775,7 +873,7 @@ impl App {
             Event::Key { chord, repeat } => {
                 let Some(key) = key_of(chord) else { return };
                 let modifiers = modifiers_of(chord);
-                self.area = Area::View;
+                self.area = Area::Browser;
                 let command = self.command_in_page(key, modifiers);
                 if !stays_in_page(chord, command.as_deref())
                     && let Some(window) = self.browser.window()
@@ -793,17 +891,14 @@ impl App {
                 });
             }
             Event::Opened { page, url } => {
-                let (profile, new) = (tab.profile.clone(), format!("page-{}", new_id()));
+                let (profile, thread, new) = (tab.profile.clone(), tab.thread.clone(), format!("page-{}", new_id()));
                 // It is empty when the page that asked writes into the new one itself.
                 let url = if url.is_empty() { "about:blank" } else { &url };
-                let opened = Tab { page: Some(page), opener: Some(id.into()), ..Tab::new(url, &profile) };
+                let opened = Tab { page: Some(page), opener: Some(id.into()), thread, ..Tab::new(url, &profile) };
                 self.browser.tabs.insert(new.clone(), opened);
-                // The page of another thread can open one as well, and then nothing comes to the screen.
-                if self.viewers.tabs.contains(&View::Page(id.into())) {
+                if self.browser.order.iter().any(|known| known == id) {
                     self.show_page_tab(&new, Some(id));
                     self.browser.to_page = Some(new);
-                } else if let Some(views) = self.other_viewers_with(id) {
-                    views.tabs.push(View::Page(new));
                 }
             }
             Event::Icon(icon) => {
@@ -829,17 +924,13 @@ impl App {
                 tab.wanted.push_back(Wanted { number, name, from });
             }
             Event::Closed => {
-                let (page, opener) = (View::Page(id.into()), tab.opener.clone());
-                if let Some(place) = self.viewers.tabs.iter().position(|view| *view == page) {
-                    self.close_view(place);
+                let opener = tab.opener.clone();
+                if let Some(place) = self.browser.order.iter().position(|known| known == id) {
+                    self.close_browser_tab(place);
                     // Back to the page that waits for what was done here.
-                    let opener = opener.map(View::Page);
-                    if let Some(place) = self.viewers.tabs.iter().position(|view| Some(view) == opener.as_ref()) {
-                        self.viewers.active = place;
+                    if let Some(place) = opener.and_then(|op| self.browser.order.iter().position(|it| *it == op)) {
+                        self.browser.active_tab = place;
                     }
-                } else if let Some(views) = self.other_viewers_with(id) {
-                    views.tabs.retain(|view| *view != page);
-                    views.active = views.active.min(views.tabs.len().saturating_sub(1));
                 }
             }
             Event::Gone(reason) => {
@@ -951,10 +1042,10 @@ impl App {
         self.browser.key_from_page
     }
 
-    /// With another thread or view on the screen the keyboard is the app's, until something else asks for it.
+    /// With another thread, page or view on the screen the keyboard is the app's, until something else asks for it.
     fn keyboard_follows_front(&mut self) {
-        let view = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
-        let front = Some((self.open.clone(), view.cloned()));
+        let view = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown()).cloned();
+        let front = Some((self.open.clone(), self.front_page().map(str::to_owned), view));
         if self.browser.has_pages() && self.browser.front != front {
             self.take_keyboard_back();
         }
@@ -1204,10 +1295,10 @@ mod tests {
         assert!(place.area.x >= 256 && place.area.right() <= 1400 - 280, "{place:?}");
         assert_eq!(app.page_name(&tab), "Stand-in for example.com");
         assert_eq!(app.visits()[0].url, "https://example.com/");
-        app.close_view(0);
+        app.close_browser_tab(0);
         draw(&mut app);
         assert_eq!((count(), app.browser.tabs.len()), (0, 0));
-        assert!(!app.viewers.shown());
+        assert!(!app.browser_shown());
     }
 
     #[test]
@@ -1222,20 +1313,54 @@ mod tests {
         let larger = page(id).unwrap().place.area;
         assert_eq!(larger.y, (before.y as f32 * 1.2).round() as i32);
         draw(&mut app);
-        // A wider chat, then a thread and a window without it.
+        // A wider chat, then switching threads and projects keeps the browser open and persistent.
         draw_with(&mut app, 1.0, vec![key(Key::ArrowLeft, Modifiers::CTRL | Modifiers::ALT)]);
         draw(&mut app);
         assert_eq!(page(id).unwrap().place.area.width, before.width - 40);
         app.show_thread("b");
         draw(&mut app);
+        assert!(page(id).unwrap().place.shown);
+        assert_eq!(front(&app).1, id, "it stays persistent across threads");
+        app.show_project(Some("q".into()));
+        draw(&mut app);
+        assert!(page(id).unwrap().place.shown);
+        assert_eq!(front(&app).1, id, "it stays persistent across projects");
+        app.hide_browser();
+        draw(&mut app);
         assert!(!page(id).unwrap().place.shown);
-        app.show_thread("a");
+        app.show_browser();
         draw(&mut app);
         assert!(page(id).unwrap().place.shown);
         assert_eq!(front(&app).1, id, "it is the same page, which was not loaded again");
         app.browser.window.store(7, Ordering::Relaxed);
         app.place_after_test(id);
         assert_eq!(page(id).unwrap().window, Window(7));
+    }
+
+    #[test]
+    fn browser_is_separate_from_files_and_stands_right_of_sidebar() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (_, id) = front(&app);
+        let alone = page(id).unwrap().place.area;
+        assert_eq!(alone.x, 256);
+        assert!(app.viewers.tabs.is_empty());
+        // Opening files puts them between the browser and the chat.
+        app.open_view(View::Files);
+        draw(&mut app);
+        let beside_files = page(id).unwrap().place.area;
+        assert_eq!(beside_files.x, 256, "browser stays right of the sidebar");
+        assert!(beside_files.width < alone.width, "files open right of the browser");
+        let chat = app.composer.place.unwrap();
+        assert!(chat.left() > beside_files.right() as f32 + 200.0, "files stand between browser and chat");
+        assert!(app.browser_shown() && app.viewers.shown());
+        assert_eq!((app.browser.order.len(), app.viewers.tabs.len()), (1, 1));
+        // Closing files leaves the browser open.
+        app.close_views();
+        draw(&mut app);
+        assert!(app.browser_shown() && !app.viewers.shown());
+        assert_eq!(page(id).unwrap().place.area.width, alone.width);
     }
 
     #[test]
@@ -1275,19 +1400,19 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_views_hides_the_page_and_the_same_key_brings_it_back() {
+    fn closing_the_browser_hides_the_page_and_the_same_key_brings_it_back() {
         let (mut app, _wire) = window();
         app.open_page_tab("https://example.com/", DEFAULT);
         draw(&mut app);
         let (_, id) = front(&app);
         say(id, Event::Focus);
         draw(&mut app);
-        let toggle = Chord { key: u32::from(b'B'), ctrl: true, alt: true, shift: false };
+        let toggle = Chord { key: u32::from(b'J'), ctrl: true, alt: false, shift: true };
         assert!(press(id, toggle));
         draw(&mut app);
-        assert!(!app.viewers.shown() && !webview::has_keyboard(id));
+        assert!(!app.browser_shown() && !webview::has_keyboard(id));
         assert!(!page(id).unwrap().place.shown);
-        draw_with(&mut app, 1.0, vec![key(Key::B, Modifiers::CTRL | Modifiers::ALT)]);
+        draw_with(&mut app, 1.0, vec![key(Key::J, Modifiers::CTRL | Modifiers::SHIFT)]);
         draw(&mut app);
         assert!(page(id).unwrap().place.shown);
     }
@@ -1508,9 +1633,9 @@ mod tests {
         assert!(!gets_keys(id), "another tab");
 
         let (mut app, _wire, id) = after_a_search();
-        app.close_views();
+        app.hide_browser();
         draw(&mut app);
-        assert!(!gets_keys(id), "the panel is closed");
+        assert!(!gets_keys(id), "the browser is closed");
     }
 
     #[test]
@@ -1629,7 +1754,7 @@ mod tests {
     #[test]
     fn one_key_goes_back_to_the_main_chat_from_everywhere() {
         type Open = fn(&mut App);
-        let places: [(&str, Open); 28] = [
+        let places: [(&str, Open); 29] = [
             ("the box itself", |_| {}),
             ("address", |app| assert!(app.page_command("preview.focusUrl"))),
             ("find in a page", |app| assert!(app.page_command("preview.find"))),
@@ -1665,12 +1790,16 @@ mod tests {
             ("changes", |app| app.open_view(View::Changes)),
             ("side chat", |app| app.open_view(View::Side("b".into()))),
             ("terminal", |app| app.toggle_terminals()),
-            ("maximized panel", |app| app.viewers.full = true),
+            ("maximized views", |app| {
+                app.open_view(View::Files);
+                app.viewers.full = true;
+            }),
+            ("maximized browser", |app| app.browser.full = true),
             ("new tab", |app| app.choosing = true),
         ];
         for (name, open) in places {
             let (mut app, mut wire, _) = with_draft();
-            let views = |app: &App| app.viewers.tabs.len();
+            let views = |app: &App| (app.viewers.tabs.len(), app.browser.order.len());
             open(&mut app);
             draw(&mut app);
             // Where the editor, the changes, the side chat and a terminal are.
@@ -1678,8 +1807,8 @@ mod tests {
             if deep {
                 let at = match name {
                     "terminal" => pos2(700.0, 780.0),
-                    "side chat" => pos2(500.0, 790.0),
-                    _ => pos2(500.0, 400.0),
+                    "side chat" => pos2(760.0, 790.0),
+                    _ => pos2(760.0, 400.0),
                 };
                 click(&mut app, at);
                 draw(&mut app);
@@ -1695,7 +1824,7 @@ mod tests {
             draw_with(&mut app, 1.0, vec![egui::Event::Text("!".into())]);
             assert_eq!(app.stored.draft("a"), "woxyz!rd", "{name}");
             assert_eq!((views(&app), app.terminals.shown), before, "{name}: what is open stays open");
-            assert!(!app.is_covered(&app.ctx) && !app.viewers.full && !app.choosing, "{name}");
+            assert!(!app.is_covered(&app.ctx) && !app.viewers.full && !app.browser.full && !app.choosing, "{name}");
             for kind in ["message.dispatch", "thread.stop"] {
                 assert!(!wire.has_asked("orchestration.dispatchCommand", kind), "{name}");
             }
@@ -1807,14 +1936,13 @@ mod tests {
         let (mut app, _wire) = window();
         app.open_page_tab("https://example.com/", "work");
         app.open_view(View::Files);
-        app.viewers.active = 0;
         draw(&mut app);
         let (tab, id) = front(&app);
         let other = webview::open(Window(1), "https://sign-in.example/", page(id).unwrap().profile, 1.0);
         say(id, Event::Opened { page: other, url: String::new() });
         draw(&mut app);
         assert_eq!(front(&app).1, other);
-        assert_eq!(app.viewers.active, 1, "it is beside the tab that opened it");
+        assert_eq!(app.browser.active_tab, 1, "it is beside the tab that opened it");
         assert_eq!(app.browser.tabs[app.front_page().unwrap()].profile, "work");
         say(other, Event::Closed);
         draw(&mut app);
@@ -1890,8 +2018,9 @@ mod tests {
         assert!(stored.contains("https://example.com/") && !stored.contains("secret.example"));
         assert_eq!(app.visits().len(), 0, "only what the person typed or chose is on the list");
         app.browser.close_all();
-        app.show_thread("a");
-        let names: Vec<_> = app.viewers.tabs.iter().filter_map(|view| app.view_name(view)).collect();
+        app.browser.order.clear();
+        app.bring_page_tabs();
+        let names: Vec<_> = app.browser.order.iter().map(|id| app.page_name(id)).collect();
         assert_eq!(names, ["Stand-in for example.com", "Browser"]);
     }
 

@@ -4,7 +4,6 @@
 use crate::addresses;
 use crate::app::{App, Topic};
 use crate::browser::{AGENT_HOLDS, DEFAULT};
-use crate::viewers::View;
 use crate::webview::{self, Action};
 use eframe::egui;
 use serde_json::{Value, json};
@@ -125,28 +124,14 @@ impl App {
     pub fn hear_page_event(&mut self, event: &Value) {
         let server = event["tabId"].as_str().unwrap_or_default();
         let Some(id) = self.browser.of_server(server) else { return };
-        if event["type"] == "closed"
-            && let Some(thread) = self.thread_of_page(&id)
-        {
+        if event["type"] == "closed" {
             if let Some(tab) = self.browser.tabs.get_mut(&id) {
                 tab.server = None;
             }
-            self.close_page_of(&thread, &id);
-        }
-    }
-
-    /// Closes a tab in the thread that has it, on the screen or not.
-    fn close_page_of(&mut self, thread: &str, id: &str) {
-        let page = View::Page(id.to_owned());
-        if self.open.as_deref() == Some(thread) {
-            if let Some(place) = self.viewers.tabs.iter().position(|view| *view == page) {
-                self.close_view(place);
+            if let Some(place) = self.browser.order.iter().position(|known| known == &id) {
+                self.close_browser_tab(place);
             }
-            return;
         }
-        let views = self.viewers_of(thread);
-        views.tabs.retain(|view| *view != page);
-        views.active = views.active.min(views.tabs.len().saturating_sub(1));
     }
 
     pub fn answer_question(&mut self, question: u64, outcome: Result<Value, String>) {
@@ -194,14 +179,15 @@ impl App {
         let id = self.new_page_tab(&url, &profile);
         if let Some(tab) = self.browser.tabs.get_mut(&id) {
             (tab.by_agent, tab.opened_for, tab.agent_at) = (true, Some(number), self.now);
+            tab.thread = Some(thread.clone());
         }
         let shows = question["show"] == true;
-        let views = self.viewers_of(&thread);
-        views.tabs.push(View::Page(id));
-        // It comes to the front without taking the keyboard from the person.
-        if shows {
-            views.active = views.tabs.len() - 1;
-            views.show_again();
+        self.browser.order.push(id);
+        // It comes to the front without taking the keyboard from the person, when its thread is open.
+        if shows && self.open.as_deref() == Some(thread.as_str()) {
+            self.browser.active_tab = self.browser.order.len() - 1;
+            self.browser.open = true;
+            self.viewers.full = false;
         }
         self.offer_tabs();
         self.make_agent_pages();
@@ -228,11 +214,10 @@ impl App {
                 Ok(Some(Value::Null))
             }
             Some("show") => {
-                let thread = self.thread_of_page(&id).ok_or("This tab is closed.")?;
-                let views = self.viewers_of(&thread);
-                let page = View::Page(id);
-                views.active = views.tabs.iter().position(|view| *view == page).unwrap_or(views.active);
-                views.show_again();
+                let place = self.browser.order.iter().position(|known| known == &id).ok_or("This tab is closed.")?;
+                self.browser.active_tab = place;
+                self.browser.open = true;
+                self.viewers.full = false;
                 Ok(Some(Value::Null))
             }
             Some("protocol") => {
@@ -316,7 +301,7 @@ mod tests {
     #[test]
     fn an_agent_uses_a_page_that_nobody_sees() {
         let (mut app, mut wire) = with_tab();
-        assert_eq!((app.open.as_deref(), app.viewers.shown()), (Some("a"), false), "nothing changes on the screen");
+        assert_eq!((app.open.as_deref(), app.browser_shown()), (Some("a"), false), "nothing changes on the screen");
         assert_eq!(count(), 1);
         app.hear_pages(&app.ctx.clone());
         let state = ask(&mut app, &mut wire, json!({ "id": 3, "do": "state", "tabId": "tab_1" }));
@@ -324,8 +309,9 @@ mod tests {
         assert_eq!((&state["loading"], &state["visible"]), (&false.into(), &false.into()));
         let protocol = json!({ "id": 4, "do": "protocol", "tabId": "tab_1", "method": "X.y", "parameters": {} });
         assert_eq!(ask(&mut app, &mut wire, protocol)["value"]["stand-in for"], "X.y");
-        app.show_thread("b");
-        let state = ask(&mut app, &mut wire, json!({ "id": 5, "do": "state", "tabId": "tab_1" }));
+        let show = json!({ "id": 5, "do": "show", "tabId": "tab_1" });
+        assert_eq!(ask(&mut app, &mut wire, show)["value"], Value::Null);
+        let state = ask(&mut app, &mut wire, json!({ "id": 6, "do": "state", "tabId": "tab_1" }));
         assert_eq!(state["value"]["visible"], true);
     }
 
@@ -362,8 +348,7 @@ mod tests {
     fn a_tab_that_is_closed_elsewhere_closes_here() {
         let (mut app, _wire) = with_tab();
         app.hear_page_event(&json!({ "type": "closed", "threadId": "b", "tabId": "tab_1" }));
-        app.show_thread("b");
-        assert_eq!((count(), app.browser.tabs.len(), app.viewers.tabs.len()), (0, 0, 0));
+        assert_eq!((count(), app.browser.tabs.len(), app.browser.order.len()), (0, 0, 0));
     }
 
     #[test]

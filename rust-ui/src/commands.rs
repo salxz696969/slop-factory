@@ -594,7 +594,7 @@ impl App {
         let missing = no(thread.is_none(), "No thread is open");
         let page = || no(self.front_page().is_none(), "No page of the browser is open");
         let terminal = || no(!self.terminals.shown, "The terminal is closed");
-        let views = || no(!self.viewers.shown(), "Nothing is open beside the chat");
+        let views = || no(!(self.viewers.shown() || self.browser_shown()), "Nothing is open beside the chat");
         let new_only = || no(self.open.is_some(), "Only for a new thread");
         if let Some((_, group)) = FIRST.iter().find(|(id, _)| *id == command) {
             let threads = self.project_id().map(|project| self.shell.in_group(&project, *group).len());
@@ -648,7 +648,9 @@ impl App {
             "rightPanel.toggleMaximized" => views(),
             "rightPanel.close" => views().filter(|_| self.column().is_none()),
             "layout.chatWider" | "layout.chatNarrower" => views().filter(|_| self.column().is_none()),
-            "view.reopenClosed" => no(self.viewers.closed.is_empty(), "Nothing was closed"),
+            "view.reopenClosed" => {
+                no(self.viewers.closed.is_empty() && self.browser.closed.is_empty(), "Nothing was closed")
+            }
             "terminal.toggle" => None,
             _ if command.starts_with("thread.") => missing,
             _ if command.starts_with("preview.") && command != "preview.toggle" => page(),

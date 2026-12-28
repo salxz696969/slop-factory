@@ -594,7 +594,7 @@ impl App {
 
     /// The chat wider or narrower, or the side chat beside it.
     pub fn widen_chat(&mut self, step: f32) {
-        if self.column().is_some() {
+        if self.column().is_some() && !self.browser_shown() {
             self.widen_column(self.column_width, step);
         } else {
             let width = self.stored.chat_width.unwrap_or(420.0) + step;

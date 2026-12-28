@@ -160,8 +160,8 @@ impl Viewers {
 
     /// The views of an earlier start. What they show is read when their thread opens.
     pub fn with(tabs: Vec<View>, active: usize) -> Self {
-        // An earlier version kept a tab for a browser that was not there.
-        let tabs: Vec<View> = tabs.into_iter().filter(|view| *view != View::Browser).collect();
+        // Earlier versions kept browser tabs among the views of a thread.
+        let tabs: Vec<View> = tabs.into_iter().filter(|view| !matches!(view, View::Browser | View::Page(_))).collect();
         Viewers { active: active.min(tabs.len().saturating_sub(1)), tabs, ..Viewers::default() }
     }
 
@@ -397,13 +397,13 @@ impl App {
             }
             return;
         }
-        self.settle_folder();
-        self.area = Area::View;
-        self.viewers.show_again();
         if view == View::Browser {
             self.open_page_tab("", crate::browser::DEFAULT);
             return;
         }
+        self.settle_folder();
+        self.area = Area::View;
+        self.viewers.show_again();
         if matches!(view, View::File(_)) {
             // The tree stands beside the file now.
             self.viewers.tabs.retain(|tab| *tab != View::Files);
@@ -435,7 +435,6 @@ impl App {
             }
             View::Browser | View::Page(_) | View::Side(_) => {}
         }
-        self.bring_page_tabs();
     }
 
     pub fn close_view(&mut self, place: usize) {
@@ -710,13 +709,10 @@ impl App {
             let (icon, name) = view.look();
             let name = self.view_name(&view).unwrap_or(name);
             let glance = matches!(&view, View::File(path) if self.viewers.glance.as_ref() == Some(path));
-            let sounds = matches!(&view, View::Page(id) if self.browser.tabs.get(id).is_some_and(|tab| tab.audible));
-            // The icon, perhaps the loudspeaker, the name and the cross share 144 points.
-            let start = if sounds { 40.0 } else { 22.0 };
-            let most = 144.0 - start - 22.0;
+            let most = 144.0 - 22.0 - 22.0;
             let words = if glance { slanted(&painter, &name, most) } else { xs(TEXT).lay(&painter, &name, most) };
             let on = place == self.viewers.active;
-            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
+            let tab = Rect::from_min_size(pos2(left, top), vec2(22.0 + words.size().x + 22.0, 24.0));
             let response = ui.interact(tab, ui.scope_id().with(("view", place)), Sense::click());
             let near = ui.rect_contains_pointer(tab);
             if on || near {
@@ -728,12 +724,10 @@ impl App {
             let color = if on || near { TEXT } else { MUTED };
             if let View::File(path) = &view {
                 file_icons::draw(&painter, tab.min + vec2(6.0, 6.0), 12.0, path);
-            } else if let View::Page(id) = &view {
-                self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), id, color);
             } else {
                 icon.at(&painter, tab.min + vec2(6.0, 6.0), 12.0, color);
             }
-            painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
+            painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
             let close = format!("Close {name}");
             let hint = if on { self.with_keys(&close, "rightPanel.close") } else { close.clone() };
             let cross = tab_cross(ui, tab, ("view", place), &close, color).on_hover_text(hint);
@@ -747,13 +741,6 @@ impl App {
                 opens = Some(view.clone());
             }
             left = tab.right() + 4.0;
-            if let View::Page(id) = &view {
-                if sounds {
-                    self.sound_button(ui, square(tab.left() + 22.0, top + 4.0, 16.0), id);
-                }
-                let menu = egui::Popup::context_menu(&response).frame(crate::title_menu::frame());
-                menu.show(|ui| self.page_tab_menu(ui, place, id));
-            }
         }
         let left = strip.end(ui, left, front);
         let painter = ui.painter().clone();
@@ -774,11 +761,9 @@ impl App {
         let plus = icon_button(ui, square(left, top, 24.0), "Open a view", icons::PLUS, 14.0, MUTED);
         egui::Popup::menu(&plus).show(|ui| {
             ui.set_width(200.0);
-            ui.menu_button("Browser in a profile", |ui| self.profile_lines(ui));
             for (view, icon, name, command) in [
                 (View::Files, icons::FOLDER, "Files", "layout.files"),
                 (View::Changes, icons::FILE_DIFF, "Diff", "diff.toggle"),
-                (View::Browser, icons::GLOBE, "Browser", "preview.toggle"),
             ] {
                 if view == View::Changes && !self.has_git() {
                     continue;
@@ -839,8 +824,7 @@ impl App {
                 self.finish_open(&path);
             }
             Some(View::Side(thread)) => self.side_view(ui, below, &thread, false),
-            Some(View::Page(id)) => self.page_view(ui, below, &id),
-            Some(View::Browser) => {}
+            Some(View::Browser | View::Page(_)) => {}
             None => self.launcher(ui, below),
         }
     }

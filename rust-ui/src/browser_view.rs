@@ -2,13 +2,14 @@
 //! when a page cannot load, and the field for finding words in it.
 
 use crate::addresses;
-use crate::app::App;
-use crate::bar::{icon_button, icon_control, square};
+use crate::app::{App, HEADER};
+use crate::bar::{icon_button, icon_control, square, tab_cross};
 use crate::browser::{DEFAULT, INCOGNITO, Tab};
 use crate::composer::{button, take_shortcut};
 use crate::covers;
 use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
+use crate::strip::Strip;
 #[cfg(not(windows))]
 use crate::theme::rgb;
 use crate::theme::{self, BORDER, CONTROL, ERROR_TEXT, Icon, MUTED, PRIMARY, TEXT, icons, sm, tint, xs};
@@ -99,7 +100,122 @@ impl App {
         self.browser.tabs.get(id).map_or("Browser".into(), Tab::name)
     }
 
-    /// The browser in `area`, below the tabs of the views.
+    /// The dedicated browser panel in `area`, with its own tabs on top, persistent across threads and projects.
+    pub fn browser_panel(&mut self, ui: &mut Ui, area: Rect) {
+        let painter = ui.painter().clone();
+        theme::fill(&painter, area.with_min_y(area.top() + HEADER), 0.0, theme::CANVAS);
+        let shades = self.shades();
+        let top = area.top() + 14.0;
+        let room = Rect::from_min_max(pos2(area.left() + 8.0, top), pos2(area.right() - 141.0, top + 24.0));
+        let strip = Strip::begin(ui, "browser tabs", room);
+        let painter = ui.painter().clone();
+        let mut left = strip.left();
+        let (mut front, mut closes, mut opens) = (None, None, None);
+        for (place, id) in self.browser.order.clone().into_iter().enumerate() {
+            let name = self.page_name(&id);
+            let sounds = self.browser.tabs.get(&id).is_some_and(|tab| tab.audible);
+            // The icon, perhaps the loudspeaker, the name and the cross share 144 points.
+            let start = if sounds { 40.0 } else { 22.0 };
+            let most = 144.0 - start - 22.0;
+            let words = xs(TEXT).lay(&painter, &name, most);
+            let on = place == self.browser.active_tab;
+            let tab = Rect::from_min_size(pos2(left, top), vec2(start + words.size().x + 22.0, 24.0));
+            let response = ui.interact(tab, ui.scope_id().with(("browser tab", place)), Sense::click());
+            let near = ui.rect_contains_pointer(tab);
+            if on || near {
+                theme::fill(&painter, tab, 8.0, if on { shades.front } else { theme::HOVER });
+            }
+            if on {
+                front = Some((place, tab));
+            }
+            let color = if on || near { TEXT } else { MUTED };
+            self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), &id, color);
+            painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
+            let close = format!("Close {name}");
+            let hint = if on { self.with_keys(&close, "rightPanel.close") } else { close.clone() };
+            let cross = tab_cross(ui, tab, ("browser tab", place), &close, color).on_hover_text(hint);
+            let response = response.on_hover_text(&name);
+            if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
+                closes = Some(place);
+            } else if response.clicked() {
+                opens = Some(place);
+            }
+            left = tab.right() + 4.0;
+            if sounds {
+                self.sound_button(ui, square(tab.left() + 22.0, top + 4.0, 16.0), &id);
+            }
+            let menu = egui::Popup::context_menu(&response).frame(title_menu::frame());
+            menu.show(|ui| self.page_tab_menu(ui, place, &id));
+        }
+        let left = strip.end(ui, left, front);
+        let painter = ui.painter().clone();
+        if let Some(place) = opens {
+            self.select_browser_tab(place);
+        }
+        if let Some(place) = closes {
+            if place == self.browser.active_tab {
+                self.log_command("rightPanel.close", None);
+            }
+            self.close_browser_tab(place);
+            return;
+        }
+        if !self.browser_shown() {
+            return;
+        }
+        let plus = icon_button(ui, square(left, top, 24.0), "New browser tab", icons::PLUS, 14.0, MUTED);
+        if plus.clicked() {
+            self.open_page_tab("", DEFAULT);
+        }
+        let profiles = egui::Popup::context_menu(&plus).frame(title_menu::frame());
+        profiles.show(|ui| {
+            ui.set_width(200.0);
+            self.profile_lines(ui);
+        });
+        let right = area.right();
+        let full = self.browser.full || self.is_narrow();
+        let narrow = self.is_narrow();
+        for (from_right, name, icon, on) in [
+            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full),
+            (73.0, "Full width", icons::MAXIMIZE_2, full),
+            (41.0, "Hide the browser", icons::PANEL_LEFT_CLOSE, true),
+        ] {
+            if narrow && icon == icons::MAXIMIZE_2 {
+                continue;
+            }
+            let place = square(
+                right - from_right + if narrow && from_right > 100.0 { 32.0 } else { 0.0 },
+                area.top() + 12.0,
+                28.0,
+            );
+            if on {
+                theme::fill(&painter, place, 8.0, shades.on);
+            }
+            let command = if icon == icons::PANEL_LEFT_CLOSE { "preview.toggle" } else { "rightPanel.toggleMaximized" };
+            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8))
+                .on_hover_text(self.with_keys(name, command))
+                .clicked()
+            {
+                if icon == icons::PANEL_LEFT_CLOSE {
+                    self.log_command("preview.toggle", None);
+                    self.hide_browser();
+                    return;
+                }
+                self.log_command("rightPanel.toggleMaximized", None);
+                if self.browser.full || narrow {
+                    self.uncover_chat();
+                } else {
+                    self.browser.full = true;
+                    self.viewers.full = false;
+                }
+            }
+        }
+        let below = area.with_min_y(area.top() + HEADER);
+        if let Some(id) = self.browser.order.get(self.browser.active_tab).cloned() {
+            self.page_view(ui, below, &id);
+        }
+    }
+
+    /// The browser in `area`, below its tabs.
     pub fn page_view(&mut self, ui: &mut Ui, area: Rect, id: &str) {
         let Some(tab) = self.browser.tabs.get(id) else { return };
         let (toolbar, mut body) = area.split_top_bottom_at_y(area.top() + 44.0);
@@ -244,7 +360,7 @@ impl App {
         let to_address = std::mem::take(&mut self.browser.to_address);
         if to_address {
             edit.request_focus();
-            self.area = Area::View;
+            self.area = Area::Browser;
         }
         let (enter, escape) = ui.input(|input| (input.key_pressed(Key::Enter), input.key_pressed(Key::Escape)));
         if to_address || edit.gained_focus() {
@@ -315,6 +431,7 @@ impl App {
         let own = !matches!(&*profile, DEFAULT | INCOGNITO);
         let name = names.into_iter().find(|(id, _)| *id == profile).map_or("Removed profile".into(), |(_, name)| name);
         crate::bar::menu_label(ui, &format!("Profile: {name}"));
+        ui.menu_button("New tab in profile", |ui| self.profile_lines(ui));
         for (text, action) in [("Clear cookies", Action::ClearCookies), ("Clear cache", Action::ClearCache)] {
             if line(ui, text, "", live) {
                 self.act_on_page(id, action);
@@ -571,7 +688,7 @@ impl App {
         ui.set_width(180.0);
         let Some(tab) = self.browser.tabs.get(id) else { return };
         let (url, profile, muted, live) = (tab.url.clone(), tab.profile.clone(), tab.muted, tab.page.is_some());
-        let count = self.viewers.tabs.len();
+        let count = self.browser.order.len();
         if line(ui, "Duplicate", "", true) {
             self.open_page_tab(&url, &profile);
         }
@@ -583,7 +700,7 @@ impl App {
             closes = Some(place..place + 1);
         }
         if line(ui, "Close others", "", count > 1) {
-            self.close_view_range(place + 1..count);
+            self.close_browser_range(place + 1..count);
             closes = Some(0..place);
         }
         if line(ui, "Close to the right", "", place + 1 < count) {
@@ -593,12 +710,12 @@ impl App {
             closes = Some(0..count);
         }
         if let Some(range) = closes {
-            self.close_view_range(range);
+            self.close_browser_range(range);
         }
     }
 
-    fn close_view_range(&mut self, range: std::ops::Range<usize>) {
-        range.rev().for_each(|place| self.close_view(place));
+    fn close_browser_range(&mut self, range: std::ops::Range<usize>) {
+        range.rev().for_each(|place| self.close_browser_tab(place));
     }
 
     /// The icon and perhaps the loudspeaker of a tab. Gives how much room the loudspeaker takes.

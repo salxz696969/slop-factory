@@ -58,7 +58,12 @@ impl App {
             Opens::Terminal => self.log_command("terminal.toggle", None),
         }
         match what {
-            Opens::Browser => self.toggle_view(View::Browser),
+            Opens::Browser => {
+                if self.viewers.is_launcher() {
+                    self.viewers.close_empty();
+                }
+                self.show_browser();
+            }
             Opens::Files => self.toggle_view(View::Files),
             Opens::Diff => self.open_view(View::Changes),
             Opens::Side => self.new_side_chat(false),
@@ -71,21 +76,33 @@ impl App {
         match what {
             Opens::Terminal => return self.terminals.shown,
             Opens::Side => return self.shows_side(),
+            Opens::Browser => return self.browser_shown(),
             _ => {}
         }
         let front = self.viewers.tabs.get(self.viewers.active).filter(|_| self.viewers.shown());
         front.is_some_and(|view| match view {
             View::Files | View::File(_) => what == Opens::Files,
-            View::Browser | View::Page(_) => what == Opens::Browser,
             View::Changes => what == Opens::Diff,
             View::Side(_) => what == Opens::Side,
+            View::Browser | View::Page(_) => false,
         })
     }
 
-    /// Opens it, or puts it away when it is on the screen. The tabs beside the chat stay for the next time.
+    /// Opens it, or puts it away when it is on the screen. The tabs stay for the next time.
     fn press_button(&mut self, what: Opens, command: &str) {
         if what == Opens::Side {
             return self.toggle_side();
+        }
+        if what == Opens::Browser {
+            if self.browser_shown() {
+                if !command.is_empty() {
+                    self.log_command(command, None);
+                }
+                self.hide_browser();
+            } else {
+                self.open_surface(Opens::Browser);
+            }
+            return;
         }
         if what != Opens::Terminal && self.is_open_now(what) {
             if !command.is_empty() {
@@ -305,11 +322,13 @@ mod tests {
         assert_eq!((app.viewers.shown(), app.viewers.tabs.as_slice()), (true, [View::File("a.rs".into())].as_slice()));
         click(&mut app, 3);
         assert!(!app.terminals.shown);
-        // The first page comes also when the views were put away.
+        // The browser opens independently of the file views.
         app.close_views();
         click(&mut app, 1);
-        assert!(app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 2);
+        assert!(app.is_open_now(Opens::Browser) && app.browser.order.len() == 1 && !app.viewers.shown());
         click(&mut app, 0);
-        assert!(app.is_open_now(Opens::Files) && app.viewers.tabs.len() == 2);
+        assert!(app.is_open_now(Opens::Files) && app.is_open_now(Opens::Browser) && app.viewers.tabs.len() == 1);
+        click(&mut app, 1);
+        assert!(!app.is_open_now(Opens::Browser) && app.is_open_now(Opens::Files));
     }
 }

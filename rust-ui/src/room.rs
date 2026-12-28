@@ -29,8 +29,9 @@ impl App {
 
     /// Whether the thread list has room beside the rest.
     fn list_fits(&self) -> bool {
-        let views = (self.viewers.shown() && !self.choosing) || self.column().is_some();
-        let needs = SIDEBAR + CHAT + 20.0 + if views { VIEWS } else { 0.0 };
+        let browser = usize::from(self.browser_shown());
+        let middle = usize::from((self.viewers.shown() && !self.choosing) || self.column().is_some());
+        let needs = SIDEBAR + CHAT + 20.0 + (browser + middle) as f32 * VIEWS;
         self.small.width.is_none_or(|width| width >= needs)
     }
 
@@ -76,9 +77,11 @@ impl App {
         self.small.width.is_some_and(|width| width < CHAT + VIEWS)
     }
 
-    /// The views or a side chat stand where the main chat would be.
+    /// The views, the browser or a side chat stand where the main chat would be.
     pub fn views_cover_chat(&self) -> bool {
-        self.viewers.shown() && (self.viewers.full || self.is_narrow()) || self.column().is_some() && self.is_narrow()
+        let views = self.viewers.shown() && (self.viewers.full || self.is_narrow());
+        let browser = self.browser_shown() && (self.browser.full || self.is_narrow());
+        views || browser || (self.column().is_some() && self.is_narrow())
     }
 
     /// Brings the chat back beside the views, or in their place where both have no room. Their tabs stay.
@@ -90,14 +93,23 @@ impl App {
             self.viewers.put_away();
             self.area = crate::log::Area::Chat;
         }
+        if self.browser_shown() && self.is_narrow() {
+            self.browser.open = false;
+            self.area = crate::log::Area::Chat;
+        }
         self.viewers.full = false;
+        self.browser.full = false;
     }
 
     pub fn toggle_full_views(&mut self) {
         if self.views_cover_chat() {
             self.uncover_chat();
-        } else {
+        } else if self.browser_shown() && (self.area == crate::log::Area::Browser || !self.viewers.shown()) {
+            self.browser.full = true;
+            self.viewers.full = false;
+        } else if self.viewers.shown() {
             self.viewers.full = true;
+            self.browser.full = false;
         }
     }
 

@@ -734,7 +734,7 @@ mod tests {
         rest(&mut app);
         assert!(!gets_keys(page) && focused(&app) == "float");
         alt_f(&mut app);
-        app.viewers.full = true;
+        app.browser.full = true;
         rest(&mut app);
         let holes = webview::page(page).unwrap().place.holes;
         assert_eq!(holes.len(), 1, "the button at the edge: {holes:?}");

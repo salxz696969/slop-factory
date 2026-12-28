@@ -113,6 +113,8 @@ pub struct Stored {
     pub sidebar_hidden: bool,
     /// How wide the chat is beside a view.
     pub chat_width: Option<f32>,
+    /// How wide the browser is beside another view or side chat.
+    pub browser_width: Option<f32>,
     /// How wide a side chat is beside the main one.
     pub side_width: Option<f32>,
     /// The side chats that stand there, by the thread they belong to.
@@ -201,6 +203,7 @@ impl Stored {
             collapsed: self.collapsed.clone(),
             used: self.used.clone(),
             chat_width: self.chat_width,
+            browser_width: self.browser_width,
             side_width: self.side_width,
             floating: self.floating.for_another(),
             split_changes: self.split_changes,

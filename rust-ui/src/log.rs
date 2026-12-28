@@ -126,9 +126,9 @@ impl App {
             place.insert("threadId".into(), thread.clone().into());
         }
         let panel = match (self.area, self.viewers.tabs.get(self.viewers.active)) {
+            (Area::Browser, _) => "browser",
             (Area::Terminal, _) => "terminal",
             (Area::View, Some(View::Changes)) => "diff",
-            (Area::View, Some(View::Browser | View::Page(_))) => "browser",
             (Area::View, Some(_)) => "files",
             _ => "chat",
         };
@@ -235,6 +235,7 @@ pub enum Area {
     #[default]
     Chat,
     View,
+    Browser,
     Terminal,
 }
 

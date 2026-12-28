@@ -28,7 +28,7 @@ use crate::status::Status;
 use crate::stored::Stored;
 use crate::terminal::{Terminals, Writes};
 use crate::timeline::{self, Timeline};
-use crate::viewers::{self, View, Viewers};
+use crate::viewers::{self, Viewers};
 use crate::windows::waker;
 use crate::{Options, Server, clock, text_size, theme};
 use eframe::egui::{self, Rect, Ui, ViewportId, pos2};
@@ -675,6 +675,7 @@ impl App {
             now: clock::now(),
         };
         app.composer.focus = true;
+        app.bring_page_tabs();
         let with_code = matches!(&app.page, Page::SignIn { link, .. } if client::read_link(link).is_some());
         if with_code {
             app.sign_in();
@@ -1218,23 +1219,12 @@ impl App {
             self.other_viewers.insert(open, old);
         }
         self.pictures.clear();
-        self.bring_page_tabs();
-        self.settle_page_tabs();
     }
 
-    /// The views of a thread that is not on the screen, by a page that they hold.
-    pub fn other_viewers_with(&mut self, page: &str) -> Option<&mut Viewers> {
-        let page = View::Page(page.to_owned());
-        self.other_viewers.values_mut().find(|views| views.tabs.contains(&page))
-    }
-
-    /// The thread that has a tab of the browser: the open one or another. None on the page of a new thread.
+    /// The thread that a tab of the browser belongs to on the server, if any.
     pub fn thread_of_page(&self, page: &str) -> Option<String> {
-        let page = View::Page(page.to_owned());
-        if self.viewers.tabs.contains(&page) {
-            return self.open.clone();
-        }
-        self.other_viewers.iter().find(|(_, views)| views.tabs.contains(&page)).map(|(thread, _)| thread.clone())
+        let tab = self.browser.tabs.get(page)?;
+        tab.thread.clone().or_else(|| self.open.clone())
     }
 
     /// The views of a thread, on the screen or not.
@@ -1252,9 +1242,14 @@ impl App {
 
     /// Opens the thread that this page of a new thread became. Its views stay.
     pub fn go_on_as(&mut self, thread: &str) {
-        if self.open.is_none() && self.viewers.is_worth_keeping() {
-            let views = std::mem::take(&mut self.viewers);
-            self.other_viewers.insert(thread.to_owned(), views);
+        if self.open.is_none() {
+            for tab in self.browser.tabs.values_mut().filter(|tab| tab.thread.is_none()) {
+                tab.thread = Some(thread.to_owned());
+            }
+            if self.viewers.is_worth_keeping() {
+                let views = std::mem::take(&mut self.viewers);
+                self.other_viewers.insert(thread.to_owned(), views);
+            }
         }
         self.composer.moves = self.open.is_none();
         self.show_thread(thread);
@@ -1285,9 +1280,7 @@ impl App {
     }
 
     fn settle_page_tabs(&mut self) {
-        let others = std::mem::take(&mut self.other_viewers);
-        self.keep_page_tabs(&others);
-        self.other_viewers = others;
+        self.keep_page_tabs();
     }
 
     /// Writes down what the next start brings back, at most once a second.
@@ -1451,6 +1444,16 @@ impl App {
         edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
     }
 
+    /// The edge between the browser and the panel right of it can be moved.
+    fn browser_edge(&mut self, ui: &mut Ui, right: Rect, current: f32, least: f32, most: f32) {
+        let edge = Rect::from_min_max(right.min - egui::vec2(3.0, 0.0), pos2(right.left() + 3.0, right.bottom()));
+        let edge = ui.interact(edge, ui.scope_id().with("browser edge"), egui::Sense::drag());
+        if edge.dragged() {
+            self.stored.browser_width = Some((current + edge.drag_delta().x).clamp(least, most));
+        }
+        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    }
+
     /// What happened, above the Settings gear. Returns the edge for any notice stacked above it.
     pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let bottom = area.bottom() - FOOTER - 8.0;
@@ -1553,6 +1556,7 @@ impl App {
 
     /// The window closes, or the whole program ends.
     pub fn leave(&mut self) {
+        self.settle_page_tabs();
         for tab in self.browser.tabs.keys().cloned().collect::<Vec<_>>() {
             self.withdraw_tab(&tab);
         }
@@ -1676,22 +1680,60 @@ impl App {
         let (left, main) = rest.split_left_right_at_x(area.left() + side);
         let (middle, bottom) = main.split_top_bottom_at_y(main.bottom() - FOOTER);
         // A new tab covers the thread with all that belongs to it.
-        let (views_shown, terminals) = (self.viewers.shown() && !self.choosing, self.terminals.shown && !self.choosing);
+        let browser_shown = self.browser_shown();
+        let views_shown = self.viewers.shown() && !self.choosing;
+        let terminals = self.terminals.shown && !self.choosing;
         // A question of the agent needs room above the box.
         let asks = self.conversation.open_request().is_some_and(|request| request.kind == "user_input");
         let above = middle.height() - if asks { 330.0 } else { 200.0 };
         let strip = if terminals { self.terminals.height.min(above).max(60.0) } else { 0.0 };
         let (middle, strip) = middle.split_top_bottom_at_y(middle.bottom() - strip);
-        let chat = if views_shown {
-            let most = middle.width() - crate::room::VIEWS;
-            let wanted = self.stored.chat_width.unwrap_or(420.0);
-            let width = if self.views_cover_chat() { 0.0 } else { wanted.min(most).max(crate::room::CHAT) };
-            middle.split_left_right_at_x(middle.right() - width).1
+        let narrow = self.is_narrow();
+        let browser_full =
+            browser_shown && (self.browser.full || (narrow && (!views_shown || self.area == Area::Browser)));
+        let views_full = views_shown && !browser_full && (self.viewers.full || narrow);
+        let has_column = !views_shown && self.column().is_some();
+        let mut browser_bounds = None;
+        let (browser_rect, views_rect, chat, column) = if browser_full {
+            (Some(middle), None, middle.with_min_x(middle.right()), None)
+        } else if views_full {
+            (None, Some(middle), middle.with_min_x(middle.right()), None)
+        } else if browser_shown && (views_shown || has_column) {
+            // Left to right: Browser | Views (or Side chat) | Main chat.
+            let least = if middle.width() >= crate::room::VIEWS * 2.0 + crate::room::CHAT {
+                crate::room::VIEWS
+            } else {
+                ((middle.width() - crate::room::CHAT) / 2.0).max(120.0)
+            };
+            let most_chat = (middle.width() - least * 2.0).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most_chat).max(crate::room::CHAT);
+            let (left_of_chat, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            let avail = left_of_chat.width();
+            let most_browser = (avail - least).max(least);
+            let default_browser =
+                if has_column { self.stored.side_width.map_or(avail * 0.5, |side| avail - side) } else { avail * 0.5 };
+            let browser_w = self.stored.browser_width.unwrap_or(default_browser).clamp(least, most_browser);
+            let (browser, right) = left_of_chat.split_left_right_at_x((left_of_chat.left() + browser_w).round());
+            browser_bounds = Some((least, most_browser));
+            if views_shown {
+                (Some(browser), Some(right), chat, None)
+            } else {
+                (Some(browser), None, chat, Some(right))
+            }
+        } else if browser_shown {
+            let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
+            let (browser, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            (Some(browser), None, chat, None)
+        } else if views_shown {
+            let most = (middle.width() - crate::room::VIEWS).max(crate::room::CHAT);
+            let chat_w = self.stored.chat_width.unwrap_or(420.0).min(most).max(crate::room::CHAT);
+            let (views, chat) = middle.split_left_right_at_x((middle.right() - chat_w).round());
+            (None, Some(views), chat, None)
         } else {
-            middle
+            let (chat, column) = self.split_for_column(middle);
+            (None, None, chat, column)
         };
-        let (chat, column) = if views_shown { (chat, None) } else { self.split_for_column(chat) };
-        let views = middle.with_max_x(chat.left());
         let away = self.slide_column(ui, column);
         let (header, content) = chat.split_top_bottom_at_y(middle.top() + HEADER);
         self.pictures.take_loaded(ui.ctx());
@@ -1706,15 +1748,20 @@ impl App {
             self.sidebar(ui, left);
         }
         self.end_lost_rename();
-        if views_shown {
-            // A web page lies over all that is drawn here and cannot fade.
-            let is_page = matches!(self.viewers.tabs.get(self.viewers.active), Some(View::Page(_)));
+        if let Some(browser) = browser_rect {
+            self.browser_panel(ui, browser);
+        }
+        if let Some(views) = views_rect {
             let id = ui.scope_id().with("views beside the chat");
             let shown = crate::motion::shows(ui.ctx(), id, true, crate::motion::PAGE);
             let opacity = ui.opacity();
-            ui.multiply_opacity(if is_page { 1.0 } else { shown });
+            ui.multiply_opacity(shown);
             self.view_panel(ui, views);
             ui.set_opacity(opacity);
+            if let (Some(browser), Some((least, most))) = (browser_rect, browser_bounds) {
+                viewers::border(ui, views, shades.band_line);
+                self.browser_edge(ui, views, browser.width(), least, most);
+            }
         }
         if self.choosing {
             self.choose_project(ui, chat);
@@ -1738,12 +1785,16 @@ impl App {
             self.speech.bar(ui, content.with_min_y(content.top() + find));
             let within = content.with_max_x(middle.right());
             crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
-            if views_shown {
+            if browser_rect.is_some() || views_rect.is_some() {
                 viewers::border(ui, chat, shades.band_line);
                 self.chat_edge(ui, chat);
             }
         }
-        self.side_column(ui, column, middle);
+        let between = browser_rect.is_some() && column.is_some();
+        self.side_column(ui, column, middle, between);
+        if let (Some(browser), Some(col), Some((least, most))) = (browser_rect, column, browser_bounds) {
+            self.browser_edge(ui, col, browser.width(), least, most);
+        }
         self.footer(ui, bottom);
         // A quick click is pressed and let go between two pictures.
         let pressed = ui.input(|input| {
@@ -1760,7 +1811,9 @@ impl App {
         } else if let Some(at) = pressed {
             if terminals && strip.contains(at) {
                 self.area = Area::Terminal;
-            } else if views_shown && views.contains(at) {
+            } else if browser_rect.is_some_and(|it| it.contains(at)) {
+                self.area = Area::Browser;
+            } else if views_rect.is_some_and(|it| it.contains(at)) {
                 self.area = Area::View;
             } else if chat.contains(at) {
                 self.area = Area::Chat;
@@ -1772,7 +1825,7 @@ impl App {
         if chat.width() > 0.0 && !self.choosing {
             self.agent_note(ui, content);
         }
-        self.floating_chat(ui, rest.with_max_y(bottom.top()), views);
+        self.floating_chat(ui, rest.with_max_y(bottom.top()), views_rect.unwrap_or(middle));
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         let above_notice = self.show_notice(ui, area);
@@ -1888,6 +1941,7 @@ pub mod fake {
 pub mod tests {
     use super::fake::window;
     use super::*;
+    use crate::viewers::View;
 
     /// The id of a thread whose window cannot be drawn.
     pub const FAILS: &str = "a thread that fails";
