@@ -13,6 +13,8 @@ path = "src/main.rs"
 [[bin]]
 name = "slop-factory-server"
 path = "src/main.rs"
+# `[lib]` already points at `src/main.rs`, so testing the bin too runs every unit test twice.
+test = false
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
@@ -71,9 +73,11 @@ socket2 = { version = "0.6", features = ["all"] }
 [target.'cfg(windows)'.dev-dependencies]
 consoles = { path = "consoles" }
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
-codegen-units = 1
 strip = true
 
 [lints.rust]
