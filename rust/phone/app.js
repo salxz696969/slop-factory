@@ -1236,7 +1236,7 @@ function showPhotos(element, photos) {
 }
 
 function box(place, hint) {
-  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("plus", 19)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
+  $(place).innerHTML = `<div class="slash" aria-label="Slash commands" hidden></div><div class="chips"></div><div class="draft-photos"></div><textarea rows="1" aria-label="Message" enterkeyhint="enter" autocomplete="off" placeholder="${esc(hint)}"></textarea><div class="tools"><input type="file" accept="image/*" multiple hidden><button type="button" class="attach-btn tap" data-photos="${place}" aria-label="Add photos">${icon("paperclip", 18)}</button><button type="button" class="model-pill tap" data-model="${place}"></button><button type="button" class="send tap" data-send="${place}" aria-label="Send"></button></div>`;
   const text = $(place).querySelector("textarea");
   const picker = $(place).querySelector('input[type="file"]');
   picker.onchange = () => {
@@ -2213,12 +2213,12 @@ const SHEETS = {
     if (desktop?.busy) deskStatus = `<span class="subtle" style="font-size:13px">Installing…</span>`;
     else if (desktop?.available && desktop?.target) deskStatus = `<span class="update-pill num">Update ${esc(desktop.target)}</span>`;
 
+    // At the bottom, within reach of the thumb and right above the keyboard.
     const filterHtml = showFilter
-      ? `<div class="search-row" style="padding:0 16px 10px"><div class="search-wrap">${icon("search", 15)}<input id="proj-search" type="search" value="${esc(projectFilter)}" placeholder="Filter projects" autocomplete="off"></div></div>`
+      ? `<div class="sheet-foot"><div class="search-row"><div class="search-wrap">${icon("search", 15)}<input id="proj-search" type="search" value="${esc(projectFilter)}" placeholder="Filter projects" autocomplete="off"></div></div></div>`
       : "";
 
     return `${sheetHead("Projects")}<div class="body">
-      ${filterHtml}
       <div class="list">${g1}</div>
       ${g2 ? `<div class="cap">Projects</div><div class="list">${g2}</div>` : ""}
       <div class="cap">Laptop</div>
@@ -2230,7 +2230,7 @@ const SHEETS = {
           <span class="subtle">${icon("chevron-right", 16)}</span>
         </button>
       </div>
-    </div>`;
+    </div>${filterHtml}`;
   },
 
   desktopUpdate() {
@@ -2393,7 +2393,11 @@ const SHEETS = {
       })
       .join("");
     const right = `<button type="button" class="icon-btn plain tap" data-do="wide" aria-label="Full screen" aria-pressed="${wide}">${icon(wide ? "minimize-2" : "maximize-2", 18)}</button><button type="button" class="icon-btn plain tap" data-do="close" aria-label="Close">${icon("x", 20)}</button>`;
+    // The box stands at the bottom, within reach of the thumb and right above the keyboard.
     return `${sheetHead("Ideas", right)}<div class="body">
+      <div id="ideas"></div>
+    </div>
+    <div class="sheet-foot">
       <div class="idea-box-wrap">
         <div class="idea-composer" id="ideabox">
           <textarea rows="1" aria-label="Idea" placeholder="Write an idea…"></textarea>
@@ -2403,7 +2407,6 @@ const SHEETS = {
           </div>
         </div>
       </div>
-      <div id="ideas"></div>
     </div>`;
   },
 };
@@ -3119,18 +3122,56 @@ setupEdgeBack({
 
 /* ---------- Viewport & Keyboard Handling ---------- */
 
+// When the keyboard opens, iOS pans the page up to the focused box, and reports the pan and the new height in
+// separate events, often hundreds of milliseconds late. Laid out from such a stale pair, the app sat too high for
+// about a second: the bar went off the screen and the box stood at the top with empty space under it. So the page is
+// panned back to the top, and the app follows the visible part on every frame while the keyboard moves.
 const view = window.visualViewport;
+/** The visible height without a keyboard, so that a keyboard is told apart from a shorter browser bar. */
+let roomy = 0;
+let laid = "";
+function editing() {
+  const element = document.activeElement;
+  return !!element && (element.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(element.tagName));
+}
 function fit() {
   if (!view || view.scale > 1.01) return;
-  const typing = innerHeight - view.height > 120;
-  document.documentElement.style.setProperty("--vvh", `${Math.round(view.height)}px`);
-  $("app").style.top = typing ? `${view.offsetTop}px` : "";
+  if (!editing() || view.height > roomy) roomy = Math.max(view.height, innerHeight * 0.6);
+  const typing = Math.max(roomy, innerHeight) - view.height > 120;
+  // Without a keyboard nothing can pan, and in a Safari tab the page scrolls on its own for pull-to-refresh.
+  if (typing && (view.offsetTop > 0.5 || scrollY > 0.5)) scrollTo(0, 0);
+  const height = Math.round(view.height);
+  const top = typing ? Math.max(0, Math.round(view.offsetTop)) : 0;
+  const now = `${height} ${top} ${typing}`;
+  if (now === laid) return;
+  laid = now;
+  document.documentElement.style.setProperty("--vvh", `${height}px`);
+  $("app").style.top = top ? `${top}px` : "";
   document.documentElement.classList.toggle("typing", typing);
   measureStack();
   for (const talk of [main, side]) if (talk?.stick) talk.element.scrollTop = talk.element.scrollHeight;
 }
-view?.addEventListener("resize", fit);
-view?.addEventListener("scroll", fit);
+/** Follows the visible part on each frame until it has stood still for a while, as the keyboard comes or goes. */
+let following = 0;
+let still = 0;
+function follow() {
+  still = 0;
+  if (following) return;
+  const step = () => {
+    const before = laid;
+    fit();
+    still = laid === before ? still + 1 : 0;
+    // About half a second without a change: the keyboard and the pan have settled.
+    following = still < 30 ? requestAnimationFrame(step) : 0;
+  };
+  following = requestAnimationFrame(step);
+}
+view?.addEventListener("resize", () => (fit(), follow()));
+view?.addEventListener("scroll", () => (fit(), follow()));
+window.addEventListener("scroll", () => editing() && (fit(), follow()), { passive: true });
+document.addEventListener("focusin", follow);
+document.addEventListener("focusout", follow);
+window.addEventListener("orientationchange", () => ((roomy = 0), follow()));
 window.addEventListener("pageshow", fit);
 fit();
 
