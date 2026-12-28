@@ -2544,7 +2544,7 @@ img.brand {
   right: 56px;
   text-align: center;
   margin: 0;
-  font: 600 17px/22px var(--font);
+  font: 600 16px/22px var(--font);
   color: var(--t1);
   pointer-events: none;
 }
@@ -2580,68 +2580,61 @@ img.brand {
   padding: 0 16px;
 }
 
-/* iOS grouped sheet lists */
+/* Lists in a sheet are the desktop's menus (theme::row, theme::frame): on POPUP, rows with corners of 8 that are blue
+   at 22% when pressed or chosen, quiet icons without tiles, 14 in white, and a thin line between groups. */
 .cap {
-  margin: 14px 32px 6px;
-  font: 600 11px/14px var(--font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--t3);
+  margin: 10px 20px 4px;
+  font: 500 12px/16px var(--font);
+  color: var(--t2);
 }
 .cap:first-child {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 .list {
-  margin: 0 16px 14px;
-  background: var(--s2);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
-  overflow: hidden;
+  margin: 0 8px;
+  padding: 4px 0;
+}
+.list + .list,
+.list + .cap {
+  border-top: 1px solid var(--line);
+}
+.list + .cap {
+  padding-top: 10px;
+  margin-top: 0;
 }
 .list-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 52px;
-  padding: 10px 16px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
   position: relative;
-  font: 500 15px/20px var(--font);
+  font: 400 14px/20px var(--font);
   color: var(--t1);
 }
 .list-row:active {
-  background: var(--s3);
+  background: var(--selected);
 }
-.list-row:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 56px;
-  right: 0;
-  bottom: 0;
-  height: var(--hair);
-  background: var(--line);
-}
-.list-row.no-icon:not(:last-child)::after {
-  left: 16px;
+.list-row:active .row-ic {
+  color: var(--info);
 }
 .list-row .row-ic {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
+  width: 20px;
+  height: 20px;
   color: var(--t2);
   display: grid;
   place-items: center;
   flex: none;
 }
 .list-row .row-ic.violet {
-  background: color-mix(in srgb, var(--btw) 18%, transparent);
   color: var(--btw);
 }
 .list-row small {
   display: block;
-  font: 400 12.5px/17px var(--font);
-  color: var(--t3);
+  font: 400 12px/16px var(--font);
+  color: var(--t2);
   margin-top: 1px;
 }
 .list-row:has(.tick:not(:empty)) {
