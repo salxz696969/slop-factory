@@ -3314,7 +3314,9 @@ fit();
 /* ---------- Pull to Reload in the Home Screen App ---------- */
 
 // Safari reloads a tab when it is pulled down, but a page opened from the Home Screen has no such gesture. There the
-// list and the chat reload the page when they are pulled down past their top by PULL points and let go.
+// list and the chat reload the page when they are pulled down past their top by PULL points and let go. The pull is
+// read from the finger, not from the scroller's bounce: iOS doesn't bounce a list that is shorter than the screen.
+// The page is served with no-cache, so the reload fetches the newest version.
 const PULL = 72;
 const homeScreen = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 function setupPullReload(scroller) {
@@ -3323,30 +3325,47 @@ function setupPullReload(scroller) {
   sign.setAttribute("aria-hidden", "true");
   sign.innerHTML = icon("refresh-cw", 16);
   scroller.parentElement.append(sign);
-  let touching = false;
+  let from = null;
+  let pulled = 0;
   let armed = false;
   const show = () => {
-    const pulled = Math.max(0, -scroller.scrollTop);
     const part = Math.min(1, pulled / PULL);
-    sign.style.opacity = touching || armed ? part : 0;
+    sign.style.opacity = from === null && !armed ? 0 : part;
     sign.style.transform = `translateY(${Math.min(pulled, PULL) * 0.6}px) rotate(${part * 270}deg)`;
-    const ready = touching && pulled >= PULL;
+    const ready = from !== null && pulled >= PULL;
     if (ready !== armed) {
       armed = ready;
       sign.classList.toggle("ready", armed);
     }
   };
-  scroller.addEventListener("touchstart", () => (touching = true), { passive: true });
-  scroller.addEventListener("scroll", show, { passive: true });
+  scroller.addEventListener(
+    "touchstart",
+    (event) => {
+      from = scroller.scrollTop <= 0 && event.touches.length === 1 ? event.touches[0].clientY : null;
+      pulled = 0;
+    },
+    { passive: true },
+  );
+  scroller.addEventListener(
+    "touchmove",
+    (event) => {
+      if (from === null) return;
+      if (scroller.scrollTop > 0) return ((from = null), (pulled = 0), show());
+      pulled = Math.max(0, (event.touches[0].clientY - from) * 0.6, -scroller.scrollTop);
+      show();
+    },
+    { passive: true },
+  );
   const end = () => {
-    touching = false;
-    if (!armed || kind || isDialogOpen()) return show();
+    const go = armed && !kind && !isDialogOpen();
+    from = null;
+    if (!go) return ((pulled = 0), (armed = false), sign.classList.remove("ready"), show());
     sign.classList.add("busy");
     sign.style.opacity = 1;
     location.reload();
   };
   scroller.addEventListener("touchend", end, { passive: true });
-  scroller.addEventListener("touchcancel", () => ((touching = armed = false), show()), { passive: true });
+  scroller.addEventListener("touchcancel", () => ((from = null), (pulled = 0), (armed = false), show()), { passive: true });
 }
 if (homeScreen) for (const id of ["list", "talk"]) setupPullReload($(id));
 
