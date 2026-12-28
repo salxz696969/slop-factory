@@ -550,7 +550,7 @@ function updateSearchControls() {
   if (cancelBtn) cancelBtn.hidden = !searchFocused && !searchQuery;
 }
 
-function threadRowHtml(thread, groupName, allProjects, query) {
+function threadRowHtml(thread, groupName, allProjects, query, place = "") {
   const isNew = model.isUnread(thread) && groupName !== "archive" && groupName !== "working";
   const archived = model.isArchived(thread);
   const pinned = !!thread.pinnedAt;
@@ -565,7 +565,7 @@ function threadRowHtml(thread, groupName, allProjects, query) {
   const titleHtml = query ? highlightMatch(thread.title || "New thread", query) : esc(thread.title || "New thread");
   const canUnread = model.canBeUnread(thread);
   const unreadLabel = isNew ? "Read" : "Unread";
-  return `<div class="swipe-row" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
+  return `<div class="swipe-row${place}" data-row-id="${esc(thread.id)}" style="--rg:var(--${groupName === "working" ? "work" : groupName === "archive" ? "arch" : groupName})">
     <div class="swipe-bg" aria-hidden="true">
       ${canUnread ? `<button type="button" class="swipe-act unread" data-row-unread="${esc(thread.id)}">${icon("circle-dot", 18)}<span>${unreadLabel}</span></button>` : "<span></span>"}
       <div class="swipe-left-acts">
@@ -649,7 +649,31 @@ function home() {
   } else {
     fill($("htitle"), `<h1>${esc(groupTitle)}</h1><span class="num">${shell.loaded ? currentList.length : ""}</span>`);
     const most = ARCHIVE_PAGE + more;
-    const rows = currentList.slice(0, most).map((t) => [t.id, threadRowHtml(t, S.tab, all, "")]);
+    const shown = currentList.slice(0, most);
+    let rows;
+    if (all) {
+      // With all projects, the threads of a group stand in a panel for each project, in the order of their newest
+      // thread: the desktop's panels the other way round (it shows the groups within each project).
+      const byProject = new Map();
+      for (const thread of shown) {
+        const id = thread.projectId ?? "";
+        if (!byProject.has(id)) byProject.set(id, []);
+        byProject.get(id).push(thread);
+      }
+      rows = [];
+      for (const [id, threads] of byProject) {
+        const count = currentList.filter((thread) => (thread.projectId ?? "") === id).length;
+        rows.push([
+          `proj:${id}`,
+          `<button type="button" class="proj-head tap" data-project="${esc(id)}"><span class="proj-badge">${badge(id, 18)}</span><b class="cut">${esc(nameOf(id))}</b><span class="num">${count}</span></button>`,
+        ]);
+        threads.forEach((thread, at) =>
+          rows.push([thread.id, threadRowHtml(thread, S.tab, false, "", at === threads.length - 1 ? " in-proj end" : " in-proj")]),
+        );
+      }
+    } else {
+      rows = shown.map((t) => [t.id, threadRowHtml(t, S.tab, false, "")]);
+    }
     if (!currentList.length) {
       rows.push([
         `empty-${S.tab}`,

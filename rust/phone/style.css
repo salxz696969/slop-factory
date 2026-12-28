@@ -744,8 +744,58 @@ img.brand {
     transform 260ms var(--ease-ios),
     background-color var(--d-fast);
 }
-/* The rows of a group stand in one panel with corners of 10 and a line of its color at 25%. */
-#group:has(.swipe-row) {
+/* With all projects, each project is a panel of its own (the desktop's panels of a group, sidebar.rs group_at): its
+   head of 34 with the project's badge, name and count, then its rows, in the color of the group at 9% with a line at
+   25% and corners of 10. */
+.proj-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  height: 40px;
+  padding: 0 12px 0 10px;
+  border-radius: 10px 10px 0 0;
+  background: color-mix(in srgb, var(--g) 9%, var(--bg));
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--g) 25%, transparent);
+  font: 600 14px/20px var(--font);
+  color: var(--t1);
+  text-align: start;
+}
+.proj-head:not(:first-child) {
+  margin-top: 10px;
+}
+.proj-head .num {
+  font: 500 12px/16px var(--font);
+  color: rgba(255, 255, 255, 0.7);
+}
+.proj-head:active {
+  background: color-mix(in srgb, var(--g) 18%, var(--bg));
+}
+.swipe-row.in-proj {
+  margin: 0 12px;
+  background: color-mix(in srgb, var(--g) 9%, var(--bg));
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent);
+}
+.swipe-row.in-proj.end {
+  padding-bottom: 4px;
+  border-radius: 0 0 10px 10px;
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--g) 25%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--g) 25%, transparent);
+}
+.swipe-row.in-proj .swipe-face {
+  margin: 0 1px;
+}
+
+/* The rows of one project stand in one panel with corners of 10 and a line of its color at 25%. */
+#group:has(.swipe-row):not(:has(.proj-head)) {
   margin: 0 12px;
   border-radius: 10px;
   overflow: hidden;
