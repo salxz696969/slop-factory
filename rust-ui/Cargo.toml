@@ -54,8 +54,7 @@ winreg = "0.10"
 debug = "line-tables-only"
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
+# Local ThinLTO (Cargo's default) keeps release code fast without re-optimizing every dependency crate on each build.
 strip = true
 
 [lints.rust]

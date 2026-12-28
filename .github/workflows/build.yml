@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
   TARGET: x86_64-pc-windows-gnu
   # With 1.101 the program crashes at once: the linker of Ubuntu 24.04 breaks its thread-local storage. Before a newer one,
   # see that the job "Start" passes and the program opens on the laptop.
@@ -35,7 +36,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rust, rust-ui, rust-ui/webview]
+        include:
+          - part: rust
+            apt: gcc-mingw-w64-x86-64
+          - part: rust-ui
+            apt: gcc-mingw-w64-x86-64 pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev
     defaults:
       run:
         shell: bash
@@ -46,20 +51,46 @@ jobs:
           persist-credentials: false
       - name: Tools
         run: |
+          (
+            rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+            rustup default "$RUST"
+            rustup target add "$TARGET"
+          ) &
+          rustup_pid=$!
           sudo apt-get update -q
-          sudo apt-get install -qy mingw-w64 pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev
-          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST"
-          rustup target add "$TARGET"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends ${{ matrix.apt }}
+          wait "$rustup_pid"
           rustc --version
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache rust
+        if: ${{ matrix.part == 'rust' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ${{ matrix.part }}/target
-          key: check-${{ matrix.part }}-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}
-          restore-keys: check-${{ matrix.part }}-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: check-v2-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/Cargo.toml', 'rust/counters/**') }}
+          restore-keys: |
+            check-v2-rust-${{ hashFiles('rust/Cargo.lock') }}-
+            check-v2-rust-
+      - name: Cache rust-ui
+        if: ${{ matrix.part == 'rust-ui' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust-ui/target
+            rust-ui/webview/target
+          key: check-v2-rust-ui-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
+          restore-keys: |
+            check-v2-rust-ui-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
+            check-v2-rust-ui-
+      - name: Restore file timestamps
+        working-directory: .
+        run: python3 rust-ui/tools/ci-mtimes.py restore "${{ matrix.part }}/target"
       - name: Format
         run: cargo fmt --check
       - name: Clippy for Windows
@@ -71,6 +102,17 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast
+      - name: Check rust-ui/webview
+        if: ${{ matrix.part == 'rust-ui' && !cancelled() }}
+        working-directory: rust-ui/webview
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --target "$TARGET" -- -D warnings
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --no-fail-fast
+      - name: Stamp cache timestamps
+        working-directory: .
+        run: python3 rust-ui/tools/ci-mtimes.py stamp "${{ matrix.part }}/target"
 
   # The browser beside the chat exists only on Windows.
   windows:
@@ -81,6 +123,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust-ui/webview/target
+          key: windows-webview-v2-${{ hashFiles('rust-ui/webview/Cargo.lock') }}
+          restore-keys: windows-webview-v2-
       - name: Tests
         working-directory: rust-ui/webview
         # One after the other: a window that another test opens takes the keyboard away in the middle of this one.
@@ -98,19 +149,29 @@ jobs:
           persist-credentials: false
       - name: Tools
         run: |
+          (
+            rustup toolchain install "$RUST" --profile minimal
+            rustup default "$RUST"
+            rustup target add "$TARGET"
+          ) &
+          rustup_pid=$!
           sudo apt-get update -q
-          sudo apt-get install -qy mingw-w64
-          rustup toolchain install "$RUST" --profile minimal
-          rustup default "$RUST"
-          rustup target add "$TARGET"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends gcc-mingw-w64-x86-64
+          wait "$rustup_pid"
+          rustc --version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
             rust-ui/target
-          key: program-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}
-          restore-keys: program-
+          key: program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
+          restore-keys: |
+            program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
+            program-v3-
+      - name: Restore file timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py restore rust-ui/target
       # The tag of a release that was taken back stays, so that its number never comes again.
       - name: Number
         id: number
@@ -132,6 +193,8 @@ jobs:
           cargo build --release --locked --target "$TARGET" --bin slop
           SLOP_FACTORY_CLI_BINARY="$PWD/target/$TARGET/release/slop.exe" \
             cargo build --release --locked --target "$TARGET" --bin slop-factory
+      - name: Stamp cache timestamps
+        run: python3 rust-ui/tools/ci-mtimes.py stamp rust-ui/target
       - name: Pack
         env:
           VERSION: ${{ steps.number.outputs.number }}
