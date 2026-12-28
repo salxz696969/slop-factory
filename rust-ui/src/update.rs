@@ -678,7 +678,7 @@ impl App {
         }
         let modal = egui::Modal::new(egui::Id::unique("update")).frame(theme::frame(16));
         let wide = crate::room::width(ui.ctx(), 512.0);
-        modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
+        let shown = modal.backdrop_color(tint(Color32::BLACK, 0.5)).show(ui.ctx(), |ui| {
             let painter = ui.painter().clone();
             let title = format!("Update to Slop Factory {}", offer.number);
             let title = sm(TEXT).size(18.0, 26.0).weight(600.0).wrap(&painter, &title, wide - 48.0);
@@ -703,6 +703,13 @@ impl App {
                 right -= size.x + 8.0;
             }
         });
+        // A newly opened sheet can otherwise sit above a previously shown update dialog.
+        if self.sheet.is_some() {
+            ui.ctx().move_to_top(shown.response.layer_id);
+        }
+        if pressed.is_none() && shown.backdrop_response.clicked() {
+            pressed = Some("Later");
+        }
         if state.wanted {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
@@ -914,5 +921,55 @@ mod tests {
                 assert!(app.update.open && app.notice.is_none());
             }
         }
+    }
+
+    #[test]
+    fn escape_and_outside_click_close_the_update_popup() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        theme::install(&app.ctx);
+        let draw = |app: &mut App, events: Vec<egui::Event>| {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0));
+            let input = egui::RawInput { screen_rect: Some(area), events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let offer = Offer { number: Number(9, 0), address: String::new(), sha: String::new(), size: 40_000_000 };
+        *lock(&app.update.shared) =
+            State { able: true, offer: Some(offer), stage: Stage::Ready, wanted: true, ..State::default() };
+        let open = app.shell.threads.get_mut("a").unwrap();
+        (open.latest_run_id, open.status) = (Some("r".into()), "running".into());
+        draw(&mut app, Vec::new());
+
+        // Escape hides the popup without stopping the running thread or cancelling the waiting update.
+        app.update.open = true;
+        draw(&mut app, Vec::new());
+        let escape = egui::Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![escape]);
+        assert!(!app.update.open && app.update.state().wanted);
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+
+        // Clicking outside the dialog hides it too, leaving an open sheet behind it untouched.
+        app.open_sheet(crate::pages::Sheet::Settings);
+        draw(&mut app, Vec::new());
+        app.update.open = true;
+        draw(&mut app, Vec::new());
+        let side = pos2(20.0, 20.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: side,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&mut app, vec![egui::Event::PointerMoved(side)]);
+        draw(&mut app, vec![button(true)]);
+        draw(&mut app, vec![button(false)]);
+        assert!(!app.update.open);
+        assert!(app.update.state().wanted);
+        assert_eq!(app.sheet, Some(crate::pages::Sheet::Settings));
     }
 }

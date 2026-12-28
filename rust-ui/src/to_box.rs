@@ -235,7 +235,7 @@ impl App {
 
     /// Closes what lies over the box, as Escape would, and takes back what was about to get the keyboard.
     fn open_way_to_box(&mut self, ctx: &Context) {
-        (self.palette.open, self.palette.contents, self.idea.open) = (false, None, false);
+        (self.palette.open, self.palette.contents, self.idea.open, self.update.open) = (false, None, false, false);
         self.file_picker = Default::default();
         (self.sheet, self.new_account, self.new_project) = (None, None, None);
         (self.icon_picker, self.enlarged, self.switcher, self.renaming) = (None, None, None, None);

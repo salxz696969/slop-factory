@@ -237,7 +237,8 @@ impl App {
         let mut matches = self.matches();
         self.show_found(&matches);
         let searching = self.conversation.history.is_some() && self.timeline.older_failed.is_none();
-        let close = ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
+        let covered = self.is_covered(ui.ctx());
+        let close = !covered && ui.input_mut(|input| take_shortcut(input, Modifiers::NONE, Key::Escape));
         let bar = {
             let wide = 320f32.min(area.width() - 24.0);
             Rect::from_min_size(
