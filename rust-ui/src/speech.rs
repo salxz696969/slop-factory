@@ -186,15 +186,21 @@ impl Speech {
 
     pub fn bar(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         let Some(player) = &mut self.player else { return area };
-        let width = (area.width() - 16.0).min(380.0);
-        let center = area.center_top() + vec2(0.0, 44.0);
-        let panel = Rect::from_center_size(center, vec2(width, 80.0));
+        let (left, column) = crate::timeline::column(area);
+        let width = column.min(380.0);
+        let corner = pos2(left + (column - width) / 2.0, area.top() + 10.0);
+        let panel = Rect::from_min_size(corner, vec2(width, 80.0));
+        let center = panel.center();
         let painter = ui.painter().clone();
-        theme::float_in(&painter, panel, 16.0, theme::COMPOSER, theme::BORDER);
+        theme::float(&painter, panel, 16.0);
         let at = center - vec2(0.0, 12.0);
-        let speed = Rect::from_center_size(pos2(panel.left() + 38.0, at.y), vec2(56.0, 32.0));
+        let compact = width < 260.0;
+        let inset = if compact { 24.0 } else { 38.0 };
+        let size = if compact { 44.0 } else { 56.0 };
+        let speed = Rect::from_center_size(pos2(panel.left() + inset, at.y), vec2(size, 32.0));
         let response = control(ui, speed, "Playback speed");
-        let label = sm(TEXT).weight(600.0).lay(&painter, &rate(self.speed.unwrap_or(100)), 56.0);
+        let font = if compact { xs(TEXT) } else { sm(TEXT) };
+        let label = font.weight(600.0).lay(&painter, &rate(self.speed.unwrap_or(100)), size);
         painter.galley(speed.center() - label.size() / 2.0, label, TEXT);
         egui::Popup::menu(&response).show(|ui| {
             ui.set_width(110.0);
@@ -223,14 +229,15 @@ impl Speech {
                 theme::fill(&painter, bar, 1.5, theme::PANEL);
             }
         }
-        let gap = vec2(width * 0.17, 0.0);
+        let gap = vec2((width * 0.17).max(36.0), 0.0);
         if skip(ui, at - gap, false) {
             player.seek(player.position - 5000);
         }
         if skip(ui, at + gap, true) {
             player.seek(player.position + 5000);
         }
-        let close = Rect::from_center_size(pos2(panel.right() - 28.0, at.y), vec2(32.0, 32.0));
+        let inset = if compact { 20.0 } else { 28.0 };
+        let close = Rect::from_center_size(pos2(panel.right() - inset, at.y), vec2(32.0, 32.0));
         if icon_button(ui, close, "Stop reading", icons::X, 18.0, MUTED).clicked() {
             self.player = None;
             return area;
