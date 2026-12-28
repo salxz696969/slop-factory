@@ -102,6 +102,7 @@ struct State {
     /// When to look again.
     next_look: i64,
     said: Option<String>,
+    last_restart: Option<String>,
 }
 
 /// What all windows know of the update, and whether this one shows it.
@@ -132,6 +133,36 @@ impl Updates {
 
     pub fn is_able(&self) -> bool {
         lock(&self.shared).able
+    }
+
+    pub fn provide_update(&self, ctx: egui::Context) {
+        let updates = self.share();
+        slop_factory_server::provide_update(move |start| {
+            let status = updates.remote(start);
+            if start {
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+            status
+        });
+    }
+
+    fn remote(&self, start: bool) -> Value {
+        let mut state = lock(&self.shared);
+        if start && state.able && !state.wanted && !state.quick && !state.closing {
+            (state.quick, state.said, state.last_restart) = (true, None, None);
+        }
+        let busy = state.quick || state.wanted || state.closing;
+        let message = match state.stage {
+            _ if state.closing => "Restarting…",
+            Stage::Loading(_) if state.wanted => "Downloading the update…",
+            Stage::Ready if state.wanted => "Downloaded. Waiting for the desktop to be idle…",
+            _ if state.quick => "Checking for updates…",
+            _ => state.said.as_deref().or(state.last_restart.as_deref()).unwrap_or_default(),
+        };
+        serde_json::json!({
+            "available": state.able, "version": RELEASE, "busy": busy, "message": message,
+            "target": state.offer.as_ref().map(|offer| offer.number.to_string())
+        })
     }
 
     fn state(&self) -> State {
@@ -380,6 +411,7 @@ impl App {
         if !std::mem::replace(&mut self.update.told, true)
             && let Some(words) = outcome(&self.stored.folder)
         {
+            lock(&self.update.shared).last_restart = Some(words.clone());
             self.say(words);
         }
         if !can_update() {
@@ -819,6 +851,21 @@ mod tests {
         assert!(outcome(&folder).unwrap().ends_with("from before. No room."));
         assert_eq!(outcome(&folder), None);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn remote_update_needs_a_ready_desktop_and_never_forces_a_restart() {
+        let updates = Updates::default();
+        assert_eq!(updates.remote(true)["busy"], false);
+        lock(&updates.shared).able = true;
+        assert_eq!(updates.remote(false)["busy"], false);
+        assert_eq!(updates.remote(true)["busy"], true);
+        assert!(updates.state().quick);
+        assert!(!updates.state().force);
+        *lock(&updates.shared) = State { able: true, wanted: true, stage: Stage::Ready, ..State::default() };
+        assert_eq!(updates.remote(true)["busy"], true);
+        assert!(!updates.state().quick);
+        assert!(!updates.state().force);
     }
 
     #[test]

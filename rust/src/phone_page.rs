@@ -15,7 +15,20 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'u
     img-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+type Update = Box<dyn Fn(bool) -> serde_json::Value + Send + Sync>;
+static UPDATE: std::sync::OnceLock<Update> = std::sync::OnceLock::new();
+
+pub fn provide_update(update: impl Fn(bool) -> serde_json::Value + Send + Sync + 'static) {
+    let _ = UPDATE.set(Box::new(update));
+}
+
 pub fn register(registry: &mut Registry) {
+    registry.method("slop.update", "orchestration:operate", |call| async move {
+        let Some(update) = UPDATE.get() else {
+            return Ok(Ok(serde_json::json!({"available": false}).to_string()));
+        };
+        Ok(Ok(update(call.payload["start"] == true).to_string()))
+    });
     for path in ["/", "/pair", "/phone/{file}"] {
         registry.route(MethodFilter::GET, path, None, serve);
     }

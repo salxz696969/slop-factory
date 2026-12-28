@@ -25,6 +25,10 @@ slop rpc --first orchestration.subscribeShell
 
 The method registrations and handlers in the Rust server define the JSON fields. Server responses are JSON and failed commands return a nonzero exit status. A timeout after a mutation can leave its outcome unknown. Use `state` or the method's read counterpart before retrying.
 
+## Desktop updates
+
+Run `slop update status` to see the running version. Use `slop update` to check for and install a newer release. The desktop waits for active threads to finish before restarting. Restarting closes terminals and their commands. After the app reconnects, run `slop update status` again to verify the version and restart result. On a paired phone, open Projects and tap **Update desktop** for the same controls.
+
 ## Desktop controls
 
 `slop windows` lists each open window. Commands default to window zero. Use `slop --window <id>` before a command to direct it to another window. The `window` command accepts `focus`, `minimize`, `maximize`, `restore`, and `close`.

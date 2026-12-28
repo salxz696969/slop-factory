@@ -1397,7 +1397,34 @@ const GRIP = '<button class="grip" aria-label="Close"><span class="bar"></span><
 const top_ = (name, buttons = "") =>
   `${GRIP}<header><h2 class="cut">${esc(name)}</h2>${buttons}<button class="sq" data-do="close" aria-label="Close">${icon("x", 20)}</button></header>`;
 
+let desktop, askingDesktop = false;
+async function readDesktop(start = false) {
+  if (askingDesktop || kind !== "desktopUpdate") return;
+  askingDesktop = true;
+  if (start) {
+    desktop = { ...desktop, busy: true, message: "Requesting update…" };
+    sheet(kind, true);
+  }
+  try {
+    desktop = await net.ask("slop.update", { start });
+  } catch (error) {
+    desktop = { message: net.connected ? error.message : "Waiting for your laptop to reconnect…" };
+  } finally {
+    askingDesktop = false;
+    if (kind === "desktopUpdate") sheet(kind, true);
+  }
+}
+
 const SHEETS = {
+  desktopUpdate() {
+    const version = desktop?.version ? `Version ${esc(desktop.version)}` : "";
+    const target = desktop?.target ? `Update to ${esc(desktop.target)}` : "Check and install";
+    const action = desktop?.available && !desktop.busy
+      ? `<button class="pick" data-do="installDesktop">${icon("refresh-cw", 20)}${target}</button>`
+      : "";
+    const status = desktop?.message || (desktop?.available === false ? "Desktop updates are unavailable." : "");
+    return `${top_("Update desktop")}<div class="body"><p class="note" role="status">${version} ${esc(desktop ? status : "Connecting…")}</p><p class="note">If an update is available, the app will restart when active threads finish. This closes terminals and their running commands. Your phone will reconnect automatically.</p>${action}</div>`;
+  },
   projects() {
     const list = ["all", laptop, ...shell.recentProjects().map((one) => one.id)].filter(Boolean);
     const rows = [...new Set(list)].map((id) => {
@@ -1405,7 +1432,7 @@ const SHEETS = {
       const count = wait ? `<span class="badge" aria-label="${wait} need you">${wait}</span>` : "";
       return `<button class="pick${S.project === id ? " on" : ""}" data-project="${esc(id)}">${badge(id, 20)}<span class="grow cut">${esc(id === "all" ? "All projects" : nameOf(id))}</span>${count}</button>`;
     });
-    return `${top_("Projects")}<div class="body">${rows.join("")}<p class="note">The number shows how many threads need you.</p></div>`;
+    return `${top_("Projects")}<div class="body">${rows.join("")}<p class="note">The number shows how many threads need you.</p><button class="pick" data-do="desktopUpdate">${icon("refresh-cw", 20)}Update desktop</button></div>`;
   },
   usage() {
     let newest = 0;
@@ -1778,6 +1805,12 @@ function keepLimits(id) {
 
 const DO = {
   projects: () => sheet("projects"),
+  desktopUpdate() {
+    desktop = undefined;
+    sheet("desktopUpdate");
+    void readDesktop();
+  },
+  installDesktop: () => readDesktop(true),
   usage() {
     sheet("usage");
     if (accounts().some(oldLimits)) limits(undefined, false);
@@ -2064,6 +2097,7 @@ function judge() {
 const net = new Net({
   up() {
     lostAt = undefined;
+    void readDesktop();
     $("offline").classList.remove("on");
     net.follow("orchestration.subscribeShell", {}, (item) => {
       shell.apply(item);
@@ -2113,6 +2147,7 @@ function configure(item) {
 setInterval(() => {
   if (document.hidden) return;
   tick();
+  if (net.connected && (desktop?.busy || desktop?.available === false)) void readDesktop();
   read();
   judge();
   if (lostAt !== undefined) offline();

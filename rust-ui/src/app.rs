@@ -555,6 +555,7 @@ impl App {
         app.text_scale = options.text_scale.is_none().then(text_size::scale);
         if let Server::Inside { data_dir, port } = options.server {
             let wake = ctx.clone();
+            app.update.provide_update(ctx.clone());
             app.inside = Some(Inside::start(data_dir, port, move || wake.request_repaint()));
             app.page = Page::Starting(None);
         }

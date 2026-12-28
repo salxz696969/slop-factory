@@ -16,6 +16,8 @@ Usage: slop [--state-dir <folder>] [--window <id>] <command>
   page <url> [thread-id]   Open an in-app browser tab
   browser <command> <tab-id> [json]
                           Use status, snapshot, screen, navigate, or act
+  update                  Install the desktop update when threads finish
+  update status           Check the running version and update progress
   methods                 List server methods available in the app session
   rpc [--first] <method> [json]
                           Call a server method using the app's session
@@ -40,6 +42,9 @@ fn action(args: &[String]) -> Result<Action, String> {
         [command] if command == "app" => Action::OpenProject { path: absolute(Path::new("."))? },
         [command, path] if command == "app" => Action::OpenProject { path: absolute(Path::new(path))? },
         [command] if command == "state" => Action::State,
+        [command, rest @ ..] if command == "update" && (rest.is_empty() || rest == ["status"]) => {
+            Action::Rpc { method: "slop.update".into(), payload: json!({ "start": rest.is_empty() }), first: false }
+        }
         [command] if command == "windows" => Action::Windows,
         [window, command] if window == "window" => Action::Window { command: command.clone() },
         [command] if command == "commands" => Action::Commands,
