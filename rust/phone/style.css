@@ -2839,11 +2839,11 @@ img.brand {
   min-width: 20%;
   max-width: 100%;
   overflow-wrap: anywhere;
-  min-height: 44px;
+  min-height: 40px;
   padding: 6px 12px;
-  border-radius: 11px;
+  border-radius: 8px;
   text-align: center;
-  font: 600 13.5px/18px var(--font);
+  font: 500 14px/20px var(--font);
   background: var(--s3);
   color: var(--t2);
   transition: background-color var(--d-fast), color var(--d-fast);
@@ -2854,12 +2854,13 @@ img.brand {
 }
 
 /* Usage sheet cards */
+/* Usage: a card one step lighter than the sheet (POPUP_CARD) with corners of 12, words in 12, the bars of meters.rs
+   on quiet gray at 25%. */
 .acct-card {
-  margin: 0 16px 12px;
+  margin: 0 12px 10px;
   background: var(--s2);
-  border-radius: var(--r-lg);
-  padding: 16px;
-  box-shadow: inset 0 0 0 var(--hair) var(--line);
+  border-radius: 12px;
+  padding: 14px;
 }
 .acct-head {
   display: flex;
@@ -2870,14 +2871,14 @@ img.brand {
 .acct-head .acct-name {
   flex: 1;
   min-width: 0;
-  font: 500 14px/18px var(--font);
-  color: var(--t2);
+  font: 500 14px/20px var(--font);
+  color: var(--t1);
 }
 .in-use-tag {
-  font: 600 11px/16px var(--font);
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
+  font: 500 12px/16px var(--font);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
   color: var(--t1);
 }
 .metric + .metric {
@@ -2890,21 +2891,21 @@ img.brand {
   gap: 8px;
 }
 .metric-lbl {
-  font: 500 12.5px/16px var(--font);
-  color: var(--t3);
+  font: 500 12px/16px var(--font);
+  color: var(--t2);
   margin-bottom: 2px;
 }
 .metric-pct {
-  font: 700 28px/32px var(--font);
+  font: 600 20px/26px var(--font);
 }
 .metric-reset {
-  font: 500 13px/18px var(--font);
-  color: var(--t3);
+  font: 500 12px/16px var(--font);
+  color: var(--t2);
 }
 .track {
-  height: 6px;
+  height: 5px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--t2) 25%, transparent);
   overflow: hidden;
   margin-top: 8px;
 }
@@ -3180,11 +3181,14 @@ img.brand {
     inset 0 1px 0 var(--line-3),
     0 -14px 44px rgba(0, 0, 0, 0.65);
 }
+/* The head of the floating chat (float_panel in rust-ui/src/floating.rs): its name in 12 and 500, quiet buttons,
+   and a thin line below. */
 #btw > header {
-  height: 52px;
-  gap: 4px;
+  height: 48px;
+  gap: 2px;
   position: relative;
   z-index: 2;
+  border-bottom: 1px solid var(--line);
 }
 .btw-title-col {
   flex: 1;
@@ -3197,18 +3201,15 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 7px;
-  font: 600 16px/20px var(--font);
+  font: 500 12px/16px var(--font);
   color: var(--t1);
 }
 .btw-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--btw);
+  display: none;
 }
 .btw-sub {
-  font: 500 12px/16px var(--font);
-  color: var(--t3);
+  font: 400 12px/16px var(--font);
+  color: var(--t2);
 }
 .btw-sub.working {
   color: var(--btw);
@@ -3224,22 +3225,22 @@ img.brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  border-bottom: var(--hair) solid var(--line);
-  font: 400 13px/18px var(--font);
-  color: var(--t3);
+  border-bottom: 1px solid var(--line);
+  font: 400 12px/16px var(--font);
+  color: var(--t2);
   position: relative;
   z-index: 2;
 }
 .btw-context strong {
-  color: var(--t2);
+  color: var(--t1);
   font-weight: 500;
 }
 .add-chat-pill {
   height: 30px;
-  padding: 0 11px;
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--btw) 18%, transparent);
-  color: var(--btw);
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--control);
+  color: var(--t1);
   display: inline-flex;
   align-items: center;
   gap: 5px;
