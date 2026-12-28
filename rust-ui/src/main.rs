@@ -51,6 +51,7 @@ mod links;
 mod log;
 mod machine;
 mod markdown;
+mod markdown_edit;
 mod memory;
 mod menu;
 mod meters;

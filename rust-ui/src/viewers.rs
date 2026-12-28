@@ -482,7 +482,7 @@ impl App {
     }
 
     /// The name of a picture among the files, with its folder.
-    fn picture_key(&self, path: &str) -> String {
+    pub(crate) fn picture_key(&self, path: &str) -> String {
         crate::edit::place_of(&self.view_folder(), path)
     }
 
@@ -865,7 +865,7 @@ impl App {
         let has_text = matches!(self.viewers.files.get(path), Some(Content::Code { .. }));
         let markdown = is_markdown(path);
         let split = markdown && self.viewers.split_markdown.contains(path);
-        let as_source = split || !self.stored.markdown_pages || self.viewers.as_source.contains(path);
+        let as_source = split || self.stored.markdown_source || self.viewers.as_source.contains(path);
         let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
@@ -879,7 +879,10 @@ impl App {
         if markdown {
             let preview = square(right - 56.0, area.top() + 2.0, 24.0);
             let label = if split { "Close live preview" } else { "Edit with live preview" };
-            if icon_button(ui, preview, label, icons::COLUMNS_2, 14.0, if split { TEXT } else { MUTED }).clicked() {
+            if icon_control(ui, preview, label, icons::COLUMNS_2, 14.0, if split { TEXT } else { MUTED })
+                .on_hover_text(label)
+                .clicked()
+            {
                 if split {
                     self.viewers.split_markdown.remove(path);
                     self.viewers.as_source.insert(path.to_owned());
@@ -888,20 +891,26 @@ impl App {
                 }
             }
             let (icon, name) = if as_source {
-                (icons::EYE, "Show rendered markdown")
+                (icons::EYE, "Show markdown editor")
             } else {
                 (icons::CODE_XML, "Show markdown source")
             };
-            if icon_button(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED).clicked() {
+            if icon_control(ui, square(right - 28.0, area.top() + 2.0, 24.0), name, icon, 14.0, MUTED)
+                .on_hover_text(name)
+                .clicked()
+            {
                 self.viewers.split_markdown.remove(path);
                 self.viewers.as_source.remove(path);
-                self.stored.markdown_pages = as_source;
+                self.stored.markdown_source = !as_source;
             }
         }
+        let right = right - if markdown { 56.0 } else { 0.0 };
         if markdown && !as_source {
+            if self.markdown_edit_view(ui, area, right, path) {
+                return;
+            }
             return self.markdown_page(ui, body, path);
         }
-        let right = right - if markdown { 56.0 } else { 0.0 };
         if split {
             let (source, page) = if area.width() >= 540.0 {
                 (area.with_max_x(area.center().x - 2.0), body.with_min_x(area.center().x + 2.0))
@@ -954,19 +963,15 @@ impl App {
         }
     }
 
-    /// A Markdown file as it is meant to look, with its pictures out of the project.
-    fn markdown_page(&mut self, ui: &mut Ui, body: Rect, path: &str) {
-        // Also what was typed and is not saved yet.
-        let typed = self.edits.get(&crate::edit::place_of(&self.view_folder(), path)).map(|edit| edit.text.clone());
-        let text = match (typed, self.viewers.files.get(path)) {
-            (Some(typed), _) => typed,
-            (None, Some(Content::Code { text, .. })) => text.clone(),
-            (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
-            _ => return middle_words(ui, body, "Loading…"),
-        };
+    /// Loads local project pictures referenced by a Markdown file and returns their paths and known sizes.
+    pub(crate) fn markdown_pictures(
+        &mut self,
+        path: &str,
+        text: &str,
+    ) -> (HashMap<String, String>, HashMap<String, egui::Vec2>) {
         let folder = path.rsplit_once('/').map(|(folder, _)| format!("{folder}/")).unwrap_or_default();
         // Pictures from the web would tell their server that this was read.
-        let pictures = if text.contains("![") { Document::pictures_in(&text) } else { Vec::new() };
+        let pictures = if text.contains("![") { Document::pictures_in(text) } else { Vec::new() };
         let keys: HashMap<String, String> = pictures
             .into_iter()
             .filter(|address| !address.contains(':'))
@@ -986,6 +991,20 @@ impl App {
                 sizes.insert(address.clone(), texture.resolution_vec2());
             }
         }
+        (keys, sizes)
+    }
+
+    /// A Markdown file as it is meant to look, with its pictures out of the project.
+    fn markdown_page(&mut self, ui: &mut Ui, body: Rect, path: &str) {
+        // Also what was typed and is not saved yet.
+        let typed = self.edits.get(&crate::edit::place_of(&self.view_folder(), path)).map(|edit| edit.text.clone());
+        let text = match (typed, self.viewers.files.get(path)) {
+            (Some(typed), _) => typed,
+            (None, Some(Content::Code { text, .. })) => text.clone(),
+            (None, Some(Content::Problem(problem))) => return middle_words(ui, body, problem),
+            _ => return middle_words(ui, body, "Loading…"),
+        };
+        let (keys, sizes) = self.markdown_pictures(path, &text);
         let margin = (body.width() * 0.06).clamp(12.0, 40.0);
         let width = (body.width() - margin * 2.0).clamp(1.0, 720.0);
         let left = (body.width() - width) * 0.5;
@@ -1392,7 +1411,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_markdown_file_opens_as_text_and_its_page_shows_pictures_of_the_project() {
+    fn a_markdown_file_opens_in_the_live_editor_and_loads_project_pictures() {
         let (mut app, mut wire) = crate::app::fake::window();
         app.open_view(View::File("docs/a.md".into()));
         let (id, _) = wire.asked("projects.readFile");
@@ -1411,8 +1430,6 @@ mod tests {
         crate::theme::install(&app.ctx);
         draw(&mut app);
         assert!(app.viewers.documents.is_empty() && app.edits.contains_key("/p\0docs/a.md"));
-        app.stored.markdown_pages = true;
-        draw(&mut app);
         let mut asked = [wire.asked("assets.createUrl").1, wire.asked("assets.createUrl").1]
             .map(|payload| payload["resource"]["path"].as_str().unwrap().to_owned());
         asked.sort();

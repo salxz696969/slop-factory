@@ -5,10 +5,12 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_control, square};
 use crate::client;
 use crate::highlight;
-use crate::theme::{self, MUTED, TEXT, Type, icons, sm, tint, xs};
+use crate::markdown_edit;
+use crate::pictures::Picture;
+use crate::theme::{self, BORDER, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{
-    self, Color32, Galley, Rect, Ui, pos2,
+    self, Color32, Galley, Pos2, Rect, Ui, pos2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
@@ -39,6 +41,9 @@ pub struct Edit {
     sent: Vec<String>,
     /// The text that was laid out last, so that it is done once for each change.
     drawn: Option<(String, f32, Arc<Galley>)>,
+    /// Cached rich Markdown layout and its last screen corner for live `.md` editing.
+    rich: Option<Arc<markdown_edit::Laid>>,
+    rich_pos: Pos2,
 }
 
 /// A changed file as the next start finds it.
@@ -112,6 +117,8 @@ impl Edit {
             replace: false,
             sent: Vec::new(),
             drawn: None,
+            rich: None,
+            rich_pos: Pos2::ZERO,
         }
     }
 
@@ -297,14 +304,11 @@ impl App {
         };
         for (_, edit) in self.edits.iter_mut().filter(|(place, _)| **place != shown) {
             edit.drawn = None;
+            edit.rich = None;
         }
     }
 
-    /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.
-    /// `right` is where its own buttons begin.
-    pub fn edit_view(&mut self, ui: &mut Ui, area: Rect, right: f32, path: &str) -> bool {
-        let file = place_of(&self.view_folder(), path);
-        let Some(mut edit) = self.edits.remove(&file) else { return false };
+    fn save_header(&mut self, ui: &mut Ui, area: Rect, right: f32, path: &str, edit: &Edit) -> bool {
         let painter = ui.painter().clone();
         let changed = edit.is_changed();
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
@@ -319,6 +323,103 @@ impl App {
             let words = xs(MUTED).lay(&painter, words, 80.0);
             painter.galley(pos2(save.left() - 6.0 - words.size().x, area.top() + 6.0), words, MUTED);
         }
+        wanted
+    }
+
+    /// Live inline Markdown editor for `.md` files: renders formatting in place while editing directly.
+    pub fn markdown_edit_view(&mut self, ui: &mut Ui, area: Rect, right: f32, path: &str) -> bool {
+        let file = place_of(&self.view_folder(), path);
+        if !self.edits.get(&file).is_some_and(|edit| edit.text.len() <= markdown_edit::MOST) {
+            return false;
+        }
+        let Some(mut edit) = self.edits.remove(&file) else { return false };
+        let body = area.with_min_y(area.top() + 32.0);
+        if let Some(laid) = &edit.rich
+            && laid.click_tasks(ui, body, edit.rich_pos, &mut edit.text)
+        {
+            edit.rich = None;
+        }
+        let wanted = self.save_header(ui, area, right, path, &edit);
+        let (keys, sizes) = self.markdown_pictures(path, &edit.text);
+        let margin = (body.width() * 0.06).clamp(12.0, 40.0);
+        let width = (body.width() - margin * 2.0).clamp(1.0, 760.0);
+        let left = ((body.width() - width) * 0.5).max(margin);
+        let id = ui.scope_id().with(("edit", &file));
+        edit.field = Some(id);
+        edit.matches.input(ui, id, &mut edit.text);
+        if ui.memory(|m| m.has_focus(id)) && !edit.matches.is_active() {
+            markdown_edit::keys(ui, id, &mut edit.text);
+        }
+        let before = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+        let focused = ui.memory(|m| m.has_focus(id));
+        let caret = before.map(|range| range.primary.index.0).filter(|_| focused);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        let scroll = egui::ScrollArea::vertical().id_salt(("md_edit", &file)).auto_shrink(false);
+        let mut cursor_after = None;
+        let mut still_focused = false;
+        let mut text = std::mem::take(&mut edit.text);
+        let mut rich = edit.rich.take();
+        let mut rich_pos = edit.rich_pos;
+        scroll.show(&mut inside, |ui| {
+            ui.add_space(24.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(left);
+                let behind = ui.painter().add(egui::Shape::Noop);
+                let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
+                    markdown_edit::lay_out(ui, &mut rich, text.as_str(), width, caret, &sizes).galley.clone()
+                };
+                let out = egui::TextEdit::multiline(&mut text)
+                    .id(id)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .lock_focus(true)
+                    .desired_width(width)
+                    .min_size(vec2(width, (body.height() - 88.0).max(120.0)))
+                    .layouter(&mut layouter)
+                    .show(ui);
+                edit.matches.paint(ui, &out);
+                rich_pos = out.galley_pos;
+                cursor_after = out.cursor_range.map(|range| range.primary.index.0);
+                still_focused = out.response.has_focus();
+                if let Some(laid) = &rich {
+                    ui.painter().set(behind, laid.extras(ui, out.galley_pos));
+                    for (rect, address) in laid.overlay(ui, body, out.galley_pos, id) {
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        let key = keys.get(address).map(|file| self.picture_key(file)).unwrap_or_default();
+                        let Some(Picture::Ready(texture)) = self.pictures.get(&key) else { continue };
+                        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        let image = egui::epaint::RectShape::filled(rect, 8.0, Color32::WHITE);
+                        ui.painter().add(image.with_texture(texture.id(), whole));
+                        theme::outline(ui.painter(), rect, 8.0, tint(BORDER, 0.4));
+                    }
+                }
+            });
+            ui.add_space(64.0);
+        });
+        edit.text = text;
+        edit.rich = rich;
+        edit.rich_pos = rich_pos;
+        if !edit.matches.is_active() {
+            markdown_edit::step_over(ui, id, &edit.text, before.map_or(0, |range| range.primary.index.0));
+        }
+        if cursor_after != caret && still_focused {
+            ui.ctx().request_repaint();
+        }
+        self.edits.insert(file.clone(), edit);
+        if wanted {
+            self.save_file(&file);
+        }
+        true
+    }
+
+    /// The buttons over a file and, if it can be changed, the file as a field. Gives whether it was drawn.
+    /// `right` is where its own buttons begin.
+    pub fn edit_view(&mut self, ui: &mut Ui, area: Rect, right: f32, path: &str) -> bool {
+        let file = place_of(&self.view_folder(), path);
+        let Some(mut edit) = self.edits.remove(&file) else { return false };
+        let wanted = self.save_header(ui, area, right, path, &edit);
         let body = area.with_min_y(area.top() + 32.0);
         let look = sm(TEXT).size(13.0, LINE).mono();
         let lines = edit.text.matches('\n').count() + 1;
@@ -540,5 +641,49 @@ mod tests {
         let known = "2:8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4";
         assert_eq!(revision("hi"), known);
         assert!(revision("😀").starts_with("2:"));
+    }
+
+    #[test]
+    fn markdown_file_can_be_edited_inline_and_tasks_toggled_by_click() {
+        let (mut app, mut wire) = crate::app::fake::window();
+        crate::theme::install(&app.ctx);
+        app.open_view(View::File("notes.md".into()));
+        app.refresh_edit("notes.md", Some("# Title\n- [ ] task"));
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0));
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(area), events, ..Default::default() };
+            let ctx = app.ctx.clone();
+            ctx.run_ui(input, |ui| {
+                assert!(app.markdown_edit_view(ui, area, area.right(), "notes.md"));
+            })
+            .textures_delta
+            .clear();
+        };
+        run(&mut app, Vec::new());
+        let place = place_of("/p", "notes.md");
+        let id = app.edits[&place].field.unwrap();
+        app.ctx.memory_mut(|m| m.request_focus(id));
+        let mut state = egui::TextEdit::load_state(&app.ctx, id).unwrap();
+        let end = app.edits[&place].text.chars().count();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
+        state.store(&app.ctx, id);
+        run(&mut app, vec![egui::Event::Text(" done".into())]);
+        assert_eq!(app.edits[&place].text, "# Title\n- [ ] task done");
+        // Clicking the task checkbox toggles `[ ]` to `[x]`.
+        let laid = app.edits[&place].rich.clone().unwrap();
+        let pos = app.edits[&place].rich_pos;
+        let mark_cursor = egui::text::CCursor::new("# Title\n- [ ] ".chars().count());
+        let words = laid.galley.pos_from_cursor(mark_cursor).translate(pos.to_vec2());
+        let box_center = pos2(words.left() - 15.0, words.center().y);
+        let click = egui::Event::PointerButton {
+            pos: box_center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(&mut app, vec![click]);
+        assert_eq!(app.edits[&place].text, "# Title\n- [x] task done");
+        assert!(app.save_front_file());
+        assert_eq!(wire.asked("projects.writeFile").1["contents"], "# Title\n- [x] task done");
     }
 }
