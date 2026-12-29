@@ -272,11 +272,8 @@ impl crate::app::App {
         }
         self.stored.tabs.remove(index);
         if is_active {
-            let next = self
-                .stored
-                .tabs
-                .get(index.min(self.stored.tabs.len().saturating_sub(1)))
-                .map(|tab| tab.id.clone());
+            let next =
+                self.stored.tabs.get(index.min(self.stored.tabs.len().saturating_sub(1))).map(|tab| tab.id.clone());
             let choosing = self.choosing;
             self.show_tab(next);
             self.choosing = choosing;

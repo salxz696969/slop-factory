@@ -83,7 +83,7 @@ impl Windows {
             .with_maximized(last.is_some_and(|(_, full)| full))
             .with_min_inner_size(crate::zoom::SMALLEST);
         if let Some(pos) = app.stored.window_pos {
-            builder = builder.with_position(pos.into());
+            builder = builder.with_position(pos);
         } else if let Some(near) = near {
             builder = builder.with_position(near.min + vec2(32.0, 32.0));
         }
