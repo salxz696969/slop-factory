@@ -500,6 +500,8 @@ pub struct App {
     pub thread_drag: Option<crate::multi::ThreadDrag>,
     /// Scrolls the multi-thread grid to this thread pane once.
     pub scroll_to_pane: Option<String>,
+    /// Requests composer keyboard focus for this thread pane on the next multi-chat frame.
+    pub focus_pane_box: Option<String>,
     /// Side chats that were started here and that the list of threads does not know yet.
     pub fresh_sides: HashSet<String>,
     /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
@@ -678,6 +680,7 @@ impl App {
             pane_apps: HashMap::new(),
             thread_drag: None,
             scroll_to_pane: None,
+            focus_pane_box: None,
             fresh_sides: HashSet::new(),
             column_width: 0.0,
             slide: Default::default(),
@@ -2002,10 +2005,12 @@ impl App {
                 self.browser_edge(ui, views, browser.width(), least, most);
             }
         }
+        self.finish_thread_drag(ui, chat);
+        let live_split = self.has_live_split(ui, chat);
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
-            if self.is_multi_chat() {
+            if self.is_multi_chat() || live_split {
                 self.draw_multi_chat(ui, chat);
                 if browser_rect.is_some() || views_rect.is_some() {
                     viewers::border(ui, chat, shades.band_line);
@@ -2069,11 +2074,11 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        if chat.width() > 0.0 && !self.choosing && !self.is_multi_chat() {
+        if chat.width() > 0.0 && !self.choosing && !self.is_multi_chat() && !live_split {
             self.agent_note(ui, content);
             self.floating_chat(ui, content, content);
         }
-        self.draw_thread_drag(ui, chat);
+        self.draw_thread_drag(ui);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         let above_notice = self.show_notice(ui, area);

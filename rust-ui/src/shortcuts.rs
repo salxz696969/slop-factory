@@ -415,7 +415,7 @@ impl App {
             "terminalFocus" => self.terminals.shown && self.area == Area::Terminal,
             "terminalOpen" => self.terminals.shown,
             "editableFocus" => ui.ctx().egui_wants_keyboard_input() && !undoes,
-            "composerFocus" => ui.memory(|memory| memory.has_focus(self.message_box())),
+            "composerFocus" => ui.memory(|m| m.focused()).is_some_and(|id| self.is_any_message_box(ui.ctx(), id)),
             "composerEmpty" => self.is_box_empty(ui.ctx()),
             "turnRunning" => self.ui_busy(),
             "draftThreadRoute" => self.open.is_none(),

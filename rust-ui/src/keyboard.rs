@@ -209,9 +209,9 @@ impl App {
 
     /// Whether a text field has the keyboard that is no message box.
     pub fn is_in_other_field(&self, ui: &Ui) -> bool {
-        let focused = ui.memory(|memory| memory.focused());
-        let is_box = |id| id == self.message_box() || self.side_has_keyboard(ui.ctx());
-        focused.is_some_and(|id| !is_box(id) && TextEdit::load_state(ui.ctx(), id).is_some())
+        let ctx = ui.ctx();
+        let is_field = |id: &Id| !self.is_any_message_box(ctx, *id) && TextEdit::load_state(ctx, *id).is_some();
+        ui.memory(|memory| memory.focused()).is_some_and(|id| is_field(&id))
     }
 
     /// What is below a menu or a dialog has no keyboard meanwhile, so that Enter sends nothing behind it. It gets the
@@ -299,7 +299,8 @@ impl App {
         }
         self.keyboard.leaves_field = false;
         let focused = ui.memory(|memory| memory.focused());
-        let is_field = |id: &Id| *id != self.message_box() && TextEdit::load_state(ui.ctx(), *id).is_some();
+        let ctx = ui.ctx();
+        let is_field = |id: &Id| !self.is_any_message_box(ctx, *id) && TextEdit::load_state(ctx, *id).is_some();
         if let Some(field) = focused.filter(is_field) {
             self.keyboard.field_at = self.now;
             // A field that just closed still has it in the picture after that.

@@ -521,7 +521,7 @@ impl App {
         });
         if writes {
             self.words_go_to_box();
-            let id = self.message_box();
+            let id = self.active_message_box();
             ui.memory_mut(|memory| memory.request_focus(id));
         }
     }
