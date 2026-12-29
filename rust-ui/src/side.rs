@@ -209,7 +209,7 @@ impl App {
             && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
                 .on_hover_text(self.with_keys("Show the main chat", crate::to_box::COMMAND))
                 .clicked();
-        let add_end = if narrow { 120.0 + gap } else { 92.0 };
+        let add_end = if narrow { 120.0 } else { 92.0 };
         let ready = !side.conversation.runs.is_empty();
         let words = sm(tint(TEXT, if ready { 1.0 } else { 0.64 })).size(12.0, 16.0).weight(500.0);
         let words = words.lay(&painter, "Add to chat", 90.0);

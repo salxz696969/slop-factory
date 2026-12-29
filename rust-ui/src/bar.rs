@@ -59,9 +59,9 @@ impl App {
         icon.draw(p, pos2(rect.left() + 18.0, rect.center().y), 16.0, icon_color);
         let label_left = rect.left() + 36.0;
         let label = sm(text_color).weight(500.0).lay(p, name, (rect.width() - 46.0).max(20.0));
+        let label_keys = if with_caps && rect.width() >= 220.0 { self.shortcuts.label(command) } else { String::new() };
         let mut cap_widths = Vec::new();
-        let caps_total = if with_caps && rect.width() >= 220.0 {
-            let label_keys = self.shortcuts.label(command);
+        let caps_total = if !label_keys.is_empty() {
             let parts = crate::keys::caps(&label_keys);
             if parts.is_empty() {
                 0.0
