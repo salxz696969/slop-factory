@@ -2084,6 +2084,7 @@ impl App {
         self.clone_cards(ui, content);
         let above_notice = self.show_notice(ui, area);
         self.zoom_notice(ui, area, above_notice);
+        self.screen_card(ui, area);
         self.find_bar(ui, content);
         self.sheet_window(ui);
         self.palette_window(ui);

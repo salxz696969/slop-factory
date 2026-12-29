@@ -3619,6 +3619,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "slop-factory-screen"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "slop-factory-server"
 version = "0.1.0"
 dependencies = [
@@ -3636,7 +3645,6 @@ dependencies = [
  "junction",
  "neo_frizbee",
  "nix 0.30.1",
- "png",
  "portable-pty",
  "process-wrap",
  "pulldown-cmark",
@@ -3648,6 +3656,7 @@ dependencies = [
  "sha2",
  "shell-words",
  "slop-factory-counters",
+ "slop-factory-screen",
  "socket2",
  "sysinfo",
  "tokio",

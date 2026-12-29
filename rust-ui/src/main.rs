@@ -86,6 +86,7 @@ mod rich;
 mod room;
 mod rows;
 mod safe;
+mod screen_card;
 mod search;
 mod select;
 mod shell_block;
