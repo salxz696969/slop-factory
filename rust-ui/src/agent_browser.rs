@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::theme::{self, MUTED, TEXT, icons, sm, xs};
 use crate::webview::Action;
-use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Rect, Ui, pos2, vec2};
 use serde_json::json;
 
 /// How long after its last step an agent still counts as using a tab, in milliseconds.
@@ -14,7 +14,7 @@ const USING: i64 = 8_000;
 const ABOUT: &str = "In the app, agents use the browser tab here, each account with its own sign-ins, and you can watch \
                      them. Outside the app, Claude uses your own Chrome through Claude in Chrome, which has to be signed \
                      in to the same Claude account. Other agents have no browser outside the app yet. A thread can \
-                     change this for itself from the bar above a page that an agent uses.";
+                     change this for itself from the agent's name beside the address of a page it uses.";
 
 const SCREEN: &str = "On Windows, any agent can see your screen, click and type, for desktop programs and for your own \
                       browser. Each thread asks you first, only one thread holds the screen at a time, and Esc on the \
@@ -88,55 +88,28 @@ impl App {
     /// Whether an agent uses this tab now, and by which name: its account, or "An agent".
     pub fn agent_using(&self, id: &str) -> Option<String> {
         let tab = self.browser.tabs.get(id).filter(|tab| tab.by_agent && self.now - tab.agent_at < USING)?;
+        if let Some(name) = tab.agent_name.clone() {
+            return Some(name);
+        }
         let profiles = self.browser_profiles();
         let account =
             profiles.into_iter().find(|(profile, _)| *profile == tab.profile && profile.starts_with("account-"));
         Some(account.map_or_else(|| "An agent".to_owned(), |(_, name)| name))
     }
 
-    /// The bar above a page that an agent uses: who it is, and the ways to take the page over.
-    pub fn agent_bar(&mut self, ui: &mut Ui, area: Rect, id: &str) {
-        let Some(name) = self.agent_using(id) else { return };
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-        let painter = ui.painter().clone();
-        let bar = Rect::from_min_max(area.min + vec2(8.0, 0.0), area.max - vec2(8.0, 8.0));
-        theme::fill(&painter, bar, 8.0, theme::PANEL);
-        icons::BOT.at(&painter, bar.min + vec2(10.0, 10.0), 16.0, MUTED);
-        let thread = self.browser.tabs.get(id).and_then(|tab| tab.thread.clone());
-        let words = format!("{name} is using this tab");
-        sm(TEXT).within(&painter, bar.min + vec2(34.0, 8.0), &words, bar.width() - 360.0);
-        let at = |from_right: f32, wide: f32| {
-            Rect::from_min_size(pos2(bar.right() - from_right, bar.top() + 4.0), vec2(wide, 28.0))
-        };
-        if crate::composer::button(ui, at(338.0, 104.0), "Take control", "take control of the page", false).clicked() {
-            // A page that the person uses is theirs: the agent waits until they leave it.
-            self.act_on_page(id, Action::Focus);
-            if let Some(tab) = self.browser.tabs.get_mut(id) {
-                tab.agent_at = 0;
-            }
+    /// The person takes the page: the agent waits while they use it, as when they click into it.
+    pub fn take_page_from_agent(&mut self, id: &str) {
+        self.act_on_page(id, Action::Focus);
+        if let Some(tab) = self.browser.tabs.get_mut(id) {
+            tab.agent_at = 0;
         }
-        if crate::composer::button(ui, at(228.0, 104.0), "Open outside", "open the page in my browser", false)
-            .on_hover_text("Open this page in your own browser")
-            .clicked()
-        {
-            let ctx = ui.ctx().clone();
-            self.open_page_outside(&ctx, id);
-        }
-        if let Some(thread) = thread {
-            let outside = self.thread_browses_outside(&thread);
-            let (text, hint) = if outside {
-                ("Use this app", "Agents in this thread use the browser of the app from the next message")
-            } else {
-                ("Use my browser", "Agents in this thread use your own Chrome from the next message")
-            };
-            if crate::composer::button(ui, at(118.0, 110.0), text, "where agents browse", true)
-                .on_hover_text(hint)
-                .clicked()
-            {
-                self.set_thread_browser_place(&thread, !outside);
-            }
-        }
-        let _ = ui.interact(bar, ui.scope_id().with(("agent bar", id)), Sense::hover());
+    }
+
+    /// The color of the project of the thread whose agent drives a page, or the app's own blue.
+    pub fn agent_color(&self, thread: Option<&str>) -> egui::Color32 {
+        let project = thread.and_then(|thread| self.shell.threads.get(thread)).map(|it| it.project_id.clone());
+        let project = project.and_then(|id| self.shell.project(&id).cloned());
+        project.map_or(theme::PRIMARY, |project| self.project_color(&project))
     }
 
     /// The tab of an agent comes to the front when its thread is on the screen, so that the person sees what it does.
@@ -191,6 +164,9 @@ mod tests {
         app.hear_page_question(&json!({ "id": 2, "do": "navigate", "tabId": "tab_1", "url": "example.org" }));
         assert!(app.browser.open, "the browser opens for the person to watch");
         assert_eq!(app.agent_using(&tab).as_deref(), Some("Claude Work"));
+        let step = json!({ "id": 3, "do": "state", "tabId": "tab_1", "account": { "id": "x", "name": "Codex Home" } });
+        app.hear_page_question(&step);
+        assert_eq!(app.agent_using(&tab).as_deref(), Some("Codex Home"), "the latest account of the tab counts");
         app.now += 60_000;
         assert_eq!(app.agent_using(&tab), None, "the bar goes once the agent is done");
     }
