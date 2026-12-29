@@ -208,9 +208,14 @@ impl App {
     /// Says for a moment how large everything is, with a way back.
     pub fn zoom_notice(&mut self, ui: &mut Ui, area: Rect, bottom: f32) {
         let time = ui.input(|input| input.time);
-        let Some((words, until)) = self.zoom.said.clone() else { return };
+        let shown = ui.scope_id().with("shown zoom notice");
+        let Some((words, until)) = self.zoom.said.clone() else {
+            ui.data_mut(|data| data.remove::<Id>(shown));
+            return;
+        };
         if time >= until {
             self.zoom.said = None;
+            ui.data_mut(|data| data.remove::<Id>(shown));
             return;
         }
         let layer = LayerId::new(Order::Foreground, Id::unique(LAYER));
@@ -224,9 +229,18 @@ impl App {
         let wide = text.size().x + 24.0 + if resets { reset.size().x + 24.0 } else { 0.0 };
         let id = Id::unique((LAYER, self.zoom.notice_started.to_bits()));
         let place = crate::app::notice_rect(ui.ctx(), area, bottom, vec2(wide, 32.0), id);
+        let was_shown = ui.data(|data| data.get_temp::<Id>(shown)) == Some(id);
+        let (pressed, pos) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos()));
+        if was_shown && pressed && pos.is_none_or(|at| !place.contains(at)) {
+            self.zoom.said = None;
+            ui.data_mut(|data| data.remove::<Id>(shown));
+            return;
+        }
+        ui.data_mut(|data| data.insert_temp(shown, id));
         theme::float(&painter, place, 12.0);
         painter.galley(place.min + vec2(12.0, 8.0), text, MUTED);
         let over = ui.interact(place, Id::unique("zoom notice"), Sense::click());
+        let mut reset_clicked = false;
         if resets {
             let button = Rect::from_min_max(pos2(place.right() - reset.size().x - 22.0, place.top() + 4.0), place.max)
                 .with_max_x(place.right() - 4.0)
@@ -241,6 +255,7 @@ impl App {
             painter.galley(button.center() - reset.size() / 2.0, reset, TEXT);
             crate::keyboard::named(ui, &response, "Reset the zoom");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                reset_clicked = true;
                 self.log_command(RESET, None);
                 // The button is for the window, also while a PDF is in front.
                 let area = std::mem::take(&mut self.area);
@@ -248,6 +263,12 @@ impl App {
                 self.area = area;
                 self.composer.focus = true;
             }
+        }
+        if !reset_clicked && was_shown && over.clicked() {
+            self.zoom.said = None;
+            ui.data_mut(|data| data.remove::<Id>(shown));
+            ui.ctx().request_repaint();
+            return;
         }
         if over.contains_pointer() {
             self.zoom.said = Some((words, time + SHOWN));
@@ -414,5 +435,18 @@ mod tests {
         draw(&mut app, LARGE, 2.0, vec![Event::PointerGone]);
         draw(&mut app, LARGE, 6.0, vec![]);
         assert!(!says(&draw(&mut app, LARGE, 7.0, vec![]), "100%"));
+    }
+
+    #[test]
+    fn tapping_outside_dismisses_the_zoom_notice() {
+        let (mut app, _wire) = start();
+        draw(&mut app, LARGE, 0.0, vec![]);
+        draw(&mut app, LARGE, 1.0, key(Key::Plus, false));
+        assert!(says(&draw(&mut app, LARGE, 1.5, vec![]), "110%"));
+        let pos = pos2(800.0, 200.0);
+        let modifiers = Modifiers::NONE;
+        let press = Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers };
+        draw(&mut app, LARGE, 1.6, vec![Event::PointerMoved(pos), press]);
+        assert!(app.zoom.said.is_none());
     }
 }

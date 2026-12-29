@@ -1638,6 +1638,7 @@ impl App {
     pub fn show_notice(&mut self, ui: &mut Ui, area: Rect) -> f32 {
         let bottom = area.bottom() - FOOTER - 8.0;
         let hidden = egui::Id::unique("dismissed status");
+        let shown = ui.scope_id().with("shown notice");
         if self.connected && self.update_check_notice().is_none() {
             ui.data_mut(|data| data.remove::<egui::Id>(hidden));
         }
@@ -1645,7 +1646,10 @@ impl App {
             (Some((words, since)), _) => (words.as_str(), *since),
             (None, Some((words, since))) => (words, since),
             (None, None) if !self.connected => ("Connecting to the server…", 0),
-            (None, None) => return bottom,
+            (None, None) => {
+                ui.data_mut(|data| data.remove::<egui::Id>(shown));
+                return bottom;
+            }
         };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
         let text = theme::sm(theme::TEXT).wrap(&painter, words, 420f32.min(area.width() - 80.0));
@@ -1654,21 +1658,41 @@ impl App {
         let size = text.size() + egui::vec2(sides, 20.0);
         let id = egui::Id::unique(("notice slide", words, since));
         if self.notice.is_none() && ui.data(|data| data.get_temp::<egui::Id>(hidden)) == Some(id) {
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
             return bottom;
         }
         let rect = notice_rect(ui.ctx(), area, bottom, size, id);
+        let was_shown = ui.data(|data| data.get_temp::<egui::Id>(shown)) == Some(id);
+        let (pressed, clicked, pos) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.any_pressed(), p.any_click(), p.interact_pos())
+        });
+        if was_shown && pressed && pos.is_none_or(|at| !rect.contains(at)) {
+            if self.notice.take().is_none() {
+                ui.data_mut(|data| data.insert_temp(hidden, id));
+            }
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
+            return bottom;
+        }
+        ui.data_mut(|data| data.insert_temp(shown, id));
         theme::float(&painter, rect, 12.0);
         let left = if saved { 36.0 } else { 16.0 };
         let mut above = ui.new_child(egui::UiBuilder::new().layer_id(painter.layer_id()).max_rect(rect));
         above.set_clip_rect(rect.intersect(area));
+        above.interact(rect, id.with("card"), egui::Sense::click());
         theme::selectable(&above, rect.min + egui::vec2(left, 10.0), text, theme::TEXT, id.with("text"));
         if saved {
             theme::icons::CIRCLE_CHECK.at(&painter, rect.min + egui::vec2(12.0, 12.0), 16.0, theme::INFO_TEXT);
         }
         let cross = crate::bar::square(rect.right() - 32.0, rect.center().y - 12.0, 24.0);
         let dismiss = crate::bar::icon_button(&above, cross, "Dismiss", theme::icons::X, 14.0, theme::MUTED);
-        if dismiss.clicked() && self.notice.take().is_none() {
-            ui.data_mut(|data| data.insert_temp(hidden, id));
+        let tapped_inside = was_shown && clicked && pos.is_some_and(|at| rect.contains(at));
+        if dismiss.clicked() || tapped_inside {
+            if self.notice.take().is_none() {
+                ui.data_mut(|data| data.insert_temp(hidden, id));
+            }
+            ui.data_mut(|data| data.remove::<egui::Id>(shown));
+            ui.ctx().request_repaint();
         }
         rect.top() - 8.0
     }
@@ -2536,5 +2560,44 @@ pub mod tests {
         visited.add("d");
         assert_eq!(visited.step(false, |_| true), None);
         assert_eq!(visited.step(true, |_| true).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn tapping_anywhere_dismisses_the_bottom_left_notice() {
+        let (mut app, _wire) = window();
+        theme::install(&app.ctx);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1200.0, 800.0));
+        let draw = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(time), events, ..Default::default() };
+            app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+        };
+        let click = |pos: Pos2, pressed: bool| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            egui::Event::PointerButton { pos, button, pressed, modifiers }
+        };
+
+        // A press on the same frame the notice appears does not dismiss it.
+        app.say("Saved.");
+        let away = pos2(800.0, 200.0);
+        draw(&mut app, 1.0, vec![egui::Event::PointerMoved(away), click(away, true)]);
+        assert!(app.notice.is_some());
+        draw(&mut app, 1.1, vec![click(away, false)]);
+        assert!(app.notice.is_some());
+
+        // Tapping outside dismisses it at once.
+        draw(&mut app, 1.5, vec![egui::Event::PointerMoved(away), click(away, true)]);
+        assert!(app.notice.is_none());
+        draw(&mut app, 1.6, vec![click(away, false)]);
+
+        // Tapping on the notice itself also dismisses it.
+        app.now += 1;
+        app.say("Again.");
+        draw(&mut app, 2.0, vec![]);
+        draw(&mut app, 2.5, vec![]);
+        let inside = pos2(40.0, area.bottom() - FOOTER - 24.0);
+        draw(&mut app, 2.6, vec![egui::Event::PointerMoved(inside), click(inside, true)]);
+        assert!(app.notice.is_some());
+        draw(&mut app, 2.7, vec![click(inside, false)]);
+        assert!(app.notice.is_none());
     }
 }
