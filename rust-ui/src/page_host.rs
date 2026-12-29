@@ -184,6 +184,7 @@ impl App {
             return Err(format!("There is no browser profile {named:?}."));
         };
         let id = self.new_page_tab(&url, &profile);
+        self.note_agent(&id, question);
         if let Some(tab) = self.browser.tabs.get_mut(&id) {
             (tab.by_agent, tab.opened_for, tab.agent_at) = (true, Some(number), self.now);
             tab.thread = Some(thread.clone());
@@ -204,6 +205,7 @@ impl App {
     fn serve_page(&mut self, number: u64, question: &Value) -> Result<Option<Value>, String> {
         let server = question["tabId"].as_str().unwrap_or_default();
         let id = self.browser.of_server(server).ok_or("This tab is closed.")?;
+        self.note_agent(&id, question);
         match question["do"].as_str() {
             Some("state") => Ok(Some(self.state_for_agent(&id))),
             Some("navigate") => {
@@ -238,6 +240,14 @@ impl App {
                 Ok(None)
             }
             _ => Err("This window does not know how to do that.".into()),
+        }
+    }
+
+    /// Which account asks, so that the page can say who uses it.
+    fn note_agent(&mut self, id: &str, question: &Value) {
+        let name = question["account"]["name"].as_str().filter(|name| !name.is_empty());
+        if let (Some(name), Some(tab)) = (name, self.browser.tabs.get_mut(id)) {
+            tab.agent_name = Some(name.to_owned());
         }
     }
 

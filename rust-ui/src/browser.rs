@@ -138,6 +138,8 @@ pub struct Tab {
     pub by_agent: bool,
     /// When an agent did something in the page last.
     pub agent_at: i64,
+    /// The account of the agent that uses the page, as the server names it.
+    pub agent_name: Option<String>,
     /// Where the page was last. Hidden pages keep their size.
     place: webview::Area,
     /// How much larger than usual it was drawn there, in thousandths.

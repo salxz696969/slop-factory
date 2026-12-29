@@ -19,6 +19,8 @@ struct Page {
     tabs: Arc<Tabs>,
     id: String,
     end: Instant,
+    /// The account of the agent, so that the window can say who uses the tab. Null for the command line.
+    account: Value,
 }
 
 pub(super) fn register_cli(registry: &mut Registry) {
@@ -52,6 +54,11 @@ async fn cli_browser(call: &Call) -> Result<Value, Refusal> {
         tabs,
         id,
         end: Instant::now() + USUAL,
+        // The command line can name an account, to see how the window shows the agent of a page.
+        account: Some(&args["account"])
+            .filter(|it| it.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
     };
     match call.payload["command"].as_str() {
         Some("status") => page.state().await,
@@ -84,8 +91,11 @@ impl Page {
         self.end.saturating_duration_since(Instant::now())
     }
 
-    async fn ask(&self, question: Value) -> Result<Value, Refusal> {
+    async fn ask(&self, mut question: Value) -> Result<Value, Refusal> {
         let limit = self.left().max(STEP);
+        if !self.account.is_null() {
+            question["account"] = self.account.clone();
+        }
         self.tabs
             .ask_page(&self.id, question, limit)
             .await
@@ -172,16 +182,24 @@ impl Page {
 /// Each account of an agent has a browser profile of its own, so that the sign-ins of two accounts never mix. The
 /// window makes it the first time, named as the account.
 fn add_account(call: &ToolCall, question: &mut Value) {
+    let account = account_of(call);
+    if !account.is_null() {
+        question["account"] = account;
+    }
+}
+
+/// The account of the agent that calls, by id and name, or null.
+fn account_of(call: &ToolCall) -> Value {
     let id = &call.caller.provider_instance_id;
     if id.is_empty() {
-        return;
+        return Value::Null;
     }
     let accounts = crate::core::accounts::all(&call.app.settings.get());
     let name = accounts
         .iter()
         .find(|account| account.id == *id)
         .map_or_else(|| id.clone(), |account| account.name.clone());
-    question["account"] = json!({ "id": id, "name": name });
+    json!({ "id": id, "name": name })
 }
 
 /// The profile that the tabs of this account get when no other is named. The window names it so too.
@@ -240,7 +258,13 @@ fn chosen(call: &ToolCall) -> Result<Option<Page>, Refusal> {
         }
     };
     let end = Instant::now() + limit(call);
-    Ok(id.map(|id| Page { tabs, id, end }))
+    let account = account_of(call);
+    Ok(id.map(|id| Page {
+        tabs,
+        id,
+        end,
+        account,
+    }))
 }
 
 /// The tab to act on. From now on it is the one that this thread means.
@@ -341,6 +365,7 @@ pub async fn open(call: ToolCall) -> Answer {
                 tabs,
                 id: text(&opened, "tabId").to_owned(),
                 end: Instant::now() + USUAL,
+                account: account_of(&call),
             }
         }
     };

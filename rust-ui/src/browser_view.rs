@@ -241,11 +241,6 @@ impl App {
             self.download_row(ui, question, id);
             body = rest;
         }
-        if self.agent_using(id).is_some() {
-            let (bar, rest) = body.split_top_bottom_at_y(body.top() + 44.0);
-            self.agent_bar(ui, bar, id);
-            body = rest;
-        }
         if is_empty {
             self.start_page(ui, body, id);
         } else if let Some(reason) = gone {
@@ -323,12 +318,12 @@ impl App {
             left = badge.right() + 4.0;
         }
         let menu = square(row.right() - 32.0, top, 24.0);
-        self.address_field(
-            ui,
-            Rect::from_min_max(pos2(left, row.top()), pos2(menu.left() - 4.0, row.bottom())),
-            id,
-            &url,
-        );
+        let room = menu.left() - 4.0 - left;
+        let end = match self.agent_using(id) {
+            Some(name) => self.agent_pill(ui, pos2(menu.left() - 4.0, top), room, id, &name),
+            None => menu.left() - 4.0,
+        };
+        self.address_field(ui, Rect::from_min_max(pos2(left, row.top()), pos2(end, row.bottom())), id, &url);
         let more = icon_button(ui, menu, "Preview menu", icons::ELLIPSIS_VERTICAL, 14.0, TEXT);
         egui::Popup::menu(&more)
             .align(egui::RectAlign::BOTTOM_END)
@@ -396,6 +391,79 @@ impl App {
             if small_button(ui, place, "Open in system browser", icons::EXTERNAL_LINK, true, "Open in system browser") {
                 ui.open_url(egui::OpenUrl::new_tab(url));
             }
+        }
+    }
+
+    /// Who drives the page, beside the address: a live dot in the color of its project, the agent and its thread,
+    /// and a menu with the ways to take the page over. It gets narrower with the panel, and never takes more than
+    /// a third of the row. Gives where the address field ends.
+    fn agent_pill(&mut self, ui: &mut Ui, right_top: egui::Pos2, room: f32, id: &str, name: &str) -> f32 {
+        let thread = self.browser.tabs.get(id).and_then(|tab| tab.thread.clone());
+        let color = self.agent_color(thread.as_deref());
+        let title = thread.as_deref().and_then(|thread| self.shell.threads.get(thread)).map(|it| it.title.clone());
+        let words = match title.as_deref().filter(|title| !title.is_empty()) {
+            Some(title) => format!("{name} \u{b7} {title}"),
+            None => name.to_owned(),
+        };
+        let most = (room / 3.0).clamp(36.0, 280.0);
+        let shows_words = most >= 96.0;
+        let galley = xs(TEXT).weight(500.0).lay(ui.painter(), &words, most - 44.0);
+        let wide = if shows_words { (galley.size().x + 44.0).min(most) } else { 36.0 };
+        let pill = Rect::from_min_size(pos2(right_top.x - wide, right_top.y), vec2(wide, 24.0));
+        let response = ui.interact(pill, ui.scope_id().with(("agent pill", id)), Sense::click());
+        let hint = format!(
+            "{name} is using this tab{}",
+            title.map(|it| format!(" for \u{201c}{it}\u{201d}")).unwrap_or_default()
+        );
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint);
+        let fill = if response.hovered() { theme::POPUP_ACTIVE } else { theme::COMPOSER };
+        theme::fill(ui.painter(), pill, 8.0, fill);
+        ui.painter().rect_stroke(pill, 8.0, Stroke::new(1.0, color.gamma_multiply(0.55)), StrokeKind::Inside);
+        // A slow pulse says that it is live, without drawing all the time.
+        let time = ui.input(|input| input.time);
+        let pulse = 0.55 + 0.45 * ((time * 2.4).sin() as f32 * 0.5 + 0.5);
+        let dot = pos2(pill.left() + 12.0, pill.center().y);
+        ui.painter().circle_filled(dot, 6.0, color.gamma_multiply(0.25 * pulse));
+        ui.painter().circle_filled(dot, 3.5, color);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        if shows_words {
+            let inside = pill.width() - 44.0;
+            xs(TEXT).weight(500.0).within(ui.painter(), pos2(pill.left() + 22.0, pill.top() + 5.0), &words, inside);
+        }
+        icons::CHEVRON_DOWN.at(ui.painter(), pos2(pill.right() - 18.0, pill.top() + 6.0), 12.0, MUTED);
+        egui::Popup::menu(&response)
+            .align(egui::RectAlign::BOTTOM_END)
+            .gap(6.0)
+            .frame(title_menu::frame())
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.agent_menu(ui, id, name, thread.as_deref()));
+        pill.left() - 4.0
+    }
+
+    fn agent_menu(&mut self, ui: &mut Ui, id: &str, name: &str, thread: Option<&str>) {
+        ui.set_width(236.0);
+        crate::bar::menu_label(ui, &format!("{name} is using this tab"));
+        let mut done = false;
+        if line(ui, "Take control", "", true) {
+            self.take_page_from_agent(id);
+            done = true;
+        }
+        if line(ui, "Open in your own browser", "", true) {
+            let ctx = ui.ctx().clone();
+            self.open_page_outside(&ctx, id);
+            done = true;
+        }
+        if let Some(thread) = thread {
+            divider(ui);
+            let outside = self.thread_browses_outside(thread);
+            let text = if outside { "Browse in this app for this thread" } else { "Use my browser for this thread" };
+            if line(ui, text, "", true) {
+                self.set_thread_browser_place(thread, !outside);
+                done = true;
+            }
+        }
+        if done {
+            ui.close();
         }
     }
 
