@@ -324,7 +324,7 @@ impl App {
     /// Reads the limits in the bottom bar again when the person comes back to the window or goes to another account,
     /// unless they are fresh. While an agent works, the server asks it by itself.
     pub fn keep_limits(&mut self, focused: bool) {
-        if self.is_side || !self.connected {
+        if self.is_nested() || !self.connected {
             return;
         }
         let shown = focused.then(|| self.chosen_model().instance_id);

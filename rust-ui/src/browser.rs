@@ -1170,7 +1170,7 @@ impl App {
     /// Puts each page where its tab is, at the end of a picture, when all that lies over it is drawn.
     /// Gives the place of the page that is on the screen.
     pub fn place_pages(&mut self, ui: &Ui) -> Option<Rect> {
-        if self.is_side {
+        if self.is_nested() {
             return None;
         }
         self.browser.find_window(ui);

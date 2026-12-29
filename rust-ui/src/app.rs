@@ -490,6 +490,18 @@ pub struct App {
     pub is_guest: bool,
     /// This state draws only a side chat inside the window of another one.
     pub is_side: bool,
+    /// This state draws an extra thread pane inside the main chat grid.
+    pub is_pane: bool,
+    /// Extra threads shown alongside `self.open` in the main chat grid.
+    pub extra_threads: Vec<String>,
+    /// The thread currently focused in the main chat grid (`None` = primary `self.open`).
+    pub focused_pane: Option<String>,
+    /// Nested `App` states for extra panes in the main chat grid, keyed by thread id.
+    pub pane_apps: HashMap<String, Box<App>>,
+    /// Active drag of a thread row from the left sidebar into the main chat.
+    pub thread_drag: Option<crate::multi::ThreadDrag>,
+    /// Scrolls the multi-thread grid to this thread pane once.
+    pub scroll_to_pane: Option<String>,
     /// Side chats that were started here and that the list of threads does not know yet.
     pub fresh_sides: HashSet<String>,
     /// The side chat that this picture has already, in the column or as a view. When its button makes it float, the panel
@@ -660,6 +672,12 @@ impl App {
             closed: false,
             is_guest: false,
             is_side: false,
+            is_pane: false,
+            extra_threads: Vec::new(),
+            focused_pane: None,
+            pane_apps: HashMap::new(),
+            thread_drag: None,
+            scroll_to_pane: None,
             fresh_sides: HashSet::new(),
             column_width: 0.0,
             slide: Default::default(),
@@ -870,10 +888,14 @@ impl App {
         }
     }
 
+    pub fn is_nested(&self) -> bool {
+        self.is_side || self.is_pane
+    }
+
     /// A new connection knows nothing of the old one, so everything is asked for again.
     fn start(&mut self) {
         self.connected = true;
-        if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_side {
+        if !std::mem::replace(&mut self.started, true) && !self.is_guest && !self.is_nested() {
             self.log(json!({ "type": "app", "state": "opened" }));
         }
         // All else that has no answer yet was asked while the connection was made, and is on its way now.
@@ -899,7 +921,7 @@ impl App {
         self.bring_unsent();
         self.attachments.lost.clear();
         self.follow_page_questions();
-        if !self.is_side {
+        if !self.is_nested() {
             self.follow_clones();
         }
         self.fetch_restoring();
@@ -1222,6 +1244,7 @@ impl App {
             Some(thread) => self.show_thread(&thread),
             None => self.show_draft(),
         }
+        self.restore_extra_threads_from_stored();
     }
 
     /// Opens a brand-new tab for `project`, even if another tab for the same project is already open.
@@ -1298,8 +1321,8 @@ impl App {
         self.note_thread(id);
         self.put_views_away(Some(id));
         self.open = Some(id.to_owned());
-        // A side chat is not opened at the start.
-        if !self.is_side {
+        // A side chat or nested pane is not tracked as top-level crash-opening state.
+        if !self.is_nested() {
             self.opened_at = Some(clock::now());
             safe::note_opening(&self.stored.folder, id, false);
         }
@@ -1744,6 +1767,7 @@ impl App {
         self.put_sides_away(|_| false);
         self.sides.values_mut().for_each(|side| side.settle());
         self.put_sides_away(|_| false);
+        self.put_all_panes_away();
         self.settle();
         self.note_unsent();
         if let Err(error) = self.stored.save() {
@@ -1863,6 +1887,7 @@ impl App {
         self.keys(ui);
         self.drawn_side = None;
         self.settle_sides();
+        self.settle_panes();
         self.measure_room(area.width());
         let side = if self.has_list() { SIDEBAR } else { 0.0 };
         let (top, rest) = area.split_top_bottom_at_y(area.top() + BAR);
@@ -1955,28 +1980,36 @@ impl App {
         if self.choosing {
             self.choose_project(ui, chat);
         } else if chat.width() > 0.0 {
-            self.header(ui, header);
-            let box_top = content.bottom() - self.room;
-            let since = crate::motion::mark(ui);
-            if self.open.is_none() && !self.is_launching() {
-                self.timeline.paint_old(ui, content, true);
+            if self.is_multi_chat() {
+                self.draw_multi_chat(ui, chat);
+                if browser_rect.is_some() || views_rect.is_some() {
+                    viewers::border(ui, chat, shades.band_line);
+                    self.chat_edge(ui, chat);
+                }
             } else {
-                self.timeline(ui, content.with_max_y(box_top), self.room);
-                self.run_clicked();
-            }
-            self.room = self.composer(ui, content);
-            if self.open.is_some() {
-                self.turn_map(ui, chat);
-                self.broken_bar(ui, content);
-            }
-            // The field that searches the thread keeps the top.
-            let find = if self.find.is_some() { 46.0 } else { 0.0 };
-            self.speech.bar(ui, content.with_min_y(content.top() + find));
-            let within = content.with_max_x(middle.right());
-            crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
-            if browser_rect.is_some() || views_rect.is_some() {
-                viewers::border(ui, chat, shades.band_line);
-                self.chat_edge(ui, chat);
+                self.header(ui, header);
+                let box_top = content.bottom() - self.room;
+                let since = crate::motion::mark(ui);
+                if self.open.is_none() && !self.is_launching() {
+                    self.timeline.paint_old(ui, content, true);
+                } else {
+                    self.timeline(ui, content.with_max_y(box_top), self.room);
+                    self.run_clicked();
+                }
+                self.room = self.composer(ui, content);
+                if self.open.is_some() {
+                    self.turn_map(ui, chat);
+                    self.broken_bar(ui, content);
+                }
+                // The field that searches the thread keeps the top.
+                let find = if self.find.is_some() { 46.0 } else { 0.0 };
+                self.speech.bar(ui, content.with_min_y(content.top() + find));
+                let within = content.with_max_x(middle.right());
+                crate::motion::slide(ui.ctx(), ui.layer_id(), since, egui::vec2(away, 0.0), within);
+                if browser_rect.is_some() || views_rect.is_some() {
+                    viewers::border(ui, chat, shades.band_line);
+                    self.chat_edge(ui, chat);
+                }
             }
         }
         let between = browser_rect.is_some() && column.is_some();
@@ -2011,10 +2044,11 @@ impl App {
         if terminals {
             self.terminal_strip(ui, strip);
         }
-        if chat.width() > 0.0 && !self.choosing {
+        if chat.width() > 0.0 && !self.choosing && !self.is_multi_chat() {
             self.agent_note(ui, content);
+            self.floating_chat(ui, content, content);
         }
-        self.floating_chat(ui, rest.with_max_y(bottom.top()), views_rect.unwrap_or(middle));
+        self.draw_thread_drag(ui, chat);
         self.list_over_chat(ui, over);
         self.clone_cards(ui, content);
         let above_notice = self.show_notice(ui, area);
@@ -2037,6 +2071,7 @@ impl App {
         self.follow_thread_links(ui.ctx());
         let kept: Vec<String> = self.sides.keys().filter(|id| self.keeps_side(id)).cloned().collect();
         self.put_sides_away(|id| kept.iter().any(|kept| kept == id));
+        self.put_panes_away();
         crate::lens::take_rest(ui.ctx());
         // A side chat is drawn in the picture of its window.
         let page = self.place_pages(ui);

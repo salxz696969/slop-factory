@@ -357,8 +357,25 @@ impl App {
         let laptop = self.laptop.clone().unwrap_or_default();
         let waiting = self.shell.waiting(&laptop);
         let active = self.stored.active.is_none() && !choosing;
-        let (response, width) =
-            self.tab(ui, left, false, "home", &laptop, HOME, HOME, waiting, active.then_some(front_color));
+        let main_projects = self.main_chat_projects();
+        let multi_project = main_projects.len() > 1;
+        let home_thread =
+            if active { self.open.as_deref() } else { self.stored.open.get(&laptop).map(String::as_str) };
+        let home_running = self.tab_has_running_thread(&laptop, home_thread);
+        let home_accent = (multi_project && main_projects.contains(&laptop)).then(|| self.project_accent_color(&laptop));
+        let (response, width) = self.tab(
+            ui,
+            left,
+            false,
+            "home",
+            &laptop,
+            HOME,
+            HOME,
+            waiting,
+            active.then_some(front_color),
+            home_running,
+            home_accent,
+        );
         if response.clicked() {
             self.show_tab(None);
         }
@@ -417,6 +434,16 @@ impl App {
             if shown[number] {
                 front = Some((number + 1, place(at, width)));
             }
+            let tab_thread = if shown[number] {
+                self.open.as_deref()
+            } else {
+                tab.thread.as_deref().or_else(|| {
+                    (!tab.is_distinct()).then(|| self.stored.open.get(&tab.project).map(String::as_str)).flatten()
+                })
+            };
+            let tab_running = self.tab_has_running_thread(&tab.project, tab_thread);
+            let tab_accent = (multi_project && main_projects.contains(&tab.project))
+                .then(|| self.project_accent_color(&tab.project));
             let (response, _) = self.tab(
                 ui,
                 at,
@@ -427,6 +454,8 @@ impl App {
                 tooltip,
                 *waiting,
                 shown[number].then_some(front_color),
+                tab_running,
+                tab_accent,
             );
             let close = format!("Close {name}");
             let hint = if shown[number] { self.with_keys(&close, "project.close") } else { close.clone() };
@@ -657,6 +686,8 @@ impl App {
     }
 
     /// `front` is the color of the tab that is in front.
+    /// `running` highlights a tab with a running thread; `top_accent` draws a project-color top
+    /// highlight bar when multiple projects share the main chat.
     #[allow(clippy::too_many_arguments)]
     fn tab(
         &self,
@@ -669,6 +700,8 @@ impl App {
         tooltip: &str,
         waiting: usize,
         front: Option<Color32>,
+        running: bool,
+        top_accent: Option<Color32>,
     ) -> (Response, f32) {
         let active = front.is_some();
         let painter = &ui.painter().clone();
@@ -686,13 +719,25 @@ impl App {
             theme::fill(painter, rect, 8.0, color);
         } else if near {
             theme::fill(painter, rect, 8.0, theme::HOVER);
+        } else if let Some(accent) = top_accent {
+            theme::fill(painter, rect, 8.0, tint(accent, 0.16));
+        } else if running {
+            theme::fill(painter, rect, 8.0, tint(theme::INFO, 0.14));
+        }
+        if let Some(accent) = top_accent {
+            let bar = Rect::from_min_size(pos2(rect.left() + 5.0, rect.top()), vec2((rect.width() - 10.0).max(0.0), 2.5));
+            painter.rect_filled(bar, 1.5, accent);
         }
         let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        if !active && !near {
+        if !active && !near && !running && top_accent.is_none() {
             faded.set_opacity(0.75);
         }
         let painter = faded.painter();
-        self.project_icon(&faded, square(left + before, 22.5 - icon / 2.0, icon), project);
+        let icon_rect = square(left + before, 22.5 - icon / 2.0, icon);
+        self.project_icon(&faded, icon_rect, project);
+        if running {
+            painter.circle_filled(icon_rect.right_top() + vec2(0.0, 1.0), 3.0, theme::INFO);
+        }
         let mut x = left + before + icon + after;
         painter.galley(pos2(x, 12.5), text.clone(), TEXT);
         x += text.size().x + 6.0;

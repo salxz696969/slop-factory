@@ -2,7 +2,7 @@
 //! projects, can be moved and resized, and is put aside into a button at the right edge, where it goes on.
 
 use crate::app::{App, Topic};
-use crate::bar::{icon_button, icon_control, square};
+use crate::bar::{icon_control, square};
 use crate::log::Area;
 use crate::model::Status;
 use crate::theme::{self, MUTED, TEXT, icons};
@@ -16,7 +16,7 @@ pub const COMMAND: &str = "floatingChat.toggle";
 pub const PANEL: &str = "floating chat";
 pub const BUTTON: &str = "floating chat button";
 
-const LEAST: egui::Vec2 = vec2(300.0, 260.0);
+const LEAST: egui::Vec2 = vec2(240.0, 200.0);
 /// So far it stays away from the edges of its room.
 const EDGE: f32 = 8.0;
 const HEAD: f32 = 36.0;
@@ -167,22 +167,9 @@ impl App {
         self.ctx.request_repaint();
     }
 
-    /// Lets this side chat float where the person wants it. One that floated before goes back to its thread. While a view is
-    /// open the panel has the place in front of it, and goes from there by itself.
+    /// Lets this side chat float as a popup confined inside its main chat pane.
     pub fn float_side(&mut self, id: &str) {
-        if self.viewers.shown() && !self.viewers.is_launcher() {
-            self.place_side(id);
-        } else {
-            self.withdraw_side(id);
-            if let Some(before) = self.floats().map(str::to_owned) {
-                let was_lent = self.stored.floating.lent.is_some();
-                self.forget_float();
-                if !was_lent {
-                    self.put_behind(&before);
-                }
-            }
-            self.stored.floating.thread = Some(id.to_owned());
-        }
+        self.place_side(id);
         self.show_float();
     }
 
@@ -225,19 +212,30 @@ impl App {
             }
             return self.float_button(ui, room, &id);
         }
+        if room.width() < 80.0 || room.height() < 80.0 {
+            self.float.place = None;
+            return;
+        }
         self.note_float_opened(&id);
         let place = match self.stored.floating.spot() {
             Some(spot) => spot.place(room),
             None => self.first_spot(room, views),
         };
+        let bounds = room.shrink(EDGE);
+        let place = place.intersect(bounds);
         self.float.place = Some(place);
-        let area = egui::Area::new(Id::unique(PANEL)).order(Order::Middle).fixed_pos(place.min);
+        let area_id = if self.is_pane {
+            Id::unique((PANEL, self.open.as_deref().unwrap_or("")))
+        } else {
+            Id::unique(PANEL)
+        };
+        let area = egui::Area::new(area_id).order(Order::Middle).fixed_pos(place.min);
         area.constrain(false).movable(false).fade_in(false).sense(Sense::click_and_drag()).show(ui.ctx(), |ui| {
-            ui.set_clip_rect(ui.ctx().content_rect());
+            ui.set_clip_rect(room);
             ui.allocate_rect(place, Sense::hover());
             self.float_panel(ui, place, &id);
-            if let Some(to) = self.drag_float(ui, place, room.shrink(EDGE)) {
-                let to = to.intersect(room.shrink(EDGE));
+            if let Some(to) = self.drag_float(ui, place, bounds) {
+                let to = to.intersect(bounds);
                 let resized = (to.size() - place.size()).length() > 0.01;
                 self.stored.floating.keep(Spot::of(to, room), resized);
                 ui.ctx().request_repaint();
@@ -273,10 +271,8 @@ impl App {
         let title = side.side_title();
         icons::PICTURE_IN_PICTURE_2.at(&painter, head.min + vec2(12.0, 11.0), 14.0, MUTED);
         let line = pos2(head.left() + 34.0, head.top() + 10.0);
-        self.side_name(ui, line, id, &title, head.width() - 34.0 - 100.0);
+        self.side_name(ui, line, id, &title, head.width() - 34.0 - 72.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
-        let beside = icon_button(ui, button(88.0), "Show beside the chat", icons::PANEL_RIGHT, 14.0, MUTED);
-        let beside = beside.clicked();
         let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
         let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();
         let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
@@ -287,9 +283,7 @@ impl App {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("side", id)));
         side.chat_only(&mut inside);
         self.sides.insert(id.to_owned(), side);
-        if beside {
-            self.show_beside(id);
-        } else if aside {
+        if aside {
             self.log_command(COMMAND, None);
             self.put_float_aside(ui.ctx());
         } else if done {
@@ -299,7 +293,7 @@ impl App {
 
     /// Moves the panel by its head and resizes it at its edges and corners. Gives where it is to be.
     fn drag_float(&mut self, ui: &Ui, place: Rect, room: Rect) -> Option<Rect> {
-        let end = place.right() - 92.0;
+        let end = place.right() - 64.0;
         let head = Rect::from_min_max(place.min + vec2(6.0, 6.0), pos2(end, place.top() + HEAD));
         let mut to = None;
         let response = ui.interact(head, ui.scope_id().with("float head"), Sense::drag());
@@ -323,14 +317,16 @@ impl App {
             let response = ui.interact(grip, ui.scope_id().with(("float edge", across, down)), Sense::drag());
             if let Some((start, way)) = self.follow_mouse(ui, &response, place) {
                 let mut new = start;
+                let min_w = LEAST.x.min(room.width());
+                let min_h = LEAST.y.min(room.height());
                 match across {
-                    -1 => new.min.x = (start.left() + way.x).min(start.right() - LEAST.x),
-                    1 => new.max.x = (start.right() + way.x).max(start.left() + LEAST.x),
+                    -1 => new.min.x = (start.left() + way.x).clamp(room.left(), start.right() - min_w),
+                    1 => new.max.x = (start.right() + way.x).clamp(start.left() + min_w, room.right()),
                     _ => {}
                 }
                 match down {
-                    -1 => new.min.y = (start.top() + way.y).min(start.bottom() - LEAST.y),
-                    1 => new.max.y = (start.bottom() + way.y).max(start.top() + LEAST.y),
+                    -1 => new.min.y = (start.top() + way.y).clamp(room.top(), start.bottom() - min_h),
+                    1 => new.max.y = (start.bottom() + way.y).clamp(start.top() + min_h, room.bottom()),
                     _ => {}
                 }
                 to = Some(new);
@@ -371,7 +367,12 @@ impl App {
             _ if thread.is_unread() => Some((theme::PRIMARY, "New reply")),
             _ => None,
         });
-        let area = egui::Area::new(Id::unique(BUTTON)).order(Order::Middle).fixed_pos(place.min);
+        let button_id = if self.is_pane {
+            Id::unique((BUTTON, self.open.as_deref().unwrap_or("")))
+        } else {
+            Id::unique(BUTTON)
+        };
+        let area = egui::Area::new(button_id).order(Order::Middle).fixed_pos(place.min);
         area.constrain(false).movable(false).fade_in(false).show(ui.ctx(), |ui| {
             let since = crate::motion::mark(ui);
             let response = ui.allocate_rect(place, Sense::click_and_drag());
@@ -445,7 +446,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::fake::{self, Wire};
-    use crate::webview::{self, Event as PageEvent, gets_keys, say};
+    use crate::webview;
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput};
     use serde_json::{Value, json};
 
@@ -651,20 +652,19 @@ mod tests {
     }
 
     #[test]
-    fn it_goes_beside_the_chat_and_floats_again() {
+    fn popup_stays_confined_to_main_chat_and_closing_keeps_draft() {
         let (mut app, mut wire, id) = floating();
         write(&mut app, "words");
         let place = app.float.place.unwrap();
-        click(&mut app, pos2(place.right() - 76.0, place.top() + 18.0));
-        assert!(app.floats().is_none() && app.column() == Some(&id));
+        // Dragging far left cannot pull the side chat out of its main chat pane (past the sidebar).
+        let head = place.min + vec2(40.0, 16.0);
+        drag(&mut app, head, pos2(10.0, 10.0));
+        let confined = app.float.place.unwrap();
+        assert!(confined.left() >= crate::app::SIDEBAR, "confined to main chat: {confined:?}");
+        assert!(confined.top() >= crate::app::BAR + crate::app::HEADER, "confined below header: {confined:?}");
         assert_eq!(draft(&app, &id), "words");
-        app.float_side(&id);
-        rest(&mut app);
-        assert!(app.viewers.tabs.is_empty() && app.floats() == Some(&id));
-        assert_eq!((draft(&app, &id), focused(&app)), ("words", "float"));
         // The cross closes it and deletes nothing that was written.
-        let place = app.float.place.unwrap();
-        click(&mut app, pos2(place.right() - 20.0, place.top() + 18.0));
+        click(&mut app, pos2(confined.right() - 20.0, confined.top() + 18.0));
         assert!(app.floats().is_none() && app.viewers.closed == [View::Side(id.clone())]);
         assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.delete"));
         assert_eq!(app.stored.draft(&id), "words");
@@ -715,30 +715,18 @@ mod tests {
     }
 
     #[test]
-    fn a_page_gets_a_hole_for_it_and_for_its_button() {
+    fn popup_stays_inside_main_chat_when_browser_is_open() {
         let (mut app, _wire, _) = floating();
         let tab = app.open_page_tab("https://example.com/", "default");
-        app.stored.chat_width = Some(280.0);
+        app.stored.chat_width = Some(420.0);
         rest(&mut app);
         let page = app.browser.page(&tab).unwrap();
+        let browser_right = webview::page(page).unwrap().place.area.right() as f32;
         let place = app.float.place.unwrap();
-        drag(&mut app, place.min + vec2(80.0, 16.0), pos2(500.0, 250.0));
+        // Even dragging left toward the browser cannot leave the main chat pane.
+        drag(&mut app, place.min + vec2(40.0, 16.0), pos2(300.0, 250.0));
         let place = app.float.place.unwrap();
-        let hole = webview::Hole { area: crate::covers::in_pixels(place, 1.0), radius: RADIUS as i32 };
-        assert!(webview::page(page).unwrap().place.holes.contains(&hole));
-        // The page does not take the keyboard from it by itself.
-        app.composer.focus = true;
-        rest(&mut app);
-        alt_f(&mut app);
-        (app.keyboard.typed_at, app.keyboard.searched_at) = (0, 0);
-        say(page, PageEvent::FocusAlone);
-        rest(&mut app);
-        assert!(!gets_keys(page) && focused(&app) == "float");
-        alt_f(&mut app);
-        app.browser.full = true;
-        rest(&mut app);
-        let holes = webview::page(page).unwrap().place.holes;
-        assert_eq!(holes.len(), 1, "the button at the edge: {holes:?}");
+        assert!(place.left() >= browser_right, "popup stays inside main chat: {place:?} vs browser {browser_right}");
     }
 
     #[test]

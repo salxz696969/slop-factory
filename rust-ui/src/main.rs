@@ -60,6 +60,7 @@ mod minimap;
 mod model;
 mod motion;
 mod mouse;
+mod multi;
 mod new_account;
 mod notices;
 mod occurrences;

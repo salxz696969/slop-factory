@@ -840,12 +840,11 @@ impl App {
     fn part<'a>(&self, ui: &Ui, project: &str, group: Group, threads: &'a [Thread]) -> Part<'a> {
         let key = group_key(project, group);
         let closed = self.is_group_closed(project, group);
-        let open = self.open.clone().unwrap_or_default();
         let goal = if closed { 0.0 } else { 1.0 };
         let share = motion::toward(ui.ctx(), egui::Id::unique(("group opens", &key)), goal, motion::FOLD);
         let folded = share == 0.0;
         let all_done = self.all_done.contains(project);
-        let stays = |thread: &Thread| thread.id == open || self.is_marked(&thread.id);
+        let stays = |thread: &Thread| self.is_thread_in_main(&thread.id) || self.is_marked(&thread.id);
         let short = |place: usize, thread: &Thread| {
             let first = group != Group::Done || all_done || place < SHOWN_DONE;
             stays(thread) || (!folded && first)
@@ -858,7 +857,10 @@ impl App {
         } else {
             0
         };
-        let selected = shown.iter().position(|thread| thread.id == open);
+        let selected = shown
+            .iter()
+            .position(|thread| self.focused_thread() == Some(thread.id.as_str()))
+            .or_else(|| shown.iter().position(|thread| self.is_thread_in_main(&thread.id)));
         // More than the list can show does not take part, or a long group would be gone at once.
         let most = if share < 1.0 { ui.clip_rect().height() } else { f32::INFINITY };
         let above = selected.unwrap_or(0) as f32 * ROW;
@@ -977,7 +979,7 @@ impl App {
                 self.status.drawn.thread_rows = true;
                 let (since, before) = (motion::mark(ui), ui.opacity());
                 ui.multiply_opacity(if kept { share } else { share * part.open });
-                self.row(ui, row, thread, color, thread.id == open);
+                self.row(ui, row, thread, color, self.is_thread_in_main(&thread.id));
                 ui.set_opacity(before);
                 self.rows.keep(thread.id.clone(), motion::painted(ui, since));
             }
@@ -1060,19 +1062,24 @@ impl App {
     }
 
     fn row(&mut self, ui: &mut Ui, rect: Rect, thread: &Thread, color: Color32, open: bool) {
-        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click());
+        let response = ui.interact(rect, ui.scope_id().with(("thread", &thread.id)), Sense::click_and_drag());
         // Also over the small buttons in the row, which take the hover away from it. While Ctrl+Tab goes through the list
         // only its row is lit, wherever the mouse rests.
         let hovered = self.switcher.is_none()
             && self.project_drag.is_none()
+            && self.thread_drag.is_none()
             && (response.hovered() || ui.rect_contains_pointer(rect));
         let marked = self.is_marked(&thread.id);
+        let focused = open && self.focused_thread() == Some(thread.id.as_str());
         // The words of the open thread are on the screen.
         let draft = !open && self.has_draft(&thread.id);
         let painter = ui.painter().clone();
-        if open {
+        if focused {
             theme::fill(&painter, rect, 6.0, tint(color, 0.35));
             theme::outline(&painter, rect, 6.0, tint(color, 0.8));
+        } else if open {
+            theme::fill(&painter, rect, 6.0, tint(color, 0.24));
+            theme::outline(&painter, rect, 6.0, tint(color, 0.5));
         } else if hovered || marked {
             theme::fill(&painter, rect, 6.0, tint(color, 0.18));
         } else if draft {
@@ -1165,9 +1172,20 @@ impl App {
         if hovered && !on_button {
             self.thread_card(ui, rect, thread);
         }
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.thread_drag = Some(crate::multi::ThreadDrag {
+                thread_id: thread.id.clone(),
+                title: thread.title.clone(),
+                project_id: thread.project_id.clone(),
+            });
+        }
         if response.clicked() {
             self.switcher = None;
-            self.go_to_thread(&thread.id);
+            if self.is_multi_chat() {
+                self.select_thread_in_multi(&thread.id);
+            } else {
+                self.go_to_thread(&thread.id);
+            }
             self.scroll_to_project = None;
         }
         if response.double_clicked() {

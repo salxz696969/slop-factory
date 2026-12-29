@@ -161,6 +161,9 @@ pub struct Stored {
     pub started: bool,
     /// The thread each tab last showed.
     pub open: BTreeMap<String, String>,
+    /// Extra threads shown alongside the primary thread in the main chat grid, keyed by tab id (or "home").
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_threads: BTreeMap<String, Vec<String>>,
     pub collapsed: BTreeSet<String>,
     /// Archive is closed again at each start, per project.
     #[serde(skip)]

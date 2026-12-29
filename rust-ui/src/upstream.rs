@@ -335,7 +335,7 @@ impl App {
 
     /// Asks the server what is new: seldom, and often while the page is open or something is on its way.
     pub fn follow_upstream(&mut self) {
-        if self.is_side || !self.connected || !matches!(self.page, Page::Main) {
+        if self.is_nested() || !self.connected || !matches!(self.page, Page::Main) {
             return;
         }
         let shown = self.sheet == Some(Sheet::Upstream);

@@ -584,8 +584,8 @@ impl App {
                 }
             }
         }
-        // With a side chat open, files go to the message box that has the keyboard.
-        let mine = match self.is_side {
+        // With a side chat or nested pane open, files go to the message box that has the keyboard.
+        let mine = match self.is_nested() {
             true => ui.memory(|memory| memory.has_focus(self.message_box())),
             false => !self.side_has_keyboard(ui.ctx()),
         };
