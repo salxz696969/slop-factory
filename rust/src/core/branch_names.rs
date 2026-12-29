@@ -40,7 +40,7 @@ impl Naming {
         let words = |name: &str, usual: &str| of(name).as_str().unwrap_or(usual).trim().to_owned();
         Self {
             mode: words("branchNamingMode", "static"),
-            prefix: words("branchNamePrefix", "t3"),
+            prefix: words("branchNamePrefix", "slop"),
             instructions: words("branchNameInstructions", ""),
             writer: of("sourceControlWriterModelSelection"),
         }
@@ -112,10 +112,12 @@ fn tidy(made: &str) -> String {
     if out.is_empty() { "update" } else { out }.to_owned()
 }
 
-/// The name that a new worktree gets first: `t3/` and eight signs.
+/// The name that a new worktree gets first: `slop/` (or legacy `t3/`) and eight signs.
 fn is_temporary(branch: &str) -> bool {
     let end = branch
-        .strip_prefix("t3/")
+        .strip_prefix("slop/")
+        .or_else(|| branch.strip_prefix("slop-"))
+        .or_else(|| branch.strip_prefix("t3/"))
         .or_else(|| branch.strip_prefix("t3-"));
     end.is_some_and(|end| end.len() == 8 && end.bytes().all(|b| b.is_ascii_hexdigit()))
 }
@@ -129,7 +131,7 @@ pub fn first_name(app: &App, project: &str, thread: &str) -> String {
         .collect();
     let naming = Naming::of(app, project);
     if naming.mode == "semantic" {
-        format!("t3/{id}")
+        format!("slop/{id}")
     } else {
         naming.finish(&id)
     }
@@ -318,14 +320,15 @@ mod tests {
         assert_eq!(naming("static").finish("Add Search"), "my-team/add-search");
         assert_eq!(naming("semantic").finish("feat/Add"), "feat/add");
         assert_eq!(naming("custom").finish(" ABC-1 "), "ABC-1");
+        assert!(is_temporary("slop/0a1b2c3d") && !is_temporary("slop/add-search"));
         assert!(is_temporary("t3/0a1b2c3d") && !is_temporary("t3/add-search"));
     }
 
     #[test]
     fn a_name_that_is_taken_gets_a_number() {
-        let all = "main\nt3/One\nt3/one-1\ndeep/er/name";
-        assert_eq!(free_name(all, "t3/one"), "t3/one-2");
-        assert_eq!(free_name(all, "t3/two"), "t3/two");
+        let all = "main\nslop/One\nslop/one-1\ndeep/er/name";
+        assert_eq!(free_name(all, "slop/one"), "slop/one-2");
+        assert_eq!(free_name(all, "slop/two"), "slop/two");
         assert_eq!(free_name(all, "main/x"), "main-x");
         assert_eq!(free_name(all, "deep/er"), "deep/er-1");
     }

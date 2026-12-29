@@ -34,11 +34,11 @@ const RIGHTS: [(&str, &str, &str); 17] = [
     ("access:read", "View access", "Inspect pairing links and authorized clients."),
     ("access:write", "Manage access", "Issue and revoke credentials for other clients."),
     ("relay:read", "View relay", "Inspect managed relay connectivity."),
-    ("relay:write", "Manage relay", "Update relay preferences or unlink T3 Connect."),
+    ("relay:write", "Manage relay", "Update relay preferences or unlink the relay."),
     (
         "relay:configure",
         "Configure relay (admin)",
-        "Set up or replace T3 Connect, including its trusted pairing credential issuer.",
+        "Set up or replace the relay, including its trusted pairing credential issuer.",
     ),
 ];
 const READ_ONLY: [&str; 4] = ["orchestration:read", "diagnostics:read", "terminal:read", "filesystem:read"];

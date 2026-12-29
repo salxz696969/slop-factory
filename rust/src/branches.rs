@@ -270,7 +270,9 @@ async fn is_part(project: &Path, repository: &Path) -> bool {
     if !owns_history(repository).await {
         return false;
     }
-    let settings = std::fs::read(project.join("t3.json")).unwrap_or_default();
+    let settings = std::fs::read(project.join("slop.json"))
+        .or_else(|_| std::fs::read(project.join("t3.json")))
+        .unwrap_or_default();
     let settings: Value = serde_json::from_slice(&settings).unwrap_or_default();
     let left_out = settings["ignoreRepositories"].as_array();
     !left_out

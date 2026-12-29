@@ -246,7 +246,7 @@ fn window(size: [f32; 2], pos: Option<[f32; 2]>, full: bool, scale: f32) -> efra
 }
 
 /// The logo, for the window, the taskbar and notifications.
-const LOGO: &[u8] = include_bytes!("../../assets/prod/t3-black-web-icon-192x192.png");
+const LOGO: &[u8] = include_bytes!("../../assets/prod/slop-black-web-icon-192x192.png");
 
 fn icon() -> egui::IconData {
     let logo = image::load_from_memory(LOGO).expect("the logo is a picture").into_rgba8();

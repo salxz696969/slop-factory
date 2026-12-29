@@ -771,7 +771,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> std::io::Result<Self> {
-        let folder = std::env::temp_dir().join(format!("t3-claude-login-{}", time::uuid()));
+        let folder = std::env::temp_dir().join(format!("slop-claude-login-{}", time::uuid()));
         std::fs::create_dir(&folder)?;
         #[cfg(unix)]
         {

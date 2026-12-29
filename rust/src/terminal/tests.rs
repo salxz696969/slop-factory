@@ -500,7 +500,7 @@ async fn a_windows_shell_starts_types_and_takes_its_programs_along() {
     lab.call("terminal.write", write("echo %TERM_PROGRAM%=\r"))
         .await
         .unwrap();
-    until(&mut out, "t3code=").await;
+    until(&mut out, "slop-factory=").await;
     // A program inside a program inside the shell.
     lab.call(
         "terminal.write",
@@ -508,7 +508,7 @@ async fn a_windows_shell_starts_types_and_takes_its_programs_along() {
     )
     .await
     .unwrap();
-    until(&mut out, "int3code").await;
+    until(&mut out, "inslop-factory").await;
     let slot = lab.terminals.found(&("t".into(), "term-1".into())).unwrap();
     let shell = lock(&slot.state).session.as_ref().unwrap().pid().unwrap();
     let mut system = sysinfo::System::new();
@@ -524,5 +524,5 @@ async fn a_windows_shell_starts_types_and_takes_its_programs_along() {
     lab.call("terminal.close", json!({})).await.unwrap();
     assert!(family.iter().all(|pid| !is_alive((*pid).into())));
     let saved = std::fs::read_to_string(lab.terminals.file(&slot.key)).unwrap();
-    assert!(saved.contains("int3code"));
+    assert!(saved.contains("inslop-factory"));
 }

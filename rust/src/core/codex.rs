@@ -436,7 +436,7 @@ pub async fn begin(
             "mcp_optional_startup_grace_ms": 10000,
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.T3CODE_THREAD_ID": plan.turn.thread,
-            "mcp_servers.t3-code": {
+            "mcp_servers.slop-factory": {
                 "url": format!("http://127.0.0.1:{}/mcp", app.identity.port),
                 "tool_timeout_sec": 3900,
                 "http_headers": { "Authorization": issued.authorization },
@@ -574,10 +574,10 @@ impl Conversation {
             }),
         );
         let mut context = json!({
-            "t3_code_runtime": { "kind": "application", "value": prompt::about_this_app("Codex") },
+            "slop_factory_runtime": { "kind": "application", "value": prompt::about_this_app("Codex") },
         });
         if !computer.is_empty() {
-            context["t3_code_workspace"] = json!({ "kind": "application", "value": computer });
+            context["slop_factory_workspace"] = json!({ "kind": "application", "value": computer });
         }
         params["additionalContext"] = context;
         if let Some(tier) = plan.run["modelSelection"]["options"]
