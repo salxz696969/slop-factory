@@ -1438,15 +1438,13 @@ function refresh(place) {
       : "",
   );
 
-  // Integrated Model + Effort + Usage Ring pill
+  // Model + Effort pill
   const choice = chosen(modelKey(place));
   slashMenu(place, element, text.value, choice, request);
   const [name, effort] = modelWords(choice);
-  const top = topUsageOf(choice?.instanceId);
-  const pctBadge = top && top.used >= 80 ? `<span class="m-pct num" style="color:${usageColor(top.used)}">${top.used}%</span>` : "";
   fill(
     element.querySelector(".model-pill"),
-    `${ringBadge(choice?.instanceId, 24, 12)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}${pctBadge}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
+    `${logo(choice?.instanceId, 16)}<span class="cut">${esc(name)}</span>${effort ? `<span class="m-eff">${esc(effort)}</span>` : ""}<span class="m-chev">${icon("chevron-down", 12)}</span>`,
   );
   if (place === "mainbox") keepLimits(choice?.instanceId);
 

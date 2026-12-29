@@ -2385,7 +2385,7 @@ img.brand {
      in the quiet color beside it, no arrow. */
   height: 34px;
   margin-left: auto;
-  padding: 0 9px 0 4px;
+  padding: 0 9px;
   border-radius: 8px;
   background: transparent;
   display: flex;
@@ -2397,7 +2397,8 @@ img.brand {
 .model-pill:active {
   background: var(--s4);
 }
-.model-pill .ring-badge {
+.model-pill .brand,
+.model-pill .muted {
   margin-right: 2px;
 }
 .model-pill .m-eff {
@@ -2408,10 +2409,6 @@ img.brand {
 }
 .model-pill .m-chev {
   display: none;
-}
-.model-pill .m-pct {
-  font: 600 12px/16px var(--font);
-  flex: none;
 }
 
 .send {
