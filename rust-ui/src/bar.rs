@@ -407,7 +407,6 @@ impl App {
                 bar_phys_bottom: (inner.min.y + area.bottom()) * ppp,
                 ppp,
                 tab_centers_phys,
-                markers: (0..=tabs.len()).map(|i| inner.min + marker(i).to_vec2()).collect(),
                 minimized,
             };
             self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).windows.insert(my_viewport, metrics);
@@ -449,7 +448,7 @@ impl App {
         left = end;
         let target = {
             let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            cross.active.as_ref().filter(|drag| drag.source == my_viewport).and_then(|drag| drag.target)
+            cross.active.as_ref().and_then(|drag| drag.target)
         };
         if let Some((id, slot)) = target
             && id == my_viewport
@@ -566,7 +565,7 @@ impl App {
             self.shell.project(&tabs[number].project).map_or(theme::PRIMARY, |project| self.project_color(project));
         let (target, prev_target) = {
             let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _)| v));
+            let prev = cross.active.as_ref().and_then(|a| a.target);
             let target = local.or_else(|| cross.find_target(my_viewport, screen_phys));
             cross.active = Some(ActiveCrossDrag {
                 source: my_viewport,
@@ -579,13 +578,18 @@ impl App {
             });
             (target, prev)
         };
-        if let Some(prev) = prev_target
+        if let Some((prev, _)) = prev_target
             && target.map(|(v, _)| v) != Some(prev)
         {
             ui.ctx().request_repaint_of(prev);
         }
         if let Some((target_vp, _)) = target {
             ui.ctx().request_repaint_of(target_vp);
+        }
+        if target != prev_target
+            && (target.is_some_and(|(v, _)| v != my_viewport) || prev_target.is_some_and(|(v, _)| v != my_viewport))
+        {
+            crate::webview::redraw_other_windows();
         }
         ui.ctx().request_repaint();
     }
@@ -615,6 +619,7 @@ impl App {
             Some((target, insert_at)) => {
                 cross.pending = Some(PendingDrop::Merge { source, target, tab_id, insert_at, copy });
                 ctx.request_repaint_of(target);
+                crate::webview::redraw_other_windows();
             }
             None => {
                 let pos_points = active.screen_points;
@@ -636,6 +641,9 @@ impl App {
         };
         if let Some(prev) = prev_target {
             ctx.request_repaint_of(prev);
+            if prev != my_viewport {
+                crate::webview::redraw_other_windows();
+            }
         }
         ctx.request_repaint_of(ViewportId::ROOT);
     }

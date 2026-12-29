@@ -280,32 +280,16 @@ impl Windows {
 
 impl App {
     /// Keep the preview on the dragging window's repaint cycle, including drags from secondary windows.
-    /// An unfocused window can stop repainting, so the source also moves the remote insertion line.
+    /// The target window draws its own crisp 2px insertion line directly inside its tab bar.
     pub fn show_drag_preview(&mut self, ctx: &egui::Context) {
         if self.tab_drag.is_none() && self.preview_copy.is_none() {
             return;
         }
         let source = ctx.viewport_id();
-        let (active, marker) = {
+        let active = {
             let cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
-            let active = cross.active.clone().filter(|drag| drag.source == source);
-            let marker = active.as_ref().and_then(|drag| {
-                let (target, slot) = drag.target?;
-                if target == source {
-                    return None;
-                }
-                cross.windows.get(&target)?.markers.get(slot).copied()
-            });
-            (active, marker)
+            cross.active.clone().filter(|drag| drag.source == source)
         };
-        if let Some(at) = marker {
-            let line = ViewportId::from_hash_of(("drop line", source));
-            let builder = preview_window(at, vec2(2.0, 28.0));
-            ctx.show_viewport_deferred(line, builder, |ui, _| {
-                theme::fill(ui.painter(), ui.max_rect(), 0.0, theme::INFO_TEXT);
-            });
-            ctx.send_viewport_cmd_to(line, ViewportCommand::OuterPosition(at));
-        }
         let id = drag_preview_id();
         let Some(drag) = active else {
             if self.preview_copy.take().is_some() {

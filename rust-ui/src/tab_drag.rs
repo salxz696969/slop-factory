@@ -23,7 +23,6 @@ pub struct WindowMetrics {
     pub ppp: f32,
     /// Physical X centers of each project tab in this window's strip, in left-to-right order.
     pub tab_centers_phys: Vec<f32>,
-    pub markers: Vec<Pos2>,
     pub minimized: bool,
 }
 
@@ -401,7 +400,6 @@ mod tests {
                 bar_phys_bottom: 46.0,
                 ppp: 1.0,
                 tab_centers_phys: vec![150.0, 260.0],
-                markers: Vec::new(),
                 minimized: false,
             },
         );
@@ -413,7 +411,6 @@ mod tests {
                 bar_phys_bottom: 69.0,
                 ppp: 1.5,
                 tab_centers_phys: vec![2100.0, 2300.0, 2500.0],
-                markers: Vec::new(),
                 minimized: false,
             },
         );
