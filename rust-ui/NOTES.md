@@ -670,7 +670,7 @@ Memory on the laptop: 61 MB before the first page, about 242 MB with one page to
   (`account_profile` in `browser.rs`, the server adds the account in `agent_tools/browser.rs`). Sign-ins of two accounts
   never mix, and the person can open that profile from "New tab in profile" to sign in once by hand.
 - **Inside or outside the app.** Settings, card "Browser": `agentBrowserPlace` is `app` or `outside`, and
-  `threadAgentBrowserPlace` holds the choice of single threads (the bar above a page that an agent uses switches it).
+  `threadAgentBrowserPlace` holds the choice of single threads (the agent's name beside the address of a page it uses opens a menu that switches it).
   Outside, Claude starts with `--chrome` and gets no in-app browser tools; inside, with `--no-chrome`. Words about Chrome
   in an account's own launch arguments win. `Launch` in `core/claude.rs` holds the choice, so Claude starts again by
   itself at the next message. Codex follows when its session starts again.

@@ -53,7 +53,7 @@ watch, offer the owner's real browser instead, choose inside or outside the app,
   that asks for camera, microphone, location and clipboard (a yes kept per site in the profile), full screen for video,
   Ctrl+T, Ctrl+PageDown/PageUp in a page, menu lines New tab, Print, Developer tools, Open in your own browser.
 - **#16 accounts and place:** a browser profile per agent account; Settings card "Browser" with In the app / Outside the
-  app; per-thread switch and "X is using this tab" bar with Take control, Open outside, Use my browser / Use this app;
+  app; per-thread switch from the agent's name beside the address (live dot in the project color, menu with Take control, Open in your own browser, Use my browser for this thread);
   the browser opens when an agent navigates a tab of the thread on screen.
 
 ## On this branch (`cloud/screen-control`)
