@@ -203,6 +203,7 @@ impl App {
             Some("navigate") => {
                 let url = self.address_for_agent(question["url"].as_str().unwrap_or_default())?;
                 self.by_agent(&id);
+                self.show_agent_tab(&id);
                 if let Some(tab) = self.browser.tabs.get_mut(&id) {
                     // It counts as loading from now on, also before the page says so.
                     (tab.failed, tab.gone, tab.loading) = (None, None, true);

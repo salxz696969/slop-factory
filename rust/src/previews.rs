@@ -407,6 +407,14 @@ pub fn is_allowed(app: &App, project: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether the agents of this thread use a browser outside the app: the person's own Chrome through Claude in
+/// Chrome, and later their screen. The thread's own choice wins over the one in the settings.
+pub fn outside(app: &App, thread: &str) -> bool {
+    let settings = app.settings.get();
+    let own = settings["threadAgentBrowserPlace"][thread].as_str();
+    own.or(settings["agentBrowserPlace"].as_str()) == Some("outside")
+}
+
 pub fn register(registry: &mut Registry) {
     let (read, operate) = ("orchestration:read", "preview:operate");
     registry.share(Arc::new(Tabs {
