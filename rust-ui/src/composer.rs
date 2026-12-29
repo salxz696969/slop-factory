@@ -604,7 +604,7 @@ impl App {
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
             crate::rich::lay_out(ui, id, text.as_str(), width, caret).galley.clone()
         };
-        // Escape stops a reply or closes a list, and the writing goes on.
+        // Escape closes a list and leaves the message box focused.
         let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         use egui::scroll_area::ScrollBarVisibility::{AlwaysHidden, VisibleWhenNeeded};

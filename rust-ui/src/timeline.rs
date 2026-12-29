@@ -1674,7 +1674,16 @@ impl App {
             crate::spark::moving_star(ui, star, accent);
             let word = format!("{}…", crate::spark::word(run, seconds));
             let end = crate::spark::moving_word(ui, line, look(accent), &word);
-            (end, format!("({took}{} · Esc to stop)", if thinks { " · thinking" } else { "" }))
+            let mut about = format!("({took}");
+            if thinks {
+                about.push_str(" · thinking");
+            }
+            let keys = self.shortcuts.label("thread.stop");
+            if !keys.is_empty() && !self.has_text() {
+                about.push_str(&format!(" · {keys} to stop"));
+            }
+            about.push_str(")");
+            (end, about)
         };
         let room = (rect.width() - 32.0 - end - 8.0).max(20.0);
         body(MUTED).fit(ui, line + vec2(end + 8.0, 0.0), &about, room);

@@ -118,6 +118,10 @@ fn own_rule(rule: &Value) -> Option<Rule> {
     // What another app does with a key says nothing about this one.
     let command = rule["command"].as_str().filter(|command| find(command).is_some())?.to_owned();
     let (chord, when) = (Chord::new(shortcut["key"].as_str()?, held), rule["whenAst"].clone());
+    // Older keybindings files still assign plain Escape to Stop.
+    if command == "thread.stop" && chord.text() == "escape" {
+        return None;
+    }
     Some(Rule { chord, command, when, is_mod: shortcut["modKey"] == true, is_own: true })
 }
 
