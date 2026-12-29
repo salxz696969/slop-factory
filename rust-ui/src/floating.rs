@@ -5,6 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_control, square};
 use crate::log::Area;
 use crate::model::Status;
+use crate::peek::Keyed;
 use crate::theme::{self, MUTED, TEXT, icons};
 use crate::viewers::View;
 use eframe::egui::{self, Context, CursorIcon, Id, Order, Rect, Response, Sense, Ui, pos2, vec2};
@@ -269,7 +270,7 @@ impl App {
         self.side_name(ui, line, id, &title, head.width() - 34.0 - 72.0);
         theme::rule(&painter, head.left(), head.right(), head.bottom() - 1.0, theme::BORDER);
         let aside = icon_control(ui, button(60.0), "Put the floating chat aside", icons::MINUS, 14.0, MUTED);
-        let aside = aside.on_hover_text(self.with_keys("Put aside", COMMAND)).clicked();
+        let aside = aside.keys(self, "Put aside", COMMAND).clicked();
         let done = icon_control(ui, button(32.0), "Close floating chat", icons::X, 14.0, MUTED);
         let done = done.on_hover_text(self.closed_hint()).clicked();
         let top = self.side_origin(&painter, head, &side);
@@ -392,8 +393,7 @@ impl App {
                 Some((_, state)) => format!("Floating chat: {state}"),
                 None => "Floating chat".to_owned(),
             };
-            let words = self.with_keys(&words, COMMAND);
-            if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(words).clicked() {
+            if response.on_hover_cursor(CursorIcon::PointingHand).keys(self, &words, COMMAND).clicked() {
                 self.log_command(COMMAND, None);
                 self.show_float();
             }

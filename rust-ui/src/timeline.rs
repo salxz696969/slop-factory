@@ -9,6 +9,7 @@ use crate::markdown::{self, Document};
 use crate::minimap::Turn;
 use crate::model::{Conversation, Item, Run};
 use crate::motion;
+use crate::peek::Keyed;
 use crate::pictures::Picture;
 use crate::replies::{small_button, split_reference};
 use crate::safe;
@@ -1470,8 +1471,11 @@ impl App {
             painter.galley_with_override_text_color(place.min, text, color);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             let hint = "Claude reads it now. A running command goes on in the background.";
-            let hint = self.with_keys(hint, "thread.steerQueuedMessage");
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .keys(self, hint, "thread.steerQueuedMessage")
+                .clicked()
+            {
                 self.log_command("thread.steerQueuedMessage", None);
                 self.read_now();
             }

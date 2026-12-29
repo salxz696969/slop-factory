@@ -599,7 +599,7 @@ fn modifiers_of(chord: Chord) -> Modifiers {
     Modifiers { ctrl, alt, shift, command: ctrl, mac_cmd: false }
 }
 
-fn chords(key: Key, modifiers: Modifiers) -> impl Iterator<Item = Chord> {
+pub(crate) fn chords(key: Key, modifiers: Modifiers) -> impl Iterator<Item = Chord> {
     let Modifiers { ctrl, alt, shift, .. } = modifiers;
     // The plus shares its key with the equals sign, and Shift tells them apart.
     let shift = move |number| shift || (key == Key::Plus && number == 0xbb);

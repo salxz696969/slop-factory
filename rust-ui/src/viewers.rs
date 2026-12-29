@@ -2,6 +2,7 @@
 
 use crate::app::{App, HEADER, Topic};
 use crate::bar::{icon_button, icon_control, square, tab_cross};
+use crate::peek::Keyed;
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
@@ -736,8 +737,8 @@ impl App {
             }
             painter.galley_with_override_text_color(tab.min + vec2(22.0, 4.0), words, color);
             let close = format!("Close {name}");
-            let hint = if on { self.with_keys(&close, "rightPanel.close") } else { close.clone() };
-            let cross = tab_cross(ui, tab, ("view", place), &close, color).on_hover_text(hint);
+            let cross = tab_cross(ui, tab, ("view", place), &close, color);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
             let response = response.on_hover_text(&name);
             if response.double_clicked() && glance {
                 self.viewers.glance = None;
@@ -788,10 +789,10 @@ impl App {
         let right = area.right();
         let full = self.views_cover_chat();
         let narrow = self.is_narrow();
-        for (from_right, name, icon, on) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full),
-            (73.0, "Full width", icons::MAXIMIZE_2, full),
-            (41.0, "Close the views", icons::PANEL_RIGHT, true),
+        for (from_right, name, icon, on, command) in [
+            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
+            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
+            (41.0, "Close the views", icons::PANEL_RIGHT, true, "rightPanel.toggle"),
         ] {
             // Where the chat has no room beside the views, they always have the full width.
             if narrow && icon == icons::MAXIMIZE_2 {
@@ -805,11 +806,7 @@ impl App {
             if on {
                 theme::fill(&painter, place, 8.0, shades.on);
             }
-            let command = if icon == icons::PANEL_RIGHT { "rightPanel.toggle" } else { "rightPanel.toggleMaximized" };
-            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8))
-                .on_hover_text(self.with_keys(name, command))
-                .clicked()
-            {
+            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).keys(self, name, command).clicked() {
                 if icon == icons::PANEL_RIGHT {
                     self.log_command("rightPanel.toggle", None);
                     self.close_views();
@@ -818,14 +815,6 @@ impl App {
                 self.log_command("rightPanel.toggleMaximized", None);
                 self.toggle_full_views();
             }
-        }
-        if self.reveals_keys() {
-            let mut items = vec![(icons::MESSAGE_SQUARE, self.shortcuts.label("layout.chat"))];
-            if !narrow {
-                items.push((icons::MAXIMIZE_2, self.shortcuts.label("rightPanel.toggleMaximized")));
-            }
-            items.push((icons::PANEL_RIGHT, self.shortcuts.label("rightPanel.close")));
-            crate::bar::key_strip(ui, area.right() - 10.0, area.top() + 44.0, &items);
         }
         let below = area.with_min_y(area.top() + HEADER);
         // The gray buttons of these rows do not touch the line of the bar.

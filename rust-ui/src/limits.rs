@@ -191,6 +191,7 @@ impl App {
         crate::keyboard::ring(painter, &response, 8.0);
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Usage"));
+        self.peek.record(response.rect, "usage.open");
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(about);
         if response.clicked() && self.run_command(ui, "usage.open") {
             self.log_command("usage.open", None);

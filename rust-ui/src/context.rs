@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::bar::menu_choice;
 use crate::keyboard::{field_id, light, named};
 use crate::model::ModelSelection;
+use crate::peek::Keyed;
 use crate::theme::{self, ERROR_TEXT, MUTED, PRIMARY, TEXT, Type, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -232,9 +233,7 @@ impl App {
         if !open {
             self.composer.own_size.clear();
         }
-        response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(self.with_keys(&name, "composer.context"));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, &name, "composer.context");
         rect.left()
     }
 

@@ -7,6 +7,7 @@ use crate::bar::{icon_button, icon_control, square};
 use crate::composer::{Held, Kind};
 use crate::drafts::Unsent;
 use crate::model::ModelSelection;
+use crate::peek::Keyed;
 use crate::theme::{self, MUTED, TEXT, icons, sm, tint, xs};
 use crate::viewers::View;
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
@@ -208,7 +209,7 @@ impl App {
         // Without room for both, this is the way back with the mouse.
         let main = narrow
             && icon_control(ui, place(112.0), "Show the main chat", icons::MESSAGE_SQUARE, 14.0, MUTED)
-                .on_hover_text(self.with_keys("Show the main chat", crate::to_box::COMMAND))
+                .keys(self, "Show the main chat", crate::to_box::COMMAND)
                 .clicked();
         let add_end = if narrow { 120.0 } else { 92.0 };
         let ready = !side.conversation.runs.is_empty();

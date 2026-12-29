@@ -520,6 +520,7 @@ pub struct App {
     pub sheet: Option<Sheet>,
     pub pages: Pages,
     pub shortcut_page: crate::shortcut_page::ShortcutPage,
+    pub peek: crate::peek::Peek,
     pub upstream: crate::upstream::Upstream,
     pub update: crate::update::Updates,
     pub palette: Palette,
@@ -691,6 +692,7 @@ impl App {
             sheet: None,
             pages: Pages::default(),
             shortcut_page: Default::default(),
+            peek: Default::default(),
             upstream: Default::default(),
             update: Default::default(),
             palette: Palette::default(),
@@ -1909,6 +1911,7 @@ impl App {
         self.keep_zoom(ui);
         self.box_key_pressed(ui);
         self.switcher_keys(ui);
+        self.peek_begin(ui);
         self.cover_keyboard(ui);
         crate::keyboard::letter_keys(ui);
         self.watch_keyboard(ui);
@@ -2097,6 +2100,7 @@ impl App {
         self.ask_question(ui);
         self.update_window(ui);
         self.rewind_window(ui);
+        self.peek_overlay(ui, area);
         crate::copied::show(ui);
         if self.speech.read_here(ui).is_err() {
             self.say("Could not start Windows speech.");

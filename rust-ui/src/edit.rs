@@ -6,6 +6,7 @@ use crate::bar::{icon_control, square};
 use crate::client;
 use crate::highlight;
 use crate::markdown_edit;
+use crate::peek::Keyed;
 use crate::pictures::Picture;
 use crate::theme::{self, BORDER, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::viewers::View;
@@ -314,7 +315,7 @@ impl App {
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
         let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
         let wanted = icon_control(ui, save, "Save file", icons::SAVE, 14.0, color)
-            .on_hover_text(self.with_keys("Save", "file.save"))
+            .keys(self, "Save", "file.save")
             .clicked();
         if changed {
             // It is more than looked at now, so the next file from the tree gets a tab of its own.

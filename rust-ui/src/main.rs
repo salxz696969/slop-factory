@@ -71,6 +71,7 @@ mod pages;
 mod palette;
 mod panes;
 mod pdf;
+mod peek;
 mod phone_link;
 mod picker;
 mod pictures;

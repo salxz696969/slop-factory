@@ -5,6 +5,7 @@ use crate::app::{App, Topic};
 use crate::bar::{icon_button, square};
 use crate::clock;
 use crate::keyboard::field_id;
+use crate::peek::Keyed;
 use crate::theme::{self, ICON, INFO_TEXT, MUTED, TEXT, icons, sm, tint, xs};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -177,19 +178,22 @@ impl App {
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
             let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
-            // Its keys are shown on the way in, or while Ctrl is held, and not all the time.
-            if response.hovered() || self.reveals_keys() {
+            // Its keys are shown on the way in, and not all the time.
+            if response.hovered() {
                 crate::bar::keys(
                     ui.painter(),
                     field.right() - 10.0,
                     field.center().y,
                     field.width() - 40.0 - label_w - 22.0,
                     &self.shortcuts.label("threadSearch.focus"),
-                    response.hovered(),
+                    true,
                 );
             }
-            let hint = self.with_keys("Search threads", "threadSearch.focus");
-            if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
+            if response
+                .on_hover_cursor(egui::CursorIcon::Text)
+                .keys(self, "Search threads", "threadSearch.focus")
+                .clicked()
+            {
                 self.log_command("threadSearch.focus", None);
                 self.open_search();
             }

@@ -8,6 +8,7 @@ use crate::clock;
 use crate::model::{Group, ModelSelection, Status, Thread};
 use crate::motion;
 use crate::pages::Sheet;
+use crate::peek::Keyed;
 use crate::rows::Place;
 use crate::stored::ProjectTab;
 use crate::theme::{self, ICON, Icon, MUTED, TEXT, icons, sm, tint, xs};
@@ -322,7 +323,7 @@ impl App {
             (46.0, Sheet::Activity, icons::ACTIVITY, "activity.open"),
         ] {
             if icon_control(ui, square(left, foot + 5.5, 28.0), sheet.name(), icon, 16.0, ICON)
-                .on_hover_text(self.with_keys(sheet.name(), command))
+                .keys(self, sheet.name(), command)
                 .clicked()
             {
                 self.open_sheet(sheet);
@@ -1112,8 +1113,9 @@ impl App {
                 if icon == icons::PIN {
                     let spot = Rect::from_center_size(rect.min + vec2(left + 6.0, 18.0), vec2(16.0, 16.0));
                     let spot = ui.interact(spot, ui.scope_id().with(("unpin", &thread.id)), Sense::click());
-                    let hint = if open { self.with_keys("Unpin", "thread.pin") } else { "Unpin".to_owned() };
-                    if spot.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+                    let spot = spot.on_hover_cursor(CursorIcon::PointingHand);
+                    let spot = if open { spot.keys(self, "Unpin", "thread.pin") } else { spot.on_hover_text("Unpin") };
+                    if spot.clicked() {
                         let command = json!({ "type": "thread.unpin", "threadId": thread.id });
                         self.command("The thread was not unpinned", command);
                     }
@@ -1124,25 +1126,19 @@ impl App {
             let width = if hovered && draft { width - 26.0 } else { width };
             sm(TEXT).weight(weight).within(&painter, rect.min + vec2(left, 8.0), &thread.title, width - left + 10.0);
         }
-        if open && self.reveals_keys() && !renames {
-            crate::bar::key_tag(
-                ui,
-                pos2(rect.right() - 8.0, rect.bottom() - 2.0),
-                1.0,
-                &self.shortcuts.label("thread.settle"),
-            );
-        }
         let mut on_button = false;
         if archives && !renames {
             let place = square(rect.right() - 30.0, rect.top() + 6.0, 24.0);
             let name = "Move to Archive";
-            let hint = if open { self.with_keys(name, "thread.settle") } else { name.to_owned() };
-            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, MUTED).on_hover_text(hint);
+            let button = icon_control(ui, place, name, icons::ARCHIVE, 14.0, MUTED);
+            let button = if open { button.keys(self, name, "thread.settle") } else { button.on_hover_text(name) };
             on_button = button.hovered();
             if button.clicked() {
                 self.log_command("thread.settle", None);
                 self.set_settled(&thread.id, true);
             }
+        } else if open && !renames {
+            self.peek.record(rect, "thread.settle");
         }
         if hovered && draft && !renames {
             let cross = square(rect.right() - if archives { 56.0 } else { 36.0 }, rect.top() + 6.0, 24.0);

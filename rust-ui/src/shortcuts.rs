@@ -344,6 +344,37 @@ impl Shortcuts {
         self.clashes.get(command).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Clashes that `chords` would have if given to `command` now, before saving.
+    pub fn clashes_for(&self, command: &str, chords: &[Chord]) -> Vec<Clash> {
+        if is_same(chords, &self.chords(command)) {
+            return self.clashes(command).to_vec();
+        }
+        let usual: Vec<Rule> = usual_rules().filter(|rule| rule.command == command).collect();
+        let known: Vec<&Rule> = self.rules_of(command).chain(&usual).collect();
+        let fallback = find(command).map_or("", |action| action.part.when());
+        let mut all: Vec<Clash> = Vec::new();
+        for chord in chords {
+            let when = known
+                .iter()
+                .find(|rule| rule.has(chord))
+                .or(known.first())
+                .map_or_else(|| condition(fallback), |rule| rule.when.clone());
+            let candidate =
+                Rule { chord: chord.usual(), command: command.to_owned(), when, is_mod: false, is_own: true };
+            for its in &self.rules {
+                if its.command == command || !its.has(chord) || !candidate.meets(its) {
+                    continue;
+                }
+                let Some(name) = crate::commands::name_of(&its.command) else { continue };
+                let clash = Clash { keys: chord.usual().label(), other: name, wins: true };
+                if !all.contains(&clash) {
+                    all.push(clash);
+                }
+            }
+        }
+        all
+    }
+
     /// Whether a command has other keys than the usual ones.
     pub fn is_changed(&self, command: &str) -> bool {
         let is_own = self.rules.iter().any(|rule| rule.is_own && rule.command == command);

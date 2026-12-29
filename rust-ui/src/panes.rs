@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::bar::{icon_control, tab_cross};
+use crate::peek::Keyed;
 use crate::terminal::name_of;
 use crate::theme::{self, Icon, MUTED, TEXT, icons, tint, xs};
 use eframe::egui::{self, Rect, Sense, Ui, pos2, vec2};
@@ -87,7 +88,7 @@ fn buttons(app: &App, ui: &Ui, right: f32, top: f32, lines: bool) -> Option<Wish
     for (place, (name, icon, it, command)) in BUTTONS.into_iter().enumerate() {
         let left = right - (BUTTONS.len() - place) as f32 * 22.0;
         let rect = Rect::from_min_size(pos2(left, top), vec2(21.0, 21.0));
-        let response = icon_control(ui, rect, name, icon, 13.0, TEXT).on_hover_text(app.with_keys(name, command));
+        let response = icon_control(ui, rect, name, icon, 13.0, TEXT).keys(app, name, command);
         if response.clicked() {
             wish = Some(it);
         }
@@ -169,8 +170,9 @@ impl App {
                     icons::SQUARE_TERMINAL.at(ui.painter(), row.min + vec2(6.0, 6.0), 12.0, color);
                     xs(color).within(ui.painter(), row.min + vec2(22.0, 4.0), &label, row.width() - 52.0);
                     let name = format!("Close {label}");
-                    let hint = if on { self.with_keys(&name, "terminal.close") } else { name.clone() };
-                    if tab_cross(ui, row, id, &name, color).on_hover_text(hint).clicked() {
+                    let cross = tab_cross(ui, row, id, &name, color);
+                    let cross = if on { cross.keys(self, &name, "terminal.close") } else { cross.on_hover_text(name) };
+                    if cross.clicked() {
                         click = Click::Close(id.clone());
                     }
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&label);

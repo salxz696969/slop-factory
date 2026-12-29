@@ -3,6 +3,7 @@
 use crate::app::{App, Topic};
 use crate::bar::{menu_choice, menu_words};
 use crate::keyboard::{field_id, list_keys};
+use crate::peek::Keyed;
 use crate::theme::{self, Icon, MUTED, TEXT, Type, icons, sm, tint, xs};
 use crate::title_menu;
 use crate::viewers::View;
@@ -224,15 +225,7 @@ impl App {
         if !has_branches {
             return;
         }
-        if self.reveals_keys() {
-            crate::bar::key_tag(
-                ui,
-                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
-                0.5,
-                &self.shortcuts.label("composer.workspace"),
-            );
-        }
-        let response = response.on_hover_text(self.with_keys("Choose workspace", "composer.workspace"));
+        let response = response.keys(self, "Choose workspace", "composer.workspace");
         self.open_menu(&response, "workspace");
         egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_START).show(|ui| {
             ui.set_width(210.0);
@@ -273,15 +266,7 @@ impl App {
         }
         let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
         let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
-        if self.reveals_keys() {
-            crate::bar::key_tag(
-                ui,
-                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
-                0.5,
-                &self.shortcuts.label("composer.branch"),
-            );
-        }
-        let response = response.on_hover_text(self.with_keys("Choose branch", "composer.branch"));
+        let response = response.keys(self, "Choose branch", "composer.branch");
         self.open_menu(&response, "branch");
         egui::Popup::menu(&response)
             .align(egui::RectAlign::TOP_END)

@@ -170,6 +170,19 @@ impl Chord {
         }
         None
     }
+
+    /// Keys that some laptops or graphics drivers take for themselves, though Windows does not always report them.
+    pub fn laptop_note(&self) -> Option<String> {
+        let Modifiers { ctrl, alt, shift, .. } = self.modifiers;
+        let (key, label) = (&*self.key, self.label());
+        if ctrl && !alt && !shift && key == " " {
+            return Some(format!("{label} switches the input language on some laptops."));
+        }
+        if ctrl && alt && !shift && key.starts_with("arrow") {
+            return Some(format!("{label} rotates the screen on some Intel graphics drivers."));
+        }
+        None
+    }
 }
 
 /// The caps for a label: "Ctrl++" has two.
@@ -353,13 +366,16 @@ mod tests {
         for text in ["s", "shift+s", "5", ",", "space", "enter", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+a", "ctrl+enter"] {
             assert!(refused(text, false), "{text}");
         }
-        for text in ["alt+f4", "alt+tab", "alt+space", "ctrl+esc", "ctrl+shift+esc"] {
+        for text in ["alt+f4", "alt+tab", "ctrl+alt+tab", "alt+space", "ctrl+esc", "ctrl+shift+esc"] {
             assert!(refused(text, true), "{text}");
         }
         for text in ["ctrl+s", "alt+5", "ctrl+shift+c", "esc", "f5", "shift+f5", "ctrl+tab", "ctrl+shift+enter"] {
             assert!(!refused(text, false), "{text}");
         }
         assert!(!refused("s", true));
+        assert!(read("ctrl+space").unwrap()[0].laptop_note().is_some());
+        assert!(read("ctrl+alt+down").unwrap()[0].laptop_note().is_some());
+        assert!(read("ctrl+s").unwrap()[0].laptop_note().is_none());
     }
 
     #[test]

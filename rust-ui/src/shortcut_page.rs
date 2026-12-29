@@ -46,11 +46,12 @@ impl App {
     pub fn open_shortcut_page(&mut self) {
         self.open_sheet(Sheet::Settings);
         self.shortcut_page.shown = true;
+        self.peek.clear_held_cache();
     }
 
     /// While keys are typed as words, none of them does what it is for.
     pub fn writes_shortcut(&self) -> bool {
-        self.shortcut_page.writes && self.sheet == Some(Sheet::Settings)
+        (self.shortcut_page.writes && self.sheet == Some(Sheet::Settings)) || self.peek.is_editing()
     }
 
     /// The actions that fit the words above the list: by name, or by their keys.
@@ -250,16 +251,19 @@ impl App {
         bottom
     }
 
-    /// What stands below a box: why it was not saved, or who else has its keys.
+    /// What stands below a box: why it was not saved, who else has its keys, or system/laptop conflicts.
     fn notes_of(&self, id: &str) -> Vec<(String, egui::Color32)> {
         if let Some(problem) = self.shortcut_page.problems.get(id) {
             return vec![(problem.clone(), ERROR_TEXT)];
         }
-        let words = |clash: &crate::shortcuts::Clash| {
-            let who = if clash.wins { "This action gets it." } else { "That one gets it." };
-            (format!("{} is also for \"{}\". {who}", clash.keys, clash.other), theme::WARNING_TEXT)
+        let chords = match self.shortcut_page.typing.get(id) {
+            Some(typed) => match read(typed) {
+                Ok(chords) => chords,
+                Err(_) => return Vec::new(),
+            },
+            None => self.shortcuts.chords(id),
         };
-        self.shortcuts.clashes(id).iter().map(words).collect()
+        self.shortcut_warnings(id, &chords)
     }
 
     fn shortcut_box(&mut self, ui: &mut Ui, place: Rect, field: egui::Id, id: &'static str) {
@@ -373,7 +377,7 @@ impl App {
     }
 
     /// The usual keys count again, because the file has no entry of these commands any more.
-    fn forget_shortcuts(&mut self, ids: &[&'static str]) {
+    pub(crate) fn forget_shortcuts(&mut self, ids: &[&'static str]) {
         let changes: Vec<Value> = ids.iter().map(|id| json!({ "command": id, "rules": [] })).collect();
         for id in ids {
             self.shortcut_page.typing.remove(id);

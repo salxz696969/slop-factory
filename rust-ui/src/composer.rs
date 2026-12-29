@@ -5,6 +5,7 @@ use crate::bar::{icon_button, icon_control, square};
 use crate::drafts::{Editing, Unsent, answer_key};
 use crate::keyboard::{field_id, line as menu_line, list_keys};
 use crate::model::{Conversation, ModelSelection, Request, Thread};
+use crate::peek::Keyed;
 use crate::theme::{self, ICON, Icon, MUTED, PRIMARY, TEXT, Type, body, icons, rgb, sm, tint, xs};
 use eframe::egui::{self, Color32, Key, Modifiers, Rect, Response, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -439,7 +440,7 @@ impl App {
         let bottom = frame.bottom();
         let clip = square(left + 9.0, bottom - if question.is_some() { 37.0 } else { 41.0 }, 28.0);
         if icon_control(ui, clip, "Attach files", icons::PAPERCLIP, 16.0, MUTED)
-            .on_hover_text(self.with_keys("Attach files", "composer.attach"))
+            .keys(self, "Attach files", "composer.attach")
             .clicked()
         {
             self.choose_files();
@@ -457,6 +458,9 @@ impl App {
                 right += 37.0;
             } else {
                 let place = square(right - 37.0, bottom - 37.0, 28.0);
+                if !self.is_side {
+                    self.peek.record(place, "thread.stop");
+                }
                 let motion = (crate::motion::COLORS, 0.0);
                 let hint = self.with_keys("Stop reply with an empty message box", "thread.stop");
                 let stop = |ui: &mut Ui, _| stop_button(ui, place, &hint);
@@ -497,6 +501,9 @@ impl App {
             let on = what != Round::Send || (!empty && self.connected && !self.is_launching());
             let motion = (crate::motion::COLORS, 0.0);
             let stop_hint = self.with_keys("Stop reply", "thread.stop");
+            if what == Round::Stop && !self.is_side {
+                self.peek.record(round, "thread.stop");
+            }
             let (_, clicked) = crate::motion::passing(ui, id.with("round"), (true, settles), motion, |ui, _| {
                 round_button(ui, round, what, on, settles, &stop_hint)
             });
@@ -1442,10 +1449,6 @@ impl App {
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
-        if self.reveals_keys() && !choice.model.is_empty() {
-            let at = pos2(rect.center().x, rect.top() - 24.0);
-            crate::bar::key_tag(ui, at, 0.5, &self.shortcuts.label("modelPicker.toggle"));
-        }
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
         }
@@ -1456,7 +1459,7 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
         let hint = "Choose the model";
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, hint, "modelPicker.toggle").clicked() {
             self.log_command("modelPicker.toggle", None);
         }
         rect.left() - 10.0 + 9.9
@@ -2082,7 +2085,7 @@ impl App {
         icon.draw(&painter, pos2(rect.left() + 8.0 + icon_size / 2.0, line + 14.0), icon_size, look.color);
         let at = pos2(rect.left() + 14.0 + icon_size, line + 14.0 - words.size().y / 2.0);
         painter.galley(at, words, look.color);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(self.with_keys(about, "composer.mode"))
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).keys(self, about, "composer.mode")
     }
 
     /// The four kinds of access. Gives whether one was chosen.

@@ -9,6 +9,7 @@ use crate::composer::{button, take_shortcut};
 use crate::covers;
 use crate::keyboard::{field_id, pressed_in};
 use crate::log::Area;
+use crate::peek::Keyed;
 use crate::strip::Strip;
 #[cfg(not(windows))]
 use crate::theme::rgb;
@@ -132,8 +133,8 @@ impl App {
             self.page_tab_icon(&painter, square(tab.left() + 6.0, tab.top() + 6.0, 12.0), &id, color);
             painter.galley_with_override_text_color(tab.min + vec2(start, 4.0), words, color);
             let close = format!("Close {name}");
-            let hint = if on { self.with_keys(&close, "rightPanel.close") } else { close.clone() };
-            let cross = tab_cross(ui, tab, ("browser tab", place), &close, color).on_hover_text(hint);
+            let cross = tab_cross(ui, tab, ("browser tab", place), &close, color);
+            let cross = if on { cross.keys(self, &close, "rightPanel.close") } else { cross.on_hover_text(close) };
             let response = response.on_hover_text(&name);
             if response.middle_clicked() || cross.middle_clicked() || cross.clicked() {
                 closes = Some(place);
@@ -174,10 +175,10 @@ impl App {
         let right = area.right();
         let full = self.browser.full || self.is_narrow();
         let narrow = self.is_narrow();
-        for (from_right, name, icon, on) in [
-            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full),
-            (73.0, "Full width", icons::MAXIMIZE_2, full),
-            (41.0, "Hide the browser", icons::PANEL_LEFT_CLOSE, true),
+        for (from_right, name, icon, on, command) in [
+            (105.0, "Show or hide the chat", icons::MESSAGE_SQUARE, !full, "layout.chat"),
+            (73.0, "Full width", icons::MAXIMIZE_2, full, "rightPanel.toggleMaximized"),
+            (41.0, "Hide the browser", icons::PANEL_LEFT_CLOSE, true, "preview.toggle"),
         ] {
             if narrow && icon == icons::MAXIMIZE_2 {
                 continue;
@@ -190,11 +191,7 @@ impl App {
             if on {
                 theme::fill(&painter, place, 8.0, shades.on);
             }
-            let command = if icon == icons::PANEL_LEFT_CLOSE { "preview.toggle" } else { "rightPanel.toggleMaximized" };
-            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8))
-                .on_hover_text(self.with_keys(name, command))
-                .clicked()
-            {
+            if icon_control(ui, place, name, icon, 16.0, tint(TEXT, 0.8)).keys(self, name, command).clicked() {
                 if icon == icons::PANEL_LEFT_CLOSE {
                     self.log_command("preview.toggle", None);
                     self.hide_browser();
@@ -286,9 +283,11 @@ impl App {
         let (url, profile) = (tab.url.clone(), tab.profile.clone());
         let top = row.top() + 2.0;
         let at = |place: f32| square(row.left() + 8.0 + place * 26.0, top, 24.0);
+        self.peek.record(at(0.0), "preview.back");
         if small_button(ui, at(0.0), "Back", icons::ARROW_LEFT, back, &self.with_keys("Back", "preview.back")) {
             self.act_on_page(id, Action::Back);
         }
+        self.peek.record(at(1.0), "preview.forward");
         if small_button(
             ui,
             at(1.0),
@@ -301,6 +300,9 @@ impl App {
         }
         let (name, icon) = if loading { ("Stop", icons::X) } else { ("Refresh", icons::REFRESH_CW) };
         let hint = if loading { name.to_owned() } else { self.with_keys(name, "preview.refresh") };
+        if !loading {
+            self.peek.record(at(2.0), "preview.refresh");
+        }
         if small_button(ui, at(2.0), name, icon, live, &hint) {
             if !loading {
                 self.log_command("preview.refresh", None);
@@ -367,8 +369,7 @@ impl App {
                 false,
             );
         }
-        let hint = self.with_keys("Search or enter URL", "preview.focusUrl");
-        let edit = edit.on_hover_text(hint);
+        let edit = edit.keys(self, "Search or enter URL", "preview.focusUrl");
         let to_address = std::mem::take(&mut self.browser.to_address);
         if to_address {
             edit.request_focus();
