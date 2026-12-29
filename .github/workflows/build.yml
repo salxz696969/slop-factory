@@ -70,7 +70,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/target
-          key: check-v2-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/Cargo.toml', 'rust/counters/**') }}
+          key: check-v2-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/Cargo.toml', 'rust/counters/**', 'rust/screen/**') }}
           restore-keys: |
             check-v2-rust-${{ hashFiles('rust/Cargo.lock') }}-
             check-v2-rust-
@@ -84,7 +84,7 @@ jobs:
             ~/.cargo/git/db
             rust-ui/target
             rust-ui/webview/target
-          key: check-v2-rust-ui-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
+          key: check-v2-rust-ui-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust/screen/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
           restore-keys: |
             check-v2-rust-ui-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
             check-v2-rust-ui-
@@ -166,7 +166,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust-ui/target
-          key: program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
+          key: program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-${{ hashFiles('rust/src/**', 'rust/Cargo.toml', 'rust/counters/**', 'rust/screen/**', 'rust-ui/patched/**', 'rust-ui/webview/src/**', 'rust-ui/webview/Cargo.toml') }}
           restore-keys: |
             program-v3-${{ hashFiles('rust/Cargo.lock', 'rust-ui/Cargo.lock', 'rust-ui/webview/Cargo.lock') }}-
             program-v3-

@@ -10,6 +10,7 @@ mod browser;
 pub mod credentials;
 mod projects;
 mod schema;
+mod screen;
 mod tools;
 mod transport;
 
@@ -19,6 +20,8 @@ use std::sync::Arc;
 
 pub fn register(registry: &mut Registry) {
     browser::register_cli(registry);
+    screen::register_cli(registry);
+    registry.share(Arc::new(screen::Screen::default()));
     let credentials = Arc::new(credentials::Credentials::default());
     #[cfg(test)]
     tests::remember(&credentials);

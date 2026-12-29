@@ -249,6 +249,10 @@ pub struct Browser {
     pub full: bool,
     /// A page shows a video in full screen: whether the chat was hidden and the list away before.
     pub before_full_screen: Option<(bool, bool)>,
+    /// Threads that ask the person for the screen of the laptop, the first one on the card.
+    pub screen_asks: Vec<crate::screen_card::Ask>,
+    /// The thread that uses the screen now.
+    pub screen_holder: Option<crate::screen_card::Holder>,
     /// Closed tabs, the last one at the end, for reopening.
     pub closed: Vec<KeptTab>,
     /// The window of the system, as soon as it was drawn once. It stays when windows change places.
@@ -287,6 +291,8 @@ impl Default for Browser {
             open: false,
             full: false,
             before_full_screen: None,
+            screen_asks: Vec::new(),
+            screen_holder: None,
             closed: Vec::new(),
             window: Arc::default(),
             shown: None,

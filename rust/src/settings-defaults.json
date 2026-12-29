@@ -28,6 +28,7 @@
   "requireConnectDeviceApproval": false,
   "enableAgentBrowserAccess": true,
   "agentBrowserPlace": "app",
+  "agentScreenControl": "ask",
   "threadAgentBrowserPlace": {},
   "enablePreviewTunnel": true,
   "cloudSpeechCredentials": {

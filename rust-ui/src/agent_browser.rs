@@ -16,6 +16,10 @@ const ABOUT: &str = "In the app, agents use the browser tab here, each account w
                      in to the same Claude account. Other agents have no browser outside the app yet. A thread can \
                      change this for itself from the bar above a page that an agent uses.";
 
+const SCREEN: &str = "On Windows, any agent can see your screen, click and type, for desktop programs and for your own \
+                      browser. Each thread asks you first, only one thread holds the screen at a time, and Esc on the \
+                      keyboard stops it.";
+
 impl App {
     /// Whether agents use a browser outside the app when a thread chose nothing of its own.
     pub fn agents_browse_outside(&self) -> bool {
@@ -66,6 +70,16 @@ impl App {
         ) {
             let place = if outside { "outside" } else { "app" };
             self.change_settings(json!({ "agentBrowserPlace": place }));
+        }
+        theme::rule(&painter, card.left(), card.right(), bottom, theme::BORDER);
+        let top = bottom;
+        sm(TEXT).weight(500.0).label(ui, pos2(card.left() + 17.0, top + 12.0), "Agents may use your screen");
+        let words = xs(MUTED).size(12.0, 18.0).wrap(&painter, SCREEN, card.width() - 290.0);
+        let bottom = top + 48.0 + words.size().y;
+        theme::label(ui, pos2(card.left() + 17.0, top + 35.0), words, MUTED);
+        let on = self.config.settings["agentScreenControl"] != "off";
+        if crate::pages::switch(ui, pos2(card.right() - 46.0, top + 14.0), "Agents may use your screen", on).clicked() {
+            self.change_settings(json!({ "agentScreenControl": if on { "off" } else { "ask" } }));
         }
         painter.set(frame, egui::epaint::RectShape::filled(card.with_max_y(bottom), 12.0, theme::POPUP_CARD));
         bottom
