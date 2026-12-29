@@ -911,7 +911,11 @@ impl App {
         let right = self.file_head(ui, area, path, has_text, !markdown || as_source);
         let body = area.with_min_y(area.top() + 32.0);
         if is_picture(path) {
-            draw_picture(ui, body.shrink(16.0), self.pictures.get(&self.picture_key(path)));
+            let key = self.picture_key(path);
+            let frame = body.shrink(16.0);
+            draw_picture(ui, frame, self.pictures.get(&key));
+            let response = ui.interact(frame, ui.scope_id().with(("viewer_picture", path)), Sense::click());
+            self.photo_menu(&response, &key, false);
             return;
         }
         if let Some(pdf) = self.viewers.pdfs.get_mut(path) {

@@ -1282,8 +1282,11 @@ impl App {
             let key = shown_key(id, path);
             crate::attach::thumbnail(ui, place, 8.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 8.0, tint(TEXT, 0.08));
-            let response = ui.interact(place, ui.scope_id().with(("picture", id, number)), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let response = ui
+                .interact(place, ui.scope_id().with(("picture", id, number)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            self.photo_menu(&response, &key, false);
+            if response.clicked() {
                 self.open_chat_photo(key);
             }
         }
@@ -1569,8 +1572,12 @@ impl App {
             }
             crate::attach::thumbnail(ui, place, 16.0, self.pictures.get(&key));
             theme::outline(ui.painter(), place, 16.0, tint(TEXT, 0.08));
-            let response = ui.interact(place, ui.scope_id().with(&key), Sense::click());
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            let response = ui
+                .interact(place, ui.scope_id().with(&key), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(name);
+            self.photo_menu(&response, &key, false);
+            if response.clicked() {
                 self.open_chat_photo(key);
             }
         }

@@ -3,7 +3,7 @@
 use eframe::egui::{self, ColorImage, TextureHandle, Vec2};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// Larger pictures are made smaller, because each one is held in the memory of the graphics card.
 const MOST: u32 = 2048;
@@ -22,6 +22,8 @@ type Loaded = (String, u64, Result<ColorImage, String>);
 
 pub struct Pictures {
     all: HashMap<String, Picture>,
+    /// Decoded pixels kept alongside loaded textures so a photo can be copied to the clipboard.
+    images: HashMap<String, Arc<ColorImage>>,
     /// How large those were that gave their memory back, so that they get the same space again.
     sizes: HashMap<String, Vec2>,
     /// The last load of each. What an earlier one brings is old.
@@ -39,9 +41,10 @@ pub struct Pictures {
 impl Default for Pictures {
     fn default() -> Self {
         let (send, receive) = mpsc::channel();
-        let (all, sizes, latest) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (all, images, sizes, latest) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         Pictures {
             all,
+            images,
             sizes,
             latest,
             loads: 0,
@@ -100,6 +103,11 @@ impl Pictures {
         Some(picture)
     }
 
+    /// Returns the decoded pixels of a loaded picture, if available.
+    pub fn image(&self, key: &str) -> Option<&ColorImage> {
+        self.images.get(key).map(Arc::as_ref)
+    }
+
     /// The address is being asked for, so that it is asked for once.
     pub fn expect(&mut self, key: &str) {
         self.all.insert(key.to_owned(), Picture::Loading);
@@ -108,6 +116,7 @@ impl Pictures {
 
     pub fn fail(&mut self, key: &str, why: String) {
         self.all.insert(key.to_owned(), Picture::Broken(why));
+        self.images.remove(key);
         self.latest.remove(key);
         self.touch(key);
     }
@@ -151,6 +160,7 @@ impl Pictures {
     /// Gives the memory of the others back.
     pub fn keep(&mut self, wanted: impl Fn(&str) -> bool) {
         self.all.retain(|key, _| wanted(key));
+        self.images.retain(|key, _| wanted(key));
         self.latest.retain(|key, _| wanted(key));
         self.used.borrow_mut().retain(|key, _| wanted(key));
     }
@@ -174,6 +184,7 @@ impl Pictures {
         let mut used = self.used.borrow_mut();
         for (_, key) in extra.into_iter().take(total - limit) {
             self.all.remove(&key);
+            self.images.remove(&key);
             self.latest.remove(&key);
             used.remove(&key);
         }
@@ -181,6 +192,7 @@ impl Pictures {
 
     pub fn forget(&mut self, key: &str) {
         self.all.remove(key);
+        self.images.remove(key);
         self.latest.remove(key);
         self.used.borrow_mut().remove(key);
     }
@@ -194,11 +206,15 @@ impl Pictures {
             self.latest.remove(&key);
             let picture = match outcome {
                 Ok(image) => {
-                    let texture = ctx.load_texture(&key, image, egui::TextureOptions::LINEAR);
+                    let texture = ctx.load_texture(&key, image.clone(), egui::TextureOptions::LINEAR);
                     self.sizes.insert(key.clone(), texture.resolution_vec2());
+                    self.images.insert(key.clone(), Arc::new(image));
                     Picture::Ready(texture)
                 }
-                Err(why) => Picture::Broken(why),
+                Err(why) => {
+                    self.images.remove(&key);
+                    Picture::Broken(why)
+                }
             };
             self.touch(&key);
             self.all.insert(key, picture);
@@ -209,6 +225,7 @@ impl Pictures {
     /// conversation pictures and all known sizes so returning to a thread shows them at once.
     pub fn clear(&mut self) {
         self.all.retain(|key, picture| !crate::edit::is_place(key) && !matches!(picture, Picture::Broken(_)));
+        self.images.retain(|key, _| self.all.contains_key(key));
         self.latest.retain(|key, _| self.all.contains_key(key));
         self.used.borrow_mut().retain(|key, _| self.all.contains_key(key));
         self.trim(KEPT, |_| true, |_| false);

@@ -410,7 +410,11 @@ impl App {
         }
         let painter = ui.painter().clone();
         theme::fill(&painter, frame, 16.0, theme::COMPOSER);
-        theme::outline(&painter, frame, 16.0, rgb(0x14141b));
+        if let Some(ring) = self.composer_ring {
+            theme::outline_of(&painter, frame, 16.0, 2.0, ring);
+        } else {
+            theme::outline(&painter, frame, 16.0, rgb(0x14141b));
+        }
 
         let hint = match &request {
             Some(request) if request.kind == "user_input" && width < 300.0 => "Your own answer, or leave it blank",
@@ -556,10 +560,10 @@ impl App {
         taken
     }
 
-    /// Each window and each side chat has a message box of its own.
+    /// Each window, each grid pane, and each side chat has a message box of its own.
     pub fn message_box(&self) -> egui::Id {
-        let side = self.open.as_deref().filter(|_| self.is_side);
-        egui::Id::unique(("message box", self.ctx.viewport_id(), side))
+        let own = self.open.as_deref().filter(|_| self.is_side || self.is_pane);
+        egui::Id::unique(("message box", self.ctx.viewport_id(), self.is_side, own))
     }
 
     /// Puts the cursor of the message box after this many letters.

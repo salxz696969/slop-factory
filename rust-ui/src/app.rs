@@ -511,6 +511,8 @@ pub struct App {
     pub slide: crate::beside::Slide,
     /// What the conversation lies on.
     pub ground: egui::Color32,
+    /// Optional highlight border color for the message box (used for the active pane in multi-thread view).
+    pub composer_ring: Option<egui::Color32>,
     /// The side chats that are open, by their threads.
     pub sides: HashMap<String, Box<App>>,
     pub sheet: Option<Sheet>,
@@ -681,6 +683,7 @@ impl App {
             slide: Default::default(),
             drawn_side: None,
             ground: theme::CANVAS,
+            composer_ring: None,
             sides: HashMap::new(),
             sheet: None,
             pages: Pages::default(),

@@ -21,6 +21,8 @@ pub const MIN_PANE_WIDTH: f32 = 340.0;
 pub const MIN_PANE_HEIGHT: f32 = 380.0;
 /// Height of each pane's own header bar in multi-thread mode.
 const PANE_HEADER: f32 = 40.0;
+/// Slightly grayer-than-black background for inactive panes while another pane has focus.
+const INACTIVE_PANE: Color32 = theme::rgb(0x18181e);
 
 /// A thread row being dragged from the left sidebar into the main chat area.
 #[derive(Clone, Debug)]
@@ -335,17 +337,81 @@ impl App {
     pub fn draw_multi_chat(&mut self, ui: &mut Ui, chat: Rect) {
         let threads = self.main_threads();
         let multi_project = self.has_multi_project_chat();
-        let focused = self.focused_thread().map(str::to_owned);
         let layout = GridLayout::compute(threads.len(), chat);
 
+        let primary_id = self.message_box();
+        let primary_has_keys = ui.memory(|memory| memory.has_focus(primary_id)) || self.side_has_keyboard(ui.ctx());
+        let mut keyboard_pane = if primary_has_keys { self.open.clone() } else { None };
+        let mut known_boxes = HashSet::new();
+        known_boxes.insert(primary_id);
+        for id in &threads {
+            if self.open.as_deref() == Some(id.as_str()) {
+                continue;
+            }
+            if let Some(pane) = self.pane_apps.get(id) {
+                let box_id = pane.message_box();
+                known_boxes.insert(box_id);
+                if keyboard_pane.is_none()
+                    && (ui.memory(|memory| memory.has_focus(box_id)) || pane.side_has_keyboard(ui.ctx()))
+                {
+                    keyboard_pane = Some(id.clone());
+                }
+            }
+        }
+        if let Some(id) = &keyboard_pane {
+            self.focused_pane = Some(id.clone());
+        }
+        let focused_widget = ui.memory(|memory| memory.focused());
+        let other_widget_focused = focused_widget.is_some_and(|id| {
+            !known_boxes.contains(&id)
+                && !self.side_has_keyboard(ui.ctx())
+                && !self.pane_apps.values().any(|pane| pane.side_has_keyboard(ui.ctx()))
+        });
+        let pending_focus = self.composer.focus
+            || self.scroll_to_pane.is_some()
+            || self.pane_apps.values().any(|pane| pane.composer.focus);
+        let clicked_outside = ui.input(|input| {
+            input.events.iter().any(
+                |event| matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if !chat.contains(*pos)),
+            )
+        });
+        if clicked_outside && !pending_focus {
+            self.focused_pane = None;
+        }
+        let press_pos = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton { pos, pressed: true, .. } if chat.contains(*pos) => Some(*pos),
+                _ => None,
+            })
+        });
+
         let mut close_request: Option<String> = None;
-        let mut focus_request: Option<String> = None;
 
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat).id_salt("multi_chat_grid"));
         egui::ScrollArea::vertical().id_salt(("multi_chat_scroll", self.active_tab_key())).auto_shrink(false).show(
             &mut grid_ui,
             |ui| {
                 let (canvas, _) = ui.allocate_exact_size(vec2(layout.width, layout.total_height), Sense::hover());
+                if let Some(pos) = press_pos {
+                    for (index, thread_id) in threads.iter().enumerate() {
+                        if layout.pane_rect(canvas.min, index).contains(pos) {
+                            self.focused_pane = Some(thread_id.clone());
+                            self.area = Area::Chat;
+                            break;
+                        }
+                    }
+                }
+                let has_active_focus = self.area == Area::Chat
+                    && !self.browser.has_keyboard()
+                    && !self.is_covered(ui.ctx())
+                    && ui.input(|input| input.focused)
+                    && !other_widget_focused;
+                let active_pane = if has_active_focus {
+                    keyboard_pane.clone().or_else(|| self.focused_pane.clone().filter(|id| self.is_thread_in_main(id)))
+                } else {
+                    None
+                };
+
                 let scroll_target = self.scroll_to_pane.take();
                 for (index, thread_id) in threads.iter().enumerate() {
                     let pane_rect = layout.pane_rect(canvas.min, index);
@@ -363,12 +429,10 @@ impl App {
                         continue;
                     }
                     let is_primary = self.open.as_deref() == Some(thread_id.as_str());
-                    let is_focused = focused.as_deref() == Some(thread_id.as_str());
-                    let (clicked_pane, closed_pane) =
-                        self.draw_grid_pane(ui, pane_rect, thread_id, is_primary, is_focused, multi_project);
-                    if clicked_pane {
-                        focus_request = Some(thread_id.clone());
-                    }
+                    let is_active = active_pane.as_deref() == Some(thread_id.as_str());
+                    let is_dimmed = active_pane.is_some() && !is_active;
+                    let closed_pane =
+                        self.draw_grid_pane(ui, pane_rect, thread_id, is_primary, is_active, is_dimmed, multi_project);
                     if closed_pane {
                         close_request = Some(thread_id.clone());
                     }
@@ -376,25 +440,23 @@ impl App {
             },
         );
 
-        if let Some(id) = focus_request {
-            self.focused_pane = Some(id);
-            self.area = Area::Chat;
-        }
         if let Some(id) = close_request {
             self.close_thread_pane(&id);
         }
     }
 
-    /// Draws one pane inside the multi-thread grid. Returns `(clicked_to_focus, closed)`.
+    /// Draws one pane inside the multi-thread grid. Returns whether the close button was clicked.
+    #[allow(clippy::too_many_arguments)]
     fn draw_grid_pane(
         &mut self,
         ui: &mut Ui,
         rect: Rect,
         thread_id: &str,
         is_primary: bool,
-        is_focused: bool,
+        is_active: bool,
+        is_dimmed: bool,
         multi_project: bool,
-    ) -> (bool, bool) {
+    ) -> bool {
         let painter = ui.painter().clone();
         let thread = self.shell.threads.get(thread_id).cloned();
         let project_id =
@@ -403,15 +465,9 @@ impl App {
             thread.as_ref().map(|t| t.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".to_owned());
         let is_running = thread.as_ref().is_some_and(|t| t.group() == Group::Working);
         let accent = self.project_accent_color(&project_id);
+        let pane_bg = if is_dimmed { INACTIVE_PANE } else { theme::CANVAS };
 
-        theme::fill(&painter, rect, 0.0, theme::CANVAS);
-
-        // Detect pointer press inside this pane to focus it.
-        let clicked = ui.input(|input| {
-            input.events.iter().any(
-                |event| matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if rect.contains(*pos)),
-            )
-        });
+        theme::fill(&painter, rect, 0.0, pane_bg);
 
         let (head, body) = rect.split_top_bottom_at_y(rect.top() + PANE_HEADER);
         let shades = if self.is_laptop(&project_id) { Shades::GRAY } else { Shades::of(accent) };
@@ -442,7 +498,7 @@ impl App {
             x += xs(MUTED).at(&painter, pos2(x, top_y - 7.0), "/") + 6.0;
         }
         let rem = (side_rect.left() - x - 6.0).max(20.0);
-        sm(if is_focused { TEXT } else { tint(TEXT, 0.85) }).weight(if is_focused { 600.0 } else { 500.0 }).within(
+        sm(if is_active { TEXT } else { tint(TEXT, 0.85) }).weight(if is_active { 600.0 } else { 500.0 }).within(
             &painter,
             pos2(x, top_y - 8.0),
             &title,
@@ -461,6 +517,9 @@ impl App {
         // Body: draw either the primary chat or a nested pane App, plus its confined side chat popup.
         let body = body.shrink2(vec2(1.0, 1.0));
         if is_primary {
+            let prev_ground = self.ground;
+            self.ground = pane_bg;
+            self.composer_ring = is_active.then_some(accent);
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(("pane_primary", thread_id)));
             inside.set_clip_rect(body.intersect(ui.clip_rect()));
             let box_top = body.bottom() - self.room;
@@ -474,24 +533,28 @@ impl App {
                 self.toggle_side();
             }
             self.floating_chat(&mut inside, body, body);
+            self.ground = prev_ground;
+            self.composer_ring = None;
         } else {
             let mut pane = self.take_pane(ui, thread_id);
-            pane.ground = theme::CANVAS;
+            pane.ground = pane_bg;
+            pane.composer_ring = is_active.then_some(accent);
             if toggle_side {
                 pane.toggle_side();
             }
             let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(("pane", thread_id)));
             inside.set_clip_rect(body.intersect(ui.clip_rect()));
             pane.pane_chat(&mut inside, body);
+            pane.composer_ring = None;
             self.pane_apps.insert(thread_id.to_owned(), pane);
         }
 
-        if is_focused {
+        if is_active {
             theme::outline_of(&painter, rect, 0.0, 2.0, accent);
         } else {
             theme::outline(&painter, rect, 0.0, theme::BORDER);
         }
-        (clicked, closed)
+        closed
     }
 
     /// Draws one nested main-chat pane (timeline, composer, turn map, and its own confined side chat popup).
