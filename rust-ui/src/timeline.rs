@@ -29,8 +29,8 @@ const LIVE_END: f32 = 32.0;
 
 /// What the names of pictures in messages begin with, apart from those of files.
 const ATTACHED: &str = "attachment:";
-/// More pictures than this are kept only near the screen. One can take 16 MB.
-const MOST_PICTURES: usize = 12;
+/// More pictures than this are trimmed by least recent use. One can take 16 MB.
+const MOST_PICTURES: usize = crate::pictures::KEPT;
 
 pub fn picture_key(file: &Value) -> String {
     format!("{ATTACHED}{}", file["id"].as_str().unwrap_or_default())
@@ -1145,7 +1145,7 @@ impl App {
             }
         }
         kept.extend(self.enlarged.iter().map(|(key, _)| key.clone()));
-        self.pictures.keep(|key| !key.starts_with(ATTACHED) || kept.contains(key));
+        self.pictures.trim(MOST_PICTURES, |key| key.starts_with(ATTACHED), |key| kept.contains(key));
     }
 
     /// Texts that were laid out and are far from the screen now give their memory back.
@@ -1267,6 +1267,8 @@ impl App {
                 known.sizes.insert(address, size);
             } else if let Some(Picture::Broken(_)) = self.pictures.get(&key) {
                 known.gone.insert(address);
+            } else {
+                known.sizes.insert(address, vec2(256.0, 192.0));
             }
         }
         known
@@ -2569,8 +2571,8 @@ mod tests {
         let (_, asked) = wire.asked("assets.createUrl");
         let wanted = json!({ "_tag": "media-file", "threadId": "a", "path": "C:/out/one.png" });
         assert_eq!(asked["resource"], wanted);
-        let before = app.timeline.documents["reply"].2.height;
-        assert!(app.timeline.documents["reply"].2.pictures(Pos2::ZERO).is_empty(), "a link until it is here");
+        let loading = app.timeline.documents["reply"].2.pictures(Pos2::ZERO)[0].0.size();
+        assert_eq!(loading, vec2(256.0, 192.0));
 
         let picture = || Ok(egui::ColorImage::filled([960, 400], Color32::RED));
         app.pictures.load_with(&app.ctx, shown_key("reply", "C:/out/one.png"), picture);
@@ -2584,7 +2586,9 @@ mod tests {
         draw_at(&mut app, 1.0, vec![]);
         let document = &app.timeline.documents["reply"].2;
         assert_eq!(document.pictures(Pos2::ZERO)[0].0.size(), vec2(480.0, 200.0));
-        assert!(document.height > before + 150.0);
+        // Switching away and back keeps the loaded picture ready.
+        app.pictures.clear();
+        assert!(matches!(app.pictures.get(&shown_key("reply", "C:/out/one.png")), Some(Picture::Ready(_))));
 
         // A click makes it large, so the mouse is a hand over all of it. Windows has no magnifier.
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
