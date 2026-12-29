@@ -4,6 +4,7 @@ use super::browser;
 use super::credentials::Caller;
 use super::projects;
 use super::schema;
+use super::screen;
 use crate::App;
 use crate::db::Failure;
 use futures_util::future::BoxFuture;
@@ -64,6 +65,13 @@ const ANSWERED: &[(&str, Run)] = &[
     ("preview_act", run!(browser::act)),
     ("preview_evaluate", run!(browser::evaluate)),
     ("preview_wait_for", run!(browser::wait_for)),
+    ("screen_view", run!(screen::view)),
+    ("screen_click", run!(screen::click)),
+    ("screen_scroll", run!(screen::scroll)),
+    ("screen_type", run!(screen::type_text)),
+    ("screen_keys", run!(screen::press)),
+    ("screen_focus", run!(screen::focus)),
+    ("screen_release", run!(screen::release)),
 ];
 
 static TOOLS: LazyLock<Vec<(&str, Tool)>> = LazyLock::new(|| {
@@ -82,6 +90,11 @@ static TOOLS: LazyLock<Vec<(&str, Tool)>> = LazyLock::new(|| {
 /// Whether an agent with this key gets to see a tool, and so to call it.
 fn offered(name: &str, caller: &Caller) -> bool {
     let browser = name.starts_with("preview_") || name.starts_with("t3_preview_");
+    // The screen is the person's own: only on Windows, and never for a helper of an agent.
+    let screen = name.starts_with("screen_");
+    if screen {
+        return cfg!(windows) && !caller.subagent;
+    }
     caller.browser || !(browser || name == "html_preview")
 }
 

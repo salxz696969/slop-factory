@@ -35,6 +35,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 slop-factory-counters = { path = "counters" }
+slop-factory-screen = { path = "screen" }
 sysinfo = { version = "0.37", default-features = false, features = ["network", "system"] }
 unicode-normalization = "0.1"
 tokio = { version = "1", features = [

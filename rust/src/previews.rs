@@ -142,6 +142,13 @@ impl Tabs {
         Err("No window of Slop Factory can show pages now.".to_owned())
     }
 
+    /// Asks the window that came last, for a question that is not about a page, such as the screen.
+    pub async fn ask_window(&self, question: Value, limit: Duration) -> Result<Value, String> {
+        let host = self.hosts().last().map(|host| host.questions.clone());
+        let host = host.ok_or("No window of Slop Factory is open.")?;
+        self.ask_host(&host, question, limit).await
+    }
+
     pub fn used(&self, thread: &str) -> Option<String> {
         self.state().used.get(thread).cloned()
     }
