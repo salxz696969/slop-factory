@@ -56,12 +56,6 @@ pub fn plain(text: &str, letters: usize) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether the turn map has room left of the text in `chat` for its rail and arrows. A pane of the split view
-/// that is too narrow shows none, because a few dashes squeezed beside the text only look like a mistake there.
-pub fn fits(chat: Rect) -> bool {
-    crate::timeline::column(chat).0 - chat.left() >= LEFT + REACH
-}
-
 impl App {
     /// The map beside the whole chat, from its heading to its lower end.
     pub fn turn_map(&mut self, ui: &mut Ui, chat: Rect) {
