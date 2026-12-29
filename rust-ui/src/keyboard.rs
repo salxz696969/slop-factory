@@ -598,6 +598,23 @@ mod tests {
     }
 
     #[test]
+    fn escape_in_enlarged_picture_closes_it_without_stopping_reply() {
+        let (mut app, mut wire) = window();
+        let run = json!({ "id": "r", "status": "running", "ordinal": 1 });
+        let projection = json!({ "thread": { "id": "a", "projectId": "p", "lineage": {} }, "runs": [run] });
+        let _ = app.conversation.apply(json!({ "kind": "snapshot", "snapshotSequence": 1, "projection": projection }));
+        assert!(app.ui_busy());
+        app.enlarged = Some(("attachment:one".into(), false));
+        draw(&mut app, Vec::new());
+        press(&mut app, Key::Escape);
+        assert!(app.enlarged.is_none());
+        assert!(!wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+        // The next Escape stops the running reply.
+        press(&mut app, Key::Escape);
+        assert!(wire.has_asked("orchestration.dispatchCommand", "thread.stop"));
+    }
+
+    #[test]
     fn enter_at_a_question_neither_deletes_nor_sends() {
         let (mut app, mut wire) = window();
         write(&mut app, "words");

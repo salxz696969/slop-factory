@@ -580,7 +580,9 @@ impl App {
             || self.idea.open
             || self.new_project.is_some()
             || self.icon_picker.is_some()
-            || self.update.open;
+            || self.update.open
+            || self.enlarged.is_some()
+            || self.sides.values().any(|side| side.enlarged.is_some());
         let writes = self.writes_shortcut();
         if self.question.is_some() || self.rewind.is_some() || self.renaming.is_some() || covered || writes {
             return;

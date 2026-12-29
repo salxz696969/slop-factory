@@ -4,6 +4,7 @@
 use crate::app::{App, Topic, new_id};
 use crate::bar::{icon_button, icon_control, square};
 use crate::client;
+use crate::composer::take_shortcut;
 use crate::motion;
 use crate::pictures::{Picture, Pictures, decode};
 use crate::theme::{self, MUTED, TEXT, icons, rgb, sm, tint, xs};
@@ -908,7 +909,8 @@ impl App {
                 ui.painter().galley(rect.min + vec2(name_w, 8.0), galley, theme::KEYS);
             }
             let close = square(rect.right() - 32.0, rect.top(), 32.0);
-            icon_button(ui, close, "Close (Esc)", icons::X, 18.0, TEXT).clicked() || response.clicked()
+            let escape = ui.input_mut(|input| take_shortcut(input, egui::Modifiers::NONE, egui::Key::Escape));
+            escape || icon_button(ui, close, "Close (Esc)", icons::X, 18.0, TEXT).clicked() || response.clicked()
         });
         if let Some(target) = next {
             let (key, resource) = gallery[target].clone();
