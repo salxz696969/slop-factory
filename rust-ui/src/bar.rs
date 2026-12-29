@@ -570,10 +570,8 @@ impl App {
             let screen_phys =
                 inner_rect.map_or(pos2(mouse.x * ppp, mouse.y * ppp), |inner| to_screen_phys(inner, mouse, ppp));
             let screen_points = inner_rect.map_or(mouse, |inner| inner.min + mouse.to_vec2());
-            let color = self
-                .shell
-                .project(&tabs[number].project)
-                .map_or(theme::PRIMARY, |project| self.project_color(project));
+            let color =
+                self.shell.project(&tabs[number].project).map_or(theme::PRIMARY, |project| self.project_color(project));
             let (target, prev_target) = {
                 let mut cross = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner);
                 let prev = cross.active.as_ref().and_then(|a| a.target.map(|(v, _, _)| v));
@@ -586,7 +584,6 @@ impl App {
                     tab_width: widths[number],
                     grab_x: drag.grab,
                     copy,
-                    screen_phys,
                     screen_points,
                     target,
                 });

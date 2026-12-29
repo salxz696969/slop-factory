@@ -36,7 +36,6 @@ pub struct ActiveCrossDrag {
     pub tab_width: f32,
     pub grab_x: f32,
     pub copy: bool,
-    pub screen_phys: Pos2,
     /// Pointer position in logical desktop points for positioning the floating tear-off preview window.
     pub screen_points: Pos2,
     /// If hovering over another window's tab bar: (target window, insertion index, local pointer X in points).
