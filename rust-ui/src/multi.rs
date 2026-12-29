@@ -595,7 +595,7 @@ impl App {
         let scroll_data_id = self.multi_scroll_id();
         let mut scroll_offset =
             ui.data(|data| data.get_temp::<f32>(scroll_data_id)).unwrap_or(0.0).clamp(0.0, max_scroll);
-        let mut scroll_override = false;
+        let mut scroll_override = live_drag.is_some();
 
         if let Some((landed, _, _)) = &drop_slot {
             let origin = pos2(grid_area.left(), grid_area.top() - scroll_offset);
@@ -735,7 +735,7 @@ impl App {
             egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
         };
         let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(("multi_chat_scroll", self.active_tab_key()))
+            .id_salt(("multi_chat_scroll", self.active_tab_key(), live_drag.is_some()))
             .auto_shrink(false)
             .scroll_bar_visibility(bar_vis);
         if scroll_override {
@@ -1038,7 +1038,14 @@ impl App {
                         let row = index / layout.cols;
                         let row_start = row * layout.cols;
                         let items_in_row = (threads.len() - row_start).min(layout.cols);
-                        if rel_y <= 0.5 {
+                        if threads.len() == 3 && layout.cols == 3 {
+                            let column = usize::from(mouse.x >= grid_area.center().x);
+                            if rel_y <= 0.5 {
+                                (column, false, "Add above")
+                            } else {
+                                (2 + column, false, "Add below")
+                            }
+                        } else if rel_y <= 0.5 {
                             (row_start, false, "Add above")
                         } else if threads.len() == 3 && mouse.x < grid_area.center().x {
                             (2, false, "Add below")
@@ -1214,6 +1221,11 @@ mod tests {
         assert_eq!(app.main_threads(), preview);
         assert_eq!(app.main_threads()[landed], "t3");
 
+        for (x, y, slot) in [(450.0, 60.0, 0), (1250.0, 60.0, 1), (450.0, 810.0, 2), (1250.0, 810.0, 3)] {
+            let target = app.compute_drop_target("t4", chat, pos2(x, y), 0.0);
+            assert_eq!((target.index, target.replace), (slot, false));
+        }
+
         // 3 -> 4 panes: dragging t4 to bottom-left splits into 2x2 with t4 in bottom-left (slot 2).
         let target = app.compute_drop_target("t4", chat, pos2(450.0, 810.0), 0.0);
         assert_eq!((target.index, target.replace, target.label), (2, false, "Add below"));
@@ -1311,10 +1323,32 @@ mod tests {
             egui::Event::PointerButton { pos, button, pressed, modifiers }
         };
 
-        // Start dragging t2 over the right half of main chat: live-splits without mutating main_threads yet.
+        // Measure the actual text field as the split moves and then goes away.
         draw(&mut app, 0.0, vec![]);
+        let bounds = |app: &App| app.ctx.read_response(app.message_box()).unwrap().rect;
+        let full = bounds(&app);
         let right_half = pos2(1050.0, 400.0);
-        app.thread_drag = Some(ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() });
+        let left_half = pos2(450.0, 400.0);
+        let drag = ThreadDrag { thread_id: "t2".into(), title: "t2".into(), project_id: "p1".into() };
+        app.thread_drag = Some(drag.clone());
+        draw(&mut app, 0.01, vec![egui::Event::PointerMoved(left_half), pointer(left_half, true)]);
+        assert!(bounds(&app).width() < full.width());
+        assert!(bounds(&app).center().x > full.center().x);
+        draw(&mut app, 0.02, vec![egui::Event::PointerMoved(right_half)]);
+        assert!(bounds(&app).center().x < full.center().x);
+        assert!(app.cancel_thread_drag());
+        draw(&mut app, 0.03, vec![pointer(right_half, false)]);
+        assert_eq!(app.main_threads(), vec!["t1"]);
+        assert_eq!(bounds(&app).width(), full.width());
+
+        app.thread_drag = Some(drag.clone());
+        draw(&mut app, 0.04, vec![pointer(right_half, true)]);
+        let outside = pos2(10.0, 400.0);
+        draw(&mut app, 0.05, vec![egui::Event::PointerMoved(outside), pointer(outside, false)]);
+        assert!(app.thread_drag.is_none());
+        assert_eq!(app.main_threads(), vec!["t1"]);
+
+        app.thread_drag = Some(drag);
         draw(&mut app, 0.1, vec![egui::Event::PointerMoved(right_half), pointer(right_half, true)]);
         assert_eq!(app.main_threads(), vec!["t1"]);
         assert!(app.thread_drag.is_some());
