@@ -261,7 +261,7 @@ impl App {
                         | Event::MouseWheel { .. }
                 )
             });
-            (m.ctrl && !m.alt && !m.shift, m.ctrl, input.time, action)
+            (m.ctrl && !m.alt && !m.shift, m.ctrl && input.focused, input.time, action)
         });
         let blocked = self.switcher.is_some() || self.is_covered(ui.ctx()) || self.choosing;
         if !any_ctrl {
@@ -658,11 +658,12 @@ mod tests {
     #[test]
     fn holding_ctrl_alone_reveals_keys_and_ctrl_tab_cancels_it() {
         let (mut app, _wire) = window();
-        let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, events: Vec<Event>| {
+        let draw_at = |app: &mut App, time: f64, modifiers: Modifiers, mut events: Vec<Event>| {
+            events.insert(0, Event::ModifiersChanged(modifiers));
             let input = eframe::egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(eframe::egui::pos2(0.0, 0.0), eframe::egui::vec2(1200.0, 800.0))),
                 time: Some(time),
-                modifiers,
+                focused: true,
                 events,
                 ..Default::default()
             };
