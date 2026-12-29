@@ -3001,11 +3001,10 @@ img.brand {
 }
 
 /* Ideas */
-#home:has(#ideas-page:not([hidden])) :is(#head, #list, #project-pick, #new-thread) {
+#home:has(#ideas-page:not([hidden])) :is(#head, #list, #project-pick) {
   display: none;
 }
 #ideas-page:not([hidden]) + #tabs {
-  right: 12px;
   --g: var(--input);
 }
 #ideas-page {
