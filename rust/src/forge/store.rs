@@ -99,7 +99,8 @@ pub fn save_host(
     Ok(saved)
 }
 
-/// Resolves the token for a host: saved host token first, then standard environment variables.
+/// Resolves the token for a host: saved host token first, then standard environment variables,
+/// and finally `gh auth token` for GitHub hosts.
 pub fn resolve_token(host: &str, kind: ForgeKind, config: &HostConfig) -> String {
     if !config.token.trim().is_empty() {
         return config.token.trim().to_owned();
@@ -119,7 +120,51 @@ pub fn resolve_token(host: &str, kind: ForgeKind, config: &HostConfig) -> String
             return value.trim().to_owned();
         }
     }
+    if kind == ForgeKind::Github {
+        return gh_cli_token(&host_lower);
+    }
     String::new()
+}
+
+#[cfg(test)]
+fn gh_cli_token(_host: &str) -> String {
+    String::new()
+}
+
+#[cfg(not(test))]
+fn gh_cli_token(host: &str) -> String {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    const TTL: Duration = Duration::from_secs(300);
+    static CACHE: OnceLock<Mutex<BTreeMap<String, (Instant, String)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some((at, token)) = map.get(host)
+        && at.elapsed() < TTL
+    {
+        return token.clone();
+    }
+    let mut cmd = std::process::Command::new("gh");
+    cmd.args(["auth", "token", "--hostname", host])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let token = cmd
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
+    if let Ok(mut map) = cache.lock() {
+        map.insert(host.to_owned(), (Instant::now(), token.clone()));
+    }
+    token
 }
 
 // ---------------------------------------------------------------------------
