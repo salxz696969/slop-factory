@@ -175,4 +175,23 @@ mod tests {
         crate::theme::install(&app.ctx);
         take(&mut camera, &mut app, "thread");
     }
+
+    /// The window as it is, and while Ctrl alone is held: `SHOTS=folder cargo test ctrl_shots -- --ignored`.
+    #[test]
+    #[ignore = "makes pictures to look at"]
+    fn ctrl_shots() {
+        let size = Vec2::new(1400.0, 900.0);
+        for (view, name) in [(None, "thread"), (Some(View::Files), "files"), (Some(View::Changes), "changes")] {
+            let (mut app, _wire) = fake::window();
+            crate::theme::install(&app.ctx);
+            if let Some(view) = view {
+                app.open_view(view);
+            }
+            let ctx = app.ctx.clone();
+            let mut camera = Camera::default();
+            save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("keys-{name}"));
+            camera.events.push(egui::Event::ModifiersChanged(egui::Modifiers::CTRL));
+            save(&camera.take(&ctx, size, 1.0, 12, |ui| app.window(ui)), &format!("keys-{name}-ctrl"));
+        }
+    }
 }

@@ -2273,7 +2273,7 @@ impl App {
                     }
                     self.edit_waiting(run);
                 }
-                let wide = if place == 0 { 88.86 + 56.0 } else { 88.86 };
+                let wide = 88.86;
                 let send = Rect::from_min_size(pos2(right - 56.0 - wide, line - 3.0), vec2(wide, 30.0));
                 let response = ui.interact(send, ui.scope_id().with(("now", run)), Sense::click());
                 theme::fill(
@@ -2284,11 +2284,6 @@ impl App {
                 );
                 icons::ARROW_UP.at(&painter, pos2(send.left() + 6.0, send.center().y - 7.0), 14.0, MUTED);
                 xs(MUTED).weight(500.0).at(&painter, pos2(send.left() + 24.0, send.center().y - 8.0), "Send now");
-                if place == 0 {
-                    let key_top = send.center().y - 10.0;
-                    let end = crate::palette::key_cap(ui, pos2(send.left() + 86.0, key_top), "Ctrl", MUTED);
-                    crate::palette::key_cap(ui, pos2(end + 2.0, key_top), "↵", MUTED);
-                }
                 let hint = if place == 0 {
                     let keys = self.shortcuts.label("thread.steerQueuedMessage");
                     let hint = crate::shortcuts::key_hint("Send waiting message now", &keys);

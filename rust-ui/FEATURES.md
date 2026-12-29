@@ -577,6 +577,36 @@ New usual keys:
 - In a real web page: Ctrl and + or -, Ctrl+0 and Ctrl+R, which the app does itself now, Ctrl+=, which does nothing, Alt+1 to 4, and a key that was changed in the settings.
 - Alt+Shift+1 to 4 with two keyboard languages, because Windows can change the language with Alt+Shift.
 
+## Keys like VS Code and Chrome (29 December)
+
+The usual keys follow VS Code and Chrome where the app has the same thing. Alt+Tab stays with Windows.
+
+| Keys                       | What                                                                     | Before                |
+| -------------------------- | ------------------------------------------------------------------------ | --------------------- |
+| Ctrl+N                     | New thread (Ctrl+N in a terminal is still a new terminal)                | Ctrl+Shift+O          |
+| Ctrl+Alt+N                 | New thread in Home                                                       | Ctrl+Shift+N          |
+| Ctrl+Shift+N               | New window, as in VS Code                                                | Ctrl+Alt+N            |
+| Alt+Left, Alt+Right        | Back and forward through visited threads, as in Chrome and VS Code       | Ctrl+[ and Ctrl+]     |
+| Ctrl+PageUp, Ctrl+PageDown | The project tab before or after, as in Chrome (in a page: browser tabs)  | Ctrl+Left, Ctrl+Right |
+| F6                         | Into the browser page and back out to the message box, as in Chrome      | none                  |
+| Ctrl+Shift+E               | Files, as the Explorer of VS Code (Alt+Shift+3 still works)              | Choose the effort     |
+| Ctrl+`                     | The terminal, besides Ctrl+J                                             | none                  |
+| Ctrl+U                     | Attach files, as in chat apps                                            | Usage                 |
+| Ctrl+Shift+U               | Usage                                                                    | none                  |
+| Ctrl+Alt+I                 | Side chat, as the chat of VS Code                                        | none                  |
+| Ctrl+Alt+U                 | Mark unread                                                              | none                  |
+| Alt+Shift+C                | Copy the path, as in VS Code                                             | none                  |
+| Ctrl+Alt+M                 | Move the thread to another project                                       | none                  |
+| Ctrl+Shift+F5              | Restart the agent, as restarting in VS Code                              | none                  |
+| Ctrl+Alt+Backspace         | Delete the thread (it still asks)                                        | none                  |
+| Ctrl+Alt+A                 | Activity and ideas                                                       | none                  |
+
+- While a page has the keyboard it gets its own keys, as in Chrome. F6, or a click anywhere outside the page, gives the keyboard back to the app; F6 or a click
+  into the page gives it to the page again.
+- Shortcuts no longer stand on the screen all the time: the search field, a running reply ("Ctrl+. to stop"), "Send now" of a waiting message and an unsaved file
+  show their keys while Ctrl is held, and in their tips.
+- Choose the effort lost Ctrl+Shift+E to the files; Ctrl+Shift+comma and Ctrl+Shift+period still give less or more effort.
+
 ## Bars in the color of the project, a wide tip, and the title bar of Windows
 
 - **The second bar has the color of the project**, darker than the strip with the project tabs. It goes over the whole window, also above the thread list. The bottom

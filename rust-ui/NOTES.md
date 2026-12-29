@@ -238,6 +238,8 @@ In the conversation and around the message box:
 - An entry with the condition `false` takes all keys from its command. The web app knows that form too.
 - While a box for keys has the keyboard (`writes_shortcut`), nothing may listen to keys. A new place that does must ask it.
 - The server changes the file with `slopFactory.changeShortcuts`, see `rust/NOTES.md`.
+- **Usual keys follow VS Code and Chrome** where the app has the same thing (`FEATURES.md`, "Keys like VS Code and Chrome"). A page keeps its own keys;
+  only `OVER_PAGE` in `browser.rs` comes through, and F6 (`FOCUS_PAGE`) moves the keyboard into the page and back out.
 
 ## Zoom
 

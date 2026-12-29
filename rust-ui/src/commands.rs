@@ -91,14 +91,14 @@ const PAGE: &str = "previewFocus";
 const NO_PAGE: &str = "!previewFocus";
 const IN_TERMINAL: &str = "terminalFocus";
 const USAGE: &str = "usagePageOpen";
-/// With words in a field these keys move in them.
-const NOT_WRITING: &str = "!terminalFocus && composerEmpty && !otherFieldFocus";
+/// Outside a terminal and a page, which both have these keys for themselves.
+const OUTSIDE_PAGE: &str = "!terminalFocus && !previewFocus";
 
 use Part::{App as Whole, Files, Message, Page, Projects, Terminal, Thread as Open, Threads, Usage, Views};
 use icons::*;
 
 pub const ACTIONS: &[Action] = &[
-    action("chat.new", Threads, "New thread", SQUARE_PEN, "create chat draft", &[("ctrl+shift+o", HERE)]),
+    action("chat.new", Threads, "New thread", SQUARE_PEN, "create chat draft", &[("ctrl+n", HERE)]),
     action("chat.newIn", Threads, "New thread in...", SQUARE_PEN, "project pick choose select", &[]),
     action(
         "chat.newWithoutProject",
@@ -106,7 +106,7 @@ pub const ACTIONS: &[Action] = &[
         "New thread in Home",
         MESSAGE_SQUARE_DASHED,
         "no project without none laptop computer chat",
-        &[("ctrl+shift+n", HERE)],
+        &[("ctrl+alt+n", HERE)],
     ),
     action("thread.next", Threads, "Next thread", HISTORY, "switch list last recent", &[("ctrl+tab", "")]),
     action("thread.previous", Threads, "Previous thread", HISTORY, "switch list", &[("ctrl+shift+tab", "")]),
@@ -114,14 +114,21 @@ pub const ACTIONS: &[Action] = &[
     action(FIRST[1].0, Threads, "First thread of Needs my input", BOT, "group top open", &[("alt+2", "")]),
     action(FIRST[2].0, Threads, "First thread of Working", LOADER, "group top open", &[("alt+3", "")]),
     action(FIRST[3].0, Threads, "First thread of Archive", ARCHIVE, "group top open", &[("alt+4", "")]),
-    action("navigation.back", Threads, "Back to the thread before", ARROW_LEFT, "history visited", &[("ctrl+[", HERE)]),
+    action(
+        "navigation.back",
+        Threads,
+        "Back to the thread before",
+        ARROW_LEFT,
+        "history visited",
+        &[("alt+arrowleft", OUTSIDE_PAGE)],
+    ),
     action(
         "navigation.forward",
         Threads,
         "Forward to the next visited thread",
         ARROW_RIGHT,
         "history",
-        &[("ctrl+]", HERE)],
+        &[("alt+arrowright", OUTSIDE_PAGE)],
     ),
     action(
         "thread.undo",
@@ -144,7 +151,7 @@ pub const ACTIONS: &[Action] = &[
     action("thread.copyReference", Open, "Copy link", LINK, "thread reference", &[("ctrl+shift+c", HERE)]),
     action("thread.copyId", Open, "Copy thread ID", HASH, "copy other", &[]),
     action("thread.copyBranch", Open, "Copy branch", GIT_BRANCH, "copy other git", &[]),
-    action("thread.copyPath", Open, "Copy path", FOLDER, "copy other folder", &[]),
+    action("thread.copyPath", Open, "Copy path", FOLDER, "copy other folder", &[("alt+shift+c", HERE)]),
     action("thread.newBeside", Open, "New thread on this branch", MESSAGE_SQUARE_PLUS, "worktree folder", &[]),
     action("thread.pin", Open, "Pin or unpin", PIN, "thread keep top", &[("ctrl+alt+p", HERE)]),
     action(
@@ -155,7 +162,7 @@ pub const ACTIONS: &[Action] = &[
         "settle done thread",
         &[("ctrl+shift+s", HERE)],
     ),
-    action("thread.toggleRead", Open, "Mark unread", MAIL_OPEN, "thread", &[]),
+    action("thread.toggleRead", Open, "Mark unread", MAIL_OPEN, "thread", &[("ctrl+alt+u", HERE)]),
     action(
         "thread.rename",
         Open,
@@ -165,8 +172,22 @@ pub const ACTIONS: &[Action] = &[
         &[("f2", "!terminalFocus && !previewFocus && !otherFieldFocus")],
     ),
     action("thread.regenerateTitle", Open, "New title", REFRESH_CW, "regenerate name again", &[]),
-    action("thread.move", Open, "Move to project...", FOLDER, "thread folder workspace change", &[]),
-    action("thread.restart", Open, "Restart agent", ROTATE_CCW, "reset reload session skills plugins mcp", &[]),
+    action(
+        "thread.move",
+        Open,
+        "Move to project...",
+        FOLDER,
+        "thread folder workspace change",
+        &[("ctrl+alt+m", HERE)],
+    ),
+    action(
+        "thread.restart",
+        Open,
+        "Restart agent",
+        ROTATE_CCW,
+        "reset reload session skills plugins mcp",
+        &[("ctrl+shift+f5", HERE)],
+    ),
     action(
         "thread.stop",
         Open,
@@ -175,7 +196,7 @@ pub const ACTIONS: &[Action] = &[
         "agent cancel interrupt end",
         &[("ctrl+.", "!terminalFocus && !previewFocus && composerEmpty && !otherFieldFocus")],
     ),
-    action("thread.delete", Open, "Delete thread...", TRASH_2, "remove clear", &[]),
+    action("thread.delete", Open, "Delete thread...", TRASH_2, "remove clear", &[("ctrl+alt+backspace", HERE)]),
     action(
         crate::to_box::COMMAND,
         Message,
@@ -192,14 +213,7 @@ pub const ACTIONS: &[Action] = &[
         "account agent claude codex list",
         &[("ctrl+shift+m", HERE)],
     ),
-    action(
-        "composer.effort",
-        Message,
-        "Choose the effort",
-        GAUGE,
-        "thinking reasoning model",
-        &[("ctrl+shift+e", HERE)],
-    ),
+    action("composer.effort", Message, "Choose the effort", GAUGE, "thinking reasoning model", &[]),
     action(
         "composer.decreaseEffort",
         Message,
@@ -248,7 +262,7 @@ pub const ACTIONS: &[Action] = &[
         "git",
         &[("ctrl+shift+g", HERE)],
     ),
-    action("composer.attach", Message, "Attach files", PAPERCLIP, "picture image upload add", &[]),
+    action("composer.attach", Message, "Attach files", PAPERCLIP, "picture image upload add", &[("ctrl+u", HERE)]),
     action(
         "thread.steerQueuedMessage",
         Message,
@@ -274,7 +288,22 @@ pub const ACTIONS: &[Action] = &[
         "web page show hide view",
         &[("ctrl+shift+j", ""), ("alt+shift+2", "")],
     ),
-    action("layout.files", Views, "Files", FOLDER, "tree show hide view", &[("alt+shift+3", "")]),
+    action(
+        FOCUS_PAGE,
+        Views,
+        "Go into the page or back out",
+        GLOBE,
+        "browser focus keyboard leave enter keys",
+        &[("f6", "")],
+    ),
+    action(
+        "layout.files",
+        Views,
+        "Files",
+        FOLDER,
+        "tree show hide view",
+        &[("ctrl+shift+e", HERE), ("alt+shift+3", "")],
+    ),
     action(
         "diff.toggle",
         Views,
@@ -291,7 +320,14 @@ pub const ACTIONS: &[Action] = &[
         "git github gitlab gitea forgejo kanban board pr issues ci settings view",
         &[("alt+shift+5", "")],
     ),
-    action("side.toggle", Views, "Side chat", MESSAGES_SQUARE, "beside question btw show hide", &[]),
+    action(
+        "side.toggle",
+        Views,
+        "Side chat",
+        MESSAGES_SQUARE,
+        "beside question btw show hide",
+        &[("ctrl+alt+i", HERE)],
+    ),
     action(
         crate::floating::COMMAND,
         Views,
@@ -370,7 +406,7 @@ pub const ACTIONS: &[Action] = &[
         "Show or hide the terminal",
         SQUARE_TERMINAL,
         "shell console",
-        &[("ctrl+j", "")],
+        &[("ctrl+j", ""), ("ctrl+`", "")],
     ),
     action("terminal.new", Terminal, "New terminal", PLUS, "shell console", &[("ctrl+n", IN_TERMINAL)]),
     action(
@@ -454,27 +490,34 @@ pub const ACTIONS: &[Action] = &[
     ),
     action("tab.new", Projects, "New tab", PLUS, "project choose open", &[("ctrl+t", "!previewFocus")]),
     action("tab.duplicate", Projects, "Duplicate tab", COPY, "project copy tab", &[]),
-    action("project.next", Projects, "Next project tab", ARROW_RIGHT, "switch", &[("ctrl+arrowright", NOT_WRITING)]),
+    action("project.next", Projects, "Next project tab", ARROW_RIGHT, "switch", &[("ctrl+pagedown", OUTSIDE_PAGE)]),
     action(
         "project.previous",
         Projects,
         "Previous project tab",
         ARROW_LEFT,
         "switch",
-        &[("ctrl+arrowleft", NOT_WRITING)],
+        &[("ctrl+pageup", OUTSIDE_PAGE)],
     ),
     action("project.close", Projects, "Close project tab", X, "", &[("ctrl+shift+w", "")]),
-    action("window.new", Projects, "New window", APP_WINDOW, "open another", &[("ctrl+alt+n", "")]),
+    action("window.new", Projects, "New window", APP_WINDOW, "open another", &[("ctrl+shift+n", "")]),
     action("commandPalette.toggle", Whole, "Command menu", SEARCH, "palette actions find", &[("ctrl+shift+p", HERE)]),
     action("idea.write", Whole, "Write down an idea", LIGHTBULB, "note suggest feature wish", &[("alt+shift+n", "")]),
-    action("activity.open", Whole, "Activity and ideas", ACTIVITY, "history log time today week", &[]),
+    action(
+        "activity.open",
+        Whole,
+        "Activity and ideas",
+        ACTIVITY,
+        "history log time today week",
+        &[("ctrl+alt+a", HERE)],
+    ),
     action(
         "usage.open",
         Whole,
         "Usage",
         CHART_NO_AXES_COLUMN,
         "use tokens cost spend limits stats analytics",
-        &[("ctrl+u", HERE)],
+        &[("ctrl+shift+u", HERE)],
     ),
     action("settings.open", Whole, "Settings", SETTINGS, "preferences configuration accounts", &[("ctrl+,", "")]),
     action(
@@ -563,6 +606,9 @@ pub const ACTIONS: &[Action] = &[
         &[],
     ),
 ];
+
+/// Moves the keyboard into the page of the browser, or out of it to the message box.
+pub const FOCUS_PAGE: &str = "preview.focusToggle";
 
 /// The commands that open the first thread of a group.
 pub const FIRST: [(&str, Group); 4] = [
@@ -698,7 +744,7 @@ impl App {
                 "Nothing was closed",
             ),
             "tab.duplicate" => no(self.stored.active.is_none(), "Home cannot be duplicated"),
-            "terminal.toggle" => None,
+            "terminal.toggle" | FOCUS_PAGE => None,
             _ if command.starts_with("thread.") => missing,
             _ if command.starts_with("preview.") && command != "preview.toggle" => page(),
             _ if command.starts_with("terminal.") || command.starts_with("layout.terminal") => terminal(),

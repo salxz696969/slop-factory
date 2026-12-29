@@ -461,7 +461,8 @@ impl Browser {
 
 /// The keys that belong to the app also while a page has the keyboard, by their commands. A page gets all
 /// others, such as Ctrl+P.
-const OVER_PAGE: [&str; 48] = [
+const OVER_PAGE: [&str; 49] = [
+    crate::commands::FOCUS_PAGE,
     "idea.write",
     "layout.chat",
     "layout.files",
@@ -795,6 +796,19 @@ impl App {
             return;
         }
         self.show_browser();
+    }
+
+    /// The key that moves between the page and the rest of the app, as F6 does in Chrome: out of the page to the
+    /// message box, or into the page in front, which the browser shows first when it is not on the screen.
+    pub fn move_into_or_out_of_page(&mut self, ctx: &egui::Context) {
+        if self.browser.has_keyboard() || self.browser.key_from_page {
+            self.go_to_box(ctx);
+            return;
+        }
+        match self.front_page().map(str::to_owned) {
+            Some(tab) => self.focus_browser(&tab),
+            None => self.show_browser(),
+        }
     }
 
     /// Gives the keyboard to the page, or to the address field when there is none.
@@ -1556,6 +1570,26 @@ mod tests {
         let (_, id) = front(&app);
         let place = page(id).unwrap().place;
         assert!(place.shown && !place.covered);
+    }
+
+    #[test]
+    fn f6_moves_the_keyboard_into_the_page_and_back_out() {
+        let (mut app, _wire) = window();
+        app.open_page_tab("https://example.com/", DEFAULT);
+        draw(&mut app);
+        let (tab, id) = front(&app);
+        let message_box = app.message_box();
+        app.ctx.memory_mut(|memory| memory.request_focus(message_box));
+        draw(&mut app);
+        assert!(!gets_keys(id));
+        draw_with(&mut app, 1.0, vec![key(Key::F6, Modifiers::NONE)]);
+        draw(&mut app);
+        assert!(gets_keys(id), "{tab}");
+        // In the page the key comes through the page, and the message box gets the keyboard.
+        say(id, Event::Key { chord: Chord { key: 0x75, ctrl: false, alt: false, shift: false }, repeat: false });
+        (0..6).for_each(|_| draw(&mut app));
+        assert!(!gets_keys(id));
+        assert!(app.ctx.memory(|memory| memory.has_focus(message_box)));
     }
 
     #[test]

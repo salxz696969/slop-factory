@@ -1260,7 +1260,7 @@ mod tests {
         let whole = ["# App", "Write down an idea", "Usage", "Settings", "All shortcuts..."];
         let recent = ["# Recent threads", "thread c", "thread b"];
         assert_eq!(names(&app), [&start[..], &here, &whole, &recent].concat());
-        assert_eq!(app.found()[0].1[0].keys, ["Ctrl+Shift+O"]);
+        assert_eq!(app.found()[0].1[0].keys, ["Ctrl+N"]);
         // With the most entries it has room without scrolling in a window of 1000 points.
         let rows = (start.len() + here.len() + whole.len() + RECENT - 3) as f32 * 32.0;
         assert!(16.0 + 28.0 + 3.0 * 34.0 + rows <= FIRST_SCREEN);

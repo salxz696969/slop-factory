@@ -16,8 +16,13 @@ use std::collections::HashMap;
 /// The web app writes its usual keys into the file, so they are no choice of the person. Where this app has other usual
 /// keys for the same command, such entries do not count. The settings write "ctrl" and never "mod", so what is chosen
 /// there always counts. Nor can Ctrl+Enter be chosen there, which the message box has for itself.
-const OF_WEB_APP: [(&str, &[&str]); 8] = [
+const OF_WEB_APP: [(&str, &[&str]); 13] = [
     ("chat.new", &["ctrl+n", "ctrl+shift+o"]),
+    ("composer.effort", &["ctrl+shift+e"]),
+    ("navigation.back", &["ctrl+["]),
+    ("navigation.forward", &["ctrl+]"]),
+    ("terminal.toggle", &["ctrl+j"]),
+    ("usage.open", &["ctrl+u"]),
     ("chat.newWithoutProject", &["ctrl+alt+n"]),
     ("diff.toggle", &["ctrl+d"]),
     ("preview.refresh", &["ctrl+r"]),
@@ -543,6 +548,7 @@ impl App {
             "terminal.previous" => return self.wish_for_terminal(Wish::Step(-1)),
             "terminal.next" => return self.wish_for_terminal(Wish::Step(1)),
             "preview.toggle" => self.toggle_view(View::Browser),
+            crate::commands::FOCUS_PAGE => self.move_into_or_out_of_page(ui.ctx()),
             preview if preview.starts_with("preview.") => return self.page_command(preview),
             "commandPalette.toggle" => self.open_palette(),
             "filePicker.toggle" => self.open_file_picker(),
@@ -829,11 +835,9 @@ mod tests {
             assert!(!all.is_changed(action.id));
         }
         let label = |command| all.label(command);
-        assert_eq!(
-            (label("chat.new"), label("chat.newWithoutProject")),
-            ("Ctrl+Shift+O".into(), "Ctrl+Shift+N".into())
-        );
-        assert_eq!((label("window.new"), label("layout.files")), ("Ctrl+Alt+N".into(), "Alt+Shift+3".into()));
+        assert_eq!((label("chat.new"), label("chat.newWithoutProject")), ("Ctrl+N".into(), "Ctrl+Alt+N".into()));
+        assert_eq!((label("window.new"), label("layout.files")), ("Ctrl+Shift+N".into(), "Ctrl+Shift+E".into()));
+        assert_eq!((label(crate::commands::FOCUS_PAGE), label("navigation.back")), ("F6".into(), "Alt+Left".into()));
         assert_eq!((label("thread.first.input"), label("idea.write")), ("Alt+2".into(), "Alt+Shift+N".into()));
         assert_eq!(all.labels("diff.toggle"), ["Ctrl+D", "Alt+Shift+4"]);
         assert_eq!(command(&all, Key::Equals, Modifiers::CTRL, &[]), None);
@@ -907,7 +911,7 @@ mod tests {
         assert_eq!((all.clashes("chat.find"), all.label("chat.find")), (&[][..], "Ctrl+B".into()));
         // The usual keys need no entry, and neither do none for an action that has none.
         assert_eq!(all.entries("sidebar.toggle", &read("ctrl+b").unwrap()), []);
-        assert_eq!(all.entries("thread.delete", &[]), []);
+        assert_eq!(all.entries("thread.copyId", &[]), []);
     }
 
     #[test]
@@ -973,14 +977,14 @@ mod tests {
         let all = with(&web);
         assert_eq!(
             (all.labels("chat.new"), all.label("window.new")),
-            (&["Ctrl+Shift+O".to_owned()][..], "Ctrl+Alt+N".into())
+            (&["Ctrl+N".to_owned()][..], "Ctrl+Shift+N".into())
         );
         assert_eq!(all.labels("diff.toggle").len(), 2);
         assert_eq!(ACTIONS.iter().filter(|action| all.is_changed(action.id)).count(), 0);
         // With a key of one's own beside them they all count, and so does what the settings wrote.
         let all = with(&[web[0].clone(), rule("chat.new", "mod+alt+m", HERE)]);
         assert_eq!(all.labels("chat.new"), ["Ctrl+N", "Ctrl+Alt+M"]);
-        let all = with(&[rule("chat.new", "ctrl+n", HERE)]);
+        let all = with(&[rule("chat.new", "ctrl+shift+o", HERE)]);
         assert!(all.is_changed("chat.new"));
     }
 

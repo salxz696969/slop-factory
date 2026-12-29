@@ -1711,10 +1711,6 @@ impl App {
             if thinks {
                 about.push_str(" · thinking");
             }
-            let keys = self.shortcuts.label("thread.stop");
-            if !keys.is_empty() && !self.has_text() {
-                about.push_str(&format!(" · {keys} to stop"));
-            }
             about.push(')');
             (end, about)
         };

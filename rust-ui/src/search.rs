@@ -177,14 +177,17 @@ impl App {
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
             let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
-            crate::bar::keys(
-                ui.painter(),
-                field.right() - 10.0,
-                field.center().y,
-                field.width() - 40.0 - label_w - 22.0,
-                &self.shortcuts.label("threadSearch.focus"),
-                response.hovered(),
-            );
+            // Its keys are shown on the way in, or while Ctrl is held, and not all the time.
+            if response.hovered() || self.reveals_keys() {
+                crate::bar::keys(
+                    ui.painter(),
+                    field.right() - 10.0,
+                    field.center().y,
+                    field.width() - 40.0 - label_w - 22.0,
+                    &self.shortcuts.label("threadSearch.focus"),
+                    response.hovered(),
+                );
+            }
             let hint = self.with_keys("Search threads", "threadSearch.focus");
             if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
                 self.log_command("threadSearch.focus", None);
