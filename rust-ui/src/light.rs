@@ -56,6 +56,13 @@ pub fn loading(ui: &Ui, area: Rect, words: &str) {
     over(ui, at, &text, tint(TEXT, shown));
 }
 
+/// `loading` for words that stand at `at` in a line of their own, in the look `look`.
+pub fn loading_at(ui: &Ui, at: Pos2, look: crate::theme::Type, words: &str) {
+    let text = look.lay(ui.painter(), words, 600.0);
+    ui.painter().galley(at, text.clone(), MUTED);
+    over(ui, at, &text, TEXT);
+}
+
 /// `loading` in a band of the layout that is `height` high and as wide as there is room.
 pub fn loading_band(ui: &mut Ui, height: f32, words: &str) {
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());

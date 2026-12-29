@@ -2684,22 +2684,21 @@ fn seg_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, active: bool) -> egui::R
 }
 
 fn action_btn(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> egui::Response {
-    let galley = xs(TEXT).weight(500.0).lay(ui.painter(), text, 160.0);
-    let icon_w = if icon.is_some() { 16.0 } else { 0.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 18.0, 26.0), Sense::click());
-    let hover = motion::lit(ui, &response, response.hovered());
-    let bg =
-        if primary { motion::blend(PRIMARY, PRIMARY_HOVER, hover) } else { motion::blend(POPUP_CARD, CONTROL, hover) };
-    theme::fill(ui.painter(), rect, 7.0, bg);
-    if !primary {
-        theme::outline(ui.painter(), rect, 7.0, motion::blend(BORDER, EDGE, hover));
-    }
-    let mut x = rect.left() + 9.0;
+    // The buttons of the window (`composer::button`): round 8, gray or blue, no line, pressed a little smaller.
+    let since = motion::mark(ui);
+    let galley = sm(TEXT).weight(500.0).lay(ui.painter(), text, 220.0);
+    let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + icon_w + 22.0, 28.0), Sense::click());
+    let (fill, over) = if primary { (PRIMARY, PRIMARY_HOVER) } else { theme::controls(ui.painter()) };
+    theme::fill(ui.painter(), rect, 8.0, motion::near(ui, &response, fill, over));
+    let mut x = rect.left() + 11.0;
     if let Some(icon) = icon {
-        icon.draw(ui.painter(), pos2(x + 6.0, rect.center().y), 12.5, TEXT);
-        x += 16.0;
+        icon.draw(ui.painter(), pos2(x + 6.5, rect.center().y), 13.5, TEXT);
+        x += icon_w;
     }
     ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    crate::keyboard::ring(ui.painter(), &response, 8.0);
+    motion::press(ui, &response, since);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -2715,16 +2714,11 @@ fn dot_btn(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
 }
 
 fn ghost_icon_btn(ui: &mut Ui, icon: Icon, tip: &str, active: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-    let hover = motion::lit(ui, &response, response.hovered());
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
     if active {
-        theme::fill(ui.painter(), rect, 6.0, tint(PRIMARY, 0.22 + 0.08 * hover));
-    } else if hover > 0.0 {
-        theme::fill(ui.painter(), rect, 6.0, tint(HOVER, hover));
+        theme::fill(ui.painter(), rect, 8.0, theme::ACTIVE);
     }
-    let color = if active { INFO_TEXT } else { motion::blend(MUTED, TEXT, hover) };
-    icon.draw(ui.painter(), rect.center(), 14.0, color);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    crate::bar::icon_button(ui, rect, tip, icon, 14.0, if active { TEXT } else { MUTED })
 }
 
 fn empty_column_placeholder(ui: &mut Ui, color: Color32) -> egui::Response {
@@ -2767,11 +2761,11 @@ fn empty_state(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, cta: Option
 fn search_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     egui::Frame::NONE
-        .fill(FIELD)
+        .fill(theme::CONTROL)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2797,12 +2791,12 @@ fn text_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width:
 fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, password: bool) -> bool {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     let mut submitted = false;
     egui::Frame::NONE
-        .fill(FIELD)
+        .fill(theme::CONTROL)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 5))
         .show(ui, |ui| {
             let resp = ui.add(
@@ -2825,11 +2819,11 @@ fn text_input_enter(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, 
 fn multiline_input(ui: &mut Ui, id_name: &str, value: &mut String, hint: &str, width: f32, rows: usize) {
     let id = field_id(ui, id_name);
     let focused = ui.memory(|m| m.has_focus(id));
-    let stroke = if focused { Stroke::new(1.5, FOCUS) } else { Stroke::new(1.0, BORDER) };
+    let stroke = if focused { Stroke::new(1.0, FOCUS) } else { Stroke::NONE };
     egui::Frame::NONE
-        .fill(FIELD)
+        .fill(theme::CONTROL)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(8, 6))
         .show(ui, |ui| {
             ui.add(

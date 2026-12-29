@@ -260,6 +260,9 @@ impl App {
             }));
         }
         let list = area.with_min_y(area.top() + 66.0);
+        if query.is_empty() && matches!(self.viewers.folders.get(""), Some(None)) {
+            return crate::light::loading(ui, list.with_max_y(list.top() + 120.0), "Loading files…");
+        }
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(list));
         let (mut pressed, mut keeps) = (None, false);
         let scroll = egui::ScrollArea::vertical().id_salt("files").auto_shrink(false);

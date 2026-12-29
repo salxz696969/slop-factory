@@ -288,7 +288,7 @@ impl App {
 
     pub fn activity_page(&mut self, ui: &mut Ui, area: Rect) {
         let sum = match &self.pages.events {
-            None => return,
+            None => return crate::light::loading(ui, area, "Loading your activity…"),
             Some(Err(_)) => {
                 let words = "Your activity could not be read. Close this page and open it again.";
                 sm(MUTED).label(ui, area.min + vec2(24.0, 24.0), words);
