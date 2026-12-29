@@ -986,7 +986,7 @@ mod tests {
     fn bottom_left_notices_slide_in_and_back_to_the_left() {
         let ctx = Context::default();
         let notice_layer = LayerId::new(Order::Foreground, Id::unique("notice"));
-        let place = Rect::from_min_size(pos2(10.0, 700.0), vec2(200.0, 40.0));
+        let place = Rect::from_min_size(pos2(10.0, 500.0), vec2(200.0, 40.0));
         let show = |ui: &mut Ui| {
             ui.ctx().layer_painter(notice_layer).rect_filled(place, 12.0, Color32::WHITE);
         };
