@@ -190,11 +190,23 @@ fn mark(all: &[Words], covers: &[(usize, Rect)], from: &End, to: Caret, to_words
     let start_caret = start.caret(from.letter);
     let forward = order(start_caret, to) != Ordering::Greater;
     let (low, high) = if forward { (start_caret, to) } else { (to, start_caret) };
-    // The column where the selection is: what the words at both ends stand above or below.
+    // The column where the selection is: at least the words at both ends, and the tall panel that the words where it
+    // began stand on, like the list of threads or a dialog, when it is not the whole window.
     let start_rect = start.rect();
     let end_x = to_words.map_or(to.x..=to.x, |words| words.rect().x_range().min..=words.rect().x_range().max);
-    let (left, right) = (start_rect.left().min(*end_x.start()), start_rect.right().max(*end_x.end()));
+    let (mut left, mut right) = (start_rect.left().min(*end_x.start()), start_rect.right().max(*end_x.end()));
     let start_point = Pos2::new(start_caret.x, start_caret.middle());
+    let window = all.iter().fold(Rect::NOTHING, |window, words| window.union(words.to_screen.mul_rect(words.clip)));
+    let panel = covers
+        .iter()
+        .filter(|(index, place)| {
+            *index < start.index && place.contains(start_point) && place.height() >= window.height() * 0.3
+        })
+        .map(|(_, place)| *place)
+        .min_by(|a, b| a.area().total_cmp(&b.area()));
+    if let Some(panel) = panel.filter(|panel| panel.width() < window.width() * 0.8) {
+        (left, right) = (left.min(panel.left()), right.max(panel.right()));
+    }
     let mut parts: Vec<(usize, usize, usize, Caret)> = Vec::new();
     for (place, words) in all.iter().enumerate() {
         let rect = words.rect();
@@ -241,6 +253,10 @@ fn mark(all: &[Words], covers: &[(usize, Rect)], from: &End, to: Caret, to_words
     for &(place, a, b, _) in &parts {
         let words = &all[place];
         let piece = piece(&words.galley, a, b);
+        // Icons are letters of a font too, but no words.
+        if piece.chars().all(|letter| letter.is_whitespace() || ('\u{e000}'..='\u{f8ff}').contains(&letter)) {
+            continue;
+        }
         let rect = words.rect();
         if let Some(before) = before {
             if before.bottom() <= rect.top() + 1.0 {
@@ -695,5 +711,110 @@ mod tests {
         page.drag(page.place("Words in a dialog") + vec2(-40.0, 0.0), page.place("dialog"));
         assert_eq!(page.copied.len(), 2);
         assert!(!page.copied[1].contains("first"), "{:?}", page.copied);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use crate::theme;
+    use eframe::egui::{self, Event, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    struct Window {
+        app: crate::app::App,
+        time: f64,
+        copied: Vec<String>,
+        shapes: Vec<egui::epaint::ClippedShape>,
+    }
+
+    impl Window {
+        fn new() -> Self {
+            let (app, wire) = crate::app::fake::window();
+            std::mem::forget(wire);
+            let mut window = Window { app, time: 1.0, copied: vec![], shapes: vec![] };
+            (0..6).for_each(|_| window.draw(0.1, vec![]));
+            window
+        }
+
+        fn draw(&mut self, after: f64, events: Vec<Event>) {
+            self.time += after;
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)));
+            let input = RawInput { screen_rect, time: Some(self.time), events, ..RawInput::default() };
+            let ctx = self.app.ctx.clone();
+            let app = &mut self.app;
+            let mut output = ctx.run_ui(input, |ui| {
+                theme::install(ui.ctx());
+                app.window(ui);
+            });
+            output.textures_delta.clear();
+            self.copied.extend(output.platform_output.commands.iter().filter_map(|c| match c {
+                OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            }));
+            self.shapes = output.shapes;
+        }
+
+        fn texts(&self) -> Vec<(String, Rect)> {
+            self.shapes
+                .iter()
+                .filter_map(|it| match &it.shape {
+                    egui::Shape::Text(t) if !t.galley.is_empty() => {
+                        Some((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2())))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn button(&mut self, pos: Pos2, pressed: bool) {
+            let press =
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.draw(0.05, vec![Event::PointerMoved(pos), press]);
+        }
+
+        fn drag(&mut self, from: Pos2, to: Pos2) {
+            self.draw(0.05, vec![Event::PointerMoved(from)]);
+            self.button(from, true);
+            for step in 1..=8 {
+                self.draw(0.03, vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.0))]);
+            }
+            self.button(to, false);
+            self.draw(0.05, vec![]);
+        }
+
+        fn place(&self, words: &str) -> Pos2 {
+            self.shapes
+                .iter()
+                .find_map(|it| match &it.shape {
+                    egui::Shape::Text(text) => {
+                        let start = text.galley.text().find(words)?;
+                        let letter = text.galley.text()[..start].chars().count() + words.chars().count() / 2;
+                        let cursor = egui::text::CCursor::new(letter);
+                        Some(text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{words} is not there"))
+        }
+
+        fn click(&mut self, at: Pos2) {
+            self.draw(0.05, vec![Event::PointerMoved(at)]);
+            self.button(at, true);
+            self.button(at, false);
+            (0..4).for_each(|_| self.draw(0.1, vec![]));
+        }
+    }
+
+    #[test]
+    fn in_the_window_the_list_of_threads_is_selected_and_its_buttons_still_work() {
+        let mut window = Window::new();
+        window.drag(window.place("No threads in"), window.place("threads yet"));
+        assert_eq!(window.copied, ["eads in p yet\nQQ q\nNo threa"]);
+        let texts = |window: &Window| window.texts().into_iter().map(|(text, _)| text).collect::<Vec<_>>();
+        assert!(!texts(&window).iter().any(|text| text == "What should we build in p?"));
+        window.click(window.place("New thread"));
+        assert!(texts(&window).iter().any(|text| text == "What should we build in p?"));
+        window.click(egui::pos2(24.0, 781.0));
+        assert!(texts(&window).iter().any(|text| text == "Providers"));
+        assert_eq!(window.copied.len(), 1, "clicks copy nothing");
     }
 }
