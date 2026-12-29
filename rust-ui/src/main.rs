@@ -86,6 +86,7 @@ mod room;
 mod rows;
 mod safe;
 mod search;
+mod select;
 mod shell_block;
 mod shortcut_page;
 mod shortcuts;
