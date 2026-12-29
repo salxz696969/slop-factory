@@ -530,6 +530,7 @@ pub struct App {
     pub log: Log,
     pub area: Area,
     pub renaming: Option<Renaming>,
+    pub preview_copy: Option<bool>,
     pub tab_drag: Option<crate::bar::TabDrag>,
     pub project_drag: Option<crate::sidebar::ProjectDrag>,
     /// Scrolls the sidebar to this project group once.
@@ -689,6 +690,7 @@ impl App {
             log: Log::default(),
             area: Area::default(),
             renaming: None,
+            preview_copy: None,
             tab_drag: None,
             project_drag: None,
             scroll_to_project: None,
@@ -1768,6 +1770,7 @@ impl App {
             safe::tried(|| self.picture_failed());
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        self.show_drag_preview(ui.ctx());
         crate::hands::show(ui.ctx());
     }
 

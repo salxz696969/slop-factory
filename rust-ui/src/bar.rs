@@ -555,6 +555,12 @@ impl App {
             }
             return None;
         }
+        // Pointer events can pause outside the source window while Windows still moves the cursor.
+        #[cfg(windows)]
+        let mouse = inner_rect
+            .zip(crate::webview::cursor_position())
+            .map(|(inner, (x, y))| pos2(x as f32 / ppp, y as f32 / ppp) - inner.min.to_vec2())
+            .or(mouse);
         let mouse = mouse?;
         let detached = mouse.y < area.top() - 18.0
             || mouse.y > area.bottom() + 26.0
@@ -597,7 +603,7 @@ impl App {
             if let Some((target_vp, _, _)) = target {
                 ui.ctx().request_repaint_of(target_vp);
             }
-            ui.ctx().request_repaint_of(ViewportId::ROOT);
+            ui.ctx().request_repaint();
             return None;
         }
         self.clear_cross_drag(ui.ctx());

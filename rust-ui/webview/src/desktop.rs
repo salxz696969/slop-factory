@@ -1,5 +1,16 @@
 //! What the person chose in the settings of Windows about how things look.
 
+/// Desktop pixels, including when a drag has left the source window.
+#[cfg(windows)]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT::default();
+    // SAFETY: Windows writes one POINT into the supplied local variable.
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
+}
+
 /// Use the file association without interpreting a command line.
 #[cfg(windows)]
 pub fn open_document(path: &std::path::Path) -> bool {

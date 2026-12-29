@@ -51,8 +51,6 @@ pub struct Windows {
     /// The windows of the last time are open again.
     restored: bool,
     quitting: bool,
-    preview_open: bool,
-    preview_copy: bool,
     noted: i64,
     notices: Notices,
 }
@@ -71,8 +69,6 @@ impl Windows {
             closed: Vec::new(),
             restored: false,
             quitting: false,
-            preview_open: false,
-            preview_copy: false,
             noted: 0,
             notices,
         }
@@ -280,14 +276,21 @@ impl Windows {
         app.update = self.main.update.share();
         self.open(ctx, app, near);
     }
+}
 
-    /// Shows a sleek floating tab rectangle following the cursor while a tab is dragged outside any tab strip.
+impl App {
+    /// Keep the preview on the dragging window's repaint cycle, including drags from secondary windows.
+    /// Shows a floating tab rectangle following the cursor while a tab is dragged outside any tab strip.
     /// Automatically hides when the tab snaps into another window's tab bar or when the drag ends.
-    fn show_drag_preview(&mut self, ctx: &egui::Context) {
-        let active = self.main.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
+    pub fn show_drag_preview(&mut self, ctx: &egui::Context) {
+        if self.tab_drag.is_none() && self.preview_copy.is_none() {
+            return;
+        }
+        let source = ctx.viewport_id();
+        let active = self.cross_drag.lock().unwrap_or_else(PoisonError::into_inner).active.clone();
         let id = drag_preview_id();
-        let Some(drag) = active.filter(|drag| drag.target.is_none()) else {
-            if std::mem::replace(&mut self.preview_open, false) {
+        let Some(drag) = active.filter(|drag| drag.source == source && drag.target.is_none()) else {
+            if self.preview_copy.take().is_some() {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Close);
             }
             return;
@@ -304,14 +307,12 @@ impl Windows {
             .with_resizable(false)
             .with_inner_size(size)
             .with_position(pos);
-        if self.preview_open {
+        if self.preview_copy.is_some() {
             ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition(pos));
         }
-        if !self.preview_open || self.preview_copy != drag.copy {
+        if self.preview_copy.replace(drag.copy) != Some(drag.copy) {
             ctx.request_repaint_of(id);
         }
-        self.preview_open = true;
-        self.preview_copy = drag.copy;
         ctx.show_viewport_deferred(id, builder, move |ui, _| {
             paint_tear_off_tab(ui, &drag);
         });
@@ -434,7 +435,6 @@ impl eframe::App for Windows {
         if reopen_window {
             self.reopen_closed_window(&ctx, near);
         }
-        self.show_drag_preview(&ctx);
         for app in wanted {
             self.open(&ctx, app, near);
         }

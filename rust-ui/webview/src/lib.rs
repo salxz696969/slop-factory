@@ -27,6 +27,8 @@ mod touchpad;
 
 use std::path::PathBuf;
 
+#[cfg(windows)]
+pub use desktop::cursor_position;
 pub use desktop::{animations, confirm, create_shortcut, notch, open_document};
 pub use fingers::Fingers;
 #[cfg(windows)]
