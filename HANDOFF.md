@@ -21,6 +21,15 @@ setting `agentScreenControl` (`ask`/`off`), method `slop.screen`. Window: `rust-
 Stop bar), switch in the Browser card, `slop desktop status|stop`. Notes: "Agents, accounts and the screen" in
 `rust-ui/NOTES.md`.
 
+## Agent bar redo (#22, merged 29 December)
+
+The full-width strip above a page is gone. While an agent drives a page, a pill beside the address shows a pulsing dot
+in the project's color, the account and the thread title, cut short as the panel narrows (only the dot below about
+300 px), and a menu: Take control, Open in your own browser, switch the thread's browser. Every page question from an
+agent carries its account. Checked in a Linux window (Xvfb, stand-in pages) at 1440, 1200 and 1000 px. Pictures are in
+the owner's project folder under `slop-factory/agent-pill`. Not seen on Windows yet. Its release was still building when
+work stopped: check the run of `d20089c0` on `main`.
+
 ## Left to do
 
 - Try everything on the laptop (no WebView2 or Windows desktop in the cloud): real pages with the new settings, a
