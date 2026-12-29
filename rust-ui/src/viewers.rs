@@ -2,7 +2,6 @@
 
 use crate::app::{App, HEADER, Topic};
 use crate::bar::{icon_button, icon_control, square, tab_cross};
-use crate::peek::Keyed;
 use crate::branches::Compare;
 use crate::diff::{self, Change, Kind, Line};
 use crate::file_icons;
@@ -10,6 +9,7 @@ use crate::highlight;
 use crate::log::Area;
 use crate::markdown::{Document, Known};
 use crate::pdf::Pdf;
+use crate::peek::Keyed;
 use crate::pictures::Picture;
 use crate::review::{self, Written};
 use crate::strip::Strip;

@@ -82,7 +82,7 @@ impl Peek {
             return cached;
         }
         let usual = chord.usual();
-        let held = usual.keys().any(|k| crate::browser::chords(k, usual.modifiers).any(webview::held_elsewhere));
+        let held = usual.keys().any(|k| crate::browser::chords(k, usual.modifiers).any(crate::webview::held_elsewhere));
         self.held.borrow_mut().insert(key, held);
         held
     }
@@ -208,7 +208,7 @@ impl App {
             placed.push(rect);
             shown.push(Tag { rect, command: spot.command });
             let tip = self.action_label(spot.command);
-            egui::Area::new(Id::new(("peek tag", spot.command)))
+            egui::Area::new(Id::unique(("peek tag", spot.command)))
                 .order(Order::Tooltip)
                 .fixed_pos(rect.min)
                 .constrain(false)
@@ -306,7 +306,7 @@ impl App {
         let body_h = col_height(left_groups).max(col_height(right_groups));
         let height = (pad * 2.0 + head_h + body_h).min(max_height);
         let rect = Rect::from_center_size(area.center(), vec2(width, height));
-        egui::Area::new(Id::new("peek sheet"))
+        egui::Area::new(Id::unique("peek sheet"))
             .order(Order::Tooltip)
             .fixed_pos(rect.min)
             .constrain(false)
@@ -460,7 +460,7 @@ impl App {
         let title = self.action_label(command);
         let place = self.shortcuts.place(command);
         let mut reset = false;
-        egui::Area::new(Id::new("peek editor"))
+        egui::Area::new(Id::unique("peek editor"))
             .order(Order::Tooltip)
             .fixed_pos(rect.min)
             .constrain(false)

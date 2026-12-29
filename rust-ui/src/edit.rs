@@ -314,9 +314,8 @@ impl App {
         let changed = edit.is_changed();
         let save = square(right - 28.0, area.top() + 2.0, 24.0);
         let color = if changed { theme::PRIMARY } else { tint(MUTED, 0.5) };
-        let wanted = icon_control(ui, save, "Save file", icons::SAVE, 14.0, color)
-            .keys(self, "Save", "file.save")
-            .clicked();
+        let wanted =
+            icon_control(ui, save, "Save file", icons::SAVE, 14.0, color).keys(self, "Save", "file.save").clicked();
         if changed {
             // It is more than looked at now, so the next file from the tree gets a tab of its own.
             self.viewers.glance.take_if(|glance| glance == path);

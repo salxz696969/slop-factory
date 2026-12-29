@@ -390,11 +390,8 @@ impl App {
             );
             let close = format!("Close {name}");
             let cross = tab_cross(ui, place(at, width), &tab.id, &close, TEXT);
-            let cross = if shown[number] {
-                cross.keys(self, &close, "project.close")
-            } else {
-                cross.on_hover_text(close)
-            };
+            let cross =
+                if shown[number] { cross.keys(self, &close, "project.close") } else { cross.on_hover_text(close) };
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.tab_drag = Some(tab.id.clone());
                 ui.ctx().request_repaint();
