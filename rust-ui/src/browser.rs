@@ -1176,6 +1176,21 @@ impl App {
         built_in.into_iter().chain(self.stored.browser.profiles.iter().cloned()).collect()
     }
 
+    /// The profile of the tabs of an agent's account, made the first time, so that the sign-ins of its sites stay
+    /// apart from those of other accounts and of the person. None when the agent named no account.
+    pub fn account_profile(&mut self, account: &serde_json::Value) -> Option<String> {
+        let id = account["id"].as_str().filter(|id| !id.is_empty())?;
+        let profile = format!("account-{id}");
+        let name = account["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(id);
+        let known = &mut self.stored.browser.profiles;
+        match known.iter_mut().find(|(known, _)| *known == profile) {
+            Some((_, old)) if old != name => *old = name.to_owned(),
+            Some(_) => {}
+            None => known.push((profile.clone(), name.to_owned())),
+        }
+        Some(profile)
+    }
+
     /// Opens a tab with a profile of its own that is new.
     pub fn open_in_new_profile(&mut self) {
         if self.stored.browser.profiles.len() >= MOST_PROFILES {

@@ -241,6 +241,11 @@ impl App {
             self.download_row(ui, question, id);
             body = rest;
         }
+        if self.agent_using(id).is_some() {
+            let (bar, rest) = body.split_top_bottom_at_y(body.top() + 44.0);
+            self.agent_bar(ui, bar, id);
+            body = rest;
+        }
         if is_empty {
             self.start_page(ui, body, id);
         } else if let Some(reason) = gone {
