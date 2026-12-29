@@ -1278,6 +1278,8 @@ mod tests {
             let mut input = egui::RawInput::default();
             (input.screen_rect, input.time, input.focused, input.events) = (Some(area), Some(time), true, events);
             app.ctx.clone().run_ui(input, |ui| app.window(ui)).textures_delta.clear();
+            // Nested panes have no server in a test.
+            app.pane_apps.values_mut().for_each(|pane| pane.page = Page::Main);
         };
         let press = |pos: Pos2, pressed: bool| {
             let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
@@ -1289,6 +1291,7 @@ mod tests {
         app.add_thread_pane("t2");
         draw(&mut app, 0.1, vec![]);
         draw(&mut app, 0.2, vec![]);
+        draw(&mut app, 0.25, vec![]);
         let t2_box = app.pane_apps.get("t2").unwrap().message_box();
         assert!(app.ctx.memory(|m| m.has_focus(t2_box)));
         assert!(app.is_any_message_box(&app.ctx, t2_box));
@@ -1307,6 +1310,7 @@ mod tests {
         assert_eq!(app.main_threads(), vec!["t1", "t3"]);
         draw(&mut app, 0.5, vec![]);
         draw(&mut app, 0.6, vec![]);
+        draw(&mut app, 0.65, vec![]);
         let t3_box = app.pane_apps.get("t3").unwrap().message_box();
         assert!(app.ctx.memory(|m| m.has_focus(t3_box)));
 
