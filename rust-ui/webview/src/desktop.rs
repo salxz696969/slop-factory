@@ -169,6 +169,37 @@ pub fn confirm(_title: &str, _message: &str) -> bool {
     false
 }
 
+/// Whether Windows or another program holds these keys for the whole system, so that they never reach this window. Windows
+/// lists no such keys, so they are tried: keys that another program holds cannot be taken, and those that could are given
+/// back at once. Keys that a program only watches with a keyboard hook, and the keys with the Windows key, are not found.
+#[cfg(windows)]
+pub fn held_elsewhere(chord: crate::Chord) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
+    };
+    const TRIED: i32 = 0xbf7e;
+    let mut held = MOD_NOREPEAT;
+    for (on, modifier) in [(chord.ctrl, MOD_CONTROL), (chord.alt, MOD_ALT), (chord.shift, MOD_SHIFT)] {
+        if on {
+            held |= modifier;
+        }
+    }
+    // SAFETY: the keys belong to this thread only between the two calls, and no window is named.
+    unsafe {
+        if RegisterHotKey(None, TRIED, held, chord.key).is_ok() {
+            let _ = UnregisterHotKey(None, TRIED);
+            false
+        } else {
+            true
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn held_elsewhere(_chord: crate::Chord) -> bool {
+    false
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;

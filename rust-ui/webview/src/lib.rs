@@ -29,7 +29,7 @@ use std::path::PathBuf;
 
 #[cfg(windows)]
 pub use desktop::cursor_position;
-pub use desktop::{animations, confirm, create_shortcut, notch, open_document, redraw_other_windows};
+pub use desktop::{animations, confirm, create_shortcut, held_elsewhere, notch, open_document, redraw_other_windows};
 pub use fingers::Fingers;
 #[cfg(windows)]
 pub use owner::{Owner, owner};
