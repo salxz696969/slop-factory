@@ -30,71 +30,153 @@ pub struct TabDrag {
     copy: bool,
 }
 
-/// Use the same typography and padding as the keys in the command menu.
-pub fn cap_width(p: &egui::Painter, keys: &str) -> f32 {
-    if keys.is_empty() {
-        return 0.0;
-    }
-    (xs(MUTED).weight(500.0).lay(p, keys, f32::INFINITY).size().x + 8.0).max(20.0)
+/// How wide plain shortcut keys are, as the menus show them.
+pub fn keys_width(p: &egui::Painter, keys: &str) -> f32 {
+    if keys.is_empty() { 0.0 } else { xs(theme::KEYS).lay(p, keys, f32::INFINITY).size().x }
 }
 
-pub fn cap(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str) -> f32 {
-    let width = cap_width(p, keys);
+/// Keys at the right end of what they do. Gives the room they took with the gap before them, or 0.
+pub fn keys(p: &egui::Painter, right: f32, y: f32, room: f32, keys: &str, lit: bool) -> f32 {
+    let width = keys_width(p, keys);
     if width == 0.0 || width > room {
         return 0.0;
     }
-    let rect = Rect::from_min_size(pos2(right - width, y - 10.0), vec2(width, 20.0));
-    theme::fill(p, rect, 4.0, tint(TEXT, 0.08));
-    let words = xs(MUTED).weight(500.0).lay(p, keys, width);
-    p.galley(rect.center() - words.size() / 2.0, words, MUTED);
-    width + 6.0
+    let color = if theme::pops(p) {
+        theme::row_small(lit)
+    } else if lit {
+        theme::KEYS_LIT
+    } else {
+        theme::KEYS
+    };
+    let words = xs(color).lay(p, keys, width);
+    p.galley(pos2(right - width, y - words.size().y / 2.0), words, color);
+    width + 12.0
+}
+
+/// A quiet floating shortcut tag shown while holding Ctrl to peek at keys.
+pub fn key_tag(ui: &Ui, anchor: egui::Pos2, align_x: f32, label: &str) {
+    shortcut_tag(ui, anchor, align_x, label, &[]);
+}
+
+fn shortcut_tag(ui: &Ui, anchor: egui::Pos2, align_x: f32, label: &str, icons: &[Icon]) {
+    if label.is_empty() {
+        return;
+    }
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("ctrl peek")));
+    let words = xs(theme::KEYS_LIT).weight(500.0).lay(&p, label, 160.0);
+    let size = vec2((words.size().x + 12.0 + icons.len() as f32 * 16.0).max(24.0), 20.0);
+    let screen = ui.ctx().content_rect();
+    let x = (anchor.x - size.x * align_x).clamp(screen.left() + 6.0, screen.right() - size.x - 6.0);
+    let y = anchor.y.clamp(screen.top() + 4.0, screen.bottom() - size.y - 4.0);
+    let rect = Rect::from_min_size(pos2(x, y), size);
+    theme::float_in(&p, rect, 5.0, theme::POPUP, theme::POPUP_LINE);
+    let start = rect.center() - words.size() / 2.0 - vec2(icons.len() as f32 * 8.0, 0.0);
+    for (i, icon) in icons.iter().enumerate() {
+        let x = start.x + words.size().x + 8.0 + i as f32 * 16.0;
+        icon.draw(&p, pos2(x, rect.center().y), 14.0, theme::KEYS_LIT);
+    }
+    p.galley(start, words, theme::KEYS_LIT);
+}
+
+/// A compact floating strip of icon + shortcut pairs shown below a dense toolbar while holding Ctrl.
+pub fn key_strip(ui: &Ui, right: f32, top: f32, items: &[(Icon, String)]) {
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("ctrl peek strip")));
+    let screen = ui.ctx().content_rect();
+    let parts: Vec<_> = items
+        .iter()
+        .filter(|(_, label)| !label.is_empty())
+        .map(|(icon, label)| (*icon, xs(theme::KEYS_LIT).weight(500.0).lay(&p, label, 140.0)))
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    let pad = 8.0;
+    let total: f32 = parts.iter().map(|(_, g)| 18.0 + g.size().x + 14.0).sum::<f32>() + pad * 2.0 - 14.0;
+    let left = (right - total).max(screen.left() + 6.0);
+    let width = total.min(screen.right() - left - 6.0);
+    let rect = Rect::from_min_size(pos2(left, top), vec2(width, 26.0));
+    theme::float_in(&p, rect, 7.0, theme::POPUP, theme::POPUP_LINE);
+    let mut x = rect.left() + pad;
+    for (i, (icon, galley)) in parts.into_iter().enumerate() {
+        let cell = 18.0 + galley.size().x;
+        if x + cell > rect.right() - 4.0 {
+            break;
+        }
+        if i > 0 {
+            theme::fill(&p, Rect::from_min_size(pos2(x - 7.0, rect.top() + 6.0), vec2(1.0, 14.0)), 0.0, theme::BORDER);
+        }
+        icon.draw(&p, pos2(x + 7.0, rect.center().y), 13.0, MUTED);
+        p.galley(pos2(x + 18.0, rect.center().y - galley.size().y / 2.0), galley, theme::KEYS_LIT);
+        x += cell + 14.0;
+    }
 }
 
 impl App {
-    pub fn keyed_button(&mut self, ui: &Ui, rect: Rect, name: &str, command: &str) {
+    /// One clickable row with an icon, a name and optional per-key caps on the right.
+    pub fn action_row(&mut self, ui: &Ui, rect: Rect, icon: Icon, name: &str, command: &str, with_caps: bool) {
         let response = ui.interact(rect, ui.scope_id().with(("shortcut", command)), Sense::click());
         let p = ui.painter();
-        if response.hovered() {
+        let near = response.hovered();
+        if near {
             theme::fill(p, rect, 6.0, theme::HOVER);
         }
-        let color = if response.hovered() { TEXT } else { tint(TEXT, 0.88) };
-        let width = xs(color).weight(500.0).within(
-            p,
-            rect.min + vec2(8.0, rect.height() / 2.0 - 8.0),
-            name,
-            rect.width() - 16.0,
-        );
-        cap(p, rect.right() - 8.0, rect.center().y, rect.width() - width - 22.0, &self.shortcuts.label(command));
-        crate::keyboard::ring(p, &response, 6.0);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && self.run_command(ui, command) {
-            self.log_command(command, None);
-        }
-    }
-
-    pub fn hover_keys(&self, ui: &Ui, rect: Rect, items: &[(Icon, &str)]) {
-        if !ui.rect_contains_pointer(rect) {
-            return;
-        }
-        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("toolbar keys")));
-        let screen = ui.ctx().content_rect();
-        let mut right = rect.right().min(screen.right() - 4.0);
-        let background = p.add(egui::Shape::Noop);
-        let end = right;
-        for &(icon, command) in items.iter().rev() {
-            let keys = self.shortcuts.label(command);
-            let w = cap_width(&p, &keys);
-            if w == 0.0 || right - w - 36.0 < screen.left() {
-                continue;
+        let icon_color = if near { TEXT } else { theme::ICON };
+        let text_color = if near { TEXT } else { tint(TEXT, 0.85) };
+        icon.draw(p, pos2(rect.left() + 18.0, rect.center().y), 16.0, icon_color);
+        let label_left = rect.left() + 36.0;
+        let label = sm(text_color).weight(500.0).lay(p, name, (rect.width() - 46.0).max(20.0));
+        let peek = !with_caps && self.reveals_keys();
+        let label_keys =
+            if (with_caps && rect.width() >= 220.0) || peek { self.shortcuts.label(command) } else { String::new() };
+        let mut cap_widths = Vec::new();
+        let caps_total = if with_caps && !label_keys.is_empty() {
+            let parts = crate::keys::caps(&label_keys);
+            if parts.is_empty() {
+                0.0
+            } else {
+                let mut total = 0.0;
+                for (i, part) in parts.into_iter().enumerate() {
+                    let w = (xs(MUTED).weight(500.0).lay(p, part, 80.0).size().x + 8.0).max(20.0);
+                    if i > 0 {
+                        total += 4.0;
+                    }
+                    total += w;
+                    cap_widths.push((part, w));
+                }
+                if label.size().x + 12.0 + total + 46.0 <= rect.width() { total } else { 0.0 }
             }
-            let cell = Rect::from_min_size(pos2(right - w - 36.0, rect.bottom() + 3.0), vec2(w + 36.0, 30.0));
-
-            icon.draw(&p, pos2(cell.left() + 14.0, cell.center().y), 14.0, MUTED);
-            cap(&p, right - 6.0, cell.center().y, w, &keys);
-            right = cell.left() - 2.0;
+        } else {
+            0.0
+        };
+        let peek_total = if peek && !label_keys.is_empty() {
+            let w = keys_width(p, &label_keys);
+            if label.size().x + 12.0 + w + 46.0 <= rect.width() { w } else { 0.0 }
+        } else {
+            0.0
+        };
+        let right_taken = caps_total.max(peek_total);
+        let label_room = if right_taken > 0.0 {
+            (rect.width() - 46.0 - right_taken - 12.0).max(20.0)
+        } else {
+            (rect.width() - 46.0).max(20.0)
+        };
+        let label = sm(text_color).weight(500.0).lay(p, name, label_room);
+        p.galley(pos2(label_left, rect.center().y - label.size().y / 2.0), label, text_color);
+        if caps_total > 0.0 {
+            let mut right = rect.right() - 10.0;
+            for (part, w) in cap_widths.into_iter().rev() {
+                crate::palette::key_cap(ui, pos2(right - w, rect.center().y - 10.0), part, MUTED);
+                right -= w + 4.0;
+            }
+        } else if peek_total > 0.0 {
+            keys(p, rect.right() - 10.0, rect.center().y, peek_total, &label_keys, true);
         }
-        if right < end {
-            let strip = Rect::from_min_max(pos2(right, rect.bottom() + 3.0), pos2(end, rect.bottom() + 33.0));
-            p.set(background, egui::Shape::rect_filled(strip, 7.0, theme::POPUP_CONTROL));
+        crate::keyboard::ring(p, &response, 6.0);
+        let hint = self.with_keys(name, command);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked()
+            && self.run_command(ui, command)
+        {
+            self.log_command(command, None);
         }
     }
 }
@@ -282,10 +364,7 @@ impl App {
         }
         // A new tab covers the thread, and has nothing to open beside it.
         let end = if choosing { area.right() } else { self.surface_buttons(ui, area, front_color) };
-        let keys = self.shortcuts.label("tab.new");
-        let key_width = cap_width(ui.painter(), &keys);
-        let new_width = if !choosing && key_width > 0.0 && end > 400.0 + key_width { key_width + 10.0 } else { 0.0 };
-        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - new_width - 36.0, area.bottom() - 1.0));
+        let room = Rect::from_min_max(pos2(46.0, area.top()), pos2(end - 36.0, area.bottom() - 1.0));
         let strip = Strip::begin(ui, "projects", room);
         let mut left = strip.left();
         let laptop = self.laptop.clone().unwrap_or_default();
@@ -446,30 +525,30 @@ impl App {
             left = tab.right() + 4.0;
         }
         let left = strip.end(ui, left, front);
-        let new = place(left, new_width + 28.0);
-        if new_width > 0.0 {
-            theme::fill(ui.painter(), new, 8.0, front_color);
-            theme::outline(ui.painter(), new, 8.0, tint(TEXT, 0.14));
-            let target = new.with_max_x(left + new_width);
-            let response = ui.interact(target, ui.scope_id().with("new project tab"), Sense::click());
-            let color = if response.hovered() { TEXT } else { tint(TEXT, 0.85) };
-            let words = xs(color).weight(500.0).lay(ui.painter(), &keys, key_width);
-            ui.painter().galley(pos2(left + 9.0, target.center().y - words.size().y / 2.0), words, color);
-            crate::keyboard::ring(ui.painter(), &response, 8.0);
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("New tab").clicked() {
-                self.log_command("tab.new", None);
-                self.new_tab();
+        let plus = icon_control(ui, square(left + 4.0, 8.5, 28.0), "New tab", icons::PLUS, 16.0, MUTED)
+            .on_hover_text(self.with_keys("New tab", "tab.new"));
+        if self.reveals_keys() {
+            if !choosing {
+                let keys = self.shortcuts.label("tab.new");
+                key_tag(ui, pos2(plus.rect.center().x, plus.rect.bottom() + 4.0), 0.5, &keys);
+            }
+            if !self.stored.tabs.is_empty()
+                && let Some((_, active_rect)) = front
+            {
+                let at = pos2(active_rect.center().x, active_rect.bottom() + 4.0);
+                let labels = self.tab_keys();
+                if labels == "Ctrl+Left / Ctrl+Right" {
+                    shortcut_tag(ui, at, 0.5, "Ctrl", &[icons::ARROW_LEFT, icons::ARROW_RIGHT]);
+                } else {
+                    key_tag(ui, at, 0.5, &labels);
+                }
             }
         }
-        let plus = icon_button(
-            ui,
-            square(left + new_width, 8.5, 28.0),
-            "Open a project",
-            icons::PLUS,
-            16.0,
-            if new_width > 0.0 { TEXT } else { MUTED },
-        );
-        let menu = egui::Popup::menu(&plus).frame(crate::title_menu::frame());
+        if plus.clicked() {
+            self.log_command("tab.new", None);
+            self.new_tab();
+        }
+        let menu = egui::Popup::context_menu(&plus).frame(crate::title_menu::frame());
         menu.show(|ui| self.project_menu(ui));
     }
 
@@ -694,7 +773,20 @@ impl App {
         }
         let enabled = ui.is_enabled();
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, enabled, active, name));
-        (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tooltip), width)
+        let mut tip = tooltip.to_owned();
+        if response.hovered() && !self.stored.tabs.is_empty() {
+            let keys = self.tab_keys();
+            if !keys.is_empty() {
+                tip.push_str(&format!("\n{keys} switch tabs"));
+            }
+        }
+        (response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip), width)
+    }
+
+    fn tab_keys(&self) -> String {
+        let back = self.shortcuts.label("project.previous");
+        let next = self.shortcuts.label("project.next");
+        [back, next].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" / ")
     }
 
     /// Closes a specific project tab by its tab id and remembers it for Ctrl+Shift+T.

@@ -224,19 +224,14 @@ impl App {
         if !has_branches {
             return;
         }
-        let extra = crate::bar::cap_width(ui.painter(), &self.shortcuts.label("composer.workspace"));
-        let right = if extra > 0.0 && end - right > extra + 200.0 {
-            right
-                + crate::bar::cap(
-                    ui.painter(),
-                    right + extra + 3.0,
-                    top + 12.0,
-                    extra,
-                    &self.shortcuts.label("composer.workspace"),
-                )
-        } else {
-            right
-        };
+        if self.reveals_keys() {
+            crate::bar::key_tag(
+                ui,
+                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
+                0.5,
+                &self.shortcuts.label("composer.workspace"),
+            );
+        }
         let response = response.on_hover_text(self.with_keys("Choose workspace", "composer.workspace"));
         self.open_menu(&response, "workspace");
         egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_START).show(|ui| {
@@ -277,14 +272,15 @@ impl App {
             return;
         }
         let width = xs(MUTED).lay(ui.painter(), &words, room).size().x + 34.0;
-        let gap = crate::bar::cap(
-            ui.painter(),
-            end,
-            top + 12.0,
-            end - right - width - 18.0,
-            &self.shortcuts.label("composer.branch"),
-        );
-        let (response, _) = quiet_button(ui, end - gap - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        let (response, _) = quiet_button(ui, end - width, top, icons::GIT_BRANCH, &words, "branch", room);
+        if self.reveals_keys() {
+            crate::bar::key_tag(
+                ui,
+                pos2(response.rect.center().x, response.rect.bottom() + 4.0),
+                0.5,
+                &self.shortcuts.label("composer.branch"),
+            );
+        }
         let response = response.on_hover_text(self.with_keys("Choose branch", "composer.branch"));
         self.open_menu(&response, "branch");
         egui::Popup::menu(&response)

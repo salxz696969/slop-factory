@@ -604,7 +604,7 @@ impl App {
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
             crate::rich::lay_out(ui, id, text.as_str(), width, caret).galley.clone()
         };
-        // Escape stops a reply or closes a list, and the writing goes on.
+        // Escape closes a list and leaves the message box focused.
         let keys = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         use egui::scroll_area::ScrollBarVisibility::{AlwaysHidden, VisibleWhenNeeded};
@@ -1262,12 +1262,13 @@ impl App {
                     let text = xs(MUTED).size(11.0, 16.0);
                     let response = response | title | text.fit(ui, pos2(left + 26.0, top + 22.0), about, room);
                     if place < 9 && has_keys {
-                        crate::bar::cap(
+                        crate::bar::keys(
                             &painter,
                             panel.right() - 19.0,
                             top + 10.0,
                             60.0,
                             &format!("Alt+{}", place + 1),
+                            near > 0.5 || chosen,
                         );
                     }
                     let number = [
@@ -1437,6 +1438,10 @@ impl App {
         let after = name.size().x;
         painter.galley(rect.min + vec2(31.0, 4.0), name, TEXT);
         painter.galley(rect.min + vec2(35.0 + after, 4.0), effort, MUTED);
+        if self.reveals_keys() && !choice.model.is_empty() {
+            let at = pos2(rect.center().x, rect.top() - 24.0);
+            crate::bar::key_tag(ui, at, 0.5, &self.shortcuts.label("modelPicker.toggle"));
+        }
         if ultracode {
             icons::WORKFLOW.draw(&painter, pos2(rect.right() - 15.0, line + 14.0), 12.0, MUTED);
         }
@@ -1446,7 +1451,7 @@ impl App {
             .frame(theme::frame(12))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.model_picker(ui, &choice));
-        let hint = self.with_keys("Choose the model", "modelPicker.toggle");
+        let hint = "Choose the model";
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             self.log_command("modelPicker.toggle", None);
         }

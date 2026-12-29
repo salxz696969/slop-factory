@@ -176,13 +176,14 @@ impl App {
             theme::outline(ui.painter(), field, 6.0, theme::mix(theme::FOCUS, 0.36, self.shades().band));
             let color = if response.hovered() { TEXT } else { MUTED };
             icons::SEARCH.at(ui.painter(), icon, 16.0, ICON);
-            sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
-            crate::bar::cap(
+            let label_w = sm(color).weight(500.0).at(ui.painter(), pos2(40.0, top + 6.5), "Search");
+            crate::bar::keys(
                 ui.painter(),
-                field.right() - 8.0,
+                field.right() - 10.0,
                 field.center().y,
-                field.width() - 108.0,
+                field.width() - 40.0 - label_w - 22.0,
                 &self.shortcuts.label("threadSearch.focus"),
+                response.hovered(),
             );
             let hint = self.with_keys("Search threads", "threadSearch.focus");
             if response.on_hover_cursor(egui::CursorIcon::Text).on_hover_text(hint).clicked() {
@@ -214,7 +215,7 @@ impl App {
         let cleared =
             !self.search.text.is_empty() && icon_button(ui, shut, "Clear the search", icons::X, 12.0, MUTED).clicked();
         let enter = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        // Only the field with the focus takes Escape, because it also stops a reply.
+        // Only the focused field takes Escape.
         let escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
         let left = edit.lost_focus() && self.search.text.is_empty();
         if cleared || escape || left {

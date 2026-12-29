@@ -358,12 +358,13 @@ impl App {
         if !edit.has_focus() && !had_focus && !self.browser.to_address {
             let shown = if text.is_empty() { "Search or enter URL" } else { text.as_str() };
             let used = sm(TEXT).lay(ui.painter(), shown, inside.width()).size().x;
-            crate::bar::cap(
+            crate::bar::keys(
                 ui.painter(),
                 inside.right(),
                 field.center().y,
                 inside.width() - used - 12.0,
                 &self.shortcuts.label("preview.focusUrl"),
+                false,
             );
         }
         let hint = self.with_keys("Search or enter URL", "preview.focusUrl");
